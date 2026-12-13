@@ -51,7 +51,7 @@ def module(p, events):
     return f'''module Tree
     intent = "Written by tree.py."
     exposes [main]
-    depends [Forget, Play]
+    depends [Forget, Play, Glue, Find]
     effects [Console.print]
 
 fn source() -> Play.Program
@@ -59,27 +59,40 @@ fn source() -> Play.Program
     Play.Program(allowed = {lines(allowed)}, asked = {lines(asked)})
 
 fn line(bits: List<Bool>) -> String
-    ? "Answers as one line of 0 and 1."
+    ? "What can be noticed, as one line of 0 and 1."
     match bits
         [] -> ""
         [true, ..rest] -> "1" + line(rest)
         [false, ..rest] -> "0" + line(rest)
 
-fn play(program: Play.Program, world: Play.World, events: List<Int>) -> Unit
-    ? "For every event: was it allowed, and what can be known after it."
+fn play(small: Find.Small, at: Int, events: List<Int>) -> Unit
+    ? "After every event: the answers, then what is allowed. Only the number of the situation is kept."
     ! [Console.print]
     match events
         [] -> Unit
-        [event, ..rest] -> one(program, world, event, rest, Play.step(program, world, event))
+        [event, ..rest] -> arrive(small, Glue.go(Glue.row(small.rows, at).ways, event), rest)
 
-fn one(program: Play.Program, world: Play.World, event: Int, rest: List<Int>, after: Play.World) -> Unit
-    ? "Say what one event did and go on."
+fn arrive(small: Find.Small, at: Int, rest: List<Int>) -> Unit
+    ? "Say what can be noticed here and go on."
     ! [Console.print]
-    Console.print(line([Play.may(program, world, event)]) + " " + line(Play.answers(program, after)))
-    play(program, after, rest)
+    Console.print(line(Glue.row(small.rows, at).shows))
+    play(small, at, rest)
+
+fn begin(found: Result<Find.Small, String>) -> Unit
+    ? "How many situations there are, then the events."
+    ! [Console.print]
+    match found
+        Result.Err(why) -> Console.print(why)
+        Result.Ok(small) -> start(small)
+
+fn start(small: Find.Small) -> Unit
+    ? "From the beginning."
+    ! [Console.print]
+    Console.print("{{List.len(small.rows)}}")
+    play(small, small.start, {events})
 
 fn main() -> Unit
-    ? "Run the events."
+    ? "Find the situations, then run the events."
     ! [Console.print]
-    play(source(), Play.begin(source()), {events})
+    begin(Find.derive(source(), {list(range(len(p.events)))}))
 '''

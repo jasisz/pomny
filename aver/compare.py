@@ -1,5 +1,10 @@
-"""Aver and the Python engine, side by side, on random events.  python3 aver/compare.py AVER SEED FILE..."""
+"""Aver and the Python engine, side by side: how many situations each finds, and everything that can be noticed
+(answers, and which events are allowed) after every one of 300 random attempts.
+
+python3 aver/compare.py AVER SEED RANDOM_PROGRAMS [FILE...]
+"""
 import random
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -9,28 +14,51 @@ import tree
 from pomny.derive import Memory
 from pomny.runtime import World
 
-aver, seed, *files = sys.argv[1:]
-here, r, bad, seen = Path(__file__).resolve().parent, random.Random(int(seed)), 0, 0
-for f in files:
-    p = tree.load(Path(f).read_text())
-    events = [r.randrange(len(p.events)) for _ in range(400)]
+PATTERNS = ["a", "b", "c", "d", "a or c", "b or d"]
+
+
+def phrase(r, depth):
+    if depth == 0 or r.random() < .15:
+        k = r.random()
+        return f"({r.choice(PATTERNS)} ever)" if k < .2 else f"v is {r.choice('pq')}" if k < .4 else f"({r.choice(PATTERNS)} since last {r.choice(PATTERNS)})"
+    k = r.choice(["and", "or", "not"])
+    return f"(not {phrase(r, depth - 1)})" if k == "not" else f"({phrase(r, depth - 1)} {k} {phrase(r, depth - 1)})"
+
+
+def invent(r):
+    events = "\n".join(f"    {e}" + (f"     if {phrase(r, r.choice([0, 1, 2]))}" if r.random() < .5 else "") for e in ("a", "b", "c", "d X"))
+    n = r.choice([1, 2, 3])
+    words = "\n".join(f"    w{i} = {phrase(r, r.choice([1, 2]))}" for i in range(n))
+    return f"kind X = p, q\n\nhappen\n{events}\n\nword\n    v = X of last d\n{words}\n\nask\n    anyone : {', '.join(f'w{i}' for i in range(n))}\n"
+
+
+def compare(aver, source, r):
+    p, here = tree.load(source), Path(__file__).resolve().parent
+    memory, events = Memory(p), [r.randrange(len(p.events)) for _ in range(300)]
     with tempfile.TemporaryDirectory() as d:
-        for n in ("forget.av", "play.av"):
-            (Path(d) / n).write_text((here / n).read_text())
+        for n in ("forget.av", "play.av", "glue.av", "find.av"):
+            shutil.copy(here / n, d)
         (Path(d) / "tree.av").write_text(tree.module(p, events))
         run = subprocess.run([aver, "run", "tree.av", "--module-root", "."], cwd=d, capture_output=True, text=True, timeout=60)
     got = run.stdout.split("\n")[:-1]
-    assert run.returncode == 0 and len(got) == len(events), (run.stdout + run.stderr)[-2000:]
-    w, yes = World(Memory(p)), 0
-    for e, line in zip(events, got):
-        ok = w.may(p.events[e])
-        if ok:
+    if run.returncode or len(got) != len(events) + 1:
+        raise SystemExit(source + (run.stdout + run.stderr)[-1500:])
+    w, want = World(memory), [str(len(memory.next))]
+    for e in events:
+        if w.may(p.events[e]):
             w.happen(p.events[e])
-            yes += 1
         a = w.answers()
-        want = f"{int(ok)} " + "".join(str(int(a.get((who, text)) == ("yes",))) for who, text, _ in tree.questions(p))
-        seen += len(want) - 1
-        bad += want != line
-    print(f"{Path(f).name}: {len(events)} events, {yes} allowed, {len(tree.questions(p))} questions")
-print(f"{seen} results compared, {bad} steps differ")
-sys.exit(bad > 0)
+        want.append("".join(str(int(x)) for x in [a.get((who, text)) == ("yes",) for who, text, _ in tree.questions(p)] + [w.may(x) for x in p.events]))
+    return len(memory.next), sum(map(len, want[1:])), got == want
+
+
+if __name__ == "__main__":
+    aver, seed, count, *files = sys.argv[1:]
+    r, seen, bad, largest = random.Random(int(seed)), 0, 0, 0
+    for source in [Path(f).read_text() for f in files] + [invent(r) for _ in range(int(count))]:
+        size, n, same = compare(aver, source, r)
+        seen, largest, bad = seen + n, max(largest, size), bad + (not same)
+        if not same:
+            print("DIFFERENT:\n" + source)
+    print(f"{len(files) + int(count)} programs, up to {largest} situations, {seen} results compared, {bad} programs differ")
+    sys.exit(bad > 0)

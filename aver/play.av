@@ -2,7 +2,7 @@ module Play
     intent =
         "Runs a Pomny program of yes/no words on the proved core."
         "A program is data: when each event is allowed, and what is asked. Events are numbered from 0."
-    exposes [Program, World, begin, step, answers, may]
+    exposes [Program, World, begin, step, answers, may, shows, lived, asks, tells, run]
     depends [Forget]
     effects []
 
@@ -32,18 +32,22 @@ verify blanks
 
 fn notices(words: List<Forget.Word>, memories: List<Forget.Memory>, event: Int) -> List<Forget.Memory>
     ? "Every memory takes note of the event."
-    match (words, memories)
-        ([word, ..others], [memory, ..rest]) -> List.prepend(Forget.notice(word, memory, event), notices(others, rest, event))
-        (_, _) -> []
+    match words
+        [] -> []
+        [word, ..others] -> match memories
+            [] -> []
+            [memory, ..rest] -> List.prepend(Forget.notice(word, memory, event), notices(others, rest, event))
 
 verify notices
     notices([Forget.Word.Since([0], [1])], [Forget.Memory.Bit(false)], 0) => [Forget.Memory.Bit(true)]
 
 fn reads(words: List<Forget.Word>, memories: List<Forget.Memory>) -> List<Bool>
     ? "The answer to every word."
-    match (words, memories)
-        ([word, ..others], [memory, ..rest]) -> List.prepend(Forget.answer(word, memory), reads(others, rest))
-        (_, _) -> []
+    match words
+        [] -> []
+        [word, ..others] -> match memories
+            [] -> []
+            [memory, ..rest] -> List.prepend(Forget.answer(word, memory), reads(others, rest))
 
 verify reads
     reads([Forget.Word.Since([0], [1])], [Forget.Memory.Bit(true)]) => [true]
@@ -82,3 +86,127 @@ fn answers(program: Program, world: World) -> List<Bool>
 
 verify answers
     answers(Program(allowed = [], asked = [Forget.Word.Since([0], [1])]), World(allowed = [], asked = [Forget.Memory.Bit(true)])) => [true]
+
+fn asks(words: List<Forget.Word>, past: List<Int>) -> List<Bool>
+    ? "The answer to every word, read off the whole history."
+    match words
+        [] -> []
+        [word, ..rest] -> List.prepend(Forget.ask(word, past), asks(rest, past))
+
+verify asks
+    asks([Forget.Word.Since([0], [1])], [0]) => [true]
+
+fn recalls(words: List<Forget.Word>, past: List<Int>) -> List<Forget.Memory>
+    ? "The memory of every word after a whole history."
+    match words
+        [] -> []
+        [word, ..rest] -> List.prepend(Forget.recall(word, past), recalls(rest, past))
+
+verify recalls
+    recalls([Forget.Word.Since([0], [1])], [0]) => [Forget.Memory.Bit(true)]
+
+verify recalls law startsBlank
+    given words: List<Forget.Word> = [[], [Forget.Word.Since([0], [1])]]
+    induction words
+    using []
+    blanks(words) => recalls(words, [])
+
+verify recalls law oneStep
+    given words: List<Forget.Word> = [[], [Forget.Word.Since([0], [1]), Forget.Word.Since([1], [0])]]
+    given past: List<Int> = [[], [0], [1, 0]]
+    given event: Int = [0, 1]
+    induction words
+    using []
+    notices(words, recalls(words, past), event) => recalls(words, List.prepend(event, past))
+
+verify recalls law readsRight
+    given words: List<Forget.Word> = [[], [Forget.Word.Since([0], [1]), Forget.Word.Since([1], [0])]]
+    given past: List<Int> = [[], [0], [1, 0]]
+    induction words
+    using [Forget.answer.memoryIsEnough]
+    reads(words, recalls(words, past)) => asks(words, past)
+
+fn gate() -> Program
+    ? "A small program: 0 always, 1 only after 0. Asked: is 1 newer than 0?"
+    Program(allowed = [Forget.Word.Not(Forget.Word.Since([], [])), Forget.Word.Since([0], [1])], asked = [Forget.Word.Since([1], [0])])
+
+verify gate
+    List.len(gate().asked) => 1
+
+fn lived(program: Program, attempts: List<Int>) -> List<Int>
+    ? "What really happened: an attempt counts only when the history so far allowed it. Newest first."
+    match attempts
+        [] -> []
+        [event, ..older] -> admitted(program, event, lived(program, older))
+
+verify lived
+    lived(gate(), [1, 1, 0, 1]) => [1, 0]
+
+fn admitted(program: Program, event: Int, past: List<Int>) -> List<Int>
+    ? "Add the event when the history allows it."
+    match nth(asks(program.allowed, past), event)
+        true -> List.prepend(event, past)
+        false -> past
+
+verify admitted
+    admitted(gate(), 1, []) => []
+
+fn recalled(program: Program, past: List<Int>) -> World
+    ? "The world that belongs to a history."
+    World(allowed = recalls(program.allowed, past), asked = recalls(program.asked, past))
+
+verify recalled
+    recalled(Program(allowed = [], asked = []), []) => World(allowed = [], asked = [])
+
+verify may law sameFromHistory
+    given program: Program = [gate()]
+    given past: List<Int> = [[], [0], [1, 0]]
+    given event: Int = [0, 1]
+    using [recalls.readsRight]
+    may(program, recalled(program, past), event) => nth(asks(program.allowed, past), event)
+
+verify step law oneAttempt
+    given program: Program = [gate()]
+    given past: List<Int> = [[], [0], [1, 0]]
+    given event: Int = [0, 1]
+    using [may.sameFromHistory, recalls.oneStep]
+    step(program, recalled(program, past), event) => recalled(program, admitted(program, event, past))
+
+fn run(program: Program, attempts: List<Int>) -> World
+    ? "The world after all attempts, one at a time."
+    match attempts
+        [] -> begin(program)
+        [event, ..older] -> step(program, run(program, older), event)
+
+verify run law followsWhatHappened
+    given program: Program = [gate()]
+    given attempts: List<Int> = [[], [1], [0], [1, 0], [0, 1, 1, 0]]
+    induction attempts
+    using [recalls.startsBlank, step.oneAttempt]
+    run(program, attempts) => recalled(program, lived(program, attempts))
+
+verify run law answersLikeHistory
+    given program: Program = [gate()]
+    given attempts: List<Int> = [[], [1], [0], [1, 0], [0, 1, 1, 0]]
+    using [run.followsWhatHappened, recalls.readsRight]
+    answers(program, run(program, attempts)) => asks(program.asked, lived(program, attempts))
+
+fn shows(program: Program, world: World) -> List<Bool>
+    ? "Everything that can be noticed now: the answers, then what is allowed."
+    List.concat(answers(program, world), reads(program.allowed, world.allowed))
+
+verify shows
+    shows(gate(), begin(gate())) => [false, true, false]
+
+fn tells(program: Program, attempts: List<Int>) -> List<Bool>
+    ? "The same, read off the whole history."
+    List.concat(asks(program.asked, lived(program, attempts)), asks(program.allowed, lived(program, attempts)))
+
+verify tells
+    tells(gate(), [0]) => [false, true, true]
+
+verify run law showsLikeHistory
+    given program: Program = [gate()]
+    given attempts: List<Int> = [[], [1], [0], [1, 0], [0, 1, 1, 0]]
+    using [run.followsWhatHappened, recalls.readsRight]
+    shows(program, run(program, attempts)) => tells(program, attempts)

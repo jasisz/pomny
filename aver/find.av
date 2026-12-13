@@ -1,50 +1,85 @@
 module Find
     intent =
-        "Finds the situations of a question by itself: every memory that can come up, then glues those nothing can tell apart."
+        "Finds the situations of a program by itself: every world that can come up, then glues those nothing can tell apart."
         "Nothing here is proved and nothing has to be: derive hands the result out only after Glue.checked says yes."
     exposes [Small, derive]
-    depends [Forget, Glue]
+    depends [Forget, Play, Glue]
     effects []
 
 record Small
     rows: List<Glue.Row>
     start: Int
 
-fn after(word: Forget.Word, memory: Forget.Memory, events: List<Int>) -> List<Forget.Memory>
+fn always() -> Forget.Word
+    ? "A condition that is always met."
+    Forget.Word.Not(Forget.Word.Since([], []))
+
+verify always
+    Forget.ask(always(), []) => true
+
+fn asking(question: Forget.Word) -> Play.Program
+    ? "One question, two events, no conditions."
+    Play.Program(allowed = [always(), always()], asked = [question])
+
+verify asking
+    List.len(asking(always()).asked) => 1
+
+fn switch() -> Play.Program
+    ? "0 turns it on, 1 turns it off."
+    asking(Forget.Word.Since([0], [1]))
+
+verify switch
+    List.len(switch().allowed) => 2
+
+fn off() -> Play.World
+    ? "Before anything happens."
+    Play.begin(switch())
+
+verify off
+    Play.shows(switch(), off()) => [false, true, true]
+
+fn on() -> Play.World
+    ? "Turned on."
+    Play.step(switch(), off(), 0)
+
+verify on
+    Play.shows(switch(), on()) => [true, true, true]
+
+fn after(program: Play.Program, memory: Play.World, events: List<Int>) -> List<Play.World>
     ? "The memories one event away."
     match events
         [] -> []
-        [event, ..rest] -> List.prepend(Forget.notice(word, memory, event), after(word, memory, rest))
+        [event, ..rest] -> List.prepend(Play.step(program, memory, event), after(program, memory, rest))
 
 verify after
-    after(Forget.Word.Since([1], [2]), Forget.Memory.Bit(false), [1, 2]) => [Forget.Memory.Bit(true), Forget.Memory.Bit(false)]
+    after(switch(), off(), [0, 1]) => [on(), off()]
 
-fn explore(word: Forget.Word, events: List<Int>, waiting: List<Forget.Memory>, met: List<Forget.Memory>) -> List<Forget.Memory>
+fn explore(program: Play.Program, events: List<Int>, waiting: List<Play.World>, met: List<Play.World>) -> List<Play.World>
     ? "Every memory that can ever come up."
     match waiting
         [] -> List.reverse(met)
         [memory, ..rest] -> match List.contains(met, memory)
-            true -> explore(word, events, rest, met)
-            false -> explore(word, events, List.concat(rest, after(word, memory, events)), List.prepend(memory, met))
+            true -> explore(program, events, rest, met)
+            false -> explore(program, events, List.concat(rest, after(program, memory, events)), List.prepend(memory, met))
 
 verify explore
-    explore(Forget.Word.Since([1], [2]), [1, 2], [Forget.Memory.Bit(false)], []) => [Forget.Memory.Bit(false), Forget.Memory.Bit(true)]
+    explore(switch(), [0, 1], [off()], []) => [off(), on()]
 
-fn together(memories: List<Forget.Memory>) -> List<Glue.Seen>
+fn together(memories: List<Play.World>) -> List<Glue.Seen>
     ? "At first everything is one situation."
     match memories
         [] -> []
         [memory, ..rest] -> List.prepend(Glue.Seen(memory = memory, place = 0), together(rest))
 
 verify together
-    together([Forget.Memory.Bit(true)]) => [Glue.Seen(memory = Forget.Memory.Bit(true), place = 0)]
+    together([on()]) => [Glue.Seen(memory = on(), place = 0)]
 
-fn look(word: Forget.Word, events: List<Int>, seen: List<Glue.Seen>, memory: Forget.Memory) -> Glue.Row
+fn look(program: Play.Program, events: List<Int>, seen: List<Glue.Seen>, memory: Play.World) -> Glue.Row
     ? "What can be told about a memory, as far as the situations are split now."
-    Glue.Row(answer = Forget.answer(word, memory), ways = Glue.truth(word, seen, memory, events))
+    Glue.Row(shows = Play.shows(program, memory), ways = Glue.truth(program, seen, memory, events))
 
 verify look
-    look(Forget.Word.Since([1], [2]), [], [], Forget.Memory.Bit(true)) => Glue.Row(answer = true, ways = [])
+    look(switch(), [], [], on()) => Glue.Row(shows = [true, true, true], ways = [])
 
 fn position(rows: List<Glue.Row>, row: Glue.Row, at: Int) -> Int
     ? "Where this row is, or where it would be added."
@@ -55,45 +90,45 @@ fn position(rows: List<Glue.Row>, row: Glue.Row, at: Int) -> Int
             false -> position(rest, row, at + 1)
 
 verify position
-    position([], Glue.Row(answer = true, ways = []), 0) => 0
+    position([], Glue.Row(shows = [true], ways = []), 0) => 0
 
 record Split
     rows: List<Glue.Row>
     seen: List<Glue.Seen>
 
-fn split(word: Forget.Word, events: List<Int>, before: List<Glue.Seen>, todo: List<Glue.Seen>, so: Split) -> Split
+fn split(program: Play.Program, events: List<Int>, before: List<Glue.Seen>, todo: List<Glue.Seen>, so: Split) -> Split
     ? "Memories with equal rows stay together, the others part."
     match todo
         [] -> Split(rows = so.rows, seen = List.reverse(so.seen))
-        [first, ..rest] -> split(word, events, before, rest, put(so, first.memory, look(word, events, before, first.memory)))
+        [first, ..rest] -> split(program, events, before, rest, put(so, first.memory, look(program, events, before, first.memory)))
 
 verify split
-    split(Forget.Word.Since([1], [2]), [], [], [], Split(rows = [], seen = [])) => Split(rows = [], seen = [])
+    split(switch(), [], [], [], Split(rows = [], seen = [])) => Split(rows = [], seen = [])
 
-fn put(so: Split, memory: Forget.Memory, row: Glue.Row) -> Split
+fn put(so: Split, memory: Play.World, row: Glue.Row) -> Split
     ? "Put a memory where its row is."
     match List.contains(so.rows, row)
         true -> Split.update(so, seen = List.prepend(Glue.Seen(memory = memory, place = position(so.rows, row, 0)), so.seen))
         false -> Split(rows = List.concat(so.rows, [row]), seen = List.prepend(Glue.Seen(memory = memory, place = List.len(so.rows)), so.seen))
 
 verify put
-    put(Split(rows = [], seen = []), Forget.Memory.Bit(true), Glue.Row(answer = true, ways = [])) => Split(rows = [Glue.Row(answer = true, ways = [])], seen = [Glue.Seen(memory = Forget.Memory.Bit(true), place = 0)])
+    put(Split(rows = [], seen = []), on(), Glue.Row(shows = [true], ways = [])) => Split(rows = [Glue.Row(shows = [true], ways = [])], seen = [Glue.Seen(memory = on(), place = 0)])
 
-fn settle(word: Forget.Word, events: List<Int>, seen: List<Glue.Seen>) -> Split
+fn settle(program: Play.Program, events: List<Int>, seen: List<Glue.Seen>) -> Split
     ? "Split again and again until nothing changes."
-    next = split(word, events, seen, seen, Split(rows = [], seen = []))
+    next = split(program, events, seen, seen, Split(rows = [], seen = []))
     match next.seen == seen
         true -> next
-        false -> settle(word, events, next.seen)
+        false -> settle(program, events, next.seen)
 
 verify settle
-    List.len(settle(Forget.Word.Since([1], [2]), [1, 2], together([Forget.Memory.Bit(false), Forget.Memory.Bit(true)])).rows) => 2
+    List.len(settle(switch(), [0, 1], together([off(), on()])).rows) => 2
 
-fn derive(word: Forget.Word, events: List<Int>) -> Result<Small, String>
-    ? "The situations of a question. Given out only when the proved check accepts them."
-    found = settle(word, events, together(explore(word, events, [Forget.blank(word)], [])))
-    start = Glue.place(found.seen, Forget.blank(word))
-    match Glue.checked(word, events, found.rows, found.seen, start)
+fn derive(program: Play.Program, events: List<Int>) -> Result<Small, String>
+    ? "The situations of a program. Given out only when the proved check accepts them."
+    found = settle(program, events, together(explore(program, events, [Play.begin(program)], [])))
+    start = Glue.place(found.seen, Play.begin(program))
+    match Glue.checked(program, events, found.rows, found.seen, start)
         true -> Result.Ok(Small(rows = found.rows, start = start))
         false -> Result.Err("the situations do not pass the check")
 
@@ -107,7 +142,8 @@ verify size
     size(Result.Err("no")) => -1
 
 verify derive
-    size(derive(Forget.Word.Since([1], [2]), [1, 2])) => 2
-    size(derive(Forget.Word.Or(Forget.Word.Since([1], [2]), Forget.Word.Not(Forget.Word.Since([1], [2]))), [1, 2])) => 1
-    size(derive(Forget.Word.And(Forget.Word.Since([1], [3]), Forget.Word.Since([2], [3])), [1, 2, 3])) => 4
-    size(derive(Forget.Word.And(Forget.Word.Since([1], [2]), Forget.Word.Since([2], [1])), [1, 2])) => 1
+    size(derive(switch(), [0, 1])) => 2
+    size(derive(asking(Forget.Word.Or(Forget.Word.Since([0], [1]), Forget.Word.Not(Forget.Word.Since([0], [1])))), [0, 1])) => 1
+    size(derive(asking(Forget.Word.And(Forget.Word.Since([0], []), Forget.Word.Since([1], []))), [0, 1])) => 4
+    size(derive(Play.Program(allowed = [always(), always()], asked = []), [0, 1])) => 1
+    size(derive(Play.Program(allowed = [always(), Forget.Word.Since([0], [1])], asked = []), [0, 1])) => 2

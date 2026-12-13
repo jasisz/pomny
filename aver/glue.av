@@ -3,11 +3,11 @@ module Glue
         "Memories that no question can tell apart become one situation."
         "Whoever finds the situations may be wrong. This module checks them, and the laws are about the check."
     exposes [Seen, Way, Row, place, row, go, walk, truth, good, checked]
-    depends [Forget]
+    depends [Forget, Play]
     effects []
 
 record Seen
-    memory: Forget.Memory
+    memory: Play.World
     place: Int
 
 record Way
@@ -15,10 +15,10 @@ record Way
     target: Int
 
 record Row
-    answer: Bool
+    shows: List<Bool>
     ways: List<Way>
 
-fn place(seen: List<Seen>, memory: Forget.Memory) -> Int
+fn place(seen: List<Seen>, memory: Play.World) -> Int
     ? "The situation this memory belongs to, -1 when nobody has seen it."
     match seen
         [] -> -1
@@ -27,29 +27,29 @@ fn place(seen: List<Seen>, memory: Forget.Memory) -> Int
             false -> place(rest, memory)
 
 verify place
-    place([Seen(memory = Forget.Memory.Bit(true), place = 3)], Forget.Memory.Bit(true)) => 3
-    place([], Forget.Memory.Bit(true)) => -1
+    place([Seen(memory = sample(true), place = 3)], sample(true)) => 3
+    place([], sample(true)) => -1
 
 fn row(rows: List<Row>, at: Int) -> Row
     ? "What is known about one situation. Nothing is known about -1."
     match at < 0
-        true -> Row(answer = false, ways = [])
+        true -> Row(shows = [], ways = [])
         false -> nth(rows, at)
 
 verify row
-    row([Row(answer = true, ways = [])], 0) => Row(answer = true, ways = [])
-    row([Row(answer = true, ways = [])], -1) => Row(answer = false, ways = [])
+    row([Row(shows = [true, true, true], ways = [])], 0) => Row(shows = [true, true, true], ways = [])
+    row([Row(shows = [true, true, true], ways = [])], -1) => Row(shows = [], ways = [])
 
 fn nth(rows: List<Row>, at: Int) -> Row
     ? "The row at this place."
     match rows
-        [] -> Row(answer = false, ways = [])
+        [] -> Row(shows = [], ways = [])
         [first, ..rest] -> match at == 0
             true -> first
             false -> nth(rest, at - 1)
 
 verify nth
-    nth([Row(answer = false, ways = []), Row(answer = true, ways = [])], 1) => Row(answer = true, ways = [])
+    nth([Row(shows = [false, true, true], ways = []), Row(shows = [true, true, true], ways = [])], 1) => Row(shows = [true, true, true], ways = [])
 
 fn go(ways: List<Way>, event: Int) -> Int
     ? "Where an event leads, -1 when the row does not say."
@@ -64,7 +64,7 @@ verify go
     go([], 8) => -1
 
 verify go law onlyFromSomewhere
-    given rows: List<Row> = [[Row(answer = true, ways = [Way(event = 1, target = 0)])]]
+    given rows: List<Row> = [[Row(shows = [true, true, true], ways = [Way(event = 0, target = 0)])]]
     given at: Int = [-1, 0, 1]
     given event: Int = [1, 2]
     when go(row(rows, at).ways, event) >= 0
@@ -77,228 +77,256 @@ fn walk(rows: List<Row>, start: Int, past: List<Int>) -> Int
         [event, ..older] -> go(row(rows, walk(rows, start, older)).ways, event)
 
 verify walk
-    walk([Row(answer = false, ways = [Way(event = 7, target = 1)]), Row(answer = true, ways = [Way(event = 7, target = 1)])], 0, [7, 7]) => 1
+    walk([Row(shows = [false, true, true], ways = [Way(event = 7, target = 1)]), Row(shows = [true, true, true], ways = [Way(event = 7, target = 1)])], 0, [7, 7]) => 1
     walk([], 0, [7]) => -1
 
-fn truth(word: Forget.Word, seen: List<Seen>, memory: Forget.Memory, events: List<Int>) -> List<Way>
+fn truth(program: Play.Program, seen: List<Seen>, memory: Play.World, events: List<Int>) -> List<Way>
     ? "Where every event really takes this memory."
     match events
         [] -> []
-        [event, ..rest] -> List.prepend(Way(event = event, target = place(seen, Forget.notice(word, memory, event))), truth(word, seen, memory, rest))
+        [event, ..rest] -> List.prepend(Way(event = event, target = place(seen, Play.step(program, memory, event))), truth(program, seen, memory, rest))
 
 verify truth
-    truth(Forget.Word.Since([1], [2]), [], Forget.Memory.Bit(true), [1]) => [Way(event = 1, target = -1)]
+    truth(switch(), [], sample(true), [1]) => [Way(event = 1, target = -1)]
 
-fn told(word: Forget.Word, seen: List<Seen>, memory: Forget.Memory, events: List<Int>, event: Int) -> Bool
+fn told(program: Play.Program, seen: List<Seen>, memory: Play.World, events: List<Int>, event: Int) -> Bool
     ? "The true row either does not know this event or says where it leads."
-    match go(truth(word, seen, memory, events), event) == -1
+    match go(truth(program, seen, memory, events), event) == -1
         true -> true
-        false -> go(truth(word, seen, memory, events), event) == place(seen, Forget.notice(word, memory, event))
+        false -> go(truth(program, seen, memory, events), event) == place(seen, Play.step(program, memory, event))
 
 verify told law always
-    given word: Forget.Word = [Forget.Word.Since([1], [2])]
+    given program: Play.Program = [switch()]
     given seen: List<Seen> = [both()]
-    given memory: Forget.Memory = [Forget.Memory.Bit(false), Forget.Memory.Bit(true)]
-    given events: List<Int> = [[1, 2]]
-    given event: Int = [1, 2, 3]
+    given memory: Play.World = [sample(false), sample(true)]
+    given events: List<Int> = [[0, 1]]
+    given event: Int = [0, 1, 2]
     induction events
     using []
-    told(word, seen, memory, events, event) holds
+    told(program, seen, memory, events, event) holds
 
-fn honest(word: Forget.Word, events: List<Int>, seen: List<Seen>, memory: Forget.Memory) -> Row
+fn honest(program: Play.Program, events: List<Int>, seen: List<Seen>, memory: Play.World) -> Row
     ? "The row this memory deserves."
-    Row(answer = Forget.answer(word, memory), ways = truth(word, seen, memory, events))
+    Row(shows = Play.shows(program, memory), ways = truth(program, seen, memory, events))
 
 verify honest
-    honest(Forget.Word.Since([1], [2]), [], [], Forget.Memory.Bit(true)) => Row(answer = true, ways = [])
+    honest(switch(), [], [], sample(true)) => Row(shows = [true, true, true], ways = [])
+
+fn always() -> Forget.Word
+    ? "A condition that is always met."
+    Forget.Word.Not(Forget.Word.Since([], []))
+
+verify always
+    Forget.ask(always(), []) => true
+
+fn switch() -> Play.Program
+    ? "0 turns it on, 1 turns it off."
+    Play.Program(allowed = [always(), always()], asked = [Forget.Word.Since([0], [1])])
+
+verify switch
+    List.len(switch().allowed) => 2
+
+fn stuck() -> Play.Program
+    ? "0 turns it on and nothing turns it off."
+    Play.Program(allowed = [always(), always()], asked = [Forget.Word.Since([0], [])])
+
+verify stuck
+    List.len(stuck().allowed) => 2
+
+fn sample(on: Bool) -> Play.World
+    ? "The switch, on or off."
+    Play.World(allowed = [Forget.Memory.One(Forget.Memory.Bit(false)), Forget.Memory.One(Forget.Memory.Bit(false))], asked = [Forget.Memory.Bit(on)])
+
+verify sample
+    sample(false) => Play.begin(switch())
 
 fn toggle() -> List<Row>
     ? "Two situations: on and off."
-    [Row(answer = false, ways = [Way(event = 1, target = 1), Way(event = 2, target = 0)]), Row(answer = true, ways = [Way(event = 1, target = 1), Way(event = 2, target = 0)])]
+    [Row(shows = [false, true, true], ways = [Way(event = 0, target = 1), Way(event = 1, target = 0)]), Row(shows = [true, true, true], ways = [Way(event = 0, target = 1), Way(event = 1, target = 0)])]
 
 verify toggle
     List.len(toggle()) => 2
 
 fn both() -> List<Seen>
-    ? "The two memories of one since."
-    [Seen(memory = Forget.Memory.Bit(false), place = 0), Seen(memory = Forget.Memory.Bit(true), place = 1)]
+    ? "The two worlds of one switch."
+    [Seen(memory = sample(false), place = 0), Seen(memory = sample(true), place = 1)]
 
 verify both
     List.len(both()) => 2
 
-fn good(word: Forget.Word, events: List<Int>, rows: List<Row>, seen: List<Seen>, todo: List<Seen>) -> Bool
+fn good(program: Play.Program, events: List<Int>, rows: List<Row>, seen: List<Seen>, todo: List<Seen>) -> Bool
     ? "Every memory on the list has the row it deserves."
     match todo
         [] -> true
-        [first, ..rest] -> Bool.and(row(rows, first.place) == honest(word, events, seen, first.memory), good(word, events, rows, seen, rest))
+        [first, ..rest] -> Bool.and(row(rows, first.place) == honest(program, events, seen, first.memory), good(program, events, rows, seen, rest))
 
 verify good
-    good(Forget.Word.Since([1], [2]), [1, 2], toggle(), both(), both()) => true
+    good(switch(), [0, 1], toggle(), both(), both()) => true
 
-fn settled(word: Forget.Word, events: List<Int>, rows: List<Row>, seen: List<Seen>, todo: List<Seen>, memory: Forget.Memory) -> Bool
+fn settled(program: Play.Program, events: List<Int>, rows: List<Row>, seen: List<Seen>, todo: List<Seen>, memory: Play.World) -> Bool
     ? "A checked list either does not know this memory or has its row."
-    match good(word, events, rows, seen, todo)
+    match good(program, events, rows, seen, todo)
         false -> true
         true -> match place(todo, memory) == -1
             true -> true
-            false -> row(rows, place(todo, memory)) == honest(word, events, seen, memory)
+            false -> row(rows, place(todo, memory)) == honest(program, events, seen, memory)
 
 verify settled law always
-    given word: Forget.Word = [Forget.Word.Since([1], [2])]
-    given events: List<Int> = [[1, 2]]
+    given program: Play.Program = [switch()]
+    given events: List<Int> = [[0, 1]]
     given rows: List<Row> = [toggle()]
     given seen: List<Seen> = [both()]
     given todo: List<Seen> = [both()]
-    given memory: Forget.Memory = [Forget.Memory.Bit(false), Forget.Memory.Bit(true)]
+    given memory: Play.World = [sample(false), sample(true)]
     induction todo
     using []
-    settled(word, events, rows, seen, todo, memory) holds
+    settled(program, events, rows, seen, todo, memory) holds
 
-fn checked(word: Forget.Word, events: List<Int>, rows: List<Row>, seen: List<Seen>, start: Int) -> Bool
+fn checked(program: Play.Program, events: List<Int>, rows: List<Row>, seen: List<Seen>, start: Int) -> Bool
     ? "The check: the start is right, and everything seen has the row it deserves."
-    Bool.and(place(seen, Forget.blank(word)) == start, good(word, events, rows, seen, seen))
+    Bool.and(place(seen, Play.begin(program)) == start, good(program, events, rows, seen, seen))
 
 verify checked
-    checked(Forget.Word.Since([1], [2]), [1, 2], toggle(), both(), 0) => true
-    checked(Forget.Word.Since([1], [2]), [1, 2], toggle(), both(), 1) => false
-    checked(Forget.Word.Since([1], []), [1, 2], toggle(), both(), 0) => false
+    checked(switch(), [0, 1], toggle(), both(), 0) => true
+    checked(switch(), [0, 1], toggle(), both(), 1) => false
+    checked(stuck(), [0, 1], toggle(), both(), 0) => false
 
 fn same(left: Row, right: Row, event: Int) -> Bool
     ? "Equal rows answer alike and lead to the same place."
     match left == right
         false -> true
-        true -> Bool.and(left.answer == right.answer, go(left.ways, event) == go(right.ways, event))
+        true -> Bool.and(left.shows == right.shows, go(left.ways, event) == go(right.ways, event))
 
 verify same law always
-    given left: Row = [Row(answer = true, ways = [])]
-    given right: Row = [Row(answer = true, ways = []), Row(answer = false, ways = [])]
+    given left: Row = [Row(shows = [true, true, true], ways = [])]
+    given right: Row = [Row(shows = [true, true, true], ways = []), Row(shows = [false, true, true], ways = [])]
     given event: Int = [1]
     using []
     same(left, right, event) holds
 
-fn guided(word: Forget.Word, events: List<Int>, seen: List<Seen>, memory: Forget.Memory, known: Row, event: Int) -> Bool
+fn guided(program: Play.Program, events: List<Int>, seen: List<Seen>, memory: Play.World, known: Row, event: Int) -> Bool
     ? "A deserved row leads where the memory goes, or does not know the event."
-    match known == honest(word, events, seen, memory)
+    match known == honest(program, events, seen, memory)
         false -> true
         true -> match go(known.ways, event) == -1
             true -> true
-            false -> go(known.ways, event) == place(seen, Forget.notice(word, memory, event))
+            false -> go(known.ways, event) == place(seen, Play.step(program, memory, event))
 
 verify guided law always
-    given word: Forget.Word = [Forget.Word.Since([1], [2])]
-    given events: List<Int> = [[1, 2]]
+    given program: Play.Program = [switch()]
+    given events: List<Int> = [[0, 1]]
     given seen: List<Seen> = [both()]
-    given memory: Forget.Memory = [Forget.Memory.Bit(false), Forget.Memory.Bit(true)]
-    given known: Row = [Row(answer = true, ways = [Way(event = 1, target = 1), Way(event = 2, target = 0)])]
-    given event: Int = [1, 2, 3]
-    because told(word, seen, memory, events, event)
-    because same(known, honest(word, events, seen, memory), event)
+    given memory: Play.World = [sample(false), sample(true)]
+    given known: Row = [Row(shows = [true, true, true], ways = [Way(event = 0, target = 1), Way(event = 1, target = 0)])]
+    given event: Int = [0, 1, 2]
+    because told(program, seen, memory, events, event)
+    because same(known, honest(program, events, seen, memory), event)
     using [told.always, same.always]
-    guided(word, events, seen, memory, known, event) holds
+    guided(program, events, seen, memory, known, event) holds
 
-fn moved(word: Forget.Word, events: List<Int>, rows: List<Row>, seen: List<Seen>, at: Int, memory: Forget.Memory, event: Int) -> Bool
+fn moved(program: Play.Program, events: List<Int>, rows: List<Row>, seen: List<Seen>, at: Int, memory: Play.World, event: Int) -> Bool
     ? "One event takes a checked situation where it takes the memory, or the row does not know the event."
-    match Bool.and(good(word, events, rows, seen, seen), Bool.and(at >= 0, at == place(seen, memory)))
+    match Bool.and(good(program, events, rows, seen, seen), Bool.and(at >= 0, at == place(seen, memory)))
         false -> true
         true -> match go(row(rows, at).ways, event) == -1
             true -> true
-            false -> go(row(rows, at).ways, event) == place(seen, Forget.notice(word, memory, event))
+            false -> go(row(rows, at).ways, event) == place(seen, Play.step(program, memory, event))
 
 verify moved law always
-    given word: Forget.Word = [Forget.Word.Since([1], [2])]
-    given events: List<Int> = [[1, 2]]
+    given program: Play.Program = [switch()]
+    given events: List<Int> = [[0, 1]]
     given rows: List<Row> = [toggle()]
     given seen: List<Seen> = [both()]
     given at: Int = [0, 1]
-    given memory: Forget.Memory = [Forget.Memory.Bit(false), Forget.Memory.Bit(true)]
-    given event: Int = [1, 2, 3]
-    because settled(word, events, rows, seen, seen, memory)
-    because guided(word, events, seen, memory, row(rows, at), event)
+    given memory: Play.World = [sample(false), sample(true)]
+    given event: Int = [0, 1, 2]
+    because settled(program, events, rows, seen, seen, memory)
+    because guided(program, events, seen, memory, row(rows, at), event)
     using [settled.always, guided.always]
-    moved(word, events, rows, seen, at, memory, event) holds
+    moved(program, events, rows, seen, at, memory, event) holds
 
-fn trail(word: Forget.Word, events: List<Int>, rows: List<Row>, seen: List<Seen>, start: Int, past: List<Int>) -> Bool
+fn trail(program: Play.Program, events: List<Int>, rows: List<Row>, seen: List<Seen>, start: Int, past: List<Int>) -> Bool
     ? "Every event of the history moved us right."
     match past
         [] -> true
-        [event, ..older] -> Bool.and(moved(word, events, rows, seen, walk(rows, start, older), Forget.recall(word, older), event), trail(word, events, rows, seen, start, older))
+        [event, ..older] -> Bool.and(moved(program, events, rows, seen, walk(rows, start, older), Play.run(program, older), event), trail(program, events, rows, seen, start, older))
 
 verify trail law always
-    given word: Forget.Word = [Forget.Word.Since([1], [2])]
-    given events: List<Int> = [[1, 2]]
+    given program: Play.Program = [switch()]
+    given events: List<Int> = [[0, 1]]
     given rows: List<Row> = [toggle()]
     given seen: List<Seen> = [both()]
     given start: Int = [0]
-    given past: List<Int> = [[], [1], [2, 1], [1, 3]]
+    given past: List<Int> = [[], [0], [1, 0], [0, 2]]
     using [moved.always]
     induction past
-    trail(word, events, rows, seen, start, past) holds
+    trail(program, events, rows, seen, start, past) holds
 
-fn kept(word: Forget.Word, events: List<Int>, rows: List<Row>, seen: List<Seen>, start: Int, past: List<Int>) -> Bool
+fn kept(program: Play.Program, events: List<Int>, rows: List<Row>, seen: List<Seen>, start: Int, past: List<Int>) -> Bool
     ? "When the check passed, the situation is either unknown or the one this memory belongs to."
-    match checked(word, events, rows, seen, start)
+    match checked(program, events, rows, seen, start)
         false -> true
         true -> match walk(rows, start, past) < 0
             true -> true
-            false -> walk(rows, start, past) == place(seen, Forget.recall(word, past))
+            false -> walk(rows, start, past) == place(seen, Play.run(program, past))
 
-fn followed(word: Forget.Word, events: List<Int>, rows: List<Row>, seen: List<Seen>, start: Int, past: List<Int>) -> Bool
+fn followed(program: Play.Program, events: List<Int>, rows: List<Row>, seen: List<Seen>, start: Int, past: List<Int>) -> Bool
     ? "When every event moved us right, we are in the right place."
-    match trail(word, events, rows, seen, start, past)
+    match trail(program, events, rows, seen, start, past)
         false -> true
-        true -> kept(word, events, rows, seen, start, past)
+        true -> kept(program, events, rows, seen, start, past)
 
 verify followed law always
-    given word: Forget.Word = [Forget.Word.Since([1], [2])]
-    given events: List<Int> = [[1, 2]]
+    given program: Play.Program = [switch()]
+    given events: List<Int> = [[0, 1]]
     given rows: List<Row> = [toggle()]
     given seen: List<Seen> = [both()]
     given start: Int = [0]
-    given past: List<Int> = [[], [1], [2, 1], [1, 3]]
+    given past: List<Int> = [[], [0], [1, 0], [0, 2]]
     using []
     induction past
-    followed(word, events, rows, seen, start, past) holds
+    followed(program, events, rows, seen, start, past) holds
 
 verify kept law always
-    given word: Forget.Word = [Forget.Word.Since([1], [2])]
-    given events: List<Int> = [[1, 2]]
+    given program: Play.Program = [switch()]
+    given events: List<Int> = [[0, 1]]
     given rows: List<Row> = [toggle()]
     given seen: List<Seen> = [both()]
     given start: Int = [0]
-    given past: List<Int> = [[], [1], [2, 1], [1, 3]]
-    because trail(word, events, rows, seen, start, past)
-    because followed(word, events, rows, seen, start, past)
+    given past: List<Int> = [[], [0], [1, 0], [0, 2]]
+    because trail(program, events, rows, seen, start, past)
+    because followed(program, events, rows, seen, start, past)
     using [trail.always, followed.always]
-    kept(word, events, rows, seen, start, past) holds
+    kept(program, events, rows, seen, start, past) holds
 
-fn answered(word: Forget.Word, events: List<Int>, rows: List<Row>, seen: List<Seen>, at: Int, memory: Forget.Memory) -> Bool
+fn answered(program: Play.Program, events: List<Int>, rows: List<Row>, seen: List<Seen>, at: Int, memory: Play.World) -> Bool
     ? "A checked situation answers like the memory it stands for."
-    match Bool.and(good(word, events, rows, seen, seen), Bool.and(at >= 0, at == place(seen, memory)))
+    match Bool.and(good(program, events, rows, seen, seen), Bool.and(at >= 0, at == place(seen, memory)))
         false -> true
-        true -> row(rows, at).answer == Forget.answer(word, memory)
+        true -> row(rows, at).shows == Play.shows(program, memory)
 
 verify answered law always
-    given word: Forget.Word = [Forget.Word.Since([1], [2])]
-    given events: List<Int> = [[1, 2]]
+    given program: Play.Program = [switch()]
+    given events: List<Int> = [[0, 1]]
     given rows: List<Row> = [toggle()]
     given seen: List<Seen> = [both()]
     given at: Int = [0, 1]
-    given memory: Forget.Memory = [Forget.Memory.Bit(false), Forget.Memory.Bit(true)]
-    because settled(word, events, rows, seen, seen, memory)
-    because same(row(rows, at), honest(word, events, seen, memory), 0)
+    given memory: Play.World = [sample(false), sample(true)]
+    because settled(program, events, rows, seen, seen, memory)
+    because same(row(rows, at), honest(program, events, seen, memory), 0)
     using [settled.always, same.always]
-    answered(word, events, rows, seen, at, memory) holds
+    answered(program, events, rows, seen, at, memory) holds
 
 verify checked law nothingIsLost
-    given word: Forget.Word = [Forget.Word.Since([1], [2])]
-    given events: List<Int> = [[1, 2]]
+    given program: Play.Program = [switch()]
+    given events: List<Int> = [[0, 1]]
     given rows: List<Row> = [toggle()]
     given seen: List<Seen> = [both()]
     given start: Int = [0]
-    given past: List<Int> = [[], [1], [2, 1], [1, 3]]
-    when checked(word, events, rows, seen, start)
+    given past: List<Int> = [[], [0], [1, 0], [0, 2]]
+    when checked(program, events, rows, seen, start)
     when walk(rows, start, past) >= 0
-    because kept(word, events, rows, seen, start, past)
-    because answered(word, events, rows, seen, walk(rows, start, past), Forget.recall(word, past))
-    using [kept.always, answered.always, Forget.answer.memoryIsEnough]
-    row(rows, walk(rows, start, past)).answer => Forget.ask(word, past)
+    because kept(program, events, rows, seen, start, past)
+    because answered(program, events, rows, seen, walk(rows, start, past), Play.run(program, past))
+    using [kept.always, answered.always, Play.run.showsLikeHistory]
+    row(rows, walk(rows, start, past)).shows => Play.tells(program, past)
