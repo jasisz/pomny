@@ -1,0 +1,272 @@
+module Tales
+    intent =
+        "Lists of possible stories. Only what is on a list matters, not the order and not how many times."
+    exposes [has, within, alike, once, besideLeft, besideRight, passed, both, linkedUp, lone]
+    depends [Apart]
+    effects []
+
+fn lone(value: Int) -> List<List<Apart.Write>>
+    ? "A story with one event."
+    [[Apart.Write(place = 0, value = value)]]
+
+verify lone
+    List.len(lone(1)) => 1
+
+fn single(tales: List<List<List<Apart.Write>>>, seen: Map<List<List<Apart.Write>>, Bool>) -> List<List<List<Apart.Write>>>
+    ? "Each story once, the first time it comes."
+    match tales
+        [] -> []
+        [first, ..rest] -> match Map.has(seen, first)
+            true -> single(rest, seen)
+            false -> List.prepend(first, single(rest, Map.set(seen, first, true)))
+
+verify single
+    single([lone(1), lone(2), lone(1)], {}) => [lone(1), lone(2)]
+
+fn same(life: List<List<Apart.Write>>, other: List<List<Apart.Write>>) -> Bool
+    ? "The same story."
+    life == other
+
+verify same law itself
+    given life: List<List<Apart.Write>> = [[], lone(1)]
+    using []
+    same(life, life) => true
+
+fn has(tales: List<List<List<Apart.Write>>>, life: List<List<Apart.Write>>) -> Bool
+    ? "Is this one of the tales?"
+    match tales
+        [] -> false
+        [first, ..rest] -> Bool.or(same(first, life), has(rest, life))
+
+verify has
+    has([lone(1), lone(2)], lone(2)) => true
+    has([lone(1), lone(2)], lone(3)) => false
+
+fn within(one: List<List<List<Apart.Write>>>, two: List<List<List<Apart.Write>>>) -> Bool
+    ? "Every story of the first list is on the second one."
+    match one
+        [] -> true
+        [first, ..rest] -> Bool.and(has(two, first), within(rest, two))
+
+verify within
+    within([lone(1), lone(1)], [lone(2), lone(1)]) => true
+    within([lone(1), lone(3)], [lone(2), lone(1)]) => false
+
+fn alike(one: List<List<List<Apart.Write>>>, two: List<List<List<Apart.Write>>>) -> Bool
+    ? "The same tales, however often and in whatever order."
+    Bool.and(within(one, two), within(two, one))
+
+verify alike
+    alike([lone(1), lone(2), lone(1)], [lone(2), lone(1)]) => true
+    alike([lone(1)], [lone(2), lone(1)]) => false
+
+fn grown(one: List<List<List<Apart.Write>>>, extra: List<List<Apart.Write>>, two: List<List<List<Apart.Write>>>) -> Bool
+    ? "One more story on the right does no harm."
+    match within(one, two)
+        false -> true
+        true -> within(one, List.prepend(extra, two))
+
+verify grown law always
+    given one: List<List<List<Apart.Write>>> = [[], [lone(1), lone(2)], [lone(2)]]
+    given extra: List<List<Apart.Write>> = [lone(1), lone(3)]
+    given two: List<List<List<Apart.Write>>> = [[], [lone(2), lone(1), lone(2)]]
+    induction one
+    using []
+    grown(one, extra, two) holds
+
+fn entered(first: List<List<Apart.Write>>, rest: List<List<List<Apart.Write>>>) -> Bool
+    ? "If a list is inside itself, it still is with one more story."
+    match within(rest, rest)
+        false -> true
+        true -> within(List.prepend(first, rest), List.prepend(first, rest))
+
+verify entered law always
+    given first: List<List<Apart.Write>> = [lone(1), lone(2)]
+    given rest: List<List<List<Apart.Write>>> = [[], [lone(2), lone(1)]]
+    because grown(rest, first, rest)
+    using [grown.always, same.itself]
+    entered(first, rest) holds
+
+fn chain(tales: List<List<List<Apart.Write>>>) -> Bool
+    ? "The same for every end of the list."
+    match tales
+        [] -> true
+        [first, ..rest] -> Bool.and(entered(first, rest), chain(rest))
+
+verify chain law always
+    given tales: List<List<List<Apart.Write>>> = [[], [lone(2), lone(1), lone(2)]]
+    induction tales
+    using [entered.always]
+    chain(tales) holds
+
+fn linked(tales: List<List<List<Apart.Write>>>) -> Bool
+    ? "So the whole list is inside itself."
+    match chain(tales)
+        false -> true
+        true -> within(tales, tales)
+
+verify linked law always
+    given tales: List<List<List<Apart.Write>>> = [[], [lone(2), lone(1), lone(2)]]
+    induction tales
+    using []
+    linked(tales) holds
+
+verify within law itself
+    given tales: List<List<List<Apart.Write>>> = [[], [lone(2), lone(1), lone(2)]]
+    because chain(tales)
+    because linked(tales)
+    using [chain.always, linked.always]
+    within(tales, tales) => true
+
+fn once(tales: List<List<List<Apart.Write>>>) -> List<List<List<Apart.Write>>>
+    ? "Each story once. The shorter list is not trusted: it is used only when it has the same tales."
+    better(single(tales, {}), tales)
+
+fn better(shorter: List<List<List<Apart.Write>>>, tales: List<List<List<Apart.Write>>>) -> List<List<List<Apart.Write>>>
+    ? "The shorter list, when nothing is missing from it."
+    match alike(shorter, tales)
+        true -> shorter
+        false -> tales
+
+verify better
+    better([], [lone(1)]) => [lone(1)]
+
+verify once
+    once([lone(2), lone(1), lone(2)]) => [lone(2), lone(1)]
+
+verify once law alike
+    given tales: List<List<List<Apart.Write>>> = [[], [lone(2), lone(1), lone(2)]]
+    using [within.itself]
+    alike(once(tales), tales) holds
+
+fn found(one: List<List<List<Apart.Write>>>, two: List<List<List<Apart.Write>>>, life: List<List<Apart.Write>>) -> Bool
+    ? "What is on the first list is on the second."
+    match Bool.and(within(one, two), has(one, life))
+        false -> true
+        true -> has(two, life)
+
+verify found law always
+    given one: List<List<List<Apart.Write>>> = [[], [lone(1), lone(2)], [lone(2)]]
+    given two: List<List<List<Apart.Write>>> = [[], [lone(2), lone(1), lone(2)]]
+    given life: List<List<Apart.Write>> = [lone(1), lone(3)]
+    induction one
+    using []
+    found(one, two, life) holds
+
+fn passed(one: List<List<List<Apart.Write>>>, two: List<List<List<Apart.Write>>>, three: List<List<List<Apart.Write>>>) -> Bool
+    ? "Within what is within."
+    match Bool.and(within(one, two), within(two, three))
+        false -> true
+        true -> within(one, three)
+
+fn passedSteps(one: List<List<List<Apart.Write>>>, two: List<List<List<Apart.Write>>>, three: List<List<List<Apart.Write>>>) -> Bool
+    ? "The reason, story by story."
+    match one
+        [] -> true
+        [life, ..rest] -> Bool.and(found(two, three, life), passedSteps(rest, two, three))
+
+verify passedSteps law always
+    given one: List<List<List<Apart.Write>>> = [[], [lone(1), lone(2)], [lone(2)]]
+    given two: List<List<List<Apart.Write>>> = [[], [lone(2), lone(1), lone(2)]]
+    given three: List<List<List<Apart.Write>>> = [[], [lone(2), lone(3), lone(1)]]
+    induction one
+    using [found.always]
+    passedSteps(one, two, three) holds
+
+fn passedEnds(one: List<List<List<Apart.Write>>>, two: List<List<List<Apart.Write>>>, three: List<List<List<Apart.Write>>>) -> Bool
+    ? "The reason."
+    match passedSteps(one, two, three)
+        false -> true
+        true -> passed(one, two, three)
+
+verify passedEnds law always
+    given one: List<List<List<Apart.Write>>> = [[], [lone(1), lone(2)], [lone(2)]]
+    given two: List<List<List<Apart.Write>>> = [[], [lone(2), lone(1), lone(2)]]
+    given three: List<List<List<Apart.Write>>> = [[], [lone(2), lone(3), lone(1)]]
+    induction one
+    using []
+    passedEnds(one, two, three) holds
+
+verify passed law always
+    given one: List<List<List<Apart.Write>>> = [[], [lone(1), lone(2)], [lone(2)]]
+    given two: List<List<List<Apart.Write>>> = [[], [lone(2), lone(1), lone(2)]]
+    given three: List<List<List<Apart.Write>>> = [[], [lone(2), lone(3), lone(1)]]
+    because passedSteps(one, two, three)
+    because passedEnds(one, two, three)
+    using [passedSteps.always, passedEnds.always]
+    passed(one, two, three) holds
+
+verify has law joined
+    given one: List<List<List<Apart.Write>>> = [[], [lone(1), lone(2)], [lone(2)]]
+    given two: List<List<List<Apart.Write>>> = [[], [lone(2), lone(1), lone(2)]]
+    given life: List<List<Apart.Write>> = [lone(1), lone(3)]
+    induction one
+    using []
+    has(List.concat(one, two), life) => Bool.or(has(one, life), has(two, life))
+
+verify within law joined
+    given one: List<List<List<Apart.Write>>> = [[], [lone(1), lone(2)], [lone(2)]]
+    given two: List<List<List<Apart.Write>>> = [[], [lone(2), lone(1), lone(2)]]
+    given three: List<List<List<Apart.Write>>> = [[], [lone(2), lone(3), lone(1)]]
+    induction one
+    using []
+    within(List.concat(one, two), three) => Bool.and(within(one, three), within(two, three))
+
+fn besideLeft(one: List<List<List<Apart.Write>>>, two: List<List<List<Apart.Write>>>, three: List<List<List<Apart.Write>>>) -> Bool
+    ? "Within the first of two lists."
+    match within(one, two)
+        false -> true
+        true -> within(one, List.concat(two, three))
+
+verify besideLeft law always
+    given one: List<List<List<Apart.Write>>> = [[], [lone(1), lone(2)], [lone(2)]]
+    given two: List<List<List<Apart.Write>>> = [[], [lone(2), lone(1), lone(2)]]
+    given three: List<List<List<Apart.Write>>> = [[], [lone(2), lone(3), lone(1)]]
+    induction one
+    using [has.joined]
+    besideLeft(one, two, three) holds
+
+fn besideRight(one: List<List<List<Apart.Write>>>, two: List<List<List<Apart.Write>>>, three: List<List<List<Apart.Write>>>) -> Bool
+    ? "Within the second of two lists."
+    match within(one, three)
+        false -> true
+        true -> within(one, List.concat(two, three))
+
+verify besideRight law always
+    given one: List<List<List<Apart.Write>>> = [[], [lone(1), lone(2)], [lone(2)]]
+    given two: List<List<List<Apart.Write>>> = [[], [lone(2), lone(1), lone(2)]]
+    given three: List<List<List<Apart.Write>>> = [[], [lone(2), lone(3), lone(1)]]
+    induction one
+    using [has.joined]
+    besideRight(one, two, three) holds
+
+fn both(one: List<List<List<Apart.Write>>>, two: List<List<List<Apart.Write>>>, three: List<List<List<Apart.Write>>>, four: List<List<List<Apart.Write>>>) -> Bool
+    ? "Two lists put together are within two longer ones put together."
+    match Bool.and(within(one, three), within(two, four))
+        false -> true
+        true -> within(List.concat(one, two), List.concat(three, four))
+
+verify both law always
+    given one: List<List<List<Apart.Write>>> = [[], [lone(1), lone(2)], [lone(2)]]
+    given two: List<List<List<Apart.Write>>> = [[], [lone(2), lone(1), lone(2)]]
+    given three: List<List<List<Apart.Write>>> = [[], [lone(2), lone(3), lone(1)]]
+    given four: List<List<List<Apart.Write>>> = [[], [lone(1)]]
+    because besideLeft(one, three, four)
+    because besideRight(two, three, four)
+    using [besideLeft.always, besideRight.always, within.joined]
+    both(one, two, three, four) holds
+
+fn linkedUp(one: List<List<List<Apart.Write>>>, two: List<List<List<Apart.Write>>>, three: List<List<List<Apart.Write>>>) -> Bool
+    ? "Alike to what is alike."
+    match Bool.and(alike(one, two), alike(two, three))
+        false -> true
+        true -> alike(one, three)
+
+verify linkedUp law always
+    given one: List<List<List<Apart.Write>>> = [[], [lone(1), lone(2)], [lone(2)]]
+    given two: List<List<List<Apart.Write>>> = [[], [lone(2), lone(1), lone(2)]]
+    given three: List<List<List<Apart.Write>>> = [[], [lone(2), lone(3), lone(1)]]
+    because passed(one, two, three)
+    because passed(three, two, one)
+    using [passed.always]
+    linkedUp(one, two, three) holds

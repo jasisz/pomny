@@ -1,0 +1,227 @@
+module Short
+    intent =
+        "Two lives put together in one order, and then shortened: only what still stands is left."
+        "It does not matter whether each of them was shortened before."
+    exposes [short]
+    depends [Apart, Empty, Cover]
+    effects []
+
+fn short(order: List<Bool>, mine: List<List<Apart.Write>>, yours: List<List<Apart.Write>>) -> List<List<Apart.Write>>
+    ? "One possible story of both, without anything that was overwritten."
+    Empty.squash(Apart.written(Apart.weave(order, mine, yours)))
+
+verify short
+    short([true, false], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 1, value = 5)]]) => [[Apart.Write(place = 1, value = 7)]]
+
+fn under(days: List<List<Apart.Write>>, newer: List<List<Apart.Write>>) -> List<List<Apart.Write>>
+    ? "What still stands of older days under newer ones."
+    Empty.kept(Apart.trim(days, newer))
+
+verify under
+    under([[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 1, value = 5)]]) => []
+
+fn idly(newer: List<List<Apart.Write>>) -> List<List<Apart.Write>>
+    ? "One more day on which nothing was written."
+    idle: List<Apart.Write> = []
+    List.prepend(idle, newer)
+
+verify idly
+    idly([]) => [[]]
+
+verify under law idleCovers
+    given later: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]]]
+    given newer: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]]]
+    given place: Int = [1, 2]
+    induction later
+    using []
+    Apart.read(List.concat(later, idly(newer)), place) => Apart.read(List.concat(later, newer), place)
+
+verify under law idleHides
+    given later: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]]]
+    given newer: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]]]
+    given place: Int = [1, 2]
+    using [under.idleCovers]
+    Apart.covered(List.concat(later, idly(newer)), place) => Apart.covered(List.concat(later, newer), place)
+
+verify under law idleLeaves
+    given gone: List<Apart.Write> = [[], [Apart.Write(place = 1, value = 5), Apart.Write(place = 2, value = 6)]]
+    given later: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]]]
+    given newer: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]]]
+    induction gone
+    using [under.idleHides]
+    Apart.fresh(gone, List.concat(later, idly(newer))) => Apart.fresh(gone, List.concat(later, newer))
+
+fn walk(days: List<List<Apart.Write>>, later: List<List<Apart.Write>>, newer: List<List<Apart.Write>>) -> List<List<Apart.Write>>
+    ? "What is left of older days, with the newest ones apart."
+    match days
+        [] -> []
+        [first, ..older] -> List.prepend(Apart.fresh(first, List.concat(later, newer)), walk(older, List.prepend(first, later), newer))
+
+verify walk
+    walk([], [], []) => []
+
+verify walk law withIdle
+    given days: List<List<Apart.Write>> = [[], [[], [Apart.Write(place = 1, value = 4)], [], [Apart.Write(place = 1, value = 3), Apart.Write(place = 2, value = 6)]]]
+    given later: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]]]
+    given newer: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]]]
+    using [under.idleLeaves]
+    walk(days, later, newer) => Apart.trim(days, List.concat(later, idly(newer)))
+
+verify walk law without
+    given days: List<List<Apart.Write>> = [[], [[], [Apart.Write(place = 1, value = 4)], [], [Apart.Write(place = 1, value = 3), Apart.Write(place = 2, value = 6)]]]
+    given later: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]]]
+    given newer: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]]]
+    using []
+    walk(days, later, newer) => Apart.trim(days, List.concat(later, newer))
+
+verify walk law idle
+    given days: List<List<Apart.Write>> = [[], [[], [Apart.Write(place = 1, value = 4)], [], [Apart.Write(place = 1, value = 3), Apart.Write(place = 2, value = 6)]]]
+    given later: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]]]
+    given newer: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]]]
+    because walk(days, later, newer) == Apart.trim(days, List.concat(later, idly(newer)))
+    because walk(days, later, newer) == Apart.trim(days, List.concat(later, newer))
+    using [walk.withIdle, walk.without]
+    Apart.trim(days, List.concat(later, idly(newer))) => Apart.trim(days, List.concat(later, newer))
+
+verify under law idle
+    given days: List<List<Apart.Write>> = [[], [[], [Apart.Write(place = 1, value = 4)], [], [Apart.Write(place = 1, value = 3), Apart.Write(place = 2, value = 6)]]]
+    given newer: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]]]
+    because Apart.trim(days, List.concat([], idly(newer))) == Apart.trim(days, List.concat([], newer))
+    using [walk.idle]
+    Apart.trim(days, idly(newer)) => Apart.trim(days, newer)
+
+fn skipped(order: List<Bool>, mine: List<List<Apart.Write>>, yours: List<List<Apart.Write>>, newer: List<List<Apart.Write>>) -> List<List<Apart.Write>>
+    ? "What still stands, day by day. My empty days leave nothing."
+    match order
+        [] -> []
+        [me, ..later] -> match me
+            true -> Empty.keepDay(Apart.fresh(Apart.latest(mine), newer), skipped(later, Apart.before(mine), yours, List.prepend(Apart.latest(mine), newer)))
+            false -> Empty.keepDay(Apart.fresh(Apart.latest(yours), newer), skipped(later, mine, Apart.before(yours), List.prepend(Apart.latest(yours), newer)))
+
+verify skipped
+    skipped([true], [[Apart.Write(place = 1, value = 4)]], [], []) => [[Apart.Write(place = 1, value = 4)]]
+
+verify skipped law isFull
+    given order: List<Bool> = [[], [true, false, true, true, false], [false, true, true]]
+    given mine: List<List<Apart.Write>> = [[], [[], [Apart.Write(place = 1, value = 4)], [], [Apart.Write(place = 1, value = 3), Apart.Write(place = 2, value = 6)]]]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [], [Apart.Write(place = 2, value = 0)]]]
+    given newer: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]]]
+    using []
+    skipped(order, mine, yours, newer) => under(Apart.written(Apart.weave(order, mine, yours)), newer)
+
+verify skipped law turn
+    given day: List<Apart.Write> = [[], [Apart.Write(place = 1, value = 5), Apart.Write(place = 2, value = 6)]]
+    given turns: List<Bool> = [[], [true, false, true, true, false], [false, true, true]]
+    given days: List<List<Apart.Write>> = [[], [[], [Apart.Write(place = 1, value = 4)], [], [Apart.Write(place = 1, value = 3), Apart.Write(place = 2, value = 6)]]]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [], [Apart.Write(place = 2, value = 0)]]]
+    given newer: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]]]
+    because Apart.trim(Apart.written(Apart.weave(turns, days, yours)), idly(newer)) == Apart.trim(Apart.written(Apart.weave(turns, days, yours)), newer)
+    using [under.idle]
+    under(Apart.written(Apart.weave(Empty.turn(day, turns), Empty.keepDay(day, days), yours)), newer) => Empty.keepDay(Apart.fresh(day, newer), under(Apart.written(Apart.weave(turns, days, yours)), List.prepend(day, newer)))
+
+verify skipped law myTurn
+    given mine: List<List<Apart.Write>> = [[], [[], [Apart.Write(place = 1, value = 4)], [], [Apart.Write(place = 1, value = 3), Apart.Write(place = 2, value = 6)]]]
+    given turns: List<Bool> = [[], [true, false, true, true, false], [false, true, true]]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [], [Apart.Write(place = 2, value = 0)]]]
+    given newer: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]]]
+    because under(Apart.written(Apart.weave(Empty.turn(Apart.latest(mine), turns), Empty.keepDay(Apart.latest(mine), Empty.kept(Apart.before(mine))), yours)), newer) == Empty.keepDay(Apart.fresh(Apart.latest(mine), newer), under(Apart.written(Apart.weave(turns, Empty.kept(Apart.before(mine)), yours)), List.prepend(Apart.latest(mine), newer)))
+    because Empty.keepDay(Apart.latest(mine), Empty.kept(Apart.before(mine))) == Empty.kept(mine)
+    using [skipped.turn, Empty.keepDay.putsBack]
+    under(Apart.written(Apart.weave(Empty.turn(Apart.latest(mine), turns), Empty.kept(mine), yours)), newer) => Empty.keepDay(Apart.fresh(Apart.latest(mine), newer), under(Apart.written(Apart.weave(turns, Empty.kept(Apart.before(mine)), yours)), List.prepend(Apart.latest(mine), newer)))
+
+verify skipped law isShort
+    given order: List<Bool> = [[], [true, false, true, true, false], [false, true, true]]
+    given mine: List<List<Apart.Write>> = [[], [[], [Apart.Write(place = 1, value = 4)], [], [Apart.Write(place = 1, value = 3), Apart.Write(place = 2, value = 6)]]]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [], [Apart.Write(place = 2, value = 0)]]]
+    given newer: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]]]
+    using [skipped.myTurn]
+    skipped(order, mine, yours, newer) => under(Apart.written(Apart.weave(Empty.skip(order, mine), Empty.kept(mine), yours)), newer)
+
+verify short law front
+    given mine: List<List<Apart.Write>> = [[], [[], [Apart.Write(place = 1, value = 4)], [], [Apart.Write(place = 1, value = 3), Apart.Write(place = 2, value = 6)]]]
+    given order: List<Bool> = [[], [true, false, true, true, false], [false, true, true]]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [], [Apart.Write(place = 2, value = 0)]]]
+    given newer: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]]]
+    induction mine
+    using [under.idle]
+    under(Apart.written(Apart.weave(Empty.front(mine, order), mine, yours)), newer) => under(Apart.written(Apart.weave(order, Empty.past(mine), yours)), newer)
+
+fn filled(order: List<Bool>, mine: List<List<Apart.Write>>, yours: List<List<Apart.Write>>, newer: List<List<Apart.Write>>) -> List<List<Apart.Write>>
+    ? "What still stands when my empty days are walked past on the way."
+    match order
+        [] -> []
+        [me, ..later] -> match me
+            true -> Empty.keepDay(Apart.fresh(Apart.latest(Empty.past(mine)), newer), filled(later, Apart.before(Empty.past(mine)), yours, List.prepend(Apart.latest(Empty.past(mine)), newer)))
+            false -> Empty.keepDay(Apart.fresh(Apart.latest(yours), newer), filled(later, mine, Apart.before(yours), List.prepend(Apart.latest(yours), newer)))
+
+verify filled
+    filled([true], [[], [Apart.Write(place = 1, value = 4)]], [], []) => [[Apart.Write(place = 1, value = 4)]]
+
+verify filled law isShort
+    given order: List<Bool> = [[], [true, false, true, true, false], [false, true, true]]
+    given mine: List<List<Apart.Write>> = [[], [[], [Apart.Write(place = 1, value = 4)], [], [Apart.Write(place = 1, value = 3), Apart.Write(place = 2, value = 6)]]]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [], [Apart.Write(place = 2, value = 0)]]]
+    given newer: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]]]
+    using [Empty.kept.newestIsPast, Empty.kept.restIsPast]
+    filled(order, mine, yours, newer) => under(Apart.written(Apart.weave(order, Empty.kept(mine), yours)), newer)
+
+verify filled law myTurn
+    given mine: List<List<Apart.Write>> = [[], [[], [Apart.Write(place = 1, value = 4)], [], [Apart.Write(place = 1, value = 3), Apart.Write(place = 2, value = 6)]]]
+    given turns: List<Bool> = [[], [true, false, true, true, false], [false, true, true]]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [], [Apart.Write(place = 2, value = 0)]]]
+    given newer: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]]]
+    because under(Apart.written(Apart.weave(Empty.front(mine, List.prepend(true, turns)), mine, yours)), newer) == under(Apart.written(Apart.weave(List.prepend(true, turns), Empty.past(mine), yours)), newer)
+    using [short.front]
+    under(Apart.written(Apart.weave(Empty.front(mine, List.prepend(true, turns)), mine, yours)), newer) => Empty.keepDay(Apart.fresh(Apart.latest(Empty.past(mine)), newer), under(Apart.written(Apart.weave(turns, Apart.before(Empty.past(mine)), yours)), List.prepend(Apart.latest(Empty.past(mine)), newer)))
+
+verify filled law isFull
+    given order: List<Bool> = [[], [true, false, true, true, false], [false, true, true]]
+    given mine: List<List<Apart.Write>> = [[], [[], [Apart.Write(place = 1, value = 4)], [], [Apart.Write(place = 1, value = 3), Apart.Write(place = 2, value = 6)]]]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [], [Apart.Write(place = 2, value = 0)]]]
+    given newer: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]]]
+    using [filled.myTurn, short.front]
+    filled(order, mine, yours, newer) => under(Apart.written(Apart.weave(Empty.fill(order, mine), mine, yours)), newer)
+
+verify short law skip
+    given order: List<Bool> = [[], [true, false, true, true, false], [false, true, true]]
+    given mine: List<List<Apart.Write>> = [[], [[], [Apart.Write(place = 1, value = 4)], [], [Apart.Write(place = 1, value = 3), Apart.Write(place = 2, value = 6)]]]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [], [Apart.Write(place = 2, value = 0)]]]
+    because skipped(order, mine, yours, []) == under(Apart.written(Apart.weave(Empty.skip(order, mine), Empty.kept(mine), yours)), [])
+    because skipped(order, mine, yours, []) == under(Apart.written(Apart.weave(order, mine, yours)), [])
+    using [Empty.squash.isTrimmed, skipped.isShort, skipped.isFull]
+    short(Empty.skip(order, mine), Empty.kept(mine), yours) => short(order, mine, yours)
+
+verify short law fill
+    given order: List<Bool> = [[], [true, false, true, true, false], [false, true, true]]
+    given mine: List<List<Apart.Write>> = [[], [[], [Apart.Write(place = 1, value = 4)], [], [Apart.Write(place = 1, value = 3), Apart.Write(place = 2, value = 6)]]]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [], [Apart.Write(place = 2, value = 0)]]]
+    because filled(order, mine, yours, []) == under(Apart.written(Apart.weave(order, Empty.kept(mine), yours)), [])
+    because filled(order, mine, yours, []) == under(Apart.written(Apart.weave(Empty.fill(order, mine), mine, yours)), [])
+    using [Empty.squash.isTrimmed, filled.isShort, filled.isFull]
+    short(Empty.fill(order, mine), mine, yours) => short(order, Empty.kept(mine), yours)
+
+verify short law flip
+    given order: List<Bool> = [[], [true, false, true, true, false], [false, true, true]]
+    given mine: List<List<Apart.Write>> = [[], [[], [Apart.Write(place = 1, value = 4)], [], [Apart.Write(place = 1, value = 3), Apart.Write(place = 2, value = 6)]]]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [], [Apart.Write(place = 2, value = 0)]]]
+    using [Empty.flip.writesTheSame]
+    short(Empty.flip(order), yours, mine) => short(order, mine, yours)
+
+verify short law trimMine
+    given order: List<Bool> = [[], [true, false, true, true, false], [false, true, true]]
+    given mine: List<List<Apart.Write>> = [[], [[], [Apart.Write(place = 1, value = 4)], [], [Apart.Write(place = 1, value = 3), Apart.Write(place = 2, value = 6)]]]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [], [Apart.Write(place = 2, value = 0)]]]
+    because Apart.trim(Apart.written(Apart.forget(Apart.weave(order, mine, yours), true, [])), []) == Apart.trim(Apart.written(Apart.weave(order, mine, yours)), [])
+    because Apart.forget(Apart.weave(order, mine, yours), true, []) == Apart.weave(order, Apart.trim(mine, []), yours)
+    using [Empty.squash.isTrimmed, Apart.weave.iForgetFirst, Cover.forgetful.nothingIsLost]
+    short(order, Apart.trim(mine, []), yours) => short(order, mine, yours)
+
+verify short law trimYours
+    given order: List<Bool> = [[], [true, false, true, true, false], [false, true, true]]
+    given mine: List<List<Apart.Write>> = [[], [[], [Apart.Write(place = 1, value = 4)], [], [Apart.Write(place = 1, value = 3), Apart.Write(place = 2, value = 6)]]]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [], [Apart.Write(place = 2, value = 0)]]]
+    because Apart.trim(Apart.written(Apart.forget(Apart.weave(order, mine, yours), false, [])), []) == Apart.trim(Apart.written(Apart.weave(order, mine, yours)), [])
+    because Apart.forget(Apart.weave(order, mine, yours), false, []) == Apart.weave(order, mine, Apart.trim(yours, []))
+    using [Empty.squash.isTrimmed, Apart.weave.youForgetFirst, Cover.forgetful.nothingIsLost]
+    short(order, mine, Apart.trim(yours, [])) => short(order, mine, yours)
+

@@ -1,0 +1,251 @@
+module Cover
+    intent =
+        "What is overwritten in the end does not depend on what was forgotten on the way."
+        "So a life may forget before it is put together with another one: shortened afterwards, the result is the same."
+    exposes [tale, forgetful]
+    depends [Apart]
+    effects []
+
+fn tale() -> List<Apart.Event>
+    ? "I write 5 and then 7 in the first place, you write 0 in between."
+    [Apart.Event(mine = true, writes = [Apart.Write(place = 1, value = 7)]), Apart.Event(mine = false, writes = [Apart.Write(place = 1, value = 0)]), Apart.Event(mine = true, writes = [Apart.Write(place = 1, value = 5), Apart.Write(place = 2, value = 6)])]
+
+verify tale
+    List.len(tale()) => 3
+
+fn forgotten(later: List<List<Apart.Write>>, day: List<Apart.Write>, mine: List<List<Apart.Write>>, newer: List<List<Apart.Write>>) -> List<List<Apart.Write>>
+    ? "Everything newer, when this day has forgotten what my own newer days wrote."
+    List.concat(later, List.prepend(Apart.fresh(day, mine), List.concat(newer, mine)))
+
+verify forgotten
+    forgotten([], [], [], []) => [[]]
+
+fn whole(later: List<List<Apart.Write>>, day: List<Apart.Write>, mine: List<List<Apart.Write>>, newer: List<List<Apart.Write>>) -> List<List<Apart.Write>>
+    ? "Everything newer, when nothing was forgotten."
+    List.concat(later, List.prepend(day, List.concat(newer, mine)))
+
+verify whole
+    whole([], [], [], []) => [[]]
+
+fn moved(later: List<List<Apart.Write>>, day: List<Apart.Write>, mine: List<List<Apart.Write>>, newer: List<List<Apart.Write>>) -> List<List<Apart.Write>>
+    ? "The same days, with mine kept together."
+    List.concat(later, List.concat(newer, List.prepend(day, mine)))
+
+verify moved
+    moved([], [], [], []) => [[]]
+
+fn any(lately: Bool, left: Bool, newly: Bool, older: Bool) -> Bool
+    ? "Yes if any of these is."
+    Bool.or(lately, Bool.or(left, Bool.or(newly, older)))
+
+verify any
+    any(false, false, false, false) => false
+
+verify whole law joined
+    given one: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    given two: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    given place: Int = [1, 2]
+    induction one
+    using []
+    Apart.read(List.concat(one, two), place) => Apart.pick(Apart.read(one, place), Apart.read(two, place))
+
+verify forgotten law freshOrMine
+    given day: List<Apart.Write> = [[], [Apart.Write(place = 1, value = 5), Apart.Write(place = 2, value = 6)]]
+    given mine: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    given place: Int = [1, 2]
+    induction day
+    using [Apart.fresh.underTheNewer]
+    Bool.or(Apart.some(Apart.find(Apart.fresh(day, mine), place)), Apart.covered(mine, place)) => Bool.or(Apart.some(Apart.find(day, place)), Apart.covered(mine, place))
+
+verify forgotten law spelled
+    given later: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    given day: List<Apart.Write> = [[], [Apart.Write(place = 1, value = 5), Apart.Write(place = 2, value = 6)]]
+    given mine: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    given newer: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    given place: Int = [1, 2]
+    using [whole.joined]
+    Apart.covered(forgotten(later, day, mine, newer), place) => any(Apart.covered(later, place), Apart.some(Apart.find(Apart.fresh(day, mine), place)), Apart.covered(newer, place), Apart.covered(mine, place))
+
+verify whole law spelled
+    given later: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    given day: List<Apart.Write> = [[], [Apart.Write(place = 1, value = 5), Apart.Write(place = 2, value = 6)]]
+    given mine: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    given newer: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    given place: Int = [1, 2]
+    using [whole.joined]
+    Apart.covered(whole(later, day, mine, newer), place) => any(Apart.covered(later, place), Apart.some(Apart.find(day, place)), Apart.covered(newer, place), Apart.covered(mine, place))
+
+verify moved law spelled
+    given later: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    given day: List<Apart.Write> = [[], [Apart.Write(place = 1, value = 5), Apart.Write(place = 2, value = 6)]]
+    given mine: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    given newer: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    given place: Int = [1, 2]
+    using [whole.joined]
+    Apart.covered(moved(later, day, mine, newer), place) => any(Apart.covered(later, place), Apart.some(Apart.find(day, place)), Apart.covered(newer, place), Apart.covered(mine, place))
+
+verify any law sameEitherWay
+    given lately: Bool = [true, false]
+    given left: Bool = [true, false]
+    given wrote: Bool = [true, false]
+    given newly: Bool = [true, false]
+    given older: Bool = [true, false]
+    when Bool.or(left, older) == Bool.or(wrote, older)
+    using []
+    any(lately, left, newly, older) => any(lately, wrote, newly, older)
+
+verify forgotten law covers
+    given later: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    given day: List<Apart.Write> = [[], [Apart.Write(place = 1, value = 5), Apart.Write(place = 2, value = 6)]]
+    given mine: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    given newer: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    given place: Int = [1, 2]
+    because Bool.or(Apart.some(Apart.find(Apart.fresh(day, mine), place)), Apart.covered(mine, place)) == Bool.or(Apart.some(Apart.find(day, place)), Apart.covered(mine, place))
+    because any(Apart.covered(later, place), Apart.some(Apart.find(Apart.fresh(day, mine), place)), Apart.covered(newer, place), Apart.covered(mine, place)) == any(Apart.covered(later, place), Apart.some(Apart.find(day, place)), Apart.covered(newer, place), Apart.covered(mine, place))
+    using [forgotten.spelled, moved.spelled, forgotten.freshOrMine, any.sameEitherWay]
+    Apart.covered(forgotten(later, day, mine, newer), place) => Apart.covered(moved(later, day, mine, newer), place)
+
+verify whole law covers
+    given later: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    given day: List<Apart.Write> = [[], [Apart.Write(place = 1, value = 5), Apart.Write(place = 2, value = 6)]]
+    given mine: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    given newer: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    given place: Int = [1, 2]
+    using [whole.spelled, moved.spelled]
+    Apart.covered(whole(later, day, mine, newer), place) => Apart.covered(moved(later, day, mine, newer), place)
+
+fn trimmed(days: List<List<Apart.Write>>, later: List<List<Apart.Write>>, day: List<Apart.Write>, mine: List<List<Apart.Write>>, newer: List<List<Apart.Write>>) -> List<List<Apart.Write>>
+    ? "What is left of older days under all this."
+    match days
+        [] -> []
+        [first, ..older] -> List.prepend(Apart.fresh(first, moved(later, day, mine, newer)), trimmed(older, List.prepend(first, later), day, mine, newer))
+
+verify trimmed
+    trimmed([], [], [], [], []) => []
+
+verify forgotten law leaves
+    given gone: List<Apart.Write> = [[], [Apart.Write(place = 1, value = 5), Apart.Write(place = 2, value = 6)]]
+    given later: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    given day: List<Apart.Write> = [[], [Apart.Write(place = 1, value = 5), Apart.Write(place = 2, value = 6)]]
+    given mine: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    given newer: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    induction gone
+    using [forgotten.covers]
+    Apart.fresh(gone, forgotten(later, day, mine, newer)) => Apart.fresh(gone, moved(later, day, mine, newer))
+
+verify trimmed law ofForgotten
+    given days: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    given later: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    given day: List<Apart.Write> = [[], [Apart.Write(place = 1, value = 5), Apart.Write(place = 2, value = 6)]]
+    given mine: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    given newer: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    using [forgotten.leaves]
+    trimmed(days, later, day, mine, newer) => Apart.trim(days, forgotten(later, day, mine, newer))
+
+verify whole law leaves
+    given gone: List<Apart.Write> = [[], [Apart.Write(place = 1, value = 5), Apart.Write(place = 2, value = 6)]]
+    given later: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    given day: List<Apart.Write> = [[], [Apart.Write(place = 1, value = 5), Apart.Write(place = 2, value = 6)]]
+    given mine: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    given newer: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    induction gone
+    using [whole.covers]
+    Apart.fresh(gone, whole(later, day, mine, newer)) => Apart.fresh(gone, moved(later, day, mine, newer))
+
+verify trimmed law ofWhole
+    given days: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    given later: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    given day: List<Apart.Write> = [[], [Apart.Write(place = 1, value = 5), Apart.Write(place = 2, value = 6)]]
+    given mine: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    given newer: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    using [whole.leaves]
+    trimmed(days, later, day, mine, newer) => Apart.trim(days, whole(later, day, mine, newer))
+
+verify trimmed law ofMoved
+    given days: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    given later: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    given day: List<Apart.Write> = [[], [Apart.Write(place = 1, value = 5), Apart.Write(place = 2, value = 6)]]
+    given mine: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    given newer: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    using []
+    trimmed(days, later, day, mine, newer) => Apart.trim(days, moved(later, day, mine, newer))
+
+verify forgotten law trims
+    given days: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    given day: List<Apart.Write> = [[], [Apart.Write(place = 1, value = 5), Apart.Write(place = 2, value = 6)]]
+    given mine: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    given newer: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    because trimmed(days, [], day, mine, newer) == Apart.trim(days, forgotten([], day, mine, newer))
+    because trimmed(days, [], day, mine, newer) == Apart.trim(days, moved([], day, mine, newer))
+    using [trimmed.ofForgotten, trimmed.ofMoved]
+    Apart.trim(days, List.prepend(Apart.fresh(day, mine), List.concat(newer, mine))) => Apart.trim(days, List.concat(newer, List.prepend(day, mine)))
+
+verify whole law trims
+    given days: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    given day: List<Apart.Write> = [[], [Apart.Write(place = 1, value = 5), Apart.Write(place = 2, value = 6)]]
+    given mine: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    given newer: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    because trimmed(days, [], day, mine, newer) == Apart.trim(days, whole([], day, mine, newer))
+    because trimmed(days, [], day, mine, newer) == Apart.trim(days, moved([], day, mine, newer))
+    using [trimmed.ofWhole, trimmed.ofMoved]
+    Apart.trim(days, List.prepend(day, List.concat(newer, mine))) => Apart.trim(days, List.concat(newer, List.prepend(day, mine)))
+
+verify whole law coversEither
+    given one: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    given two: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    given place: Int = [1, 2]
+    using [whole.joined]
+    Apart.covered(List.concat(one, two), place) => Bool.or(Apart.covered(one, place), Apart.covered(two, place))
+
+verify forgotten law twice
+    given day: List<Apart.Write> = [[], [Apart.Write(place = 1, value = 5), Apart.Write(place = 2, value = 6)]]
+    given mine: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    given newer: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    induction day
+    using [whole.coversEither]
+    Apart.fresh(Apart.fresh(day, mine), List.concat(newer, mine)) => Apart.fresh(day, List.concat(newer, mine))
+
+fn forgetful(story: List<Apart.Event>, who: Bool, mine: List<List<Apart.Write>>, newer: List<List<Apart.Write>>) -> List<List<Apart.Write>>
+    ? "What is left of every day, with my own newer days kept together."
+    match story
+        [] -> []
+        [event, ..older] -> match event.mine == who
+            true -> List.prepend(Apart.fresh(event.writes, List.concat(newer, mine)), forgetful(older, who, List.prepend(event.writes, mine), newer))
+            false -> List.prepend(Apart.fresh(event.writes, List.concat(newer, mine)), forgetful(older, who, mine, List.prepend(event.writes, newer)))
+
+verify forgetful
+    forgetful(tale(), true, [], []) => [[Apart.Write(place = 1, value = 7)], [], [Apart.Write(place = 2, value = 6)]]
+
+verify forgetful law isForgotten
+    given story: List<Apart.Event> = [[], tale()]
+    given who: Bool = [true, false]
+    given mine: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    given newer: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    using [forgotten.trims, forgotten.twice]
+    forgetful(story, who, mine, newer) => Apart.trim(Apart.written(Apart.forget(story, who, mine)), List.concat(newer, mine))
+
+verify forgetful law isWhole
+    given story: List<Apart.Event> = [[], tale()]
+    given who: Bool = [true, false]
+    given mine: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    given newer: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    using [whole.trims]
+    forgetful(story, who, mine, newer) => Apart.trim(Apart.written(story), List.concat(newer, mine))
+
+verify forgetful law anywhere
+    given story: List<Apart.Event> = [[], tale()]
+    given who: Bool = [true, false]
+    given mine: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    given newer: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 7)]], [[Apart.Write(place = 2, value = 9)], []]]
+    because forgetful(story, who, mine, newer) == Apart.trim(Apart.written(Apart.forget(story, who, mine)), List.concat(newer, mine))
+    because forgetful(story, who, mine, newer) == Apart.trim(Apart.written(story), List.concat(newer, mine))
+    using [forgetful.isForgotten, forgetful.isWhole]
+    Apart.trim(Apart.written(Apart.forget(story, who, mine)), List.concat(newer, mine)) => Apart.trim(Apart.written(story), List.concat(newer, mine))
+
+verify forgetful law nothingIsLost
+    given story: List<Apart.Event> = [[], tale()]
+    given who: Bool = [true, false]
+    because Apart.trim(Apart.written(Apart.forget(story, who, [])), List.concat([], [])) == Apart.trim(Apart.written(story), List.concat([], []))
+    using [forgetful.anywhere]
+    Apart.trim(Apart.written(Apart.forget(story, who, [])), []) => Apart.trim(Apart.written(story), [])
+

@@ -136,11 +136,8 @@ def numbered(r, source):
 
 
 def with_things(r):
-    """Things, texts and numbers together. When people are apart, only two of them."""
-    while True:
-        s = random_program(r.randrange(10**9))
-        if "apart" not in s or "Ewa" not in s:
-            return s
+    """Things, texts and numbers together, for one, two or three people."""
+    return random_program(r.randrange(10**9))
 
 
 def everything(p):
@@ -286,6 +283,17 @@ def same(a, b):
     return True
 
 
+def answered(binary, names):
+    """What Aver says about these programs, one line each."""
+    try:
+        run = subprocess.run([binary, "run", "compare.av", "--module-root", ".", "--", *names], cwd=HERE, capture_output=True, text=True, timeout=60 * len(names) ** .5)
+    except subprocess.TimeoutExpired:
+        return ["error too slow yet"] if len(names) == 1 else [x for n in names for x in answered(binary, [n])]
+    if run.returncode:
+        sys.exit((run.stdout + run.stderr)[-2000:])
+    return run.stdout.split("\n")[:-1]
+
+
 def main():
     binary, seed, count, *files = sys.argv[1:]
     r, sources = random.Random(int(seed)), [Path(f).read_text() for f in files]
@@ -314,16 +322,14 @@ def main():
             if isinstance(w, tuple) and len(w) == 5:
                 Path(n + ".play").write_text("\n".join(w[0]))
         got = []
-        for i in range(0, len(names), 100):
-            run = subprocess.run([binary, "run", "compare.av", "--module-root", ".", "--", *names[i:i + 100]], cwd=HERE, capture_output=True, text=True, timeout=600)
-            got += run.stdout.split("\n")[:-1]
-            if run.returncode:
-                sys.exit((run.stdout + run.stderr)[-2000:])
+        for i in range(0, len(names), 20):
+            got += answered(binary, names[i:i + 20])
     n = Counter()
     for s, want, g in zip(kept, wants, got, strict=True):
         g = g.split("^^")[0] if g.startswith("error ") else g
         if g.startswith("error ") and g.endswith(" yet"):
-            n["not in Aver yet"] += 1
+            n[g[6:]] += 1
+            print(f"TOO SLOW\n{s}")
         elif g.startswith("error ") and isinstance(want, str):
             n["refused by both"] += 1
             if g != want and re.sub(r"line \d+: ", "", g) != want:

@@ -97,7 +97,7 @@ record Acts
 
 fn empty() -> Page
     ? "Nothing happens and nobody asks."
-    Page(program = Lives.Program(places = 0, acts = [], asked = []), buttons = [], asked = [], moves = [], people = [], aheads = [], apart = false, own = [], sums = 0, flags = [], thing = "")
+    Page(program = Lives.Program(people = 0, places = 0, acts = [], asked = []), buttons = [], asked = [], moves = [], people = [], aheads = [], apart = false, own = [], sums = 0, flags = [], thing = "")
 
 verify empty
     empty().sums => 0
@@ -124,13 +124,14 @@ fn written(found: Reader.Found, sums: List<Grammar.Expr>, aheads: List<Grammar.E
     ? "Give every fact a place and write the program down."
     draft = found.draft
     sight = Sight(draft = draft, sums = sums, args = [], carried = carriedIn(draft.book, Reader.walk(meanings(found.queries), []), []), side = 0)
-    flags = flagged(sums, 0, draft.apart != "")
+    people = List.len(Grammar.kindNamed(draft.book.kinds, draft.apart))
+    flags = flagged(sums, 0, people)
     tasks = prepared(found.queries, sight, aheads)
     extra = List.concat(tasks, List.concat(counting(flags, sums, draft.book), efforted(draft, all, sums)))
     words = built(wordsOf(extra), Places(at = [], names = []), [])?
     conditions = built(plains(found.needs), words.places, [])?
     done = acts(draft, found.happenings, conditions.words, conditions.places.at, conditions.places.names, [])
-    Result.Ok(Page(program = Lives.Program(places = List.len(conditions.places.at), acts = done.acts, asked = posing(extra, words.words)), buttons = buttons(draft, found.happenings), asked = labels(draft, tasks), moves = moves(all, sight), people = shown(draft, found.queries), aheads = eventsOf(aheads, found.happenings), apart = draft.apart != "", own = ownSums(sums, 0), sums = List.len(sums), flags = flags, thing = draft.book.thing))
+    Result.Ok(Page(program = Lives.Program(people = people, places = List.len(conditions.places.at), acts = done.acts, asked = posing(extra, words.words)), buttons = buttons(draft, found.happenings), asked = labels(draft, tasks), moves = moves(all, sight), people = shown(draft, found.queries), aheads = eventsOf(aheads, found.happenings), apart = draft.apart != "", own = ownSums(sums, 0), sums = List.len(sums), flags = flags, thing = draft.book.thing))
 
 verify written
     written(Reader.Found(draft = Reader.nothing(), happenings = [], needs = [], queries = []), [], [], []) => page(Reader.Found(draft = Reader.nothing(), happenings = [], needs = [], queries = []))
@@ -146,18 +147,28 @@ fn carriedIn(book: Grammar.Book, all: List<Grammar.Expr>, done: List<Grammar.Exp
 verify carriedIn
     carriedIn(Grammar.marriage(), [], []) => []
 
-fn flagged(sums: List<Grammar.Expr>, at: Int, apart: Bool) -> List<Flag>
+fn flagged(sums: List<Grammar.Expr>, at: Int, people: Int) -> List<Flag>
     ? "Everyone counts with their own eyes."
     match sums
         [] -> []
         [first, ..rest] -> match first
-            Grammar.Expr.Number(_) -> match apart
-                false -> List.prepend(Flag(sum = at, side = 0), flagged(rest, at + 1, apart))
-                true -> List.prepend(Flag(sum = at, side = 1), List.prepend(Flag(sum = at, side = 2), flagged(rest, at + 1, apart)))
-            _ -> flagged(rest, at + 1, apart)
+            Grammar.Expr.Number(_) -> match people
+                0 -> List.prepend(Flag(sum = at, side = 0), flagged(rest, at + 1, people))
+                _ -> List.concat(flagsFor(at, 1, people), flagged(rest, at + 1, people))
+            _ -> flagged(rest, at + 1, people)
 
 verify flagged
-    flagged([Grammar.Expr.Number(Grammar.Expr.Known(true))], 0, true) => [Flag(sum = 0, side = 1), Flag(sum = 0, side = 2)]
+    flagged([Grammar.Expr.Number(Grammar.Expr.Known(true))], 0, 2) => [Flag(sum = 0, side = 1), Flag(sum = 0, side = 2)]
+    flagged([Grammar.Expr.Number(Grammar.Expr.Known(true))], 0, 0) => [Flag(sum = 0, side = 0)]
+
+fn flagsFor(sum: Int, seat: Int, people: Int) -> List<Flag>
+    ? "One for each person."
+    match seat > people
+        true -> []
+        false -> List.prepend(Flag(sum = sum, side = seat), flagsFor(sum, seat + 1, people))
+
+verify flagsFor
+    flagsFor(4, 1, 3) => [Flag(sum = 4, side = 1), Flag(sum = 4, side = 2), Flag(sum = 4, side = 3)]
 
 fn counting(flags: List<Flag>, sums: List<Grammar.Expr>, book: Grammar.Book) -> List<Task>
     ? "Does this thing count?"
@@ -178,13 +189,13 @@ verify countedWords
     countedWords([], Grammar.marriage()) => [Grammar.Expr.Known(false)]
 
 fn whoIs(size: Int) -> Lives.Who
-    ? "Back from a number."
+    ? "Back from a number. 0 is everyone, and then the first one is asked."
     match size
-        2 -> Lives.Who.You
-        _ -> Lives.Who.Me
+        0 -> Lives.Who.Person(0)
+        _ -> Lives.Who.Person(size - 1)
 
 verify whoIs
-    whoIs(2) => Lives.Who.You
+    whoIs(2) => Lives.Who.Person(1)
 
 fn ownSums(sums: List<Grammar.Expr>, at: Int) -> List<Int>
     ? "The sums about one thing. The thing carries them."
@@ -500,16 +511,15 @@ verify canHide
     canHide([]) => false
 
 fn number3(who: Lives.Who, apart: Bool) -> Int
-    ? "0 for everyone, 1 and 2 for the two who are apart."
+    ? "0 for everyone, then 1, 2 and so on for those who are apart."
     match apart
         false -> 0
         true -> match who
-            Lives.Who.Me -> 1
-            Lives.Who.You -> 2
+            Lives.Who.Person(person) -> person + 1
             Lives.Who.Together -> 0
 
 verify number3
-    number3(Lives.Who.You, true) => 2
+    number3(Lives.Who.Person(1), true) => 2
 
 fn saids(all: List<Worth.Case>, sight: Sight) -> List<Said>
     ? "The answers, with sums, arguments and texts by number."
@@ -978,15 +988,23 @@ verify whose
     whose(Reader.nothing(), Reader.Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = [])) => Lives.Who.Together
 
 fn side(draft: Reader.Draft, name: String) -> Lives.Who
-    ? "The second of two people is you, everyone else is me."
-    match Grammar.kindNamed(draft.book.kinds, draft.apart)
-        [_, other] -> match other == name
-            true -> Lives.Who.You
-            false -> Lives.Who.Me
-        _ -> Lives.Who.Me
+    ? "Who this is, by number."
+    Lives.Who.Person(orderOf(Grammar.kindNamed(draft.book.kinds, draft.apart), name, 0))
 
 verify side
-    side(Reader.nothing(), "a") => Lives.Who.Me
+    side(Reader.nothing(), "a") => Lives.Who.Person(0)
+
+fn orderOf(all: List<String>, name: String, at: Int) -> Int
+    ? "Which one on the list, the first one when it is not there."
+    match all
+        [] -> 0
+        [first, ..rest] -> match first == name
+            true -> at
+            false -> orderOf(rest, name, at + 1)
+
+verify orderOf
+    orderOf(["a", "b", "c"], "c", 0) => 2
+    orderOf(["a"], "c", 0) => 0
 
 fn writes(draft: Reader.Draft, one: Reader.Happening, places: List<Grammar.Expr>, place: Int, names: List<String>, done: List<Apart.Write>) -> Written
     ? "What this event changes, place by place."
@@ -1076,7 +1094,7 @@ fn posed(who: Lives.Who, words: List<Lives.Word>) -> List<Lives.Question>
         [one, ..rest] -> List.prepend(Lives.Question(who = who, word = one), posed(who, rest))
 
 verify posed
-    posed(Lives.Who.Me, [Lives.Word.Known(true)]) => [Lives.Question(who = Lives.Who.Me, word = Lives.Word.Known(true))]
+    posed(Lives.Who.Person(0), [Lives.Word.Known(true)]) => [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Known(true))]
 
 fn buttons(draft: Reader.Draft, all: List<Reader.Happening>) -> List<Button>
     ? "What can be done, by whom, and how small the numbers given with it can be."

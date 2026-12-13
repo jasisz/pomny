@@ -1,0 +1,333 @@
+module Pairs
+    intent =
+        "Every story two lives can make together, each of them shortened."
+        "The list is the same when the lives were shortened before they met."
+    exposes [meeting, joined, carry]
+    depends [Apart, Surely, Empty, Short, Tales]
+    effects []
+
+fn joined(orders: List<List<Bool>>, mine: List<List<Apart.Write>>, yours: List<List<Apart.Write>>) -> List<List<List<Apart.Write>>>
+    ? "One story for every order."
+    match orders
+        [] -> []
+        [order, ..rest] -> List.concat([Short.short(order, mine, yours)], joined(rest, mine, yours))
+
+verify joined
+    joined([], [], []) => []
+
+fn meeting(mine: List<List<Apart.Write>>, yours: List<List<Apart.Write>>) -> List<List<List<Apart.Write>>>
+    ? "The same with every order there is."
+    joined(Surely.orders(mine, yours), mine, yours)
+
+verify meeting
+    meeting([[Apart.Write(place = 0, value = 1)]], [[Apart.Write(place = 0, value = 2)]]) => [[[Apart.Write(place = 0, value = 1)]], [[Apart.Write(place = 0, value = 2)]]]
+
+fn busy() -> List<List<Apart.Write>>
+    ? "An empty day between two others."
+    [[Apart.Write(place = 1, value = 5)], [], [Apart.Write(place = 1, value = 3), Apart.Write(place = 2, value = 6)]]
+
+verify busy
+    List.len(busy()) => 3
+
+fn copyOf(one: List<Bool>, two: List<Bool>) -> List<Bool>
+    ? "The turns of the first order, read next to the second one."
+    match one
+        [] -> []
+        [me, ..rest] -> match me
+            true -> List.prepend(true, copyOf(rest, Surely.earlier(two)))
+            false -> List.prepend(false, copyOf(rest, Surely.earlier(two)))
+
+verify copyOf
+    copyOf([true, false], []) => [true, false]
+
+verify copyOf law isOne
+    given one: List<Bool> = [[], [true, false], [false, true, true]]
+    given two: List<Bool> = [[], [true, false], [false]]
+    using []
+    copyOf(one, two) => one
+
+verify copyOf law isTwo
+    given one: List<Bool> = [[], [true, false], [false, true, true]]
+    given two: List<Bool> = [[], [true, false], [false]]
+    when Surely.alike(one, two)
+    using []
+    copyOf(one, two) => two
+
+fn seenBoth(one: List<Bool>, two: List<Bool>, mine: List<List<Apart.Write>>, yours: List<List<Apart.Write>>) -> Bool
+    ? "Two orders that are the same turn by turn give the same story."
+    match Surely.alike(one, two)
+        false -> true
+        true -> Tales.within([Short.short(two, mine, yours)], [Short.short(one, mine, yours)])
+
+verify seenBoth law always
+    given one: List<Bool> = [[], [true, false], [false, true, true]]
+    given two: List<Bool> = [[], [true, false], [false]]
+    given mine: List<List<Apart.Write>> = [[], busy()]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [Apart.Write(place = 0, value = 0)]]]
+    because copyOf(one, two) == one
+    because Tales.within([Short.short(one, mine, yours)], [Short.short(one, mine, yours)])
+    using [copyOf.isOne, copyOf.isTwo, Tales.within.itself]
+    seenBoth(one, two, mine, yours) holds
+
+fn placedHere(order: List<Bool>, first: List<Bool>, mine: List<List<Apart.Write>>, yours: List<List<Apart.Write>>, more: List<List<List<Apart.Write>>>) -> Bool
+    ? "The newest order on the list is the one we look for."
+    match Surely.alike(first, order)
+        false -> true
+        true -> Tales.within([Short.short(order, mine, yours)], List.concat([Short.short(first, mine, yours)], more))
+
+verify placedHere law always
+    given order: List<Bool> = [[], [true, false, true, true, false], [false, true, true], [true, false, true]]
+    given first: List<Bool> = [[], [true, false, true]]
+    given mine: List<List<Apart.Write>> = [[], busy()]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [Apart.Write(place = 0, value = 0)]]]
+    given more: List<List<List<Apart.Write>>> = [[], [Tales.lone(1)]]
+    because seenBoth(first, order, mine, yours)
+    because Tales.besideLeft([Short.short(order, mine, yours)], [Short.short(first, mine, yours)], more)
+    using [seenBoth.always, Tales.within.itself, Tales.besideLeft.always]
+    placedHere(order, first, mine, yours, more) holds
+
+fn placed(order: List<Bool>, orders: List<List<Bool>>, mine: List<List<Apart.Write>>, yours: List<List<Apart.Write>>) -> Bool
+    ? "What an order on the list gives is in the meeting."
+    match Surely.among(orders, order)
+        false -> true
+        true -> Tales.within([Short.short(order, mine, yours)], joined(orders, mine, yours))
+
+fn placedSteps(order: List<Bool>, orders: List<List<Bool>>, mine: List<List<Apart.Write>>, yours: List<List<Apart.Write>>) -> Bool
+    ? "The reason: it is the newest one or a later one."
+    match orders
+        [] -> true
+        [first, ..rest] -> Bool.and(Bool.and(placedHere(order, first, mine, yours, joined(rest, mine, yours)), Tales.besideRight([Short.short(order, mine, yours)], [Short.short(first, mine, yours)], joined(rest, mine, yours))), placedSteps(order, rest, mine, yours))
+
+verify placedSteps law always
+    given order: List<Bool> = [[], [true, false, true, true, false], [false, true, true], [true, false, true]]
+    given orders: List<List<Bool>> = [[], [[true], [true, false, true]]]
+    given mine: List<List<Apart.Write>> = [[], busy()]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [Apart.Write(place = 0, value = 0)]]]
+    induction orders
+    using [placedHere.always, Tales.besideRight.always]
+    placedSteps(order, orders, mine, yours) holds
+
+fn placedEnds(order: List<Bool>, orders: List<List<Bool>>, mine: List<List<Apart.Write>>, yours: List<List<Apart.Write>>) -> Bool
+    ? "The reason is enough."
+    match placedSteps(order, orders, mine, yours)
+        false -> true
+        true -> placed(order, orders, mine, yours)
+
+verify placedEnds law always
+    given order: List<Bool> = [[], [true, false, true, true, false], [false, true, true], [true, false, true]]
+    given orders: List<List<Bool>> = [[], [[true], [true, false, true]]]
+    given mine: List<List<Apart.Write>> = [[], busy()]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [Apart.Write(place = 0, value = 0)]]]
+    induction orders
+    using []
+    placedEnds(order, orders, mine, yours) holds
+
+verify placed law always
+    given order: List<Bool> = [[], [true, false, true, true, false], [false, true, true], [true, false, true]]
+    given orders: List<List<Bool>> = [[], [[true], [true, false, true]]]
+    given mine: List<List<Apart.Write>> = [[], busy()]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [Apart.Write(place = 0, value = 0)]]]
+    because placedSteps(order, orders, mine, yours)
+    because placedEnds(order, orders, mine, yours)
+    using [placedSteps.always, placedEnds.always]
+    placed(order, orders, mine, yours) holds
+
+fn met(order: List<Bool>, mine: List<List<Apart.Write>>, yours: List<List<Apart.Write>>) -> Bool
+    ? "Any order that uses up both lives can be seen in the meeting."
+    match Surely.full(order, mine, yours)
+        false -> true
+        true -> Tales.within([Short.short(order, mine, yours)], meeting(mine, yours))
+
+verify met law always
+    given order: List<Bool> = [[], [true, false, true, true, false], [false, true, true], [true, false, true]]
+    given mine: List<List<Apart.Write>> = [[], busy()]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [Apart.Write(place = 0, value = 0)]]]
+    because placed(order, Surely.orders(mine, yours), mine, yours)
+    using [placed.always, Surely.orders.exactlyTheFullOnes]
+    met(order, mine, yours) holds
+
+fn carry(order: List<Bool>, mine: List<List<Apart.Write>>, yours: List<List<Apart.Write>>, whole: List<List<List<Apart.Write>>>) -> Bool
+    ? "If this order uses up both lives, what it gives is on the whole list."
+    match Surely.full(order, mine, yours)
+        false -> true
+        true -> Tales.within([Short.short(order, mine, yours)], whole)
+
+fn carries(orders: List<List<Bool>>, mine: List<List<Apart.Write>>, yours: List<List<Apart.Write>>, whole: List<List<List<Apart.Write>>>) -> Bool
+    ? "The same for every order."
+    match orders
+        [] -> true
+        [order, ..rest] -> Bool.and(carry(order, mine, yours, whole), carries(rest, mine, yours, whole))
+
+fn gathered(orders: List<List<Bool>>, mine: List<List<Apart.Write>>, yours: List<List<Apart.Write>>, whole: List<List<List<Apart.Write>>>) -> Bool
+    ? "So all they give together is on the whole list."
+    match Bool.and(carries(orders, mine, yours, whole), Surely.allFull(orders, mine, yours))
+        false -> true
+        true -> Tales.within(joined(orders, mine, yours), whole)
+
+verify gathered law always
+    given orders: List<List<Bool>> = [[], [[true], [true, false, true]]]
+    given mine: List<List<Apart.Write>> = [[], busy()]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [Apart.Write(place = 0, value = 0)]]]
+    given whole: List<List<List<Apart.Write>>> = [[], [Tales.lone(1)]]
+    induction orders
+    using [Tales.within.joined]
+    gathered(orders, mine, yours, whole) holds
+
+fn fitsFill(order: List<Bool>, mine: List<List<Apart.Write>>, yours: List<List<Apart.Write>>) -> Bool
+    ? "A complete order stays complete with my empty days put back."
+    match Surely.full(order, Empty.kept(mine), yours)
+        false -> true
+        true -> Surely.full(Empty.fill(order, mine), mine, yours)
+
+verify fitsFill law always
+    given order: List<Bool> = [[], [true, false, true, true, false], [false, true, true], [true, false, true]]
+    given mine: List<List<Apart.Write>> = [[], busy()]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [Apart.Write(place = 0, value = 0)]]]
+    because Bool.and(Empty.exact(order, Empty.kept(mine)), Empty.exact(Empty.fill(order, mine), mine)) == Empty.exact(order, Empty.kept(mine))
+    using [Empty.exact.counts, Empty.fill.staysExact, Empty.fill.yourTurnsStay]
+    fitsFill(order, mine, yours) holds
+
+verify carry law inFill
+    given order: List<Bool> = [[], [true, false, true, true, false], [false, true, true], [true, false, true]]
+    given mine: List<List<Apart.Write>> = [[], busy()]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [Apart.Write(place = 0, value = 0)]]]
+    because fitsFill(order, mine, yours)
+    because met(Empty.fill(order, mine), mine, yours)
+    using [fitsFill.always, met.always, Short.short.fill]
+    carry(order, Empty.kept(mine), yours, meeting(mine, yours)) holds
+
+fn fitsSkip(order: List<Bool>, mine: List<List<Apart.Write>>, yours: List<List<Apart.Write>>) -> Bool
+    ? "A complete order stays complete without my empty days."
+    match Surely.full(order, mine, yours)
+        false -> true
+        true -> Surely.full(Empty.skip(order, mine), Empty.kept(mine), yours)
+
+verify fitsSkip law always
+    given order: List<Bool> = [[], [true, false, true, true, false], [false, true, true], [true, false, true]]
+    given mine: List<List<Apart.Write>> = [[], busy()]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [Apart.Write(place = 0, value = 0)]]]
+    because Bool.and(Empty.exact(order, mine), Empty.exact(Empty.skip(order, mine), Empty.kept(mine))) == Empty.exact(order, mine)
+    using [Empty.exact.counts, Empty.skip.staysExact, Empty.skip.yourTurnsStay]
+    fitsSkip(order, mine, yours) holds
+
+verify carry law inSkip
+    given order: List<Bool> = [[], [true, false, true, true, false], [false, true, true], [true, false, true]]
+    given mine: List<List<Apart.Write>> = [[], busy()]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [Apart.Write(place = 0, value = 0)]]]
+    because fitsSkip(order, mine, yours)
+    because met(Empty.skip(order, mine), Empty.kept(mine), yours)
+    using [fitsSkip.always, met.always, Short.short.skip]
+    carry(order, mine, yours, meeting(Empty.kept(mine), yours)) holds
+
+fn fitsFlip(order: List<Bool>, mine: List<List<Apart.Write>>, yours: List<List<Apart.Write>>) -> Bool
+    ? "A complete order stays complete told by the other one."
+    match Surely.full(order, mine, yours)
+        false -> true
+        true -> Surely.full(Empty.flip(order), yours, mine)
+
+verify fitsFlip law always
+    given order: List<Bool> = [[], [true, false, true, true, false], [false, true, true], [true, false, true]]
+    given mine: List<List<Apart.Write>> = [[], busy()]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [Apart.Write(place = 0, value = 0)]]]
+    using [Empty.flip.myTurnsBecomeYours, Empty.flip.yourTurnsBecomeMine]
+    fitsFlip(order, mine, yours) holds
+
+verify carry law inFlip
+    given order: List<Bool> = [[], [true, false, true, true, false], [false, true, true], [true, false, true]]
+    given mine: List<List<Apart.Write>> = [[], busy()]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [Apart.Write(place = 0, value = 0)]]]
+    because fitsFlip(order, mine, yours)
+    because met(Empty.flip(order), yours, mine)
+    using [fitsFlip.always, met.always, Short.short.flip]
+    carry(order, mine, yours, meeting(yours, mine)) holds
+
+verify carries law inFill
+    given orders: List<List<Bool>> = [[], [[true], [true, false, true]]]
+    given mine: List<List<Apart.Write>> = [[], busy()]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [Apart.Write(place = 0, value = 0)]]]
+    induction orders
+    using [carry.inFill]
+    carries(orders, Empty.kept(mine), yours, meeting(mine, yours)) holds
+
+verify meeting law inFill
+    given mine: List<List<Apart.Write>> = [[], busy()]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [Apart.Write(place = 0, value = 0)]]]
+    because carries(Surely.orders(Empty.kept(mine), yours), Empty.kept(mine), yours, meeting(mine, yours))
+    because Surely.allFull(Surely.orders(Empty.kept(mine), yours), Empty.kept(mine), yours)
+    because gathered(Surely.orders(Empty.kept(mine), yours), Empty.kept(mine), yours, meeting(mine, yours))
+    using [carries.inFill, gathered.always, Surely.allFull.ofOrders]
+    Tales.within(meeting(Empty.kept(mine), yours), meeting(mine, yours)) => true
+
+verify carries law inSkip
+    given orders: List<List<Bool>> = [[], [[true], [true, false, true]]]
+    given mine: List<List<Apart.Write>> = [[], busy()]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [Apart.Write(place = 0, value = 0)]]]
+    induction orders
+    using [carry.inSkip]
+    carries(orders, mine, yours, meeting(Empty.kept(mine), yours)) holds
+
+verify meeting law inSkip
+    given mine: List<List<Apart.Write>> = [[], busy()]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [Apart.Write(place = 0, value = 0)]]]
+    because carries(Surely.orders(mine, yours), mine, yours, meeting(Empty.kept(mine), yours))
+    because Surely.allFull(Surely.orders(mine, yours), mine, yours)
+    because gathered(Surely.orders(mine, yours), mine, yours, meeting(Empty.kept(mine), yours))
+    using [carries.inSkip, gathered.always, Surely.allFull.ofOrders]
+    Tales.within(meeting(mine, yours), meeting(Empty.kept(mine), yours)) => true
+
+verify carries law inFlip
+    given orders: List<List<Bool>> = [[], [[true], [true, false, true]]]
+    given mine: List<List<Apart.Write>> = [[], busy()]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [Apart.Write(place = 0, value = 0)]]]
+    induction orders
+    using [carry.inFlip]
+    carries(orders, mine, yours, meeting(yours, mine)) holds
+
+verify meeting law inFlip
+    given mine: List<List<Apart.Write>> = [[], busy()]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [Apart.Write(place = 0, value = 0)]]]
+    because carries(Surely.orders(mine, yours), mine, yours, meeting(yours, mine))
+    because Surely.allFull(Surely.orders(mine, yours), mine, yours)
+    because gathered(Surely.orders(mine, yours), mine, yours, meeting(yours, mine))
+    using [carries.inFlip, gathered.always, Surely.allFull.ofOrders]
+    Tales.within(meeting(mine, yours), meeting(yours, mine)) => true
+
+verify meeting law withoutEmptyDays
+    given mine: List<List<Apart.Write>> = [[], busy()]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [Apart.Write(place = 0, value = 0)]]]
+    because Tales.passed(meeting(mine, yours), meeting(Empty.kept(mine), yours), meeting(yours, Empty.kept(mine)))
+    because Tales.passed(meeting(mine, yours), meeting(yours, Empty.kept(mine)), meeting(Empty.kept(yours), Empty.kept(mine)))
+    because Tales.passed(meeting(mine, yours), meeting(Empty.kept(yours), Empty.kept(mine)), meeting(Empty.kept(mine), Empty.kept(yours)))
+    using [meeting.inSkip, meeting.inFlip, Tales.passed.always]
+    Tales.within(meeting(mine, yours), meeting(Empty.kept(mine), Empty.kept(yours))) => true
+
+verify meeting law withEmptyDays
+    given mine: List<List<Apart.Write>> = [[], busy()]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [Apart.Write(place = 0, value = 0)]]]
+    because Tales.passed(meeting(Empty.kept(mine), Empty.kept(yours)), meeting(Empty.kept(yours), Empty.kept(mine)), meeting(yours, Empty.kept(mine)))
+    because Tales.passed(meeting(Empty.kept(mine), Empty.kept(yours)), meeting(yours, Empty.kept(mine)), meeting(Empty.kept(mine), yours))
+    because Tales.passed(meeting(Empty.kept(mine), Empty.kept(yours)), meeting(Empty.kept(mine), yours), meeting(mine, yours))
+    using [meeting.inFill, meeting.inFlip, Tales.passed.always]
+    Tales.within(meeting(Empty.kept(mine), Empty.kept(yours)), meeting(mine, yours)) => true
+
+verify joined law allTrimmed
+    given orders: List<List<Bool>> = [[], [[true], [true, false, true]]]
+    given mine: List<List<Apart.Write>> = [[], busy()]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [Apart.Write(place = 0, value = 0)]]]
+    induction orders
+    using [Short.short.trimMine, Short.short.trimYours]
+    joined(orders, Apart.trim(mine, []), Apart.trim(yours, [])) => joined(orders, mine, yours)
+
+verify meeting law trimmed
+    given mine: List<List<Apart.Write>> = [[], busy()]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [Apart.Write(place = 0, value = 0)]]]
+    using [joined.allTrimmed, Surely.orders.trimmed]
+    meeting(Apart.trim(mine, []), Apart.trim(yours, [])) => meeting(mine, yours)
+
+verify meeting law ofSquashed
+    given mine: List<List<Apart.Write>> = [[], busy()]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [Apart.Write(place = 0, value = 0)]]]
+    because Tales.within(meeting(Empty.kept(Apart.trim(mine, [])), Empty.kept(Apart.trim(yours, []))), meeting(Apart.trim(mine, []), Apart.trim(yours, [])))
+    because Tales.within(meeting(Apart.trim(mine, []), Apart.trim(yours, [])), meeting(Empty.kept(Apart.trim(mine, [])), Empty.kept(Apart.trim(yours, []))))
+    using [meeting.withEmptyDays, meeting.withoutEmptyDays, meeting.trimmed, Empty.squash.isTrimmed]
+    Tales.alike(meeting(Empty.squash(mine), Empty.squash(yours)), meeting(mine, yours)) => true

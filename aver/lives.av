@@ -3,7 +3,7 @@ module Lives
         "Runs a whole Pomny program of yes/no words and last values, together or apart."
         "Someone who was apart sees the shared past and their own events. A meeting keeps every order that was pasts."
     exposes [Word, Who, Act, Question, Program, World, events, begin, step, shows, may, run, tells]
-    depends [Forget, Apart, Surely, Empty, Pasts, Joins]
+    depends [Forget, Apart, Empty, Pasts, Joins, Crowd]
     effects []
 
 type Word
@@ -16,8 +16,7 @@ type Word
     Known(Bool)
 
 type Who
-    Me
-    You
+    Person(Int)
     Together
 
 record Act
@@ -30,14 +29,14 @@ record Question
     word: Word
 
 record Program
+    people: Int
     places: Int
     acts: List<Act>
     asked: List<Question>
 
 record World
     common: List<List<Int>>
-    mine: List<List<Apart.Write>>
-    yours: List<List<Apart.Write>>
+    lives: List<List<List<Apart.Write>>>
 
 fn always() -> Word
     ? "A condition that is always met."
@@ -115,16 +114,49 @@ fn empty(places: Int) -> List<Int>
 verify empty
     empty(2) => [0, 0]
 
-fn view(world: World, who: Who) -> List<List<Int>>
-    ? "Every past this person cannot rule out. Before a meeting I am the one who is asked."
+fn quiet() -> List<List<Apart.Write>>
+    ? "A life in which nothing has happened yet."
+    []
+
+verify quiet
+    quiet() => []
+
+fn nobody(people: Int) -> List<List<List<Apart.Write>>>
+    ? "Lives in which nothing has happened yet."
+    match people <= 0
+        true -> []
+        false -> List.prepend(quiet(), nobody(people - 1))
+
+verify nobody
+    nobody(2) => [[], []]
+
+fn lifeOf(lives: List<List<List<Apart.Write>>>, person: Int) -> List<List<Apart.Write>>
+    ? "What this person did since the last meeting."
+    match lives
+        [] -> []
+        [first, ..rest] -> match person == 0
+            true -> first
+            false -> lifeOf(rest, person - 1)
+
+verify lifeOf
+    lifeOf([[], [[Apart.Write(place = 0, value = 1)]]], 1) => [[Apart.Write(place = 0, value = 1)]]
+
+fn number(who: Who) -> Int
+    ? "Whose view it is. When everyone is asked at once, the first one answers for all."
     match who
-        Who.Me -> Pasts.overAll(world.mine, world.common)
-        Who.You -> Pasts.overAll(world.yours, world.common)
-        Who.Together -> Pasts.overAll(world.mine, world.common)
+        Who.Person(person) -> person
+        Who.Together -> 0
+
+verify number
+    number(Who.Person(2)) => 2
+
+fn view(world: World, who: Who) -> List<List<Int>>
+    ? "Every past this person cannot rule out."
+    Pasts.overAll(lifeOf(world.lives, number(who)), world.common)
 
 verify view
-    view(World(common = [[0]], mine = [[Apart.Write(place = 0, value = 1)]], yours = []), Who.Me) => [[1]]
-    view(World(common = [[0]], mine = [[Apart.Write(place = 0, value = 1)]], yours = []), Who.You) => [[0]]
+    view(World(common = [[0]], lives = [[[Apart.Write(place = 0, value = 1)]], []]), Who.Person(0)) => [[1]]
+    view(World(common = [[0]], lives = [[[Apart.Write(place = 0, value = 1)]], []]), Who.Person(1)) => [[0]]
 
 fn events(program: Program) -> List<Int>
     ? "The number of every event of the program."
@@ -152,14 +184,14 @@ verify events
 
 fn begin(program: Program) -> World
     ? "Nothing has happened yet."
-    World(common = [empty(program.places)], mine = [], yours = [])
+    World(common = [empty(program.places)], lives = nobody(program.people))
 
 verify begin
-    begin(switch()) => World(common = [[0]], mine = [], yours = [])
+    begin(switch()) => World(common = [[0]], lives = [])
 
 fn switch() -> Program
     ? "0 turns it on, 1 turns it off."
-    Program(places = 1, acts = [Act(who = Who.Together, needs = always(), writes = [Apart.Write(place = 0, value = 1)]), Act(who = Who.Together, needs = always(), writes = [Apart.Write(place = 0, value = 0)])], asked = [Question(who = Who.Together, word = Word.Is(0, 1))])
+    Program(people = 0, places = 1, acts = [Act(who = Who.Together, needs = always(), writes = [Apart.Write(place = 0, value = 1)]), Act(who = Who.Together, needs = always(), writes = [Apart.Write(place = 0, value = 0)])], asked = [Question(who = Who.Together, word = Word.Is(0, 1))])
 
 verify switch
     List.len(switch().acts) => 2
@@ -183,15 +215,34 @@ verify may
     may(switch(), begin(switch()), 1) => true
     may(switch(), begin(switch()), 2) => false
 
+fn forget(lives: List<List<List<Apart.Write>>>, person: Int, writes: List<Apart.Write>) -> List<List<List<Apart.Write>>>
+    ? "One more event in this person's life. What it overwrote is forgotten at once."
+    match lives
+        [] -> []
+        [first, ..rest] -> match person == 0
+            true -> List.prepend(Empty.after(first, writes), rest)
+            false -> List.prepend(first, forget(rest, person - 1, writes))
+
+verify forget
+    forget([[], [[Apart.Write(place = 0, value = 1)]]], 1, [Apart.Write(place = 0, value = 2)]) => [[], [[Apart.Write(place = 0, value = 2)]]]
+
+fn anew(lives: List<List<List<Apart.Write>>>) -> List<List<List<Apart.Write>>>
+    ? "A meeting begins a new life for everyone."
+    match lives
+        [] -> []
+        [_, ..rest] -> List.prepend(quiet(), anew(rest))
+
+verify anew
+    anew([[[Apart.Write(place = 0, value = 1)]], []]) => [[], []]
+
 fn happen(world: World, done: Act) -> World
     ? "The world after an event that was allowed."
     match done.who
-        Who.Me -> World(common = world.common, mine = Empty.after(world.mine, done.writes), yours = world.yours)
-        Who.You -> World(common = world.common, mine = world.mine, yours = Empty.after(world.yours, done.writes))
-        Who.Together -> World(common = Pasts.once(Pasts.overAll([done.writes], Joins.meeting(world.mine, world.yours, world.common))), mine = [], yours = [])
+        Who.Person(person) -> World(common = world.common, lives = forget(world.lives, person, done.writes))
+        Who.Together -> World(common = Pasts.once(Pasts.overAll([done.writes], Crowd.after(Crowd.gather(world.lives), world.common))), lives = anew(world.lives))
 
 verify happen
-    happen(begin(switch()), act(switch().acts, 0)) => World(common = [[1]], mine = [], yours = [])
+    happen(begin(switch()), act(switch().acts, 0)) => World(common = [[1]], lives = [])
 
 fn step(program: Program, world: World, event: Int) -> World
     ? "The world after an attempt. An event that is not allowed changes nothing."
@@ -210,7 +261,7 @@ fn answers(questions: List<Question>, world: World) -> List<Bool>
         [first, ..rest] -> List.prepend(surely(first.word, view(world, first.who)), List.prepend(surely(Word.Maybe(first.word), view(world, first.who)), answers(rest, world)))
 
 verify answers
-    answers([Question(who = Who.Together, word = Word.Is(0, 1))], World(common = [[0], [1]], mine = [], yours = [])) => [false, true]
+    answers([Question(who = Who.Together, word = Word.Is(0, 1))], World(common = [[0], [1]], lives = [])) => [false, true]
 
 fn allowed(acts: List<Act>, world: World) -> List<Bool>
     ? "What may happen now."
@@ -237,43 +288,52 @@ fn run(program: Program, attempts: List<Int>) -> World
 verify run
     shows(switch(), run(switch(), [1, 0, 0])) => [false, false, true, true]
 
-fn life(program: Program, past: List<Int>, who: Who) -> List<List<Apart.Write>>
-    ? "Everything this person did since the last meeting. Nothing is forgotten here."
-    match past
+fn put(lives: List<List<List<Apart.Write>>>, person: Int, writes: List<Apart.Write>) -> List<List<List<Apart.Write>>>
+    ? "One more event in this person's life. Nothing is forgotten here."
+    match lives
         [] -> []
-        [event, ..older] -> lifeBefore(program, act(program.acts, event), older, who)
+        [first, ..rest] -> match person == 0
+            true -> List.prepend(List.prepend(writes, first), rest)
+            false -> List.prepend(first, put(rest, person - 1, writes))
 
-fn lifeBefore(program: Program, done: Act, older: List<Int>, who: Who) -> List<List<Apart.Write>>
-    ? "A meeting begins a new life. Otherwise the event is mine or it is not."
-    match done.who == Who.Together
-        true -> []
-        false -> match done.who == who
-            true -> List.prepend(done.writes, life(program, older, who))
-            false -> life(program, older, who)
+verify put
+    put([[], []], 1, []) => [[], [[]]]
+
+fn lived(lives: List<List<List<Apart.Write>>>, done: Act) -> List<List<List<Apart.Write>>>
+    ? "Everyone's life after this event."
+    match done.who
+        Who.Person(person) -> put(lives, person, done.writes)
+        Who.Together -> anew(lives)
+
+fn life(program: Program, past: List<Int>) -> List<List<List<Apart.Write>>>
+    ? "Everything everyone did since the last meeting."
+    match past
+        [] -> nobody(program.people)
+        [event, ..older] -> lived(life(program, older), act(program.acts, event))
 
 verify life
-    life(switch(), [0, 0], Who.Me) => []
+    life(switch(), [0, 0]) => []
 
-verify lifeBefore
-    lifeBefore(switch(), Act(who = Who.Me, needs = always(), writes = []), [], Who.Me) => [[]]
+verify lived
+    lived([[]], Act(who = Who.Person(0), needs = always(), writes = [])) => [[[]]]
 
-fn told(order: List<Bool>, mine: List<List<Apart.Write>>, yours: List<List<Apart.Write>>, known: List<List<List<Apart.Write>>>) -> List<List<List<Apart.Write>>>
-    ? "Every story, continued in this order."
+fn told(tale: List<List<Apart.Write>>, known: List<List<List<Apart.Write>>>) -> List<List<List<Apart.Write>>>
+    ? "Every story so far, continued like this."
     match known
         [] -> []
-        [story, ..rest] -> List.prepend(List.concat(Apart.written(Apart.weave(order, mine, yours)), story), told(order, mine, yours, rest))
+        [story, ..rest] -> List.prepend(List.concat(tale, story), told(tale, rest))
 
 verify told
-    told([], [], [], [[]]) => [[]]
+    told([], [[]]) => [[]]
 
-fn meet(orders: List<List<Bool>>, mine: List<List<Apart.Write>>, yours: List<List<Apart.Write>>, known: List<List<List<Apart.Write>>>) -> List<List<List<Apart.Write>>>
-    ? "Every story, continued in every order."
-    match orders
+fn meet(tales: List<List<List<Apart.Write>>>, known: List<List<List<Apart.Write>>>) -> List<List<List<Apart.Write>>>
+    ? "Every story so far, continued in every way."
+    match tales
         [] -> []
-        [order, ..rest] -> List.concat(told(order, mine, yours, known), meet(rest, mine, yours, known))
+        [tale, ..rest] -> List.concat(told(tale, known), meet(rest, known))
 
 verify meet
-    meet([], [], [], [[]]) => []
+    meet([], [[]]) => []
 
 fn ending(writes: List<Apart.Write>, known: List<List<List<Apart.Write>>>) -> List<List<List<Apart.Write>>>
     ? "The same last day in every story."
@@ -289,7 +349,7 @@ fn stories(program: Program, past: List<Int>) -> List<List<List<Apart.Write>>>
     match past
         [] -> [[]]
         [event, ..older] -> match act(program.acts, event).who == Who.Together
-            true -> ending(act(program.acts, event).writes, meet(Surely.orders(life(program, older, Who.Me), life(program, older, Who.You)), life(program, older, Who.Me), life(program, older, Who.You), stories(program, older)))
+            true -> ending(act(program.acts, event).writes, meet(Crowd.every(life(program, older)), stories(program, older)))
             false -> stories(program, older)
 
 verify stories
@@ -306,18 +366,16 @@ verify readings
 
 fn possible(program: Program, past: List<Int>, who: Who) -> List<List<Int>>
     ? "Every past this person cannot rule out, read off the whole history."
-    match who
-        Who.You -> readings(program.places, life(program, past, Who.You), stories(program, past))
-        _ -> readings(program.places, life(program, past, Who.Me), stories(program, past))
+    readings(program.places, lifeOf(life(program, past), number(who)), stories(program, past))
 
 verify possible
-    possible(switch(), [0], Who.Me) => [[1]]
+    possible(switch(), [0], Who.Together) => [[1]]
 
-fn lived(program: Program, attempts: List<Int>) -> List<Int>
+fn happened(program: Program, attempts: List<Int>) -> List<Int>
     ? "What really happened: an attempt counts only when the history so far surely allowed it. Newest first."
     match attempts
         [] -> []
-        [event, ..older] -> admitted(program, event, lived(program, older))
+        [event, ..older] -> admitted(program, event, happened(program, older))
 
 fn admitted(program: Program, event: Int, past: List<Int>) -> List<Int>
     ? "Add the event when the history allows it."
@@ -325,8 +383,8 @@ fn admitted(program: Program, event: Int, past: List<Int>) -> List<Int>
         true -> List.prepend(event, past)
         false -> past
 
-verify lived
-    lived(switch(), [1, 7, 0]) => [1, 0]
+verify happened
+    happened(switch(), [1, 7, 0]) => [1, 0]
 
 verify admitted
     admitted(switch(), 7, []) => []
@@ -351,14 +409,14 @@ verify permitted
 
 fn tells(program: Program, attempts: List<Int>) -> List<Bool>
     ? "Everything that can be noticed, read off the whole history."
-    List.concat(answered(program.asked, program, lived(program, attempts)), permitted(program.acts, program, lived(program, attempts)))
+    List.concat(answered(program.asked, program, happened(program, attempts)), permitted(program.acts, program, happened(program, attempts)))
 
 verify tells
     tells(switch(), [1, 0, 0]) => shows(switch(), run(switch(), [1, 0, 0]))
 
 fn wedding() -> Program
     ? "0: I write 1. 1: you write 2. 2: we meet, which only I may ask for, when it is possible that mine won or nothing did."
-    Program(places = 2, acts = [Act(who = Who.Me, needs = always(), writes = [Apart.Write(place = 0, value = 1)]), Act(who = Who.You, needs = always(), writes = [Apart.Write(place = 0, value = 2), Apart.Write(place = 1, value = 1)]), Act(who = Who.Together, needs = Word.Maybe(Word.Not(Word.Is(0, 2))), writes = [Apart.Write(place = 1, value = 0)])], asked = [Question(who = Who.Me, word = Word.Is(0, 1)), Question(who = Who.You, word = Word.Surely(Word.Is(0, 2)))])
+    Program(people = 2, places = 2, acts = [Act(who = Who.Person(0), needs = always(), writes = [Apart.Write(place = 0, value = 1)]), Act(who = Who.Person(1), needs = always(), writes = [Apart.Write(place = 0, value = 2), Apart.Write(place = 1, value = 1)]), Act(who = Who.Together, needs = Word.Maybe(Word.Not(Word.Is(0, 2))), writes = [Apart.Write(place = 1, value = 0)])], asked = [Question(who = Who.Person(0), word = Word.Is(0, 1)), Question(who = Who.Person(1), word = Word.Surely(Word.Is(0, 2)))])
 
 verify wedding
     List.len(wedding().acts) => 3
@@ -481,23 +539,19 @@ verify readings law together
 
 verify readings law ofTold
     given places: Int = [0, 2]
-    given order: List<Bool> = [[], [true, false, true]]
-    given mine: List<List<Apart.Write>> = [[], [[Apart.Write(place = 0, value = 1)], [Apart.Write(place = 1, value = 3)]]]
-    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 0, value = 2)]]]
+    given tale: List<List<Apart.Write>> = [[], [[Apart.Write(place = 0, value = 1)], [Apart.Write(place = 1, value = 3)]]]
     given known: List<List<List<Apart.Write>>> = [[], [[], [[Apart.Write(place = 1, value = 2)]]]]
     induction known
     using [Joins.joined.twiceOne]
-    readings(places, [], told(order, mine, yours, known)) => Pasts.overAll(Apart.written(Apart.weave(order, mine, yours)), readings(places, [], known))
+    readings(places, [], told(tale, known)) => Pasts.overAll(tale, readings(places, [], known))
 
 verify readings law ofMeet
     given places: Int = [0, 2]
-    given orders: List<List<Bool>> = [[], [[true, false, true], []]]
-    given mine: List<List<Apart.Write>> = [[], [[Apart.Write(place = 0, value = 1)], [Apart.Write(place = 1, value = 3)]]]
-    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 0, value = 2)]]]
+    given tales: List<List<List<Apart.Write>>> = [[], [[], [[Apart.Write(place = 0, value = 1)], [Apart.Write(place = 1, value = 3)]]]]
     given known: List<List<List<Apart.Write>>> = [[], [[], [[Apart.Write(place = 1, value = 2)]]]]
-    induction orders
+    induction tales
     using [readings.together, readings.ofTold]
-    readings(places, [], meet(orders, mine, yours, known)) => Joins.joined(orders, mine, yours, readings(places, [], known))
+    readings(places, [], meet(tales, known)) => Crowd.after(tales, readings(places, [], known))
 
 fn lastDay(writes: List<Apart.Write>, story: List<List<Apart.Write>>, places: Int) -> List<Int>
     ? "One more day, then what is written."
@@ -528,19 +582,36 @@ fn replay(program: Program, past: List<Int>) -> World
 verify replay
     replay(switch(), [0]) => run(switch(), [0])
 
-verify replay law mine
-    given program: Program = [switch(), wedding()]
-    given past: List<Int> = [[], [0], [1, 0], [2, 1, 0], [0, 2, 1, 0]]
-    induction past
+verify forget law asShortened
+    given lives: List<List<List<Apart.Write>>> = [[], [[], []], [[[Apart.Write(place = 0, value = 1)], [Apart.Write(place = 1, value = 3)]], [[Apart.Write(place = 0, value = 2)]], []]]
+    given person: Int = [0, 1, 5]
+    given writes: List<Apart.Write> = [[], [Apart.Write(place = 0, value = 4)]]
     using []
-    replay(program, past).mine => Empty.squash(life(program, past, Who.Me))
+    Crowd.shortened(put(lives, person, writes)) => forget(Crowd.shortened(lives), person, writes)
 
-verify replay law yours
+verify anew law asShortened
+    given lives: List<List<List<Apart.Write>>> = [[], [[], []], [[[Apart.Write(place = 0, value = 1)], [Apart.Write(place = 1, value = 3)]], [[Apart.Write(place = 0, value = 2)]], []]]
+    induction lives
+    using []
+    Crowd.shortened(anew(lives)) => anew(Crowd.shortened(lives))
+
+verify nobody law asShortened
+    given people: Int = [0, 1, 3]
+    using []
+    Crowd.shortened(nobody(people)) => nobody(people)
+
+verify lifeOf law asShortened
+    given lives: List<List<List<Apart.Write>>> = [[], [[], []], [[[Apart.Write(place = 0, value = 1)], [Apart.Write(place = 1, value = 3)]], [[Apart.Write(place = 0, value = 2)]], []]]
+    given person: Int = [0, 1, 5]
+    using []
+    lifeOf(Crowd.shortened(lives), person) => Empty.squash(lifeOf(lives, person))
+
+verify replay law lives
     given program: Program = [switch(), wedding()]
     given past: List<Int> = [[], [0], [1, 0], [2, 1, 0], [0, 2, 1, 0]]
     induction past
-    using []
-    replay(program, past).yours => Empty.squash(life(program, past, Who.You))
+    using [forget.asShortened, anew.asShortened, nobody.asShortened]
+    replay(program, past).lives => Crowd.shortened(life(program, past))
 
 fn shared(program: Program, past: List<Int>) -> List<List<Int>>
     ? "What may have been true after the last meeting, read off the whole history."
@@ -555,53 +626,52 @@ verify startAlike law always
     using [Pasts.over.nothingNew, Pasts.same.itself]
     startAlike(program) holds
 
-fn engineNext(done: Act, mine: List<List<Apart.Write>>, yours: List<List<Apart.Write>>, known: List<List<Int>>) -> List<List<Int>>
+fn engineNext(done: Act, lives: List<List<List<Apart.Write>>>, known: List<List<Int>>) -> List<List<Int>>
     ? "The shared pasts the engine keeps after one event."
     match done.who == Who.Together
-        true -> Pasts.once(Pasts.overAll([done.writes], Joins.meeting(Empty.squash(mine), Empty.squash(yours), known)))
+        true -> Pasts.once(Pasts.overAll([done.writes], Crowd.after(Crowd.gather(Crowd.shortened(lives)), known)))
         false -> known
 
 verify engineNext
-    engineNext(act(switch().acts, 0), [], [], [[0]]) => [[1]]
+    engineNext(act(switch().acts, 0), [], [[0]]) => [[1]]
 
-fn historyNext(done: Act, mine: List<List<Apart.Write>>, yours: List<List<Apart.Write>>, pasts: List<List<Int>>) -> List<List<Int>>
+fn historyNext(done: Act, lives: List<List<List<Apart.Write>>>, pasts: List<List<Int>>) -> List<List<Int>>
     ? "The shared pasts the whole history gives after one event."
     match done.who == Who.Together
-        true -> Pasts.overAll([done.writes], Joins.meeting(mine, yours, pasts))
+        true -> Pasts.overAll([done.writes], Crowd.after(Crowd.every(lives), pasts))
         false -> pasts
 
 verify historyNext
-    historyNext(act(switch().acts, 0), [], [], [[0]]) => [[1]]
+    historyNext(act(switch().acts, 0), [], [[0]]) => [[1]]
 
-fn nextAlike(done: Act, mine: List<List<Apart.Write>>, yours: List<List<Apart.Write>>, known: List<List<Int>>, pasts: List<List<Int>>) -> Bool
+fn nextAlike(done: Act, lives: List<List<List<Apart.Write>>>, known: List<List<Int>>, pasts: List<List<Int>>) -> Bool
     ? "One event keeps them alike."
     match Pasts.alike(known, pasts)
         false -> true
-        true -> Pasts.alike(engineNext(done, mine, yours, known), historyNext(done, mine, yours, pasts))
+        true -> Pasts.alike(engineNext(done, lives, known), historyNext(done, lives, pasts))
 
 verify nextAlike law always
     given done: Act = [act(wedding().acts, 0), act(wedding().acts, 1), act(wedding().acts, 2)]
-    given mine: List<List<Apart.Write>> = [[], [[Apart.Write(place = 0, value = 1)], [Apart.Write(place = 1, value = 3)]]]
-    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 0, value = 2)]]]
+    given lives: List<List<List<Apart.Write>>> = [[], [[], []], [[[Apart.Write(place = 0, value = 1)], [Apart.Write(place = 1, value = 3)]], [[Apart.Write(place = 0, value = 2)]], []]]
     given known: List<List<Int>> = [[], [[1, 2], [7, 8], [1, 2]]]
     given pasts: List<List<Int>> = [[], [[7, 8], [1, 2]]]
-    because Joins.metAfter(done.writes, mine, yours, known, pasts)
-    using [Joins.metAfter.always]
-    nextAlike(done, mine, yours, known, pasts) holds
+    because Crowd.metAfter(done.writes, lives, known, pasts)
+    using [Crowd.metAfter.always]
+    nextAlike(done, lives, known, pasts) holds
 
 verify replay law next
     given program: Program = [switch(), wedding()]
     given event: Int = [0, 1, 2]
     given older: List<Int> = [[], [1, 0], [2, 1, 0]]
-    using [replay.mine, replay.yours]
-    replay(program, List.prepend(event, older)).common => engineNext(act(program.acts, event), life(program, older, Who.Me), life(program, older, Who.You), replay(program, older).common)
+    using [replay.lives]
+    replay(program, List.prepend(event, older)).common => engineNext(act(program.acts, event), life(program, older), replay(program, older).common)
 
 verify shared law next
     given program: Program = [switch(), wedding()]
     given event: Int = [0, 1, 2]
     given older: List<Int> = [[], [1, 0], [2, 1, 0]]
     using [readings.ofEnding, readings.ofMeet]
-    shared(program, List.prepend(event, older)) => historyNext(act(program.acts, event), life(program, older, Who.Me), life(program, older, Who.You), shared(program, older))
+    shared(program, List.prepend(event, older)) => historyNext(act(program.acts, event), life(program, older), shared(program, older))
 
 fn commonAlike(program: Program, past: List<Int>) -> Bool
     ? "The engine and the whole history allow the same shared pasts."
@@ -617,7 +687,7 @@ verify oneMore law always
     given program: Program = [switch(), wedding()]
     given event: Int = [0, 1, 2]
     given older: List<Int> = [[], [1, 0], [2, 1, 0]]
-    because nextAlike(act(program.acts, event), life(program, older, Who.Me), life(program, older, Who.You), replay(program, older).common, shared(program, older))
+    because nextAlike(act(program.acts, event), life(program, older), replay(program, older).common, shared(program, older))
     using [nextAlike.always, replay.next, shared.next]
     oneMore(program, event, older) holds
 
@@ -669,74 +739,27 @@ verify sightAlike law always
     using [Pasts.movedAlike.always, Joins.joined.squashed]
     sightAlike(mine, known, pasts) holds
 
-verify view law forMe
+verify view law ofShortened
     given program: Program = [switch(), wedding()]
     given past: List<Int> = [[], [0], [1, 0], [2, 1, 0], [0, 2, 1, 0]]
-    using [replay.mine, replay.yours]
-    view(replay(program, past), Who.Me) => Pasts.overAll(Empty.squash(life(program, past, Who.Me)), replay(program, past).common)
+    given who: Who = [Who.Person(0), Who.Person(1), Who.Person(5), Who.Together]
+    using [replay.lives, lifeOf.asShortened]
+    view(replay(program, past), who) => Pasts.overAll(Empty.squash(lifeOf(life(program, past), number(who))), replay(program, past).common)
 
-verify possible law forMe
+verify possible law onTop
     given program: Program = [switch(), wedding()]
     given past: List<Int> = [[], [0], [1, 0], [2, 1, 0], [0, 2, 1, 0]]
+    given who: Who = [Who.Person(0), Who.Person(1), Who.Person(5), Who.Together]
     using [readings.mineOnTop]
-    possible(program, past, Who.Me) => Pasts.overAll(life(program, past, Who.Me), shared(program, past))
-
-verify view law alikeMe
-    given program: Program = [switch(), wedding()]
-    given past: List<Int> = [[], [0], [1, 0], [2, 1, 0], [0, 2, 1, 0]]
-    because commonAlike(program, past)
-    because sightAlike(life(program, past, Who.Me), replay(program, past).common, shared(program, past))
-    using [view.forMe, possible.forMe, commonAlike.always, sightAlike.always]
-    Pasts.alike(view(replay(program, past), Who.Me), possible(program, past, Who.Me)) => true
-
-verify view law forYou
-    given program: Program = [switch(), wedding()]
-    given past: List<Int> = [[], [0], [1, 0], [2, 1, 0], [0, 2, 1, 0]]
-    using [replay.mine, replay.yours]
-    view(replay(program, past), Who.You) => Pasts.overAll(Empty.squash(life(program, past, Who.You)), replay(program, past).common)
-
-verify possible law forYou
-    given program: Program = [switch(), wedding()]
-    given past: List<Int> = [[], [0], [1, 0], [2, 1, 0], [0, 2, 1, 0]]
-    using [readings.mineOnTop]
-    possible(program, past, Who.You) => Pasts.overAll(life(program, past, Who.You), shared(program, past))
-
-verify view law alikeYou
-    given program: Program = [switch(), wedding()]
-    given past: List<Int> = [[], [0], [1, 0], [2, 1, 0], [0, 2, 1, 0]]
-    because commonAlike(program, past)
-    because sightAlike(life(program, past, Who.You), replay(program, past).common, shared(program, past))
-    using [view.forYou, possible.forYou, commonAlike.always, sightAlike.always]
-    Pasts.alike(view(replay(program, past), Who.You), possible(program, past, Who.You)) => true
-
-verify view law forTogether
-    given program: Program = [switch(), wedding()]
-    given past: List<Int> = [[], [0], [1, 0], [2, 1, 0], [0, 2, 1, 0]]
-    using [replay.mine, replay.yours]
-    view(replay(program, past), Who.Together) => Pasts.overAll(Empty.squash(life(program, past, Who.Me)), replay(program, past).common)
-
-verify possible law forTogether
-    given program: Program = [switch(), wedding()]
-    given past: List<Int> = [[], [0], [1, 0], [2, 1, 0], [0, 2, 1, 0]]
-    using [readings.mineOnTop]
-    possible(program, past, Who.Together) => Pasts.overAll(life(program, past, Who.Me), shared(program, past))
-
-verify view law alikeTogether
-    given program: Program = [switch(), wedding()]
-    given past: List<Int> = [[], [0], [1, 0], [2, 1, 0], [0, 2, 1, 0]]
-    because commonAlike(program, past)
-    because sightAlike(life(program, past, Who.Me), replay(program, past).common, shared(program, past))
-    using [view.forTogether, possible.forTogether, commonAlike.always, sightAlike.always]
-    Pasts.alike(view(replay(program, past), Who.Together), possible(program, past, Who.Together)) => true
+    possible(program, past, who) => Pasts.overAll(lifeOf(life(program, past), number(who)), shared(program, past))
 
 verify view law likePossible
     given program: Program = [switch(), wedding()]
     given past: List<Int> = [[], [0], [1, 0], [2, 1, 0], [0, 2, 1, 0]]
-    given who: Who = [Who.Me, Who.You, Who.Together]
-    because Pasts.alike(view(replay(program, past), Who.Me), possible(program, past, Who.Me))
-    because Pasts.alike(view(replay(program, past), Who.You), possible(program, past, Who.You))
-    because Pasts.alike(view(replay(program, past), Who.Together), possible(program, past, Who.Together))
-    using [view.alikeMe, view.alikeYou, view.alikeTogether]
+    given who: Who = [Who.Person(0), Who.Person(1), Who.Person(5), Who.Together]
+    because commonAlike(program, past)
+    because sightAlike(lifeOf(life(program, past), number(who)), replay(program, past).common, shared(program, past))
+    using [view.ofShortened, possible.onTop, commonAlike.always, sightAlike.always]
     Pasts.alike(view(replay(program, past), who), possible(program, past, who)) => true
 
 fn settledBy(word: Word, one: List<List<Int>>, two: List<List<Int>>) -> Word
@@ -785,7 +808,7 @@ verify surely law asTheHistory
     given word: Word = [Word.Is(0, 1), Word.Maybe(Word.Surely(Word.Is(0, 1)))]
     given program: Program = [switch(), wedding()]
     given past: List<Int> = [[], [0], [1, 0], [2, 1, 0], [0, 2, 1, 0]]
-    given who: Who = [Who.Me, Who.You, Who.Together]
+    given who: Who = [Who.Person(0), Who.Person(1), Who.Together]
     because Pasts.alike(view(replay(program, past), who), possible(program, past, who))
     because surelyAlike(word, view(replay(program, past), who), possible(program, past, who))
     using [view.likePossible, surelyAlike.always]
@@ -803,7 +826,7 @@ verify run law isReplay
     given attempts: List<Int> = [[], [0], [1, 0], [2, 1, 0], [0, 2, 1, 0], [1, 5, 2, 2, 0, 1, 0]]
     induction attempts
     using [step.asTheHistory]
-    run(program, attempts) => replay(program, lived(program, attempts))
+    run(program, attempts) => replay(program, happened(program, attempts))
 
 verify answers law asTheHistory
     given questions: List<Question> = [[], wedding().asked]

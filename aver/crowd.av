@@ -1,0 +1,607 @@
+module Crowd
+    intent =
+        "Any number of people meet. The first two lives are put together, then the next one, until none is left."
+        "Forgetting after every step gives the same stories as forgetting nothing."
+    exposes [gather, every, shortened, after, metAfter]
+    depends [Apart, Surely, Empty, Pasts, Joins, Short, Tales, Pairs]
+    effects []
+
+fn spread(one: List<List<Apart.Write>>, tales: List<List<List<Apart.Write>>>) -> List<List<List<Apart.Write>>>
+    ? "One more life put together with every story, shortened at once."
+    match tales
+        [] -> []
+        [tale, ..rest] -> List.concat(Pairs.meeting(one, tale), spread(one, rest))
+
+verify spread
+    spread([], []) => []
+
+fn gather(lives: List<List<List<Apart.Write>>>) -> List<List<List<Apart.Write>>>
+    ? "What the engine does: every story of all these lives, each of them short and once."
+    match lives
+        [] -> [[]]
+        [one, ..rest] -> Tales.once(spread(one, gather(rest)))
+
+verify gather
+    List.len(gather([Tales.lone(1), Tales.lone(2), Tales.lone(3)])) => 3
+
+fn woven(orders: List<List<Bool>>, one: List<List<Apart.Write>>, tale: List<List<Apart.Write>>) -> List<List<List<Apart.Write>>>
+    ? "One story for every order. Nothing is forgotten here."
+    match orders
+        [] -> []
+        [order, ..rest] -> List.prepend(Apart.written(Apart.weave(order, one, tale)), woven(rest, one, tale))
+
+verify woven
+    woven([], [], []) => []
+
+fn mixed(one: List<List<Apart.Write>>, tales: List<List<List<Apart.Write>>>) -> List<List<List<Apart.Write>>>
+    ? "One more life put together with every story in every order."
+    match tales
+        [] -> []
+        [tale, ..rest] -> List.concat(woven(Surely.orders(one, tale), one, tale), mixed(one, rest))
+
+verify mixed
+    mixed([], []) => []
+
+fn every(lives: List<List<List<Apart.Write>>>) -> List<List<List<Apart.Write>>>
+    ? "Every story these lives can make together, whole."
+    match lives
+        [] -> [[]]
+        [one, ..rest] -> mixed(one, every(rest))
+
+verify every
+    List.len(every([Tales.lone(1), Tales.lone(2), Tales.lone(3)])) => 6
+
+fn shortened(tales: List<List<List<Apart.Write>>>) -> List<List<List<Apart.Write>>>
+    ? "Each of them shortened."
+    match tales
+        [] -> []
+        [tale, ..rest] -> List.prepend(Empty.squash(tale), shortened(rest))
+
+verify shortened
+    shortened([]) => []
+
+verify shortened law joined
+    given tales: List<List<List<Apart.Write>>> = [[], [Tales.lone(1), Tales.lone(2)]]
+    given others: List<List<List<Apart.Write>>> = [[], [Tales.lone(2)], [Tales.lone(2), Tales.lone(1)]]
+    induction tales
+    using []
+    shortened(List.concat(tales, others)) => List.concat(shortened(tales), shortened(others))
+
+verify shortened law ofWoven
+    given orders: List<List<Bool>> = [[], [[true], [true, false]]]
+    given one: List<List<Apart.Write>> = [[], Tales.lone(1)]
+    given tale: List<List<Apart.Write>> = [[], Tales.lone(1)]
+    induction orders
+    using []
+    shortened(woven(orders, one, tale)) => Pairs.joined(orders, one, tale)
+
+verify shortened law ofMixed
+    given one: List<List<Apart.Write>> = [[], Tales.lone(1)]
+    given tales: List<List<List<Apart.Write>>> = [[], [Tales.lone(1), Tales.lone(2)]]
+    induction tales
+    using [shortened.joined, shortened.ofWoven]
+    shortened(mixed(one, tales)) => spread(one, tales)
+
+fn samePlace(one: List<List<Apart.Write>>, first: List<List<Apart.Write>>, tale: List<List<Apart.Write>>, tales: List<List<List<Apart.Write>>>) -> Bool
+    ? "The story we look for is the newest one."
+    match first == tale
+        false -> true
+        true -> Tales.within(Pairs.meeting(one, tale), List.concat(Pairs.meeting(one, first), tales))
+
+verify samePlace law always
+    given one: List<List<Apart.Write>> = [[], Tales.lone(1)]
+    given first: List<List<Apart.Write>> = [[], Tales.lone(1)]
+    given tale: List<List<Apart.Write>> = [[], Tales.lone(1)]
+    given tales: List<List<List<Apart.Write>>> = [[], [Tales.lone(1), Tales.lone(2)]]
+    because Tales.besideLeft(Pairs.meeting(one, tale), Pairs.meeting(one, tale), tales)
+    using [Tales.within.itself, Tales.besideLeft.always]
+    samePlace(one, first, tale, tales) holds
+
+fn seated(one: List<List<Apart.Write>>, tale: List<List<Apart.Write>>, tales: List<List<List<Apart.Write>>>) -> Bool
+    ? "What a story on the list gives is in the whole."
+    match Tales.has(tales, tale)
+        false -> true
+        true -> Tales.within(Pairs.meeting(one, tale), spread(one, tales))
+
+fn seatedMore(one: List<List<Apart.Write>>, tale: List<List<Apart.Write>>, first: List<List<Apart.Write>>, tales: List<List<List<Apart.Write>>>) -> Bool
+    ? "If it holds for the rest, it holds with one more."
+    match seated(one, tale, tales)
+        false -> true
+        true -> seated(one, tale, List.prepend(first, tales))
+
+verify seatedMore law always
+    given one: List<List<Apart.Write>> = [[], Tales.lone(1)]
+    given tale: List<List<Apart.Write>> = [[], Tales.lone(1)]
+    given first: List<List<Apart.Write>> = [[], Tales.lone(1)]
+    given tales: List<List<List<Apart.Write>>> = [[], [Tales.lone(1), Tales.lone(2)]]
+    because samePlace(one, first, tale, spread(one, tales))
+    because Tales.besideRight(Pairs.meeting(one, tale), Pairs.meeting(one, first), spread(one, tales))
+    using [samePlace.always, Tales.besideRight.always]
+    seatedMore(one, tale, first, tales) holds
+
+fn seatedSteps(one: List<List<Apart.Write>>, tale: List<List<Apart.Write>>, tales: List<List<List<Apart.Write>>>) -> Bool
+    ? "The reason, one by one."
+    match tales
+        [] -> true
+        [next, ..rest] -> Bool.and(seatedMore(one, tale, next, rest), seatedSteps(one, tale, rest))
+
+verify seatedSteps law always
+    given one: List<List<Apart.Write>> = [[], Tales.lone(1)]
+    given tale: List<List<Apart.Write>> = [[], Tales.lone(1)]
+    given tales: List<List<List<Apart.Write>>> = [[], [Tales.lone(1), Tales.lone(2)]]
+    induction tales
+    using [seatedMore.always]
+    seatedSteps(one, tale, tales) holds
+
+fn seatedEnds(one: List<List<Apart.Write>>, tale: List<List<Apart.Write>>, tales: List<List<List<Apart.Write>>>) -> Bool
+    ? "The reason is enough."
+    match seatedSteps(one, tale, tales)
+        false -> true
+        true -> seated(one, tale, tales)
+
+verify seatedEnds law always
+    given one: List<List<Apart.Write>> = [[], Tales.lone(1)]
+    given tale: List<List<Apart.Write>> = [[], Tales.lone(1)]
+    given tales: List<List<List<Apart.Write>>> = [[], [Tales.lone(1), Tales.lone(2)]]
+    induction tales
+    using []
+    seatedEnds(one, tale, tales) holds
+
+verify seated law always
+    given one: List<List<Apart.Write>> = [[], Tales.lone(1)]
+    given tale: List<List<Apart.Write>> = [[], Tales.lone(1)]
+    given tales: List<List<List<Apart.Write>>> = [[], [Tales.lone(1), Tales.lone(2)]]
+    because seatedSteps(one, tale, tales)
+    because seatedEnds(one, tale, tales)
+    using [seatedSteps.always, seatedEnds.always]
+    seated(one, tale, tales) holds
+
+fn wider(one: List<List<Apart.Write>>, tales: List<List<List<Apart.Write>>>, others: List<List<List<Apart.Write>>>) -> Bool
+    ? "More stories before, more stories after."
+    match Tales.within(tales, others)
+        false -> true
+        true -> Tales.within(spread(one, tales), spread(one, others))
+
+fn widerMore(one: List<List<Apart.Write>>, first: List<List<Apart.Write>>, tales: List<List<List<Apart.Write>>>, others: List<List<List<Apart.Write>>>) -> Bool
+    ? "If it holds for the rest, it holds with one more."
+    match wider(one, tales, others)
+        false -> true
+        true -> wider(one, List.prepend(first, tales), others)
+
+verify widerMore law always
+    given one: List<List<Apart.Write>> = [[], Tales.lone(1)]
+    given first: List<List<Apart.Write>> = [[], Tales.lone(1)]
+    given tales: List<List<List<Apart.Write>>> = [[], [Tales.lone(1), Tales.lone(2)]]
+    given others: List<List<List<Apart.Write>>> = [[], [Tales.lone(2)], [Tales.lone(2), Tales.lone(1)]]
+    because seated(one, first, others)
+    using [seated.always, Tales.within.joined]
+    widerMore(one, first, tales, others) holds
+
+fn widerSteps(one: List<List<Apart.Write>>, tales: List<List<List<Apart.Write>>>, others: List<List<List<Apart.Write>>>) -> Bool
+    ? "The reason, one by one."
+    match tales
+        [] -> true
+        [next, ..rest] -> Bool.and(widerMore(one, next, rest, others), widerSteps(one, rest, others))
+
+verify widerSteps law always
+    given one: List<List<Apart.Write>> = [[], Tales.lone(1)]
+    given tales: List<List<List<Apart.Write>>> = [[], [Tales.lone(1), Tales.lone(2)]]
+    given others: List<List<List<Apart.Write>>> = [[], [Tales.lone(2)], [Tales.lone(2), Tales.lone(1)]]
+    induction tales
+    using [widerMore.always]
+    widerSteps(one, tales, others) holds
+
+fn widerEnds(one: List<List<Apart.Write>>, tales: List<List<List<Apart.Write>>>, others: List<List<List<Apart.Write>>>) -> Bool
+    ? "The reason is enough."
+    match widerSteps(one, tales, others)
+        false -> true
+        true -> wider(one, tales, others)
+
+verify widerEnds law always
+    given one: List<List<Apart.Write>> = [[], Tales.lone(1)]
+    given tales: List<List<List<Apart.Write>>> = [[], [Tales.lone(1), Tales.lone(2)]]
+    given others: List<List<List<Apart.Write>>> = [[], [Tales.lone(2)], [Tales.lone(2), Tales.lone(1)]]
+    induction tales
+    using []
+    widerEnds(one, tales, others) holds
+
+verify wider law always
+    given one: List<List<Apart.Write>> = [[], Tales.lone(1)]
+    given tales: List<List<List<Apart.Write>>> = [[], [Tales.lone(1), Tales.lone(2)]]
+    given others: List<List<List<Apart.Write>>> = [[], [Tales.lone(2)], [Tales.lone(2), Tales.lone(1)]]
+    because widerSteps(one, tales, others)
+    because widerEnds(one, tales, others)
+    using [widerSteps.always, widerEnds.always]
+    wider(one, tales, others) holds
+
+fn pairSame(one: List<List<Apart.Write>>, tale: List<List<Apart.Write>>) -> Bool
+    ? "Two lives, shortened before or not."
+    Tales.alike(Pairs.meeting(Empty.squash(one), Empty.squash(tale)), Pairs.meeting(one, tale))
+
+verify pairSame law always
+    given one: List<List<Apart.Write>> = [[], Tales.lone(1)]
+    given tale: List<List<Apart.Write>> = [[], Tales.lone(1)]
+    using [Pairs.meeting.ofSquashed]
+    pairSame(one, tale) holds
+
+fn spreadSame(one: List<List<Apart.Write>>, tales: List<List<List<Apart.Write>>>) -> Bool
+    ? "One life and many stories, shortened before or not."
+    Tales.alike(spread(Empty.squash(one), shortened(tales)), spread(one, tales))
+
+fn spreadSameMore(one: List<List<Apart.Write>>, first: List<List<Apart.Write>>, tales: List<List<List<Apart.Write>>>) -> Bool
+    ? "If it holds for the rest, it holds with one more."
+    match spreadSame(one, tales)
+        false -> true
+        true -> spreadSame(one, List.prepend(first, tales))
+
+verify spreadSameMore law always
+    given one: List<List<Apart.Write>> = [[], Tales.lone(1)]
+    given first: List<List<Apart.Write>> = [[], Tales.lone(1)]
+    given tales: List<List<List<Apart.Write>>> = [[], [Tales.lone(1), Tales.lone(2)]]
+    because pairSame(one, first)
+    because Tales.both(Pairs.meeting(Empty.squash(one), Empty.squash(first)), spread(Empty.squash(one), shortened(tales)), Pairs.meeting(one, first), spread(one, tales))
+    because Tales.both(Pairs.meeting(one, first), spread(one, tales), Pairs.meeting(Empty.squash(one), Empty.squash(first)), spread(Empty.squash(one), shortened(tales)))
+    using [pairSame.always, Tales.both.always]
+    spreadSameMore(one, first, tales) holds
+
+fn spreadSameSteps(one: List<List<Apart.Write>>, tales: List<List<List<Apart.Write>>>) -> Bool
+    ? "The reason, one by one."
+    match tales
+        [] -> true
+        [next, ..rest] -> Bool.and(spreadSameMore(one, next, rest), spreadSameSteps(one, rest))
+
+verify spreadSameSteps law always
+    given one: List<List<Apart.Write>> = [[], Tales.lone(1)]
+    given tales: List<List<List<Apart.Write>>> = [[], [Tales.lone(1), Tales.lone(2)]]
+    induction tales
+    using [spreadSameMore.always]
+    spreadSameSteps(one, tales) holds
+
+fn spreadSameEnds(one: List<List<Apart.Write>>, tales: List<List<List<Apart.Write>>>) -> Bool
+    ? "The reason is enough."
+    match spreadSameSteps(one, tales)
+        false -> true
+        true -> spreadSame(one, tales)
+
+verify spreadSameEnds law always
+    given one: List<List<Apart.Write>> = [[], Tales.lone(1)]
+    given tales: List<List<List<Apart.Write>>> = [[], [Tales.lone(1), Tales.lone(2)]]
+    induction tales
+    using []
+    spreadSameEnds(one, tales) holds
+
+verify spreadSame law always
+    given one: List<List<Apart.Write>> = [[], Tales.lone(1)]
+    given tales: List<List<List<Apart.Write>>> = [[], [Tales.lone(1), Tales.lone(2)]]
+    because spreadSameSteps(one, tales)
+    because spreadSameEnds(one, tales)
+    using [spreadSameSteps.always, spreadSameEnds.always]
+    spreadSame(one, tales) holds
+
+fn gathered(lives: List<List<List<Apart.Write>>>) -> Bool
+    ? "The engine and the whole history have the same stories."
+    Tales.alike(gather(shortened(lives)), shortened(every(lives)))
+
+fn gatheredMore(first: List<List<Apart.Write>>, lives: List<List<List<Apart.Write>>>) -> Bool
+    ? "If it holds for the rest, it holds with one more."
+    match gathered(lives)
+        false -> true
+        true -> gathered(List.prepend(first, lives))
+
+verify gatheredMore law always
+    given first: List<List<Apart.Write>> = [[], Tales.lone(1)]
+    given lives: List<List<List<Apart.Write>>> = [[], [Tales.lone(1), Tales.lone(2), Tales.lone(3)]]
+    because wider(Empty.squash(first), gather(shortened(lives)), shortened(every(lives)))
+    because wider(Empty.squash(first), shortened(every(lives)), gather(shortened(lives)))
+    because spreadSame(first, every(lives))
+    because Tales.alike(Tales.once(spread(Empty.squash(first), gather(shortened(lives)))), spread(Empty.squash(first), gather(shortened(lives))))
+    because Tales.linkedUp(Tales.once(spread(Empty.squash(first), gather(shortened(lives)))), spread(Empty.squash(first), gather(shortened(lives))), spread(Empty.squash(first), shortened(every(lives))))
+    because Tales.linkedUp(Tales.once(spread(Empty.squash(first), gather(shortened(lives)))), spread(Empty.squash(first), shortened(every(lives))), spread(first, every(lives)))
+    using [wider.always, spreadSame.always, Tales.once.alike, Tales.linkedUp.always, shortened.ofMixed]
+    gatheredMore(first, lives) holds
+
+fn gatheredSteps(lives: List<List<List<Apart.Write>>>) -> Bool
+    ? "The reason, one by one."
+    match lives
+        [] -> true
+        [next, ..rest] -> Bool.and(gatheredMore(next, rest), gatheredSteps(rest))
+
+verify gatheredSteps law always
+    given lives: List<List<List<Apart.Write>>> = [[], [Tales.lone(1), Tales.lone(2), Tales.lone(3)]]
+    induction lives
+    using [gatheredMore.always]
+    gatheredSteps(lives) holds
+
+fn gatheredEnds(lives: List<List<List<Apart.Write>>>) -> Bool
+    ? "The reason is enough."
+    match gatheredSteps(lives)
+        false -> true
+        true -> gathered(lives)
+
+verify gatheredEnds law always
+    given lives: List<List<List<Apart.Write>>> = [[], [Tales.lone(1), Tales.lone(2), Tales.lone(3)]]
+    induction lives
+    using []
+    gatheredEnds(lives) holds
+
+verify gathered law always
+    given lives: List<List<List<Apart.Write>>> = [[], [Tales.lone(1), Tales.lone(2), Tales.lone(3)]]
+    because gatheredSteps(lives)
+    because gatheredEnds(lives)
+    using [gatheredSteps.always, gatheredEnds.always]
+    gathered(lives) holds
+
+fn after(tales: List<List<List<Apart.Write>>>, pasts: List<List<Int>>) -> List<List<Int>>
+    ? "What may be true once one of these stories happened."
+    match tales
+        [] -> []
+        [tale, ..rest] -> List.concat(Pasts.overAll(tale, pasts), after(rest, pasts))
+
+verify after
+    after([Tales.lone(5)], [[1, 2]]) => [[5, 2]]
+
+verify after law ofShortened
+    given tales: List<List<List<Apart.Write>>> = [[], [Tales.lone(1), Tales.lone(2)]]
+    given pasts: List<List<Int>> = [[], [[7, 8], [1, 2]]]
+    induction tales
+    using [Joins.joined.squashed]
+    after(shortened(tales), pasts) => after(tales, pasts)
+
+fn sameAfter(first: List<List<Apart.Write>>, tale: List<List<Apart.Write>>, pasts: List<List<Int>>, known: List<List<Int>>) -> Bool
+    ? "The story we look for is the newest one."
+    match first == tale
+        false -> true
+        true -> Pasts.within(Pasts.overAll(tale, pasts), List.concat(Pasts.overAll(first, pasts), known))
+
+verify sameAfter law always
+    given first: List<List<Apart.Write>> = [[], Tales.lone(1)]
+    given tale: List<List<Apart.Write>> = [[], Tales.lone(1)]
+    given pasts: List<List<Int>> = [[], [[7, 8], [1, 2]]]
+    given known: List<List<Int>> = [[], [[1, 2], [7, 8], [1, 2]]]
+    because Pasts.besideLeft(Pasts.overAll(tale, pasts), Pasts.overAll(tale, pasts), known)
+    using [Pasts.within.itself, Pasts.besideLeft.always]
+    sameAfter(first, tale, pasts, known) holds
+
+fn told(tale: List<List<Apart.Write>>, tales: List<List<List<Apart.Write>>>, pasts: List<List<Int>>) -> Bool
+    ? "What a story on the list makes true is in the whole."
+    match Tales.has(tales, tale)
+        false -> true
+        true -> Pasts.within(Pasts.overAll(tale, pasts), after(tales, pasts))
+
+fn toldMore(tale: List<List<Apart.Write>>, first: List<List<Apart.Write>>, tales: List<List<List<Apart.Write>>>, pasts: List<List<Int>>) -> Bool
+    ? "If it holds for the rest, it holds with one more."
+    match told(tale, tales, pasts)
+        false -> true
+        true -> told(tale, List.prepend(first, tales), pasts)
+
+verify toldMore law always
+    given tale: List<List<Apart.Write>> = [[], Tales.lone(1)]
+    given first: List<List<Apart.Write>> = [[], Tales.lone(1)]
+    given tales: List<List<List<Apart.Write>>> = [[], [Tales.lone(1), Tales.lone(2)]]
+    given pasts: List<List<Int>> = [[], [[7, 8], [1, 2]]]
+    because sameAfter(first, tale, pasts, after(tales, pasts))
+    because Pasts.besideRight(Pasts.overAll(tale, pasts), Pasts.overAll(first, pasts), after(tales, pasts))
+    using [sameAfter.always, Pasts.besideRight.always]
+    toldMore(tale, first, tales, pasts) holds
+
+fn toldSteps(tale: List<List<Apart.Write>>, tales: List<List<List<Apart.Write>>>, pasts: List<List<Int>>) -> Bool
+    ? "The reason, one by one."
+    match tales
+        [] -> true
+        [next, ..rest] -> Bool.and(toldMore(tale, next, rest, pasts), toldSteps(tale, rest, pasts))
+
+verify toldSteps law always
+    given tale: List<List<Apart.Write>> = [[], Tales.lone(1)]
+    given tales: List<List<List<Apart.Write>>> = [[], [Tales.lone(1), Tales.lone(2)]]
+    given pasts: List<List<Int>> = [[], [[7, 8], [1, 2]]]
+    induction tales
+    using [toldMore.always]
+    toldSteps(tale, tales, pasts) holds
+
+fn toldEnds(tale: List<List<Apart.Write>>, tales: List<List<List<Apart.Write>>>, pasts: List<List<Int>>) -> Bool
+    ? "The reason is enough."
+    match toldSteps(tale, tales, pasts)
+        false -> true
+        true -> told(tale, tales, pasts)
+
+verify toldEnds law always
+    given tale: List<List<Apart.Write>> = [[], Tales.lone(1)]
+    given tales: List<List<List<Apart.Write>>> = [[], [Tales.lone(1), Tales.lone(2)]]
+    given pasts: List<List<Int>> = [[], [[7, 8], [1, 2]]]
+    induction tales
+    using []
+    toldEnds(tale, tales, pasts) holds
+
+verify told law always
+    given tale: List<List<Apart.Write>> = [[], Tales.lone(1)]
+    given tales: List<List<List<Apart.Write>>> = [[], [Tales.lone(1), Tales.lone(2)]]
+    given pasts: List<List<Int>> = [[], [[7, 8], [1, 2]]]
+    because toldSteps(tale, tales, pasts)
+    because toldEnds(tale, tales, pasts)
+    using [toldSteps.always, toldEnds.always]
+    told(tale, tales, pasts) holds
+
+fn moreTales(tales: List<List<List<Apart.Write>>>, others: List<List<List<Apart.Write>>>, pasts: List<List<Int>>) -> Bool
+    ? "More stories, more that may be true."
+    match Tales.within(tales, others)
+        false -> true
+        true -> Pasts.within(after(tales, pasts), after(others, pasts))
+
+fn moreTalesMore(first: List<List<Apart.Write>>, tales: List<List<List<Apart.Write>>>, others: List<List<List<Apart.Write>>>, pasts: List<List<Int>>) -> Bool
+    ? "If it holds for the rest, it holds with one more."
+    match moreTales(tales, others, pasts)
+        false -> true
+        true -> moreTales(List.prepend(first, tales), others, pasts)
+
+verify moreTalesMore law always
+    given first: List<List<Apart.Write>> = [[], Tales.lone(1)]
+    given tales: List<List<List<Apart.Write>>> = [[], [Tales.lone(1), Tales.lone(2)]]
+    given others: List<List<List<Apart.Write>>> = [[], [Tales.lone(2)], [Tales.lone(2), Tales.lone(1)]]
+    given pasts: List<List<Int>> = [[], [[7, 8], [1, 2]]]
+    because told(first, others, pasts)
+    using [told.always, Pasts.within.joined]
+    moreTalesMore(first, tales, others, pasts) holds
+
+fn moreTalesSteps(tales: List<List<List<Apart.Write>>>, others: List<List<List<Apart.Write>>>, pasts: List<List<Int>>) -> Bool
+    ? "The reason, one by one."
+    match tales
+        [] -> true
+        [next, ..rest] -> Bool.and(moreTalesMore(next, rest, others, pasts), moreTalesSteps(rest, others, pasts))
+
+verify moreTalesSteps law always
+    given tales: List<List<List<Apart.Write>>> = [[], [Tales.lone(1), Tales.lone(2)]]
+    given others: List<List<List<Apart.Write>>> = [[], [Tales.lone(2)], [Tales.lone(2), Tales.lone(1)]]
+    given pasts: List<List<Int>> = [[], [[7, 8], [1, 2]]]
+    induction tales
+    using [moreTalesMore.always]
+    moreTalesSteps(tales, others, pasts) holds
+
+fn moreTalesEnds(tales: List<List<List<Apart.Write>>>, others: List<List<List<Apart.Write>>>, pasts: List<List<Int>>) -> Bool
+    ? "The reason is enough."
+    match moreTalesSteps(tales, others, pasts)
+        false -> true
+        true -> moreTales(tales, others, pasts)
+
+verify moreTalesEnds law always
+    given tales: List<List<List<Apart.Write>>> = [[], [Tales.lone(1), Tales.lone(2)]]
+    given others: List<List<List<Apart.Write>>> = [[], [Tales.lone(2)], [Tales.lone(2), Tales.lone(1)]]
+    given pasts: List<List<Int>> = [[], [[7, 8], [1, 2]]]
+    induction tales
+    using []
+    moreTalesEnds(tales, others, pasts) holds
+
+verify moreTales law always
+    given tales: List<List<List<Apart.Write>>> = [[], [Tales.lone(1), Tales.lone(2)]]
+    given others: List<List<List<Apart.Write>>> = [[], [Tales.lone(2)], [Tales.lone(2), Tales.lone(1)]]
+    given pasts: List<List<Int>> = [[], [[7, 8], [1, 2]]]
+    because moreTalesSteps(tales, others, pasts)
+    because moreTalesEnds(tales, others, pasts)
+    using [moreTalesSteps.always, moreTalesEnds.always]
+    moreTales(tales, others, pasts) holds
+
+fn morePasts(tales: List<List<List<Apart.Write>>>, known: List<List<Int>>, pasts: List<List<Int>>) -> Bool
+    ? "More pasts before, more after."
+    match Pasts.within(known, pasts)
+        false -> true
+        true -> Pasts.within(after(tales, known), after(tales, pasts))
+
+fn morePastsMore(first: List<List<Apart.Write>>, tales: List<List<List<Apart.Write>>>, known: List<List<Int>>, pasts: List<List<Int>>) -> Bool
+    ? "If it holds for the rest, it holds with one more."
+    match morePasts(tales, known, pasts)
+        false -> true
+        true -> morePasts(List.prepend(first, tales), known, pasts)
+
+verify morePastsMore law always
+    given first: List<List<Apart.Write>> = [[], Tales.lone(1)]
+    given tales: List<List<List<Apart.Write>>> = [[], [Tales.lone(1), Tales.lone(2)]]
+    given known: List<List<Int>> = [[], [[1, 2], [7, 8], [1, 2]]]
+    given pasts: List<List<Int>> = [[], [[7, 8], [1, 2]]]
+    because Pasts.moved(first, known, pasts)
+    because Pasts.both(Pasts.overAll(first, known), after(tales, known), Pasts.overAll(first, pasts), after(tales, pasts))
+    using [Pasts.moved.always, Pasts.both.always]
+    morePastsMore(first, tales, known, pasts) holds
+
+fn morePastsSteps(tales: List<List<List<Apart.Write>>>, known: List<List<Int>>, pasts: List<List<Int>>) -> Bool
+    ? "The reason, one by one."
+    match tales
+        [] -> true
+        [next, ..rest] -> Bool.and(morePastsMore(next, rest, known, pasts), morePastsSteps(rest, known, pasts))
+
+verify morePastsSteps law always
+    given tales: List<List<List<Apart.Write>>> = [[], [Tales.lone(1), Tales.lone(2)]]
+    given known: List<List<Int>> = [[], [[1, 2], [7, 8], [1, 2]]]
+    given pasts: List<List<Int>> = [[], [[7, 8], [1, 2]]]
+    induction tales
+    using [morePastsMore.always]
+    morePastsSteps(tales, known, pasts) holds
+
+fn morePastsEnds(tales: List<List<List<Apart.Write>>>, known: List<List<Int>>, pasts: List<List<Int>>) -> Bool
+    ? "The reason is enough."
+    match morePastsSteps(tales, known, pasts)
+        false -> true
+        true -> morePasts(tales, known, pasts)
+
+verify morePastsEnds law always
+    given tales: List<List<List<Apart.Write>>> = [[], [Tales.lone(1), Tales.lone(2)]]
+    given known: List<List<Int>> = [[], [[1, 2], [7, 8], [1, 2]]]
+    given pasts: List<List<Int>> = [[], [[7, 8], [1, 2]]]
+    induction tales
+    using []
+    morePastsEnds(tales, known, pasts) holds
+
+verify morePasts law always
+    given tales: List<List<List<Apart.Write>>> = [[], [Tales.lone(1), Tales.lone(2)]]
+    given known: List<List<Int>> = [[], [[1, 2], [7, 8], [1, 2]]]
+    given pasts: List<List<Int>> = [[], [[7, 8], [1, 2]]]
+    because morePastsSteps(tales, known, pasts)
+    because morePastsEnds(tales, known, pasts)
+    using [morePastsSteps.always, morePastsEnds.always]
+    morePasts(tales, known, pasts) holds
+
+fn talesAlike(tales: List<List<List<Apart.Write>>>, others: List<List<List<Apart.Write>>>, pasts: List<List<Int>>) -> Bool
+    ? "The same stories make the same things possible."
+    match Tales.alike(tales, others)
+        false -> true
+        true -> Pasts.alike(after(tales, pasts), after(others, pasts))
+
+verify talesAlike law always
+    given tales: List<List<List<Apart.Write>>> = [[], [Tales.lone(1), Tales.lone(2)]]
+    given others: List<List<List<Apart.Write>>> = [[], [Tales.lone(2)], [Tales.lone(2), Tales.lone(1)]]
+    given pasts: List<List<Int>> = [[], [[7, 8], [1, 2]]]
+    because moreTales(tales, others, pasts)
+    because moreTales(others, tales, pasts)
+    using [moreTales.always]
+    talesAlike(tales, others, pasts) holds
+
+fn pastsAlike(tales: List<List<List<Apart.Write>>>, known: List<List<Int>>, pasts: List<List<Int>>) -> Bool
+    ? "The same pasts before, the same after."
+    match Pasts.alike(known, pasts)
+        false -> true
+        true -> Pasts.alike(after(tales, known), after(tales, pasts))
+
+verify pastsAlike law always
+    given tales: List<List<List<Apart.Write>>> = [[], [Tales.lone(1), Tales.lone(2)]]
+    given known: List<List<Int>> = [[], [[1, 2], [7, 8], [1, 2]]]
+    given pasts: List<List<Int>> = [[], [[7, 8], [1, 2]]]
+    because morePasts(tales, known, pasts)
+    because morePasts(tales, pasts, known)
+    using [morePasts.always]
+    pastsAlike(tales, known, pasts) holds
+
+fn metAlike(lives: List<List<List<Apart.Write>>>, known: List<List<Int>>, pasts: List<List<Int>>) -> Bool
+    ? "After a meeting the engine and the whole history allow the same."
+    match Pasts.alike(known, pasts)
+        false -> true
+        true -> Pasts.alike(after(gather(shortened(lives)), known), after(every(lives), pasts))
+
+verify metAlike law always
+    given lives: List<List<List<Apart.Write>>> = [[], [Tales.lone(1), Tales.lone(2), Tales.lone(3)]]
+    given known: List<List<Int>> = [[], [[1, 2], [7, 8], [1, 2]]]
+    given pasts: List<List<Int>> = [[], [[7, 8], [1, 2]]]
+    because gathered(lives)
+    because talesAlike(gather(shortened(lives)), shortened(every(lives)), known)
+    because after(shortened(every(lives)), known) == after(every(lives), known)
+    because Pasts.alike(after(gather(shortened(lives)), known), after(every(lives), known))
+    because pastsAlike(every(lives), known, pasts)
+    because Pasts.linkedUp(after(gather(shortened(lives)), known), after(every(lives), known), after(every(lives), pasts))
+    using [gathered.always, talesAlike.always, pastsAlike.always, after.ofShortened, Pasts.linkedUp.always]
+    metAlike(lives, known, pasts) holds
+
+fn metAfter(writes: List<Apart.Write>, lives: List<List<List<Apart.Write>>>, known: List<List<Int>>, pasts: List<List<Int>>) -> Bool
+    ? "The same with what the meeting itself writes."
+    match Pasts.alike(known, pasts)
+        false -> true
+        true -> Pasts.alike(Pasts.once(Pasts.overAll([writes], after(gather(shortened(lives)), known))), Pasts.overAll([writes], after(every(lives), pasts)))
+
+verify metAfter law always
+    given writes: List<Apart.Write> = [[], [Apart.Write(place = 1, value = 4)]]
+    given lives: List<List<List<Apart.Write>>> = [[], [Tales.lone(1), Tales.lone(2), Tales.lone(3)]]
+    given known: List<List<Int>> = [[], [[1, 2], [7, 8], [1, 2]]]
+    given pasts: List<List<Int>> = [[], [[7, 8], [1, 2]]]
+    because metAlike(lives, known, pasts)
+    because Pasts.movedAlike([writes], after(gather(shortened(lives)), known), after(every(lives), pasts))
+    because Pasts.alike(Pasts.once(Pasts.overAll([writes], after(gather(shortened(lives)), known))), Pasts.overAll([writes], after(gather(shortened(lives)), known)))
+    because Pasts.linkedUp(Pasts.once(Pasts.overAll([writes], after(gather(shortened(lives)), known))), Pasts.overAll([writes], after(gather(shortened(lives)), known)), Pasts.overAll([writes], after(every(lives), pasts)))
+    using [metAlike.always, Pasts.movedAlike.always, Pasts.once.alike, Pasts.linkedUp.always]
+    metAfter(writes, lives, known, pasts) holds
+
