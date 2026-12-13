@@ -1,0 +1,189 @@
+"""python3 -m unittest"""
+import os
+import pathlib
+import subprocess
+import sys
+import unittest
+
+from pomny import Memory, PomnyError, Program, World
+from .compare import compare
+from .random_programs import random_program
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+SECONDS = float(os.environ.get("POMNY_SECONDS", 1))      # per program; raise it for a longer hunt
+
+
+def world(source, *events):
+    w = World(Memory(Program(source)))
+    for e in events:
+        w.happen(e)
+    return w
+
+
+class Examples(unittest.TestCase):
+    def test_answers_match_the_full_history(self):
+        for f in sorted((ROOT / "examples").glob("*.pomny")):
+            with self.subTest(f.stem):
+                self.assertGreater(compare(f.read_text(encoding="utf-8"), SECONDS)[0], 0)
+
+    def test_demos_run_without_refusals(self):
+        for f in sorted((ROOT / "examples").glob("*.events")):
+            with self.subTest(f.stem):
+                w = world(f.with_suffix(".pomny").read_text(encoding="utf-8"))
+                for line in f.read_text(encoding="utf-8").splitlines():
+                    if line.split("--")[0].strip() and "refused" not in line:
+                        w.happen(line.split("--")[0].strip())
+
+
+class Readme(unittest.TestCase):
+    def test_programs_and_outputs_are_real(self):
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        for name in ("letter", "purse", "love"):
+            with self.subTest(name):
+                self.assertIn((ROOT / f"examples/{name}.pomny").read_text(encoding="utf-8").strip(), readme)
+                out = subprocess.run([sys.executable, "-m", "pomny", "run", f"examples/{name}.pomny", "--events", f"examples/{name}.events"], cwd=ROOT, capture_output=True, text=True)
+                self.assertIn(out.stdout.strip(), readme)
+
+
+class RandomPrograms(unittest.TestCase):
+    def test_answers_match_the_full_history(self):
+        ran = 0
+        for seed in range(int(60 * SECONDS)):
+            source = random_program(seed)
+            try:
+                memory = Memory(Program(source), limit=3000)
+            except PomnyError:
+                continue
+            ran += 1
+            compare(source, SECONDS / 5, seed, memory=memory)
+        self.assertGreater(ran, 5)
+
+
+class OnceBroken(unittest.TestCase):
+    def test_a_phase_can_end_at_a_meeting(self):
+        source = """
+kind U = Ola, Jan
+apart U until sync
+until sync
+    happen
+        ping U
+    ask
+        U : ping ever
+always
+    happen
+        sync
+    ask
+        U : sync ever
+"""
+        w = world(source, "ping Ola", "sync")
+        self.assertFalse(w.may(("ping", "Jan")))
+        self.assertEqual(w.answers(), {("Ola", "sync ever"): ("yes",), ("Jan", "sync ever"): ("yes",)})
+        compare(source, SECONDS)
+
+    def test_one_person_is_never_two_people(self):
+        source = """
+kind U = Ola, Jan, Ewa
+apart U until sync
+happen
+    set U
+    sync
+word
+    who = U of last set
+ask
+    U : who, maybe(who is Ola and who is Jan), maybe(who is Ola)
+"""
+        a = world(source, "set Ola", "set Jan", "set Ewa", "sync").answers()
+        self.assertEqual(a["Ola", "who"], ("Ewa", "Jan", "Ola"))
+        self.assertEqual(a["Ola", "maybe(who is Ola and who is Jan)"], ("no",))
+        self.assertEqual(a["Ola", "maybe(who is Ola)"], ("yes",))
+        compare(source, SECONDS)
+
+    def test_numbers_asked_only_about_things(self):
+        for total, events in (("sum of N over add", ["add 4", "make"]), ("number of M with alive(M)", ["add 1", "make", "make"])):
+            source = f"""
+kind M
+kind N = 1..
+happen
+    make new M
+    add N
+word
+    alive(M) = make M ever
+    total    = {total}
+    value(M) = total, while alive(M)
+ask
+    user : each M: value(M)
+"""
+            self.assertEqual(world(source, *events).answers()["user", "value(n1)"], ("4",) if "sum" in total else ("2",))
+            compare(source, SECONDS)
+
+    def test_roles_share_one_kind(self):
+        source = """
+kind T
+happen
+    rename from:T to:T
+ask
+    user : from of last rename, to of last rename
+"""
+        self.assertEqual(world(source, "rename old new").answers(), {("user", "from of last rename"): ("old",), ("user", "to of last rename"): ("new",)})
+
+    def test_typos_are_errors(self):
+        base = "kind U = Ola, Jan\nkind N = 1, 2\nhappen score U N\nword points(U) = N of last score U\n"
+        with self.assertRaises(PomnyError):
+            Program(base + "ask user : U of higest points(U)")
+        w = world(base + "ask user : U of highest points(U)")
+        for bad in ("score Ola 1 2", "score Ola", "score Ewa 1", "skore Ola 1"):
+            with self.assertRaises(PomnyError, msg=bad):
+                w.happen(bad)
+
+
+class Refused(unittest.TestCase):
+    """Programs that must not run, and a piece of the reason the author gets."""
+    cases = {
+        "can change before you sync": "kind U = Ola, Jan\nkind N = 1..\napart U until sync\nhappen\n  put U N\n  spend U N if pot >= N\n  sync\nword pot = sum of N over put - sum of N over spend\nask U : pot",
+        "surely or maybe": "kind U = Ola, Jan\napart U until sync\nhappen\n  on U\n  off U if on since last off\n  sync\nask U : on ever",
+        "defined through itself": "happen a\nword x = not x\nask user : x",
+        "nobody asks": "happen a",
+        "not an event": "happen a\nask user : b ever",
+        "I don't know the word": "happen a\nask user : c",
+        "two arguments called the same": "kind U = Ola, Jan\nhappen pay U U\nask user : pay ever",
+        "about a single M": "kind M\nkind N = 1..\nhappen make new M\nhappen add M N\nask user : each M: sum of N over add M, while make M ever",
+        "about two things": "kind M\nhappen make new M\nhappen link M to:M\nask user : each M: link M ever",
+        "not used inside": "happen add\nask user : surely(sum of 1 over add > 0)",
+        "can't be an answer": "kind M\nhappen make new M\nask user : each M: M of last make M",
+        "compared, and something": "kind T\nhappen say T if T > 0\nask user : say ever",
+        "ranked, and something": "kind U = Ola, Jan\nkind C = red, blue\nhappen a U C\nask user : U of highest (C of last a U)",
+        "needs a kind after it": "happen make new\nask user : make ever",
+        "x-loop' is defined through itself": "happen a\nword x = a ever\nending W-loop = W-loop\nask user : x-loop",
+        "more than 50 words deep": "happen a\n" + "\n".join(f"word x{i} = x{i + 1}" for i in range(61)) + "\nword x61 = a ever\nask user : x0",
+        "does not mention": "kind U = Ola, Jan\nhappen a U\nask user : each U: a ever",
+    }
+
+    def test_reasons(self):
+        for reason, source in self.cases.items():
+            with self.subTest(reason), self.assertRaisesRegex(PomnyError, reason):
+                Memory(Program(source))
+
+
+class Forgetting(unittest.TestCase):
+    letter = (ROOT / "examples/letter.pomny").read_text(encoding="utf-8")
+
+    def test_nothing_is_left_of_a_burned_letter(self):
+        w = world(self.letter, "write Ola I miss you", "open Jan n1")
+        self.assertEqual(w.remembers()["texts"], 1)
+        w.happen("burn Ola n1")
+        self.assertEqual((w.remembers()["texts"], w.remembers()["things"]), (0, 0))
+        self.assertTrue(w.same_as(World(w.memory)))
+
+    def test_different_pasts_one_world(self):
+        love = (ROOT / "examples/love.pomny").read_text(encoding="utf-8")
+        m = Memory(Program(love))
+        a, b = World(m), World(m)
+        for e in ["love Ola", "pass Jan", "meet"]:
+            a.happen(e)
+        for e in ["pass Ola", "pass Jan", "meet"]:
+            b.happen(e)
+        self.assertTrue(a.same_as(b))
+
+
+if __name__ == "__main__":
+    unittest.main()

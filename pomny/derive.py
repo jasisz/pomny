@@ -1,0 +1,313 @@
+"""Deriving the memory: which pasts differ in some answer or permission, now or later, and which are the same.
+
+A state of the analysis is the shared past seen together with at most one thing. Real things then each keep one state.
+"""
+from collections import deque
+from fractions import Fraction
+
+from .meaning import after, interleave, settle, value, write
+from .syntax import HIDDEN, NO, NONE, OPEN, THING, YES, PomnyError, matches, outside_modes, walk
+
+
+class Basis:
+    """Independent rows of exact fractions; split(x) writes x with them."""
+    def __init__(self):
+        self.rows, self.reduced = [], []
+
+    def split(self, x):
+        x, c = [Fraction(a) for a in x], [Fraction(0)] * len(self.rows)
+        for pivot, row, how in self.reduced:
+            if x[pivot]:
+                t = x[pivot]
+                x = [a - t * b for a, b in zip(x, row)]
+                for i, q in enumerate(how):
+                    c[i] += t * q
+        return x, c
+
+    def add(self, x):
+        rest, c = self.split(x)
+        pivot = next((i for i, a in enumerate(rest) if a), None)
+        if pivot is None:
+            return False
+        self.reduced.append((pivot, [a / rest[pivot] for a in rest], [-q / rest[pivot] for q in c] + [1 / rest[pivot]]))
+        self.rows.append(x)
+        return True
+
+
+class Memory:
+    def __init__(self, program, limit=200_000):
+        self.program, self.limit = program, limit
+        self.apart = len(program.people) if program.apart else 0
+        self._registers()
+        self._explore()
+        self._live_texts()
+        self._merge()
+        self._dead_things()
+        self._numbers()
+
+    # ---------------------------------------------------------------- what has to be followed
+    def _registers(self):
+        """Registers settled together in one expression are followed together, so their values never get mixed up."""
+        p = self.program
+        roots = list(p.roots())
+        regs = list(dict.fromkeys(y for x in roots for y in walk(x) if y[0] in ("last", "since")))
+        group = {r: r for r in regs}
+
+        def find(r):
+            while group[r] != r:
+                r = group[r]
+            return r
+        scopes = roots + [y[2] for x in roots for y in walk(x) if y[0] == "mode"] + [y[1] for x in roots for y in walk(x) if y[0] == "count"]
+        for x in scopes:
+            together = [y for y in outside_modes(x) if y[0] in ("last", "since")]
+            for r in together[1:]:
+                group[find(r)] = find(together[0])
+        self.groups = [[r for r in regs if find(r) == g] for g in regs if find(g) == g]
+        self.place = {r: (i, j) for i, g in enumerate(self.groups) for j, r in enumerate(g)}
+        self.counts = list(dict.fromkeys(y for x in roots for y in walk(x) if y[0] == "count"))
+        self.writes = {e: [self._writes(e, g) for g in self.groups] for e in p.events}
+
+    @staticmethod
+    def _writes(event, group):
+        out = []
+        for j, r in enumerate(group):
+            if r[0] == "last":
+                for name, binds, i in r[1]:
+                    if matches(event, (name, binds)):
+                        out.append((j, f"#new{i}" if event[1 + i] == OPEN else event[1 + i]))
+                        break
+            elif any(matches(event, q) for q in r[1]):
+                out.append((j, YES))
+            elif any(matches(event, q) for q in r[2]):
+                out.append((j, NO))
+        return tuple(out)
+
+    # ---------------------------------------------------------------- one state
+    def _views(self, state):
+        """views[person][group] = every possible vector of register values, as far as that person can tell."""
+        if not self.apart:
+            return [[common for common, _ in state[1]]]
+        return [[frozenset(self._replay(v, tails[d]) for v in common) for common, tails in state[1]] for d in range(self.apart)]
+
+    @staticmethod
+    def _replay(v, tail):
+        for w in tail:
+            v = write(v, w)
+        return v
+
+    def _values(self, x, d, views):
+        group = next((self.place[y][0] for y in outside_modes(x) if y[0] in ("last", "since")), None)
+        settled = lambda mode, y: settle(mode, self._values(y, d, views))
+        number = lambda y: ("linear", 0, (((y, 0 if y[0] == "arg" else d), 1),))
+        if group is None:
+            return {value(x, None, settled, number)}
+        return {value(x, lambda r: v[self.place[r][1]], settled, number) for v in views[d][group]}
+
+    def _step(self, state, event):
+        p, d, groups = self.program, self.program.who(event), []
+        for (common, tails), changes in zip(state[1], self.writes[event]):
+            if not self.apart:
+                common = frozenset(write(v, changes) for v in common)
+            elif event[0] == p.sync:
+                common = frozenset(write(v, changes) for v in interleave(common, tails))
+                tails = ((),) * self.apart
+            else:
+                tails = tails[:d] + (after(tails[d], changes),) + tails[d + 1:]
+            groups.append((common, tails))
+        names = {}
+        for common, tails in groups:
+            for v in [x for vec in sorted(common) for x in vec] + [x for t in tails for w in t for _, x in w]:
+                if v.startswith("#"):
+                    names.setdefault(v, f"#{len(names)}")
+        r = lambda v: names.get(v, v)
+        groups = tuple((frozenset(tuple(map(r, vec)) for vec in common), tuple(tuple(tuple((i, r(x)) for i, x in w) for w in t) for t in tails)) for common, tails in groups)
+        return (state[0] or event[0] == p.maker, groups), {new: old for old, new in names.items()}
+
+    # ---------------------------------------------------------------- every state
+    def _explore(self):
+        p = self.program
+        nobody = ((),) * self.apart
+        start = (False, tuple((frozenset([tuple(NONE if r[0] == "last" else NO for r in g)]), nobody) for g in self.groups))
+        ids, todo = {start: 0}, deque([start])
+        self.made, self.shared_obs, self.thing_obs, self.next, self.weights, self.conditions, self.counted = [], [], [], [], [], [], []
+        while todo:
+            state = todo.popleft()
+            views = self._views(state)
+            obs = {}
+            for person, questions in p.questions.items():
+                d = p.asker(person)
+                for label, x in questions.items():
+                    gone = p.closes.get((person, label))
+                    if not gone or self._values(gone, d, views) != {YES}:
+                        obs[person, label] = tuple(sorted(self._values(x, d, views), key=repr))
+            self.made.append(state[0])
+            self.thing_obs.append({k: v for k, v in obs.items() if THING in k[1]})
+            self.shared_obs.append({k: v for k, v in obs.items() if THING not in k[1]})
+            self.counted.append({(c, d): int(self._values(c[1], d, views) == {YES}) for c in self.counts for d in range(len(views))})
+            steps, weights, conditions = {}, {}, {}
+            for e in p.events:
+                d = p.who(e)
+                if state[0] if e[0] == p.maker else p.about_thing(e) and not state[0]:
+                    continue
+                if self._values(p.guards[e], d, views) != {YES}:
+                    continue
+                left = [next(iter(self._values(c, d, views))) for c in p.number_guards[e]]
+                if NO in left or NONE in left:
+                    continue
+                conditions[e] = [c for c in left if c != YES]
+                for s in p.sums:
+                    w = p.weights.get((s, e))
+                    if w:
+                        v = w if w[0] == "arg" else next(iter(self._values(w, d, views)))
+                        if v == NONE:
+                            raise PomnyError(f"sum of {s[1]}: there is nothing to add yet when '{e[0]}' happens")
+                        weights[s, e] = v if w[0] == "arg" else int(v)
+                new, names = self._step(state, e)
+                if new not in ids:
+                    ids[new] = len(ids)
+                    todo.append(new)
+                    if len(ids) > self.limit:
+                        raise PomnyError(f"this program has more than {self.limit} different situations; that is too many for this version")
+                steps[e] = (ids[new], names)
+            self.next.append(steps)
+            self.weights.append(weights)
+            self.conditions.append(conditions)
+        self.explored = len(ids)
+
+    def _live_texts(self):
+        """A text is kept only while somebody can still be shown it."""
+        about = self.program.about_thing
+        size = range(len(self.next))
+        texts = lambda obs: {v for vs in obs.values() for v in vs if isinstance(v, str) and v.startswith("#")}
+
+        def needed(obs, follow):
+            live, back = [texts(o) for o in obs], [[] for _ in size]
+            for i in size:
+                for e, (k, names) in self.next[i].items():
+                    if follow(e):
+                        back[k].append((i, names))
+            todo = deque(i for i in size if live[i])
+            while todo:
+                k = todo.popleft()
+                for i, names in back[k]:
+                    more = {names[a] for a in live[k] if not names[a].startswith("#new")} - live[i]
+                    if more:
+                        live[i] |= more
+                        todo.append(i)
+            return live
+        thing = needed(self.thing_obs, lambda e: True)
+        shared = needed(self.shared_obs, lambda e: not about(e))
+        self.live = [thing[i] if self.made[i] else thing[i] | shared[i] for i in size]
+
+    def _merge(self):
+        """Two situations are one when no answer and no permission, now or later, tells them apart."""
+        about, size = self.program.about_thing, range(len(self.next))
+        mine = lambda i, table: sorted(((k, v) for k, v in table[i].items() if not self.made[i] or about(k if isinstance(k[0], str) else k[1])), key=repr)
+        steps = [sorted(((e, k, tuple(sorted((a, names[a]) for a in self.live[k]))) for e, (k, names) in self.next[i].items()), key=lambda s: repr(s[0])) for i in size]
+
+        def number(keys):
+            seen = {}
+            return [seen.setdefault(k, len(seen)) for k in keys], len(seen)
+        cls, n = number(repr((self.made[i], sorted(self.thing_obs[i].items(), key=repr), () if self.made[i] else sorted(self.shared_obs[i].items(), key=repr), [s[0] for s in steps[i]], mine(i, self.conditions), mine(i, self.weights), list(self.counted[i].values()))) for i in size)
+        while True:
+            cls, m = number((cls[i], tuple((cls[k], t) for _, k, t in steps[i])) for i in size)
+            if m == n:
+                break
+            n = m
+        first = {}
+        for i in size:
+            first.setdefault(cls[i], i)
+        pick = [first[c] for c in range(n)]
+        self.next = [{e: (cls[k], {a: names[a] for a in self.live[k]}) for e, (k, names) in self.next[i].items()} for i in pick]
+        for t in ("made", "thing_obs", "shared_obs", "weights", "conditions", "counted", "live"):
+            setattr(self, t, [getattr(self, t)[i] for i in pick])
+        self.start = cls[0]
+        self.situations = n
+
+    # ---------------------------------------------------------------- things nobody can see or touch again
+    def silent(self, key, answers):
+        """Is this what you would hear about a thing that never existed?"""
+        person, label = key
+        if answers == (HIDDEN,):
+            return True
+        return answers in ((NONE,), (NO,)) and not any(y[0] == "visible" for y in walk(self.program.questions[person][label]))
+
+    def _dead_things(self):
+        about, size = self.program.about_thing, range(len(self.next))
+        for i in size:
+            for k, v in self.thing_obs[i].items():
+                if not self.made[i] and not self.silent(k, v):
+                    raise PomnyError(f"'{k[1].replace(THING, self.program.thing)}' has an answer even for a {self.program.thing} that was never made; add 'while' to say when it makes sense")
+        dead = {i for i in size if self.made[i] and all(self.silent(k, v) for k, v in self.thing_obs[i].items()) and not any(about(e) for e in self.next[i])}
+        while True:
+            smaller = {i for i in dead if all(k in dead for k, _ in self.next[i].values())}
+            if smaller == dead:
+                break
+            dead = smaller
+        self.dead = dead
+
+    # ---------------------------------------------------------------- numbers: the fewest that still give every answer
+    def _numbers(self):
+        p, about, size = self.program, self.program.about_thing, range(len(self.next))
+        pairs, todo = set(), [(i, k) for i in size if not self.made[i] for e, (k, _) in self.next[i].items() if e[0] == p.maker]
+        while todo:
+            pair = todo.pop()
+            if pair in pairs:
+                continue
+            pairs.add(pair)
+            shared, thing = pair
+            for e, (k, _) in self.next[thing].items():
+                if about(e):
+                    todo.append((shared, k))
+                elif e in self.next[shared]:
+                    todo.append((self.next[shared][e][0], k))
+        self.gone = {}
+        for shared, thing in sorted(pairs):
+            if thing in self.dead:
+                self.gone.setdefault(shared, []).append(thing)
+        numbers = lambda obs: {v for vs in obs.values() for v in vs if isinstance(v, tuple)}
+        needed = [numbers(self.shared_obs[i]) | {c for cs in self.conditions[i].values() for c in cs} for i in size]
+        for shared, thing in pairs:
+            needed[shared] |= numbers(self.thing_obs[thing]) | {c for e, cs in self.conditions[thing].items() if about(e) for c in cs}
+        self.parts = [(s, d) for s in p.sums for d in range(1 + self.apart)]
+        self.gone_basis = {i: Basis() for i in self.gone}
+        self.sum_basis = {i: Basis() for i in size if not self.made[i]}
+        todo, before = deque(), {}
+        for i in self.sum_basis:
+            for e, (k, _) in self.next[i].items():
+                if not about(e):
+                    before.setdefault(k, []).append((i, e))
+            for y in sorted(needed[i], key=repr):
+                if i in self.gone and self.gone_basis[i].add(self.gone_row(y, i)):
+                    todo.append((0, i, len(self.gone_basis[i].rows) - 1))
+                if self.sum_basis[i].add(self.sum_row(y)):
+                    todo.append((1, i, len(self.sum_basis[i].rows) - 1))
+        while todo:
+            kind, k, j = todo.popleft()
+            at = None if kind else dict(zip(self.gone[k], self.gone_basis[k].rows[j]))
+            for i, e in before.get(k, []):
+                if kind:
+                    new = self.sum_basis[i].add(self.pull_back(self.sum_basis[k].rows[j], e))
+                else:
+                    new = i in self.gone and self.gone_basis[i].add([at[self.next[x][e][0]] for x in self.gone[i]])
+                if new:
+                    todo.append((kind, i, len((self.sum_basis if kind else self.gone_basis)[i].rows) - 1))
+
+    def gone_row(self, number, shared):
+        """How much each kind of forgotten thing still adds to this number."""
+        return [sum(c * self.counted[x][k] for k, c in number[2] if k[0][0] == "count") for x in self.gone.get(shared, [])]
+
+    def sum_row(self, number):
+        """Everyone knows what was shared at the last meeting and what they did on their own since."""
+        row = dict.fromkeys(self.parts, 0)
+        for (x, d), c in number[2]:
+            if x[0] == "sum":
+                row[x, 0] += c
+                if self.apart:
+                    row[x, 1 + d] += c
+        return [row[q] for q in self.parts]
+
+    def pull_back(self, row, event):
+        """The same number, written with the sums from just before the event."""
+        at = dict(zip(self.parts, row))
+        return [0 if any(matches(event, q) for q in s[3]) else at[s, 0] if self.apart and event[0] == self.program.sync else at[s, d] for s, d in self.parts]

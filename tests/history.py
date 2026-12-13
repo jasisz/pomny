@@ -1,0 +1,162 @@
+"""The slow, obvious way to run a program: keep every event and try every possible order.
+
+Only the reader is shared with the real engine. Everything about meaning is written here a second time, on purpose.
+"""
+
+
+def fits(event, pattern, thing):
+    return event[0] == pattern[0] and all(event[1 + i] == (thing if v == "@" else v) for i, v in pattern[1])
+
+
+def parts(x, inside=False):
+    """Registers that belong to x itself: not those under surely/maybe, number of, or sum of."""
+    if isinstance(x, tuple) and x:
+        if x[0] in ("last", "since"):
+            yield x
+        elif x[0] not in ("mode", "count", "sum"):
+            for y in x:
+                yield from parts(y)
+
+
+def merged(queues):
+    """All ways to shuffle the queues together."""
+    queues = [q for q in queues if q]
+    if not queues:
+        yield ()
+    for i, q in enumerate(queues):
+        for rest in merged(queues[:i] + [q[1:]] + queues[i + 1:]):
+            yield (q[0],) + rest
+
+
+class History:
+    def __init__(self, program):
+        self.p, self.events = program, []
+
+    def who(self, e):
+        p = self.p
+        return None if not p.apart or e[0] == p.sync else e[1 + p.arg_names[e[0]].index(p.apart)]
+
+    def made(self):
+        return [e[1 + self.p.arg_kinds[e[0]].index(self.p.thing)] for e in self.events if e[0] == self.p.maker]
+
+    def add(self, e):
+        self.events.append(e)
+
+    def orders(self, me, keep, events):
+        """Every order of the kept events that `me` has to reckon with."""
+        if not self.p.apart:
+            return {tuple(e for e in events if keep(e))}
+        people = self.p.kinds[self.p.apart]
+        done, seg = {()}, {u: () for u in people}
+        for e in events:
+            if e[0] == self.p.sync:
+                tail = (e,) if keep(e) else ()
+                ways = set(merged(list(seg.values())))
+                done = {a + b + tail for a in done for b in ways}
+                seg = {u: () for u in people}
+            elif keep(e):
+                seg[self.who(e)] += (e,)
+        return {a + seg.get(me, ()) for a in done}
+
+    def seen(self, me, events):
+        """Positions of the events `me` knows about."""
+        if not self.p.apart:
+            return range(len(events))
+        last = max((i for i, e in enumerate(events) if e[0] == self.p.sync), default=-1)
+        return [i for i, e in enumerate(events) if i <= last or self.who(e) == me]
+
+    def possible(self, x, me, thing=None, args=None, events=None):
+        events = self.events if events is None else events
+        pats = [(q[0], q[1]) for r in parts(x) for q in (r[1] + (r[2] if r[0] == "since" else ()))]
+        return {self.value(x, o, me, thing, args, events) for o in self.orders(me, lambda e: any(fits(e, q, thing) for q in pats), events)}
+
+    def value(self, x, order, me, thing, args, events):
+        go = lambda y: self.value(y, order, me, thing, args, events)
+        k = x[0]
+        if k == "const":
+            return x[1]
+        if k == "arg":
+            return args[x[1]]
+        if k == "last":
+            for e in reversed(order):
+                for name, binds, i in x[1]:
+                    if fits(e, (name, binds), thing):
+                        return e[1 + i]
+            return "none"
+        if k == "since":
+            for e in reversed(order):
+                if any(fits(e, q, thing) for q in x[1]):
+                    return "yes"
+                if any(fits(e, q, thing) for q in x[2]):
+                    return "no"
+            return "no"
+        if k == "mode":
+            vs = self.possible(x[2], me, thing, args, events)
+            if x[1] == "surely":
+                return "yes" if vs == {"yes"} else "no"
+            return "yes" if "yes" in vs or "hidden" in vs else "no"
+        if k == "count":
+            return sum(self.possible(x[1], me, t, args, events) == {"yes"} for t in self.made())
+        if k == "sum":
+            total = 0
+            for i in self.seen(me, events):
+                e = events[i]
+                if any(fits(e, q, thing) for q in x[3]):
+                    total = 0
+                if fits(e, x[2], thing):
+                    p = self.p
+                    kinds = p.arg_kinds[e[0]]
+                    plain = (e[0],) + tuple("@" if q == p.thing else "#" if q in p.open else a for q, a in zip(kinds, e[1:]))
+                    its = e[1 + kinds.index(p.thing)] if p.thing in kinds else None
+                    v, = self.possible(p.weights[x, plain], self.who(e) or me, its, dict(zip(p.arg_names[e[0]], e[1:])), events[:i])
+                    total += int(v)
+            return total
+        if k == "highest":
+            score = {name: int(v) for name, y in x[1] if (v := go(y)) != "none"}
+            top = [n for n in score if score[n] == max(score.values())]
+            return "none" if not top else top[0] if len(top) == 1 else "tie"
+        if k == "if":
+            return go(x[1]) if go(x[2]) == "yes" else "none"
+        if k == "visible":
+            return go(x[1]) if go(x[2]) == "yes" else "hidden"
+        if k == "not":
+            return {"yes": "no", "hidden": "hidden"}.get(go(x[1]), "yes")
+        if k == "is":
+            a = go(x[1])
+            return "hidden" if a == "hidden" else "yes" if a == (thing if x[2] == "@" else x[2]) else "no"
+        a, b = (go(x[2]), go(x[3])) if k == "cmp" else (go(x[1]), go(x[2]))
+        if k == "and":
+            return "yes" if a == b == "yes" else "no" if {a, b} - {"yes", "hidden"} else "hidden"
+        if k == "or":
+            return "yes" if "yes" in (a, b) else "hidden" if "hidden" in (a, b) else "no"
+        if "hidden" in (a, b):
+            return "hidden"
+        if "none" in (a, b):
+            return "none"
+        a, b = int(a), int(b)
+        if k == "cmp":
+            return "yes" if {">=": a >= b, "<=": a <= b, ">": a > b, "<": a < b}[x[1]] else "no"
+        return str({"plus": a + b, "minus": a - b, "gap": abs(a - b)}[k])
+
+    def may(self, e):
+        p = self.p
+        kinds = p.arg_kinds[e[0]]
+        if any(int(a) < p.minimum[k] for k, a in zip(kinds, e[1:]) if k in p.minimum):
+            return False
+        plain = (e[0],) + tuple("@" if k == p.thing else "#" if k in p.open else a for k, a in zip(kinds, e[1:]))
+        thing = e[1 + kinds.index(p.thing)] if p.thing in kinds else None
+        if e[0] != p.maker and thing is not None and thing not in self.made():
+            return False
+        me = self.who(e) or p.people[0]
+        args = dict(zip(p.arg_names[e[0]], e[1:]))
+        return all(self.possible(c, me, thing, args) == {"yes"} for c in [p.guards[plain], *p.number_guards[plain]])
+
+    def answers(self):
+        out = {}
+        for person, questions in self.p.questions.items():
+            for label, x in questions.items():
+                for t in self.made() if "@" in label else [None]:
+                    gone = self.p.closes.get((person, label))
+                    if not gone or self.possible(gone, person, t) != {"yes"}:
+                        out[person, label.replace("@", t or "")] = tuple(sorted(map(str, self.possible(x, person, t))))
+        return out
