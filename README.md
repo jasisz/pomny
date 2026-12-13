@@ -321,7 +321,7 @@ What binds first: `is` and comparisons, then `not`, `and`, `or`, and `, while` l
 
 ## What it works for
 
-A Pomny program is a finite automaton with a few counters. Anything with a listed set of values ends up in a finite number of situations, which can grow quickly: the engine gives up at 200,000. Numbers can be added up, counted and compared, but a comparison can't go inside `or` or `not`. Texts are only carried. There can be any number of things made with `new`, but only of one kind, and each lives on its own.
+A Pomny program is a finite automaton with a few counters. Anything with a listed set of values ends up in a finite number of situations, which can grow quickly: the engine gives up at 200,000. Questions that have nothing to do with each other don't multiply, each such part has its own situations. Numbers can be added up, counted and compared, but a comparison can't go inside `or` or `not`. Texts are only carried. There can be any number of things made with `new`, but only of one kind, and each lives on its own.
 
 So permissions, reservations, simple games and workflows fit. "The five newest letters", searching in a text or connecting two things do not.
 
@@ -372,10 +372,10 @@ Other pieces are just as old. Reading facts off events goes back to the [event c
 Pomny is an alpha, and the language may still change. It is written in [Aver](https://github.com/jasisz/aver), a language with laws the compiler can prove. Some of the engine in [`aver/`](aver) is proved:
 
 - The core covers yes/no words, last values, `if`, `surely` and `maybe`, and any number of people who live `apart` and meet as often as they like. For every program in it, and whatever happens, forgetting changes nothing: the answers and the allowed events are the same as with the full history.
-- Finding the situations is not proved, but a small check accepts or rejects the result, and the check is. A program whose questions have nothing to do with each other is split into parts first. The check covers that too: the parts together say exactly what the whole program would.
+- Finding the situations is not proved, but a small check accepts or rejects the result, and the check is. A program whose questions have nothing to do with each other is split into parts first, and they can run side by side, each with its own table. The check covers that too: the parts together say exactly what the whole program would.
 - Sums read from memory are the same as those read from the full history. This part is not connected to the rest yet.
 
-The rest is only tested: reading `.pomny` files, `still possible`, numbers and texts in a whole program, things made with `new` and questions that end with `until`.
+The rest is only tested: reading `.pomny` files, turning the checked tables into the answers you see, `still possible`, numbers and texts in a whole program, things made with `new` and questions that end with `until`.
 
 There is no saving to disk and no network. Pomny simulates both sides of a missing link in one process. Memory is not promised to be minimal, and it can grow with the number of live things and the length of their texts.
 
