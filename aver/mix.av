@@ -2,8 +2,8 @@ module Mix
     intent =
         "A program, run whole or as a few smaller ones side by side."
         "A part is already a table. Where every part is, is all there is to remember."
-    exposes [Part, Game, Spot, alone, begin, step, shows, run, events, right, rightAll, known, places, sure, truthful]
-    depends [Lives, Rows, Split]
+    exposes [Part, Game, Spot, mixed, begin, step, shows, run, events, right, rightAll, known, places, sure, truthful, shown, follow]
+    depends [Forget, Lives, Rows, Split]
     effects []
 
 record Part
@@ -19,12 +19,12 @@ type Spot
     Alone(Lives.World)
     Side(List<Int>)
 
-fn alone(program: Lives.Program) -> Game
-    ? "The program taken whole."
-    Game(program = program, parts = [])
+fn mixed(program: Lives.Program, parts: List<Part>) -> Game
+    ? "The program with these parts."
+    Game(program = program, parts = parts)
 
-verify alone
-    alone(Split.sample()).parts => []
+verify mixed
+    mixed(Split.sample(), []) => Game(program = Split.sample(), parts = [])
 
 fn side(place: Int) -> Part
     ? "For the examples: a part that says yes to everything."
@@ -303,7 +303,7 @@ verify run law alone
     given attempts: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
     induction attempts
     using []
-    run(alone(program), attempts) => Spot.Alone(Lives.run(program, attempts))
+    run(mixed(program, []), attempts) => Spot.Alone(Lives.run(program, attempts))
 
 verify run law sideBySide
     given first: Part = [side(0)]
@@ -312,13 +312,26 @@ verify run law sideBySide
     given attempts: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
     induction attempts
     using []
-    run(Game(program = program, parts = List.prepend(first, rest)), attempts) => Spot.Side(follow(List.prepend(first, rest), program, attempts))
+    run(mixed(program, List.prepend(first, rest)), attempts) => Spot.Side(follow(List.prepend(first, rest), program, attempts))
+
+verify run law aloneInside
+    given program: Lives.Program = [Split.sample()]
+    given attempts: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    induction attempts
+    using []
+    run(Game(program = program, parts = []), attempts) => Spot.Alone(Lives.run(program, attempts))
+
+verify shows law aloneInside
+    given program: Lives.Program = [Split.sample()]
+    given attempts: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    using [run.aloneInside, Lives.run.showsLikeHistory]
+    shows(Game(program = program, parts = []), run(Game(program = program, parts = []), attempts)) => Lives.tells(program, attempts)
 
 verify shows law alone
     given program: Lives.Program = [Split.sample()]
     given attempts: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
     using [run.alone, Lives.run.showsLikeHistory]
-    shows(alone(program), run(alone(program), attempts)) => Lives.tells(program, attempts)
+    shows(mixed(program, []), run(mixed(program, []), attempts)) => Lives.tells(program, attempts)
 
 fn truthful(parts: List<Part>, program: Lives.Program, attempts: List<Int>) -> Bool
     ? "The parts together say what the history says."
@@ -378,3 +391,25 @@ verify truthful law always
     because moreSure(parts, program, attempts)
     using [inStepAll.always, inStepEnds.always, moreSure.always]
     truthful(parts, program, attempts) holds
+
+verify known law anyOfThese
+    given acts: List<Lives.Act> = [[], Split.sample().acts]
+    given from: Int = [0, 2]
+    given event: Int = [-1, 0, 1, 2, 3]
+    using []
+    Forget.has(Lives.numbers(acts, from), event) => Split.there(acts, event - from)
+
+verify known law onlyThese
+    given program: Lives.Program = [Split.sample()]
+    given attempts: List<Int> = [[], [2, 1, 0], [3]]
+    induction attempts
+    using [known.anyOfThese]
+    Rows.inside(Lives.events(program), attempts) => known(program, attempts)
+
+verify shows law sideBySide
+    given first: Part = [side(0)]
+    given rest: List<Part> = [[], [side(1)]]
+    given program: Lives.Program = [Split.sample()]
+    given attempts: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    using [run.sideBySide]
+    shows(mixed(program, List.prepend(first, rest)), run(mixed(program, List.prepend(first, rest)), attempts)) => shown(List.prepend(first, rest), follow(List.prepend(first, rest), program, attempts), program)
