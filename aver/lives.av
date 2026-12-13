@@ -3,7 +3,7 @@ module Lives
         "Runs a whole Pomny program of yes/no words and last values, together or apart."
         "Someone who was apart sees the shared past and their own events. A meeting keeps every order that was pasts."
     exposes [Word, Who, Act, Question, Program, World, events, begin, step, shows, may, run, tells]
-    depends [Forget, Apart, Surely, Empty]
+    depends [Forget, Apart, Surely, Empty, Pasts]
     effects []
 
 type Word
@@ -13,6 +13,7 @@ type Word
     Or(Word, Word)
     Surely(Word)
     Maybe(Word)
+    Known(Bool)
 
 type Who
     Me
@@ -43,7 +44,7 @@ fn always() -> Word
     Word.Not(Word.Is(-1, 1))
 
 verify always
-    worth(always(), [], []) => true
+    flat(always(), []) => true
 
 fn at(store: List<Int>, place: Int) -> Int
     ? "What is kept at this place, 0 when there is none."
@@ -57,53 +58,53 @@ verify at
     at([4, 5], 1) => 5
     at([4, 5], 2) => 0
 
-fn worth(word: Word, pasts: List<List<Int>>, store: List<Int>) -> Bool
-    ? "The answer in one possible past. Surely and maybe look at all of them."
+fn flat(word: Word, store: List<Int>) -> Bool
+    ? "The answer in one possible past, once every surely and maybe is settled."
     match word
         Word.Is(place, value) -> at(store, place) == value
-        Word.Not(inner) -> Bool.not(worth(inner, pasts, store))
-        Word.And(one, two) -> Bool.and(worth(one, pasts, store), worth(two, pasts, store))
-        Word.Or(one, two) -> Bool.or(worth(one, pasts, store), worth(two, pasts, store))
-        Word.Surely(inner) -> sure(worths(inner, pasts, pasts))
-        Word.Maybe(inner) -> Bool.not(sure(nots(worths(inner, pasts, pasts))))
+        Word.Not(inner) -> Bool.not(flat(inner, store))
+        Word.And(one, two) -> Bool.and(flat(one, store), flat(two, store))
+        Word.Or(one, two) -> Bool.or(flat(one, store), flat(two, store))
+        Word.Surely(_) -> false
+        Word.Maybe(_) -> false
+        Word.Known(answer) -> answer
 
-fn worths(word: Word, pasts: List<List<Int>>, todo: List<List<Int>>) -> List<Bool>
-    ? "The answer in each possible past."
-    match todo
-        [] -> []
-        [store, ..rest] -> List.prepend(worth(word, pasts, store), worths(word, pasts, rest))
+verify flat
+    flat(Word.Or(Word.Is(0, 1), Word.Known(false)), [1]) => true
+    flat(Word.And(Word.Is(0, 1), Word.Not(Word.Is(1, 2))), [1, 2]) => false
 
-verify worth
-    worth(Word.Surely(Word.Is(0, 1)), [[1], [0]], [1]) => false
-    worth(Word.Maybe(Word.Is(0, 1)), [[1], [0]], [0]) => true
-
-verify worths
-    worths(Word.Is(0, 1), [], [[1], [0]]) => [true, false]
-
-fn sure(marks: List<Bool>) -> Bool
-    ? "Yes every time."
-    match marks
+fn every(word: Word, pasts: List<List<Int>>) -> Bool
+    ? "Yes in each of these pasts."
+    match pasts
         [] -> true
-        [first, ..rest] -> Bool.and(first, sure(rest))
+        [store, ..rest] -> Bool.and(flat(word, store), every(word, rest))
 
-verify sure
-    sure([true, false]) => false
+verify every
+    every(Word.Is(0, 1), [[1], [0]]) => false
+    every(Word.Is(0, 1), [[1], [1]]) => true
 
-fn nots(marks: List<Bool>) -> List<Bool>
-    ? "Every answer turned over."
-    match marks
-        [] -> []
-        [first, ..rest] -> List.prepend(Bool.not(first), nots(rest))
+fn settle(word: Word, pasts: List<List<Int>>) -> Word
+    ? "Every surely and maybe is answered here, by looking at all the pasts. What is left speaks of one past only."
+    match word
+        Word.Is(place, value) -> Word.Is(place, value)
+        Word.Not(inner) -> Word.Not(settle(inner, pasts))
+        Word.And(one, two) -> Word.And(settle(one, pasts), settle(two, pasts))
+        Word.Or(one, two) -> Word.Or(settle(one, pasts), settle(two, pasts))
+        Word.Surely(inner) -> Word.Known(every(settle(inner, pasts), pasts))
+        Word.Maybe(inner) -> Word.Known(Bool.not(every(Word.Not(settle(inner, pasts)), pasts)))
+        Word.Known(answer) -> Word.Known(answer)
 
-verify nots
-    nots([true, false]) => [false, true]
+verify settle
+    settle(Word.Surely(Word.Is(0, 1)), [[1], [0]]) => Word.Known(false)
+    settle(Word.Maybe(Word.Is(0, 1)), [[1], [0]]) => Word.Known(true)
 
 fn surely(word: Word, pasts: List<List<Int>>) -> Bool
     ? "Yes in every possible past."
-    sure(worths(word, pasts, pasts))
+    every(settle(word, pasts), pasts)
 
 verify surely
     surely(Word.Is(0, 1), [[1], [0]]) => false
+    surely(Word.Or(Word.Is(0, 1), Word.Maybe(Word.Is(0, 1))), [[1], [0]]) => true
 
 fn empty(places: Int) -> List<Int>
     ? "Nothing is written anywhere."
@@ -198,42 +199,6 @@ verify joined
     joined([], begin(switch()), [[0]]) => []
     joined([[]], begin(switch()), [[0]]) => [[0]]
 
-fn lower(one: List<Int>, two: List<Int>) -> Bool
-    ? "Does the first one come first?"
-    match one
-        [] -> true
-        [a, ..rest] -> match two
-            [] -> false
-            [b, ..others] -> match a == b
-                true -> lower(rest, others)
-                false -> a < b
-
-verify lower
-    lower([0, 1], [1, 0]) => true
-
-fn insert(store: List<Int>, sorted: List<List<Int>>) -> List<List<Int>>
-    ? "Put it in order, once."
-    match sorted
-        [] -> [store]
-        [first, ..rest] -> match first == store
-            true -> sorted
-            false -> match lower(store, first)
-                true -> List.prepend(store, sorted)
-                false -> List.prepend(first, insert(store, rest))
-
-verify insert
-    insert([1], [[0], [1], [2]]) => [[0], [1], [2]]
-    insert([1], [[0], [2]]) => [[0], [1], [2]]
-
-fn once(pasts: List<List<Int>>) -> List<List<Int>>
-    ? "The same pasts, each of them once and in one order."
-    match pasts
-        [] -> []
-        [store, ..rest] -> insert(store, once(rest))
-
-verify once
-    once([[2], [1], [2]]) => [[1], [2]]
-
 fn act(acts: List<Act>, event: Int) -> Act
     ? "The event with this number. There is nothing to do when there is none."
     match acts
@@ -258,7 +223,7 @@ fn happen(world: World, done: Act) -> World
     match done.who
         Who.Me -> World(common = world.common, mine = after(world.mine, done.writes), yours = world.yours)
         Who.You -> World(common = world.common, mine = world.mine, yours = after(world.yours, done.writes))
-        Who.Together -> World(common = once(overAll([done.writes], joined(Surely.orders(world.mine, world.yours), world, world.common))), mine = [], yours = [])
+        Who.Together -> World(common = Pasts.once(overAll([done.writes], joined(Surely.orders(world.mine, world.yours), world, world.common))), mine = [], yours = [])
 
 verify happen
     happen(begin(switch()), act(switch().acts, 0)) => World(common = [[1]], mine = [], yours = [])
@@ -438,3 +403,103 @@ verify run law showsLikeHistory
     given attempts: List<Int> = [[], [0], [1, 0], [2, 1, 0], [2, 0, 1], [0, 2, 1, 0], [2, 1, 2, 1, 1, 0, 1], [1, 5, 2, 2, 0, 1, 0]]
     using []
     shows(program, run(program, attempts)) => tells(program, attempts)
+
+fn seen(word: Word, all: List<List<Int>>, store: List<Int>) -> Bool
+    ? "What is yes in every past is yes in each one."
+    match Bool.and(Pasts.has(all, store), every(word, all))
+        false -> true
+        true -> flat(word, store)
+
+verify seen law always
+    given word: Word = [Word.Is(0, 1), Word.Not(Word.Is(0, 1))]
+    given all: List<List<Int>> = [[], [[1], [2]], [[1]]]
+    given store: List<Int> = [[1], [2]]
+    induction all
+    using []
+    seen(word, all, store) holds
+
+fn fewerSteps(word: Word, one: List<List<Int>>, two: List<List<Int>>) -> Bool
+    ? "The reason, past by past."
+    match one
+        [] -> true
+        [store, ..rest] -> Bool.and(seen(word, two, store), fewerSteps(word, rest, two))
+
+verify fewerSteps law always
+    given word: Word = [Word.Is(0, 1), Word.Not(Word.Is(0, 1))]
+    given one: List<List<Int>> = [[], [[1]], [[2], [1]]]
+    given two: List<List<Int>> = [[[1], [2]], [[1]]]
+    induction one
+    using [seen.always]
+    fewerSteps(word, one, two) holds
+
+fn fewer(word: Word, one: List<List<Int>>, two: List<List<Int>>) -> Bool
+    ? "With fewer pasts that could say no, yes stays yes."
+    match Bool.and(Pasts.within(one, two), every(word, two))
+        false -> true
+        true -> every(word, one)
+
+fn fewerEnds(word: Word, one: List<List<Int>>, two: List<List<Int>>) -> Bool
+    ? "The reason is enough."
+    match fewerSteps(word, one, two)
+        false -> true
+        true -> fewer(word, one, two)
+
+verify fewerEnds law always
+    given word: Word = [Word.Is(0, 1), Word.Not(Word.Is(0, 1))]
+    given one: List<List<Int>> = [[], [[1]], [[2], [1]]]
+    given two: List<List<Int>> = [[[1], [2]], [[1]]]
+    induction one
+    using []
+    fewerEnds(word, one, two) holds
+
+verify fewer law always
+    given word: Word = [Word.Is(0, 1), Word.Not(Word.Is(0, 1))]
+    given one: List<List<Int>> = [[], [[1]], [[2], [1]]]
+    given two: List<List<Int>> = [[[1], [2]], [[1]]]
+    because fewerSteps(word, one, two)
+    because fewerEnds(word, one, two)
+    using [fewerSteps.always, fewerEnds.always]
+    fewer(word, one, two) holds
+
+fn agreed(word: Word, one: List<List<Int>>, two: List<List<Int>>) -> Bool
+    ? "The same pasts, the same answer."
+    match Pasts.alike(one, two)
+        false -> true
+        true -> every(word, one) == every(word, two)
+
+verify agreed law always
+    given word: Word = [Word.Is(0, 1), Word.Not(Word.Is(0, 1))]
+    given one: List<List<Int>> = [[], [[1]], [[2], [1]]]
+    given two: List<List<Int>> = [[[1], [2]], [[1]]]
+    because fewer(word, one, two)
+    because fewer(word, two, one)
+    using [fewer.always]
+    agreed(word, one, two) holds
+
+fn settledSteps(word: Word, one: List<List<Int>>, two: List<List<Int>>) -> Bool
+    ? "The reason, for every surely and maybe inside."
+    match word
+        Word.Is(_, _) -> true
+        Word.Not(inner) -> settledSteps(inner, one, two)
+        Word.And(left, right) -> Bool.and(settledSteps(left, one, two), settledSteps(right, one, two))
+        Word.Or(left, right) -> Bool.and(settledSteps(left, one, two), settledSteps(right, one, two))
+        Word.Surely(inner) -> Bool.and(settledSteps(inner, one, two), agreed(settle(inner, one), one, two))
+        Word.Maybe(inner) -> Bool.and(settledSteps(inner, one, two), agreed(Word.Not(settle(inner, one)), one, two))
+        Word.Known(_) -> true
+
+verify settledSteps law always
+    given word: Word = [Word.Is(0, 1), Word.Maybe(Word.Surely(Word.Is(0, 1)))]
+    given one: List<List<Int>> = [[], [[1]], [[2], [1]]]
+    given two: List<List<Int>> = [[[1], [2]], [[1]]]
+    induction word
+    using [agreed.always]
+    settledSteps(word, one, two) holds
+
+verify settle law samePasts
+    given word: Word = [Word.Is(0, 1), Word.Maybe(Word.Surely(Word.Is(0, 1)))]
+    given one: List<List<Int>> = [[], [[1]], [[2], [1]]]
+    given two: List<List<Int>> = [[[1], [2]], [[1]]]
+    when Bool.and(Pasts.alike(one, two), settledSteps(word, one, two))
+    induction word
+    using []
+    settle(word, one) => settle(word, two)

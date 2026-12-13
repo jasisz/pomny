@@ -8,7 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from pomny.syntax import NO, YES, PomnyError, Program, matches  # noqa: E402
 
-TRUE, FALSE = "Lives.Word.Not(Lives.Word.Is(-1, 1))", "Lives.Word.Is(-1, 1)"
+TRUE, FALSE = "Lives.Word.Known(true)", "Lives.Word.Known(false)"
 
 
 class Places:

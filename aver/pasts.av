@@ -1,0 +1,165 @@
+module Pasts
+    intent =
+        "Two lists with the same possible pasts, in any order and any number of times, answer every question alike."
+        "So the engine may keep each past once."
+    exposes [once, insert, has, within, alike]
+    effects []
+
+fn same(store: List<Int>, other: List<Int>) -> Bool
+    ? "The same past."
+    store == other
+
+verify same law itself
+    given store: List<Int> = [[], [1, 2]]
+    using []
+    same(store, store) => true
+
+fn has(pasts: List<List<Int>>, store: List<Int>) -> Bool
+    ? "Is this one of the pasts?"
+    match pasts
+        [] -> false
+        [first, ..rest] -> Bool.or(same(first, store), has(rest, store))
+
+verify has
+    has([[1], [2]], [2]) => true
+    has([[1], [2]], [3]) => false
+
+fn within(one: List<List<Int>>, two: List<List<Int>>) -> Bool
+    ? "Every past of the first list is on the second one."
+    match one
+        [] -> true
+        [first, ..rest] -> Bool.and(has(two, first), within(rest, two))
+
+verify within
+    within([[1], [1]], [[2], [1]]) => true
+    within([[1], [3]], [[2], [1]]) => false
+
+fn alike(one: List<List<Int>>, two: List<List<Int>>) -> Bool
+    ? "The same pasts, however often and in whatever order."
+    Bool.and(within(one, two), within(two, one))
+
+verify alike
+    alike([[1], [2], [1]], [[2], [1]]) => true
+    alike([[1]], [[2], [1]]) => false
+
+fn lower(one: List<Int>, two: List<Int>) -> Bool
+    ? "Does the first one come first?"
+    match one
+        [] -> true
+        [a, ..rest] -> match two
+            [] -> false
+            [b, ..others] -> match a == b
+                true -> lower(rest, others)
+                false -> a < b
+
+verify lower
+    lower([0, 1], [1, 0]) => true
+
+fn insert(store: List<Int>, known: List<List<Int>>) -> List<List<Int>>
+    ? "Put it in order, once."
+    match known
+        [] -> [store]
+        [first, ..rest] -> match first == store
+            true -> known
+            false -> match lower(store, first)
+                true -> List.prepend(store, known)
+                false -> List.prepend(first, insert(store, rest))
+
+verify insert
+    insert([1], [[0], [1], [2]]) => [[0], [1], [2]]
+    insert([1], [[0], [2]]) => [[0], [1], [2]]
+
+fn sorted(pasts: List<List<Int>>) -> List<List<Int>>
+    ? "The same pasts, each of them once and in one order."
+    match pasts
+        [] -> []
+        [store, ..rest] -> insert(store, sorted(rest))
+
+verify sorted
+    sorted([[2], [1], [2]]) => [[1], [2]]
+
+fn grown(one: List<List<Int>>, extra: List<Int>, two: List<List<Int>>) -> Bool
+    ? "One more past on the right does no harm."
+    match within(one, two)
+        false -> true
+        true -> within(one, List.prepend(extra, two))
+
+verify grown law always
+    given one: List<List<Int>> = [[], [[1], [2]], [[2]]]
+    given extra: List<Int> = [[1], [3]]
+    given two: List<List<Int>> = [[], [[2], [1], [2]]]
+    induction one
+    using []
+    grown(one, extra, two) holds
+
+fn entered(first: List<Int>, rest: List<List<Int>>) -> Bool
+    ? "If a list is inside itself, it still is with one more past."
+    match within(rest, rest)
+        false -> true
+        true -> within(List.prepend(first, rest), List.prepend(first, rest))
+
+verify entered law always
+    given first: List<Int> = [[1], [2]]
+    given rest: List<List<Int>> = [[], [[2], [1]]]
+    because grown(rest, first, rest)
+    using [grown.always, same.itself]
+    entered(first, rest) holds
+
+fn chain(pasts: List<List<Int>>) -> Bool
+    ? "The same for every end of the list."
+    match pasts
+        [] -> true
+        [first, ..rest] -> Bool.and(entered(first, rest), chain(rest))
+
+verify chain law always
+    given pasts: List<List<Int>> = [[], [[2], [1], [2]]]
+    induction pasts
+    using [entered.always]
+    chain(pasts) holds
+
+fn linked(pasts: List<List<Int>>) -> Bool
+    ? "So the whole list is inside itself."
+    match chain(pasts)
+        false -> true
+        true -> within(pasts, pasts)
+
+verify linked law always
+    given pasts: List<List<Int>> = [[], [[2], [1], [2]]]
+    induction pasts
+    using []
+    linked(pasts) holds
+
+verify within law itself
+    given pasts: List<List<Int>> = [[], [[2], [1], [2]]]
+    because chain(pasts)
+    because linked(pasts)
+    using [chain.always, linked.always]
+    within(pasts, pasts) => true
+
+fn once(pasts: List<List<Int>>) -> List<List<Int>>
+    ? "Each past once. The sorting is not trusted: it is used only when it kept the same pasts."
+    match alike(sorted(pasts), pasts)
+        true -> sorted(pasts)
+        false -> pasts
+
+verify once
+    once([[2], [1], [2]]) => [[1], [2]]
+
+verify once law alike
+    given pasts: List<List<Int>> = [[], [[2], [1], [2]]]
+    using [within.itself]
+    alike(once(pasts), pasts) holds
+
+fn found(one: List<List<Int>>, two: List<List<Int>>, store: List<Int>) -> Bool
+    ? "What is on the first list is on the second."
+    match Bool.and(within(one, two), has(one, store))
+        false -> true
+        true -> has(two, store)
+
+verify found law always
+    given one: List<List<Int>> = [[], [[1], [2]], [[2]]]
+    given two: List<List<Int>> = [[], [[2], [1], [2]]]
+    given store: List<Int> = [[1], [3]]
+    induction one
+    using []
+    found(one, two, store) holds
