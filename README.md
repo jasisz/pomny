@@ -1,10 +1,12 @@
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg"><img src="assets/logo-light.svg" alt="Pomny" width="420"></picture></p>
 
+<p align="center"><a href="https://github.com/jasisz/aver"><img src="https://img.shields.io/badge/written%20in-Aver-6b4f9e" alt="Written in Aver"></a></p>
+
 Pomny (POM-nih) is Polish for "mindful, remembering".
 
 Pomny is an experimental programming language. You write down what can happen and what may be asked, whether it is about a robot, a pair of servers or two people in love. You never declare any state. The runtime works out what it has to remember, and forgets as much of the rest as it can. The words you ask with are yours too, and so is the grammar that bends them.
 
-[Try it in the browser](https://jasisz.github.io/pomny/). The page runs the engine written in Aver, so it cannot do everything yet.
+[Try it in the browser](https://jasisz.github.io/pomny/). The page runs the same engine, compiled to WebAssembly.
 
 ## In plain words
 
@@ -24,7 +26,7 @@ ask
     anyone : married
 ```
 
-Running `python3 -m pomny demo marriage` prints:
+Running `./pomny demo marriage` prints:
 
 ```text
 > marry
@@ -37,7 +39,7 @@ still remembered: nothing, it is all as at the start
 
 The only thing you can ever ask is whether they are married, so one yes or no is enough. Nobody can ask how many weddings there were, so nobody counts them. After `leave` everything is as it was at the start, and there is nothing left to remember.
 
-All the memory there is, from `python3 -m pomny situations marriage`:
+All the memory there is, from `./pomny situations marriage`:
 
 ```text
 1. at the start
@@ -72,7 +74,7 @@ ask
     robot : here, used
 ```
 
-Running `python3 -m pomny demo robot` ends with:
+Running `./pomny demo robot` ends with:
 
 ```text
 > start 0
@@ -126,7 +128,7 @@ ask
     S : left, now
 ```
 
-Running `python3 -m pomny demo servers` ends with:
+Running `./pomny demo servers` ends with:
 
 ```text
 > stock paris 10
@@ -151,7 +153,7 @@ Running `python3 -m pomny demo servers` ends with:
 > sync
     paris: now = 6 euro
 
-still remembered: situation 5 of 12, 1 text, 1 number
+still remembered: situation 5 of 10, 1 text, 1 number
 ```
 
 More small programs are in `examples/`. In `boxes.pomny` every box carries its own count, and scrapping a box removes the count with it.
@@ -219,7 +221,7 @@ ending
     W-of(L)-to(U)    = W-of(L), visible while read-of(L)-by(U)
 ```
 
-Running `python3 -m pomny demo love` ends with:
+Running `./pomny demo love` ends with:
 
 ```text
 > save Ola 40
@@ -281,7 +283,7 @@ ask
     anyone : love(Ola)-ed, love(Ola)-ing, love(Jan)-ed-un, propose-er, propose-able
 ```
 
-Running `python3 -m pomny demo grammar` prints:
+Running `./pomny demo grammar` prints:
 
 ```text
 > love Ola
@@ -319,23 +321,32 @@ What binds first: `is` and comparisons, then `not`, `and`, `or`, and `, while` l
 
 ## What it works for
 
-A Pomny program is a finite automaton with a few counters. Anything with a listed set of values ends up in a finite number of situations, which can grow quickly: the Python engine gives up at 200,000. Numbers can be added up, counted and compared, but a comparison can't go inside `or` or `not`. Texts are only carried. There can be any number of things made with `new`, but only of one kind, and each lives on its own.
+A Pomny program is a finite automaton with a few counters. Anything with a listed set of values ends up in a finite number of situations, which can grow quickly: the engine gives up at 200,000. Numbers can be added up, counted and compared, but a comparison can't go inside `or` or `not`. Texts are only carried. There can be any number of things made with `new`, but only of one kind, and each lives on its own.
 
 So permissions, reservations, simple games and workflows fit. "The five newest letters", searching in a text or connecting two things do not.
 
 ## Running it
 
-Run it with Python 3.9 or later. There are no dependencies.
+You need [Aver](https://github.com/jasisz/aver) 0.39 or later. Run these from the main folder:
 
 ```text
-python3 -m pomny demo robot
-python3 -m pomny run program.pomny --events history.txt
-python3 -m pomny check program.pomny
-python3 -m pomny situations program.pomny
-python3 -m unittest
+./pomny demo robot
+./pomny run program.pomny --events history.txt
+./pomny check program.pomny
+./pomny situations program.pomny
 ```
 
-A second, slow implementation in `tests/history.py` keeps every event and tries every order. Tests compare the engine's answers with it using the examples and random programs.
+Big programs are slow to start this way: the love story takes over a minute. In the browser the same engine needs about three seconds.
+
+A second, slow implementation in `aver/judge.av` keeps every event and tries every order. The tests compare the engine's answers with it, on random programs and on the examples:
+
+```text
+aver verify aver/tests.av --module-root aver
+aver run aver/tests.av --module-root aver
+aver run aver/hunt.av --module-root aver -- 1 100 4
+```
+
+`web/build.sh` builds the page.
 
 ## Relatives
 
@@ -357,13 +368,13 @@ Other pieces are just as old. Reading facts off events goes back to the [event c
 
 ## Status
 
-Pomny is an alpha. The engine is written in Python because the meaning still changes. It is moving to [Aver](https://github.com/jasisz/aver), a language with laws the compiler can prove. The part in [`aver/`](aver) already has proofs:
+Pomny is an alpha, and the language may still change. It is written in [Aver](https://github.com/jasisz/aver), a language with laws the compiler can prove. Some of the engine in [`aver/`](aver) is proved:
 
-- The core covers yes/no words, last values, `if`, `surely` and `maybe`, and two people who live `apart` and meet as often as they like. For every program in it, and whatever happens, forgetting changes nothing: the answers and the allowed events are the same as with the full history.
-- Aver also finds the situations of such a program itself. Finding them is not proved, but a small check accepts or rejects the result, and the check is.
+- The core covers yes/no words, last values, `if`, `surely` and `maybe`, and any number of people who live `apart` and meet as often as they like. For every program in it, and whatever happens, forgetting changes nothing: the answers and the allowed events are the same as with the full history.
+- Finding the situations is not proved, but a small check accepts or rejects the result, and the check is.
 - Sums read from memory are the same as those read from the full history. This part is not connected to the rest yet.
 
-Nothing is proved about the Python engine, about reading `.pomny` files, about `still possible` or about numbers in a whole program, which are only tested. Aver has a reader of its own. It turns questions with other answers than yes and no into a few that are yes or no. Numbers are kept next to the situation and changed by every event. Things made with `new`, questions that end with `until` and more than two people `apart` are not in Aver yet.
+The rest is only tested: reading `.pomny` files, `still possible`, numbers and texts in a whole program, things made with `new` and questions that end with `until`.
 
 There is no saving to disk and no network. Pomny simulates both sides of a missing link in one process. Memory is not promised to be minimal, and it can grow with the number of live things and the length of their texts.
 
