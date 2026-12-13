@@ -1,0 +1,92 @@
+module Page
+    intent =
+        "Builds the page: one file, with the engine inside."
+        "Run it from the main folder, after compiling web.av: web/build.sh does both."
+    exposes [main]
+    depends [Bytes]
+    effects [Args.get, Console.print, Disk.readBytes, Disk.readText, Disk.writeText]
+
+fn main() -> Result<Unit, String>
+    ? "The engine is the file given."
+    ! [Args.get, Console.print, Disk.readBytes, Disk.readText, Disk.writeText]
+    match Args.get()
+        [path] -> built(Disk.readBytes(path)?, Disk.readText("web/page.html")?)
+        _ -> Result.Err("say where the compiled engine is")
+
+fn built(engine: Bytes.Bytes, page: String) -> Result<Unit, String>
+    ? "Put everything in its place."
+    ! [Console.print, Disk.readBytes, Disk.readText, Disk.writeText]
+    icon = encoded(Disk.readBytes("assets/icon.svg")?)
+    logo = String.replace(Disk.readText("assets/logo-light.svg")?, "#23305A", "currentColor")
+    examples = examplesOf(["fridge", "marriage", "love", "purse", "letter", "cards", "wedding", "grammar", "bank", "boxes", "chat", "flight", "robot"], [])?
+    whole = placed(page, [("/*ICON*/", icon), ("<!--LOGO-->", logo), ("/*EXAMPLES*/", "[{String.join(examples, ", ")}]"), ("/*WASM*/", encoded(engine))])?
+    Disk.writeText("docs/index.html", whole)?
+    Result.Ok(Console.print("docs/index.html: {Int.div(String.byteLength(whole), 1024)} KB, the engine {Int.div(Bytes.len(engine), 1024)} KB"))
+
+fn placed(page: String, all: List<Tuple<String, String>>) -> Result<String, String>
+    ? "Every mark must be there."
+    match all
+        [] -> Result.Ok(page)
+        [(mark, what), ..rest] -> match String.contains(page, mark)
+            true -> placed(String.replace(page, mark, what), rest)
+            false -> Result.Err("the page has no {mark}")
+
+verify placed
+    placed("a-b", [("-", "+")]) => Result.Ok("a+b")
+    placed("a-b", [("*", "+")]) => Result.Err("the page has no *")
+
+fn examplesOf(names: List<String>, done: List<String>) -> Result<List<String>, String>
+    ? "As the page reads them."
+    ! [Disk.readText]
+    match names
+        [] -> Result.Ok(List.reverse(done))
+        [first, ..rest] -> examplesOf(rest, List.prepend(example(first, Disk.readText("examples/{first}.pomny")?), done))
+
+fn example(name: String, text: String) -> String
+    ? "The name and the program."
+    "\{\"name\": {quoted(name)}, \"text\": {quoted(String.trim(text) + "\n")}\}"
+
+verify example
+    example("a", "b\n") => "\{\"name\": \"a\", \"text\": \"b\\n\"\}"
+
+fn quoted(text: String) -> String
+    ? "A text inside a script."
+    "\"{String.replace(String.replace(String.replace(String.replace(text, "\\", "\\\\"), "\"", "\\\""), "\n", "\\n"), "<", "\\u003c")}\""
+
+verify quoted
+    quoted("a \"b\" <c>\n") => "\"a \\\"b\\\" \\u003cc>\\n\""
+
+fn encoded(all: Bytes.Bytes) -> String
+    ? "Base64."
+    String.join(List.reverse(threes(Bytes.octets(all), Vector.fromList(String.chars("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")), [])), "")
+
+verify encoded
+    encoded(Bytes.fromList([77, 97, 110])) => "TWFu"
+    encoded(Bytes.fromList([77, 97])) => "TWE="
+    encoded(Bytes.fromList([77])) => "TQ=="
+    encoded(Bytes.empty()) => ""
+
+fn threes(left: List<Int>, letters: Vector<String>, done: List<String>) -> List<String>
+    ? "Three numbers make four letters."
+    match left
+        [] -> done
+        [a] -> List.prepend("{letter(letters, a * 65536, 262144)}{letter(letters, a * 65536, 4096)}==", done)
+        [a, b] -> List.prepend("{letter(letters, a * 65536 + b * 256, 262144)}{letter(letters, a * 65536 + b * 256, 4096)}{letter(letters, a * 65536 + b * 256, 64)}=", done)
+        [a, b, c, ..rest] -> threes(rest, letters, List.prepend(four(letters, a * 65536 + b * 256 + c), done))
+
+verify threes
+    threes([], Vector.fromList([]), ["a"]) => ["a"]
+
+fn four(letters: Vector<String>, number: Int) -> String
+    ? "From the highest bits to the lowest."
+    "{letter(letters, number, 262144)}{letter(letters, number, 4096)}{letter(letters, number, 64)}{letter(letters, number, 1)}"
+
+verify four
+    four(Vector.fromList(["A"]), 0) => "AAAA"
+
+fn letter(letters: Vector<String>, number: Int, unit: Int) -> String
+    ? "Six bits."
+    Option.withDefault(Vector.get(letters, Int.mod(Result.withDefault(Int.div(number, unit), 0), 64)), "")
+
+verify letter
+    letter(Vector.fromList(["A", "B"]), 64, 64) => "B"
