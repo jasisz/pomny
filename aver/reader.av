@@ -3,7 +3,7 @@ module Reader
         "A .pomny file in, a program for the engine out, with the names a page needs to show it."
         "What the engine can't do yet is refused."
     exposes [Page, Button, Asked, read]
-    depends [Text, Grammar, Apart, Lives]
+    depends [Text, Grammar, Worth, Apart, Lives]
     effects []
 
 record Button
@@ -14,12 +14,15 @@ record Button
 record Asked
     who: String
     text: String
+    answers: List<String>
+    ahead: List<Int>
 
 record Page
     program: Lives.Program
     buttons: List<Button>
     asked: List<Asked>
     people: List<String>
+    aheads: List<List<Int>>
 
 record Draft
     book: Grammar.Book
@@ -84,20 +87,20 @@ fn declare(all: List<Text.Line>, key: String, draft: Draft) -> Result<Draft, Str
     match all
         [] -> Result.Ok(draft)
         [first, ..rest] -> match Bool.or(first.key == key, Bool.and(key == "", Bool.not(List.contains(["kind", "happen"], first.key))))
-            true -> declare(rest, key, at(first.number, declared(first, draft))?)
+            true -> declare(rest, key, inPlace(first.number, declared(first, draft))?)
             false -> declare(rest, key, draft)
 
 verify declare
     declare([], "kind", nothing()) => Result.Ok(nothing())
 
-fn at(line: Int, result: Result<Draft, String>) -> Result<Draft, String>
+fn inPlace(line: Int, result: Result<Draft, String>) -> Result<Draft, String>
     ? "Say in which line it went wrong."
     match result
         Result.Ok(_) -> result
         Result.Err(why) -> Result.Err(inLine(line, why))
 
-verify at
-    at(2, Result.Err("no")) => Result.Err("line 2: no")
+verify inPlace
+    inPlace(2, Result.Err("no")) => Result.Err("line 2: no")
 
 fn inLine(line: Int, why: String) -> String
     ? "Unless the line is already there."
@@ -115,7 +118,7 @@ fn declared(line: Text.Line, draft: Draft) -> Result<Draft, String>
         false -> match line.key
             "kind" -> kind(Text.split(line.text, "="), draft)
             "happen" -> event(line, Text.split(line.text, " if "), draft)
-            "apart" -> apart(String.split(line.text, " "), draft)
+            "apart" -> separated(String.split(line.text, " "), draft)
             "ask" -> Result.Ok(Draft.update(draft, asks = List.concat(draft.asks, [line])))
             _ -> meaning(line, Text.split(line.text, "="), draft)
 
@@ -262,7 +265,7 @@ fn argIs(kinds: List<Grammar.Kind>, name: String, role: String, one: String, don
 verify argIs
     argIs(Grammar.marriage().kinds, "a", "U", "U", [Grammar.Arg(role = "U", kind = "U")]) => Result.Err("'a' has two arguments called the same; give one a role, like to:U")
 
-fn apart(parts: List<String>, draft: Draft) -> Result<Draft, String>
+fn separated(parts: List<String>, draft: Draft) -> Result<Draft, String>
     ? "apart U until meet"
     match spaced(parts)
         [name, "until", sync] -> match draft.apart
@@ -270,8 +273,8 @@ fn apart(parts: List<String>, draft: Draft) -> Result<Draft, String>
             _ -> Result.Err("write it once, as: apart KIND until EVENT")
         _ -> Result.Err("write it once, as: apart KIND until EVENT")
 
-verify apart
-    apart(["U"], nothing()) => Result.Err("write it once, as: apart KIND until EVENT")
+verify separated
+    separated(["U"], nothing()) => Result.Err("write it once, as: apart KIND until EVENT")
 
 fn meaning(line: Text.Line, parts: Tuple<String, String>, draft: Draft) -> Result<Draft, String>
     ? "word X = meaning, ending W-x = meaning"
@@ -545,14 +548,95 @@ fn decided(draft: Draft, one: Grammar.Event, result: Result<Grammar.Expr, String
     ? "A condition is yes or no, and whoever acts can tell which."
     match result
         Result.Err(why) -> Result.Err(inLine(one.line, why))
-        Result.Ok(x) -> match Bool.and(draft.apart != "", uncertain(x))
-            true -> Result.Err("may '{one.name}' happen? the answer can be \"I don't know\"; say what to do then, with surely or maybe")
-            false -> match Grammar.yesNo(x)
-                true -> Result.Ok(leftward(x, Option.None))
-                false -> Result.Err("the condition of '{one.name}' must be yes or no; compare it with 'is' first")
+        Result.Ok(x) -> match trouble(draft, x, false)
+            "" -> met(draft, one, leftward(x, Option.None))
+            why -> Result.Err(why)
 
 verify decided
     decided(nothing(), Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 4), Result.Err("no")) => Result.Err("line 4: no")
+
+fn met(draft: Draft, one: Grammar.Event, x: Grammar.Expr) -> Result<Grammar.Expr, String>
+    ? "When the answer to the condition is yes."
+    match unsure(draft, x)
+        true -> Result.Err(dontKnow("may '{one.name}' happen?"))
+        false -> match Grammar.yesNo(x)
+            true -> Result.Ok(Worth.yes(Worth.cases(draft.book, x)))
+            false -> Result.Err("the condition of '{one.name}' must be yes or no; compare it with 'is' first")
+
+verify met
+    met(nothing(), Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 4), Grammar.Expr.Known(true)) => Result.Ok(Grammar.Expr.Known(true))
+
+fn dontKnow(what: String) -> String
+    ? "Whoever decides has to be able to tell."
+    "{what} the answer can be \"I don't know\"; say what to do then, with surely or maybe"
+
+verify dontKnow
+    String.startsWith(dontKnow("a"), "a the answer") => true
+
+fn trouble(draft: Draft, x: Grammar.Expr, asking: Bool) -> String
+    ? "What is wrong inside, empty when nothing is."
+    match x
+        Grammar.Expr.While(inner, condition) -> firstOf([trouble(draft, inner, asking), deciding(draft, condition, "this 'while'"), trouble(draft, condition, asking)])
+        Grammar.Expr.Visible(inner, condition) -> firstOf([trouble(draft, inner, asking), deciding(draft, condition, "this 'while'"), trouble(draft, condition, asking)])
+        Grammar.Expr.Highest(all) -> inScores(draft, all, asking)
+        Grammar.Expr.Is(inner, _) -> trouble(draft, inner, asking)
+        Grammar.Expr.Not(inner) -> trouble(draft, inner, asking)
+        Grammar.Expr.Surely(inner) -> trouble(draft, inner, asking)
+        Grammar.Expr.Maybe(inner) -> trouble(draft, inner, asking)
+        Grammar.Expr.And(one, two) -> firstOf([trouble(draft, one, asking), trouble(draft, two, asking)])
+        Grammar.Expr.Or(one, two) -> firstOf([trouble(draft, one, asking), trouble(draft, two, asking)])
+        Grammar.Expr.Still(_) -> tooEarly(asking, draft.apart)
+        _ -> ""
+
+verify trouble
+    trouble(nothing(), Grammar.Expr.Still([]), true) => ""
+    trouble(nothing(), Grammar.Expr.Not(Grammar.Expr.Still([])), false) => tooEarly(false, "")
+
+fn tooEarly(asking: Bool, apart: String) -> String
+    ? "The future can be asked about, not decided by."
+    match asking
+        false -> "'still possible' can only be asked about; what may happen can't depend on what may happen later"
+        true -> match apart
+            "" -> ""
+            _ -> "'still possible' does not work together with 'apart' yet"
+
+verify tooEarly
+    tooEarly(true, "") => ""
+
+fn firstOf(all: List<String>) -> String
+    ? "The first one that is not empty."
+    match all
+        [] -> ""
+        ["", ..rest] -> firstOf(rest)
+        [one, .._] -> one
+
+verify firstOf
+    firstOf(["", "a"]) => "a"
+
+fn deciding(draft: Draft, x: Grammar.Expr, what: String) -> String
+    ? "Something is decided by this, so it has to be known."
+    match unsure(draft, x)
+        true -> dontKnow(what)
+        false -> ""
+
+verify deciding
+    deciding(nothing(), Grammar.Expr.Known(true), "a") => ""
+
+fn inScores(draft: Draft, all: List<Tuple<String, Grammar.Expr>>, asking: Bool) -> String
+    ? "Every score has to be known too."
+    match all
+        [] -> ""
+        [(_, x), ..rest] -> firstOf([deciding(draft, x, "'highest'"), trouble(draft, x, asking), inScores(draft, rest, asking)])
+
+verify inScores
+    inScores(nothing(), [], true) => ""
+
+fn unsure(draft: Draft, x: Grammar.Expr) -> Bool
+    ? "Can the answer be I don't know?"
+    uncertain(x, draft.apart != "")
+
+verify unsure
+    unsure(nothing(), Grammar.Expr.Last([])) => false
 
 fn leftward(x: Grammar.Expr, done: Option<Grammar.Expr>) -> Grammar.Expr
     ? "A and (B and C) is written (A and B) and C."
@@ -565,20 +649,32 @@ fn leftward(x: Grammar.Expr, done: Option<Grammar.Expr>) -> Grammar.Expr
 verify leftward
     leftward(Grammar.Expr.And(Grammar.Expr.Known(true), Grammar.Expr.And(Grammar.Expr.Known(false), Grammar.Expr.Known(true))), Option.None) => Grammar.Expr.And(Grammar.Expr.And(Grammar.Expr.Known(true), Grammar.Expr.Known(false)), Grammar.Expr.Known(true))
 
-fn uncertain(x: Grammar.Expr) -> Bool
-    ? "While people are apart, can the answer be I don't know?"
+fn uncertain(x: Grammar.Expr, apart: Bool) -> Bool
+    ? "People who are apart can't tell in which order things happened. What is hidden nobody can tell."
     match x
-        Grammar.Expr.Since(_, resets) -> resets != []
-        Grammar.Expr.Last(_) -> true
-        Grammar.Expr.Is(inner, _) -> uncertain(inner)
-        Grammar.Expr.Not(inner) -> uncertain(inner)
-        Grammar.Expr.And(one, two) -> Bool.or(uncertain(one), uncertain(two))
-        Grammar.Expr.Or(one, two) -> Bool.or(uncertain(one), uncertain(two))
+        Grammar.Expr.Since(_, resets) -> Bool.and(apart, resets != [])
+        Grammar.Expr.Last(_) -> apart
+        Grammar.Expr.Is(inner, _) -> uncertain(inner, apart)
+        Grammar.Expr.Not(inner) -> uncertain(inner, apart)
+        Grammar.Expr.And(one, two) -> Bool.or(uncertain(one, apart), uncertain(two, apart))
+        Grammar.Expr.Or(one, two) -> Bool.or(uncertain(one, apart), uncertain(two, apart))
+        Grammar.Expr.While(inner, condition) -> Bool.or(uncertain(inner, apart), uncertain(condition, apart))
+        Grammar.Expr.Visible(_, _) -> true
+        Grammar.Expr.Highest(all) -> someUncertain(all, apart)
         _ -> false
 
 verify uncertain
-    uncertain(Grammar.Expr.Last([])) => true
-    uncertain(Grammar.Expr.Surely(Grammar.Expr.Is(Grammar.Expr.Last([]), "a"))) => false
+    uncertain(Grammar.Expr.Last([]), true) => true
+    uncertain(Grammar.Expr.Surely(Grammar.Expr.Is(Grammar.Expr.Last([]), "a")), true) => false
+
+fn someUncertain(all: List<Tuple<String, Grammar.Expr>>, apart: Bool) -> Bool
+    ? "One of the scores."
+    match all
+        [] -> false
+        [(_, x), ..rest] -> Bool.or(uncertain(x, apart), someUncertain(rest, apart))
+
+verify someUncertain
+    someUncertain([], true) => false
 
 fn ending(draft: Draft, one: Grammar.Event, own: Option<Grammar.Expr>) -> Result<Grammar.Expr, String>
     ? "Nothing in a section happens after the event that ends it."
@@ -626,7 +722,7 @@ fn question(draft: Draft, line: Text.Line, done: List<Query>) -> Result<List<Que
         (who, text) -> match Bool.and(Text.isName(who), text != "")
             false -> Result.Err("write it as: ask WHO : question, question")
             true -> match line.phase
-                "" -> items(draft, who, commas(String.chars(text), 0, "", []), done)
+                "" -> items(draft, who, rejoined(commas(String.chars(text), 0, "", []), []), done)
                 _ -> Result.Err("the Aver engine can't do questions that end with 'until' yet")
 
 verify question
@@ -650,12 +746,23 @@ fn items(draft: Draft, who: String, all: List<String>, done: List<Query>) -> Res
     ? "Question by question."
     match all
         [] -> Result.Ok(done)
-        [first, ..rest] -> match Bool.or(String.startsWith(first, "while "), String.startsWith(first, "visible while "))
-            true -> Result.Err("the Aver engine can't do 'while' yet")
-            false -> items(draft, who, rest, item(draft, who, first, done)?)
+        [first, ..rest] -> items(draft, who, rest, item(draft, who, first, done)?)
 
 verify items
-    items(nothing(), "a", ["while x"], []) => Result.Err("the Aver engine can't do 'while' yet")
+    items(nothing(), "a", [], []) => Result.Ok([])
+
+fn rejoined(parts: List<String>, done: List<String>) -> List<String>
+    ? "A 'while' after a comma belongs to the question before it."
+    match parts
+        [] -> List.reverse(done)
+        [part, ..rest] -> match done
+            [] -> rejoined(rest, [part])
+            [last, ..older] -> match Bool.or(String.startsWith(part, "while "), String.startsWith(part, "visible while "))
+                true -> rejoined(rest, List.prepend("{last}, {part}", older))
+                false -> rejoined(rest, List.prepend(part, done))
+
+verify rejoined
+    rejoined(["a", "while b", "c"], []) => ["a, while b", "c"]
 
 fn item(draft: Draft, who: String, text: String, done: List<Query>) -> Result<List<Query>, String>
     ? "The same question for everyone who asks it."
@@ -704,9 +811,9 @@ fn ask(draft: Draft, who: String, vars: List<Tuple<String, String>>, text: Strin
     label = Text.fill(text, vars)
     match Bool.or(draft.apart == "", List.contains(Grammar.kindNamed(draft.book.kinds, draft.apart), who))
         false -> Result.Err("ask {who}: with 'apart', only {draft.apart} can ask")
-        true -> match Grammar.yesNo(found)
-            false -> Result.Err("the Aver engine can only answer yes or no yet; compare '{label}' with 'is'")
-            true -> added(Query(who = who, label = label, meaning = found), done)
+        true -> match trouble(draft, found, true)
+            "" -> added(Query(who = who, label = label, meaning = found), done)
+            why -> Result.Err(why)
 
 verify ask
     ask(Draft.update(nothing(), book = Grammar.marriage()), "a", [], "marry ever", []) => Result.Ok([Query(who = "a", label = "marry ever", meaning = Grammar.Expr.Since([Grammar.Match(event = "marry", binds = [])], []))])
@@ -755,28 +862,182 @@ verify beside
 
 fn page(draft: Draft, all: List<Happening>, needs: List<Grammar.Expr>, queries: List<Query>) -> Result<Page, String>
     ? "Give every fact a place and write the program down."
-    words = built(meanings(queries), Places(at = [], names = []), [])?
+    aheads = atoms(meanings(queries), [])
+    tasks = prepared(draft, queries, aheads)
+    words = built(wordsOf(tasks), Places(at = [], names = []), [])?
     conditions = built(needs, words.places, [])?
     done = acts(draft, all, conditions.words, conditions.places.at, conditions.places.names, [])
-    Result.Ok(Page(program = Lives.Program(places = List.len(conditions.places.at), acts = done.acts, asked = asking(draft, queries, words.words)), buttons = buttons(draft, all), asked = labels(queries), people = shown(draft, queries)))
+    Result.Ok(Page(program = Lives.Program(places = List.len(conditions.places.at), acts = done.acts, asked = posing(draft, tasks, words.words)), buttons = buttons(draft, all), asked = labels(tasks), people = shown(draft, queries), aheads = eventsOf(aheads, all)))
 
 verify page
-    page(nothing(), [], [], []) => Result.Ok(Page(program = Lives.Program(places = 0, acts = [], asked = []), buttons = [], asked = [], people = []))
+    page(nothing(), [], [], []) => Result.Ok(Page(program = Lives.Program(places = 0, acts = [], asked = []), buttons = [], asked = [], people = [], aheads = []))
+
+record Task
+    asked: Asked
+    words: List<Grammar.Expr>
+
+fn prepared(draft: Draft, queries: List<Query>, aheads: List<Grammar.Expr>) -> List<Task>
+    ? "One yes or no for each answer, all of them again for each thing that may lie ahead or not."
+    match queries
+        [] -> []
+        [query, ..rest] -> List.prepend(task(query, Worth.cases(draft.book, query.meaning), atoms([query.meaning], []), aheads), prepared(draft, rest, aheads))
+
+verify prepared
+    prepared(nothing(), [], []) => []
+
+fn task(query: Query, all: List<Worth.Case>, mine: List<Grammar.Expr>, aheads: List<Grammar.Expr>) -> Task
+    ? "A plain yes or no needs one word only."
+    numbers = numbered(mine, aheads)
+    match Worth.plain(all)
+        true -> Task(asked = Asked(who = query.who, text = query.label, answers = [], ahead = numbers), words = versions([Worth.yes(all)], mine))
+        false -> Task(asked = Asked(who = query.who, text = query.label, answers = answers(all), ahead = numbers), words = versions(conditionsOf(all), mine))
+
+verify task
+    task(Query(who = "a", label = "b", meaning = Grammar.Expr.Const("x")), [Worth.Case(answer = Worth.Answer.Text("x"), when = Grammar.Expr.Known(true))], [], []).asked => Asked(who = "a", text = "b", answers = ["x"], ahead = [])
+
+fn answers(all: List<Worth.Case>) -> List<String>
+    ? "Their names."
+    match all
+        [] -> []
+        [one, ..rest] -> List.prepend(Worth.shown(one.answer), answers(rest))
+
+verify answers
+    answers([]) => []
+
+fn conditionsOf(all: List<Worth.Case>) -> List<Grammar.Expr>
+    ? "When each of them is the one."
+    match all
+        [] -> []
+        [one, ..rest] -> List.prepend(one.when, conditionsOf(rest))
+
+verify conditionsOf
+    conditionsOf([]) => []
+
+fn numbered(mine: List<Grammar.Expr>, aheads: List<Grammar.Expr>) -> List<Int>
+    ? "Which of them all these are."
+    match mine
+        [] -> []
+        [one, ..rest] -> List.prepend(indexOf(aheads, one, 0), numbered(rest, aheads))
+
+verify numbered
+    numbered([Grammar.Expr.Still([])], [Grammar.Expr.Still([])]) => [0]
+
+fn versions(words: List<Grammar.Expr>, mine: List<Grammar.Expr>) -> List<Grammar.Expr>
+    ? "First as if it could still happen, then as if it could not."
+    match mine
+        [] -> words
+        [one, ..rest] -> List.concat(versions(supposing(words, one, true), rest), versions(supposing(words, one, false), rest))
+
+verify versions
+    versions([Grammar.Expr.Still([])], [Grammar.Expr.Still([])]) => [Grammar.Expr.Known(true), Grammar.Expr.Known(false)]
+
+fn supposing(words: List<Grammar.Expr>, what: Grammar.Expr, so: Bool) -> List<Grammar.Expr>
+    ? "Every word with this settled."
+    match words
+        [] -> []
+        [one, ..rest] -> List.prepend(suppose(one, what, so), supposing(rest, what, so))
+
+verify supposing
+    supposing([], Grammar.Expr.Still([]), true) => []
+
+fn suppose(x: Grammar.Expr, what: Grammar.Expr, so: Bool) -> Grammar.Expr
+    ? "One word with this settled."
+    match x == what
+        true -> Grammar.Expr.Known(so)
+        false -> match x
+            Grammar.Expr.Not(inner) -> Grammar.Expr.Not(suppose(inner, what, so))
+            Grammar.Expr.Surely(inner) -> Grammar.Expr.Surely(suppose(inner, what, so))
+            Grammar.Expr.Maybe(inner) -> Grammar.Expr.Maybe(suppose(inner, what, so))
+            Grammar.Expr.And(one, two) -> Grammar.Expr.And(suppose(one, what, so), suppose(two, what, so))
+            Grammar.Expr.Or(one, two) -> Grammar.Expr.Or(suppose(one, what, so), suppose(two, what, so))
+            _ -> x
+
+verify suppose
+    suppose(Grammar.Expr.Not(Grammar.Expr.Still([])), Grammar.Expr.Still([]), true) => Grammar.Expr.Not(Grammar.Expr.Known(true))
+
+fn atoms(all: List<Grammar.Expr>, done: List<Grammar.Expr>) -> List<Grammar.Expr>
+    ? "Everything that is asked about the future, once."
+    match all
+        [] -> List.reverse(done)
+        [x, ..rest] -> match x
+            Grammar.Expr.Still(_) -> atoms(rest, once(x, done))
+            Grammar.Expr.Not(inner) -> atoms(List.prepend(inner, rest), done)
+            Grammar.Expr.Surely(inner) -> atoms(List.prepend(inner, rest), done)
+            Grammar.Expr.Maybe(inner) -> atoms(List.prepend(inner, rest), done)
+            Grammar.Expr.Is(inner, _) -> atoms(List.prepend(inner, rest), done)
+            Grammar.Expr.And(one, two) -> atoms(List.prepend(one, List.prepend(two, rest)), done)
+            Grammar.Expr.Or(one, two) -> atoms(List.prepend(one, List.prepend(two, rest)), done)
+            Grammar.Expr.While(one, two) -> atoms(List.prepend(one, List.prepend(two, rest)), done)
+            Grammar.Expr.Visible(one, two) -> atoms(List.prepend(one, List.prepend(two, rest)), done)
+            Grammar.Expr.Highest(scores) -> atoms(List.concat(seconds(scores), rest), done)
+            _ -> atoms(rest, done)
+
+verify atoms
+    atoms([Grammar.Expr.Not(Grammar.Expr.Still([])), Grammar.Expr.Still([])], []) => [Grammar.Expr.Still([])]
+
+fn seconds(all: List<Tuple<String, Grammar.Expr>>) -> List<Grammar.Expr>
+    ? "Only the scores."
+    match all
+        [] -> []
+        [(_, x), ..rest] -> List.prepend(x, seconds(rest))
+
+verify seconds
+    seconds([("a", Grammar.Expr.Known(true))]) => [Grammar.Expr.Known(true)]
+
+fn once(x: Grammar.Expr, done: List<Grammar.Expr>) -> List<Grammar.Expr>
+    ? "Nothing twice."
+    match List.contains(done, x)
+        true -> done
+        false -> List.prepend(x, done)
+
+verify once
+    once(Grammar.Expr.Known(true), [Grammar.Expr.Known(true)]) => [Grammar.Expr.Known(true)]
+
+fn eventsOf(aheads: List<Grammar.Expr>, all: List<Happening>) -> List<List<Int>>
+    ? "The events each of them is about."
+    match aheads
+        [] -> []
+        [one, ..rest] -> match one
+            Grammar.Expr.Still(wanted) -> List.prepend(fitting(wanted, all, 0), eventsOf(rest, all))
+            _ -> eventsOf(rest, all)
+
+verify eventsOf
+    eventsOf([], []) => []
+
+fn fitting(wanted: List<Grammar.Match>, all: List<Happening>, at: Int) -> List<Int>
+    ? "The numbers of the events that fit."
+    match all
+        [] -> []
+        [one, ..rest] -> match happensIn(one, wanted)
+            true -> List.prepend(at, fitting(wanted, rest, at + 1))
+            false -> fitting(wanted, rest, at + 1)
+
+verify fitting
+    fitting([], [], 0) => []
 
 fn meanings(queries: List<Query>) -> List<Grammar.Expr>
     ? "Only what they ask."
     match queries
         [] -> []
-        [first, ..rest] -> List.prepend(first.meaning, meanings(rest))
+        [query, ..rest] -> List.prepend(query.meaning, meanings(rest))
 
 verify meanings
     meanings([]) => []
 
-fn labels(queries: List<Query>) -> List<Asked>
-    ? "Who asks, and how it reads."
-    match queries
+fn wordsOf(tasks: List<Task>) -> List<Grammar.Expr>
+    ? "All the words there are, in order."
+    match tasks
         [] -> []
-        [first, ..rest] -> List.prepend(Asked(who = first.who, text = first.label), labels(rest))
+        [one, ..rest] -> List.concat(one.words, wordsOf(rest))
+
+verify wordsOf
+    wordsOf([]) => []
+
+fn labels(tasks: List<Task>) -> List<Asked>
+    ? "Who asks, how it reads and what the answers are."
+    match tasks
+        [] -> []
+        [one, ..rest] -> List.prepend(one.asked, labels(rest))
 
 verify labels
     labels([]) => []
@@ -858,7 +1119,7 @@ verify indexOf
 
 fn withName(names: List<String>, value: String) -> List<String>
     ? "Values get numbers in the order they are met."
-    match Bool.or(value == "", List.contains(names, value))
+    match Bool.or(List.contains(["", "none"], value), List.contains(names, value))
         true -> names
         false -> List.concat(names, [value])
 
@@ -870,6 +1131,7 @@ fn number(names: List<String>, value: String) -> Int
     ? "The number of this value. A plain yes is 1."
     match value
         "" -> 1
+        "none" -> 0
         _ -> numberFrom(names, value, 1)
 
 verify number
@@ -996,16 +1258,23 @@ fn picked(one: Happening, picks: List<Grammar.Pick>) -> String
 verify picked
     picked(Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = ["x"]), [Grammar.Pick(event = "a", binds = [], place = 0)]) => "x"
 
-fn asking(draft: Draft, queries: List<Query>, words: List<Lives.Word>) -> List<Lives.Question>
+fn posing(draft: Draft, tasks: List<Task>, words: List<Lives.Word>) -> List<Lives.Question>
     ? "The questions for the engine."
-    match queries
+    match tasks
         [] -> []
-        [first, ..rest] -> match words
-            [] -> []
-            [one, ..more] -> List.prepend(Lives.Question(who = side(draft, first.who), word = one), asking(draft, rest, more))
+        [one, ..rest] -> List.concat(posed(side(draft, one.asked.who), List.take(words, List.len(one.words))), posing(draft, rest, List.drop(words, List.len(one.words))))
 
-verify asking
-    asking(nothing(), [], []) => []
+verify posing
+    posing(nothing(), [], []) => []
+
+fn posed(who: Lives.Who, words: List<Lives.Word>) -> List<Lives.Question>
+    ? "All by the same person."
+    match words
+        [] -> []
+        [one, ..rest] -> List.prepend(Lives.Question(who = who, word = one), posed(who, rest))
+
+verify posed
+    posed(Lives.Who.Me, [Lives.Word.Known(true)]) => [Lives.Question(who = Lives.Who.Me, word = Lives.Word.Known(true))]
 
 fn buttons(draft: Draft, all: List<Happening>) -> List<Button>
     ? "What can be done, and by whom."

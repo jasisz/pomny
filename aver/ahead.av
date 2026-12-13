@@ -1,0 +1,234 @@
+module Ahead
+    intent =
+        "What can still happen, now or one day: read off the situations and the ways between them."
+        "Questions about it were asked twice, as if it could and as if it could not. Here one of the two is picked."
+    exposes [Choice, pick, futures]
+    depends [Find, Glue]
+    effects []
+
+record Choice
+    marks: Int
+    ahead: List<Int>
+
+record Merged
+    rows: List<Glue.Row>
+    places: List<Int>
+
+fn switch() -> Find.Small
+    ? "Two situations. 0 leads from the first to the second, and nothing leads back."
+    Find.Small(rows = [Glue.Row(shows = [false, true], ways = [Glue.Way(event = 0, target = 1)]), Glue.Row(shows = [true, false], ways = [Glue.Way(event = 0, target = 1)])], start = 0)
+
+verify switch
+    switch().start => 0
+
+fn futures(rows: List<Glue.Row>, events: Int) -> List<List<Bool>>
+    ? "For every situation and every event: can it happen here, or anywhere this leads?"
+    walked(rows, now(rows, events))
+
+verify futures
+    futures(switch().rows, 1) => [[true], [false]]
+    futures([Glue.Row(shows = [false], ways = [Glue.Way(event = 1, target = 1)]), Glue.Row(shows = [true], ways = [])], 1) => [[true], [true]]
+
+fn now(rows: List<Glue.Row>, events: Int) -> List<List<Bool>>
+    ? "What can happen at once. It is written last, after the answers."
+    match rows
+        [] -> []
+        [first, ..rest] -> List.prepend(List.drop(first.shows, List.len(first.shows) - events), now(rest, events))
+
+verify now
+    now(switch().rows, 1) => [[true], [false]]
+
+fn walked(rows: List<Glue.Row>, known: List<List<Bool>>) -> List<List<Bool>>
+    ? "One step further every time, until nothing new turns up."
+    next = further(rows, known, Vector.fromList(known), [])
+    match next == known
+        true -> known
+        false -> walked(rows, next)
+
+verify walked
+    walked([], []) => []
+
+fn further(rows: List<Glue.Row>, known: List<List<Bool>>, at: Vector<List<Bool>>, done: List<List<Bool>>) -> List<List<Bool>>
+    ? "What is known here, and what is known one step away."
+    match rows
+        [] -> List.reverse(done)
+        [first, ..rest] -> match known
+            [] -> List.reverse(done)
+            [mine, ..others] -> further(rest, others, at, List.prepend(gathered(first.ways, at, mine), done))
+
+verify further
+    further([], [], Vector.fromList([]), []) => []
+
+fn gathered(ways: List<Glue.Way>, at: Vector<List<Bool>>, mine: List<Bool>) -> List<Bool>
+    ? "From every way out of here."
+    match ways
+        [] -> mine
+        [first, ..rest] -> gathered(rest, at, any(mine, Option.withDefault(Vector.get(at, first.target), [])))
+
+verify gathered
+    gathered([Glue.Way(event = 0, target = 0)], Vector.fromList([[true]]), [false]) => [true]
+
+fn any(one: List<Bool>, two: List<Bool>) -> List<Bool>
+    ? "Yes wherever one of them says yes."
+    match one
+        [] -> []
+        [first, ..rest] -> match two
+            [] -> one
+            [other, ..others] -> List.prepend(Bool.or(first, other), any(rest, others))
+
+verify any
+    any([true, false, false], [false, true, false]) => [true, true, false]
+
+fn pick(small: Find.Small, events: Int, sets: List<List<Int>>, choices: List<Choice>) -> Find.Small
+    ? "The right one of the two answers everywhere. Situations that look the same now become one."
+    match sets
+        [] -> small
+        _ -> glued(small, picked(small.rows, futures(small.rows, events), sets, choices, []))
+
+verify pick
+    pick(switch(), 1, [], []) => switch()
+
+fn picked(rows: List<Glue.Row>, ahead: List<List<Bool>>, sets: List<List<Int>>, choices: List<Choice>, done: List<Glue.Row>) -> List<Glue.Row>
+    ? "Row by row."
+    match rows
+        [] -> List.reverse(done)
+        [first, ..rest] -> match ahead
+            [] -> List.reverse(done)
+            [mine, ..others] -> picked(rest, others, sets, choices, List.prepend(Glue.Row.update(first, shows = chosen(first.shows, facts(sets, mine), choices)), done))
+
+verify picked
+    picked([], [], [], [], []) => []
+
+fn facts(sets: List<List<Int>>, mine: List<Bool>) -> List<Bool>
+    ? "Can one of these events still happen?"
+    match sets
+        [] -> []
+        [first, ..rest] -> List.prepend(some(first, mine), facts(rest, mine))
+
+verify facts
+    facts([[1], [0, 1]], [true, false]) => [false, true]
+
+fn some(events: List<Int>, mine: List<Bool>) -> Bool
+    ? "One of them can."
+    match events
+        [] -> false
+        [first, ..rest] -> Bool.or(nth(mine, first), some(rest, mine))
+
+verify some
+    some([], [true]) => false
+
+fn nth(all: List<Bool>, at: Int) -> Bool
+    ? "The mark with this number."
+    match List.drop(all, at)
+        [] -> false
+        [first, .._] -> first
+
+verify nth
+    nth([false, true], 1) => true
+    nth([], 1) => false
+
+fn chosen(shows: List<Bool>, known: List<Bool>, choices: List<Choice>) -> List<Bool>
+    ? "Question by question, then what is allowed."
+    match choices
+        [] -> shows
+        [first, ..rest] -> List.concat(half(List.take(shows, size(first)), known, first.ahead), chosen(List.drop(shows, size(first)), known, rest))
+
+verify chosen
+    chosen([true, false, true], [false], [Choice(marks = 1, ahead = [0])]) => [false, true]
+
+fn size(choice: Choice) -> Int
+    ? "How many marks there are for this question, with every copy of it."
+    doubled(choice.marks, choice.ahead)
+
+verify size
+    size(Choice(marks = 2, ahead = [0, 1])) => 8
+
+fn doubled(marks: Int, ahead: List<Int>) -> Int
+    ? "Twice as many for each thing that may lie ahead."
+    match ahead
+        [] -> marks
+        [_, ..rest] -> doubled(marks * 2, rest)
+
+verify doubled
+    doubled(2, [0]) => 4
+
+fn half(shows: List<Bool>, known: List<Bool>, ahead: List<Int>) -> List<Bool>
+    ? "The first half is for yes, the second for no."
+    middle = Int.div(List.len(shows), 2)
+    match ahead
+        [] -> shows
+        [first, ..rest] -> match nth(known, first)
+            true -> half(List.take(shows, middle), known, rest)
+            false -> half(List.drop(shows, middle), known, rest)
+
+verify half
+    half([true, false], [true], [0]) => [true]
+    half([true, false], [false], [0]) => [false]
+    half([true, true, true, false], [false], [0, 0]) => [false]
+
+fn glued(small: Find.Small, rows: List<Glue.Row>) -> Find.Small
+    ? "Split them again and again, starting from one."
+    found = settle(rows, zeros(rows))
+    Find.Small(rows = found.rows, start = Option.withDefault(Vector.get(Vector.fromList(found.places), small.start), 0))
+
+verify glued
+    List.len(glued(switch(), switch().rows).rows) => 2
+    List.len(glued(switch(), [Glue.Row(shows = [], ways = [Glue.Way(event = 0, target = 1)]), Glue.Row(shows = [], ways = [Glue.Way(event = 0, target = 0)])]).rows) => 1
+
+fn zeros(rows: List<Glue.Row>) -> List<Int>
+    ? "Everything in one place."
+    match rows
+        [] -> []
+        [_, ..rest] -> List.prepend(0, zeros(rest))
+
+verify zeros
+    zeros([Glue.Row(shows = [], ways = [])]) => [0]
+
+fn settle(rows: List<Glue.Row>, places: List<Int>) -> Merged
+    ? "Until nothing changes."
+    next = split(rows, Vector.fromList(places), [], [], 0)
+    match next.places == places
+        true -> next
+        false -> settle(rows, next.places)
+
+verify settle
+    settle([], []) => Merged(rows = [], places = [])
+
+fn split(todo: List<Glue.Row>, at: Vector<Int>, rows: List<Glue.Row>, places: List<Int>, count: Int) -> Merged
+    ? "Equal rows stay together, the others part."
+    match todo
+        [] -> Merged(rows = rows, places = List.reverse(places))
+        [first, ..rest] -> put(Glue.Row.update(first, ways = moved(first.ways, at)), rest, at, rows, places, count)
+
+verify split
+    split([], Vector.fromList([]), [], [], 0) => Merged(rows = [], places = [])
+
+fn put(row: Glue.Row, rest: List<Glue.Row>, at: Vector<Int>, rows: List<Glue.Row>, places: List<Int>, count: Int) -> Merged
+    ? "Put it where an equal one is, or at the end."
+    place = position(rows, row, 0)
+    match place == count
+        true -> split(rest, at, List.concat(rows, [row]), List.prepend(place, places), count + 1)
+        false -> split(rest, at, rows, List.prepend(place, places), count)
+
+verify put
+    put(Glue.Row(shows = [], ways = []), [], Vector.fromList([]), [], [], 0) => Merged(rows = [Glue.Row(shows = [], ways = [])], places = [0])
+
+fn position(rows: List<Glue.Row>, row: Glue.Row, at: Int) -> Int
+    ? "Where this row is, or where it would be added."
+    match rows
+        [] -> at
+        [first, ..rest] -> match first == row
+            true -> at
+            false -> position(rest, row, at + 1)
+
+verify position
+    position([], Glue.Row(shows = [], ways = []), 0) => 0
+
+fn moved(ways: List<Glue.Way>, at: Vector<Int>) -> List<Glue.Way>
+    ? "The same ways, to the new places."
+    match ways
+        [] -> []
+        [first, ..rest] -> List.prepend(Glue.Way(event = first.event, target = Option.withDefault(Vector.get(at, first.target), 0)), moved(rest, at))
+
+verify moved
+    moved([Glue.Way(event = 0, target = 1)], Vector.fromList([5, 6])) => [Glue.Way(event = 0, target = 6)]

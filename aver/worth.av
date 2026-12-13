@@ -1,0 +1,296 @@
+module Worth
+    intent =
+        "The engine knows only yes and no. Any other question becomes a few of those, one for each answer there can be."
+        "Exactly one of them is yes in every possible past."
+    exposes [Answer, Case, cases, yes, plain, shown]
+    depends [Grammar]
+    effects []
+
+type Answer
+    Text(String)
+    Nothing
+    Hidden
+    Tie
+    Yes
+    No
+
+record Case
+    answer: Answer
+    when: Grammar.Expr
+
+record Score
+    who: String
+    cases: List<Case>
+
+fn fact() -> Grammar.Expr
+    ? "Something for the examples below."
+    Grammar.Expr.Since([Grammar.Match(event = "a", binds = [])], [])
+
+verify fact
+    Grammar.yesNo(fact()) => true
+
+fn truth(x: Grammar.Expr) -> List<Case>
+    ? "Yes, or else no."
+    [Case(answer = Answer.Yes, when = x), Case(answer = Answer.No, when = Grammar.Expr.Not(x))]
+
+verify truth
+    truth(fact()) => [Case(answer = Answer.Yes, when = fact()), Case(answer = Answer.No, when = Grammar.Expr.Not(fact()))]
+
+fn when(all: List<Case>, answer: Answer) -> Option<Grammar.Expr>
+    ? "When this is the answer, nothing if it never is."
+    match all
+        [] -> Option.None
+        [first, ..rest] -> match first.answer == answer
+            true -> Option.Some(first.when)
+            false -> when(rest, answer)
+
+verify when
+    when(truth(fact()), Answer.Yes) => Option.Some(fact())
+    when(truth(fact()), Answer.Hidden) => Option.None
+
+fn yes(all: List<Case>) -> Grammar.Expr
+    ? "When the answer is yes."
+    Option.withDefault(when(all, Answer.Yes), Grammar.Expr.Known(false))
+
+verify yes
+    yes(truth(fact())) => fact()
+    yes([]) => Grammar.Expr.Known(false)
+
+fn plain(all: List<Case>) -> Bool
+    ? "Is it just yes or no?"
+    match all
+        [one, two] -> Bool.and(one.answer == Answer.Yes, two.answer == Answer.No)
+        _ -> false
+
+verify plain
+    plain(truth(fact())) => true
+    plain([]) => false
+
+fn cases(book: Grammar.Book, x: Grammar.Expr) -> List<Case>
+    ? "Every answer there can be, and when it is the one."
+    match x
+        Grammar.Expr.Const(value) -> [Case(answer = Answer.Text(value), when = Grammar.Expr.Known(true))]
+        Grammar.Expr.Last(all) -> lasts(x, Grammar.possible(book, all), [])
+        Grammar.Expr.Is(inner, value) -> matching(inner, value, cases(book, inner))
+        Grammar.Expr.Not(inner) -> opposite(cases(book, inner))
+        Grammar.Expr.And(one, two) -> both(cases(book, one), cases(book, two))
+        Grammar.Expr.Or(one, two) -> either(cases(book, one), cases(book, two))
+        Grammar.Expr.Surely(inner) -> truth(Grammar.Expr.Surely(yes(cases(book, inner))))
+        Grammar.Expr.Maybe(inner) -> truth(Grammar.Expr.Maybe(orHidden(cases(book, inner))))
+        Grammar.Expr.While(inner, condition) -> during(cases(book, inner), yes(cases(book, condition)), Answer.Nothing)
+        Grammar.Expr.Visible(inner, condition) -> during(cases(book, inner), yes(cases(book, condition)), Answer.Hidden)
+        Grammar.Expr.Highest(all) -> best(scores(book, all, []))
+        _ -> truth(x)
+
+verify cases
+    cases(Grammar.marriage(), fact()) => truth(fact())
+    cases(Grammar.marriage(), Grammar.Expr.While(Grammar.Expr.Const("a"), fact())) => [Case(answer = Answer.Text("a"), when = fact()), Case(answer = Answer.Nothing, when = Grammar.Expr.Not(fact()))]
+
+fn lasts(x: Grammar.Expr, values: List<String>, done: List<Case>) -> List<Case>
+    ? "The last value is one of these, or there was none."
+    match values
+        [] -> List.reverse(List.prepend(Case(answer = Answer.Nothing, when = Grammar.Expr.Is(x, "none")), done))
+        [first, ..rest] -> lasts(x, rest, List.prepend(Case(answer = Answer.Text(first), when = Grammar.Expr.Is(x, first)), done))
+
+verify lasts
+    List.len(lasts(Grammar.Expr.Last([]), ["a"], [])) => 2
+
+fn alsoHidden(good: Grammar.Expr, hidden: Option<Grammar.Expr>) -> List<Case>
+    ? "Yes, no, and hidden when that can be."
+    match hidden
+        Option.None -> truth(good)
+        Option.Some(gone) -> [Case(answer = Answer.Yes, when = good), Case(answer = Answer.No, when = Grammar.Expr.And(Grammar.Expr.Not(good), Grammar.Expr.Not(gone))), Case(answer = Answer.Hidden, when = gone)]
+
+verify alsoHidden
+    alsoHidden(fact(), Option.None) => truth(fact())
+
+fn matching(inner: Grammar.Expr, value: String, all: List<Case>) -> List<Case>
+    ? "X is value. What is hidden stays hidden."
+    match inner
+        Grammar.Expr.Last(_) -> truth(Grammar.Expr.Is(inner, value))
+        _ -> alsoHidden(Option.withDefault(when(all, Answer.Text(value)), Grammar.Expr.Known(false)), when(all, Answer.Hidden))
+
+verify matching
+    matching(Grammar.Expr.Const("a"), "b", [Case(answer = Answer.Text("a"), when = fact())]) => truth(Grammar.Expr.Known(false))
+
+fn opposite(all: List<Case>) -> List<Case>
+    ? "Everything but yes becomes yes, and what is hidden stays hidden."
+    match when(all, Answer.Hidden)
+        Option.None -> truth(Grammar.Expr.Not(yes(all)))
+        Option.Some(gone) -> [Case(answer = Answer.Yes, when = Grammar.Expr.And(Grammar.Expr.Not(yes(all)), Grammar.Expr.Not(gone))), Case(answer = Answer.No, when = yes(all)), Case(answer = Answer.Hidden, when = gone)]
+
+verify opposite
+    opposite(truth(fact())) => truth(Grammar.Expr.Not(fact()))
+
+fn orHidden(all: List<Case>) -> Grammar.Expr
+    ? "Yes, or it could be."
+    match when(all, Answer.Hidden)
+        Option.None -> yes(all)
+        Option.Some(gone) -> Grammar.Expr.Or(yes(all), gone)
+
+verify orHidden
+    orHidden(truth(fact())) => fact()
+
+fn anyHidden(one: List<Case>, two: List<Case>) -> Bool
+    ? "Can one of them be hidden?"
+    Bool.or(when(one, Answer.Hidden) != Option.None, when(two, Answer.Hidden) != Option.None)
+
+verify anyHidden
+    anyHidden([], []) => false
+
+fn both(one: List<Case>, two: List<Case>) -> List<Case>
+    ? "A plain no decides, whatever is hidden."
+    good = Grammar.Expr.And(yes(one), yes(two))
+    match anyHidden(one, two)
+        false -> truth(good)
+        true -> alsoHidden(good, Option.Some(Grammar.Expr.And(Grammar.Expr.And(orHidden(one), orHidden(two)), Grammar.Expr.Not(good))))
+
+verify both
+    both(truth(fact()), truth(fact())) => truth(Grammar.Expr.And(fact(), fact()))
+
+fn either(one: List<Case>, two: List<Case>) -> List<Case>
+    ? "A plain yes decides, whatever is hidden."
+    good = Grammar.Expr.Or(yes(one), yes(two))
+    match anyHidden(one, two)
+        false -> truth(good)
+        true -> alsoHidden(good, Option.Some(Grammar.Expr.And(Grammar.Expr.Or(dark(one), dark(two)), Grammar.Expr.Not(good))))
+
+verify either
+    either(truth(fact()), truth(fact())) => truth(Grammar.Expr.Or(fact(), fact()))
+
+fn dark(all: List<Case>) -> Grammar.Expr
+    ? "When it is hidden."
+    Option.withDefault(when(all, Answer.Hidden), Grammar.Expr.Known(false))
+
+verify dark
+    dark([]) => Grammar.Expr.Known(false)
+
+fn during(all: List<Case>, condition: Grammar.Expr, instead: Answer) -> List<Case>
+    ? "The same answers while the condition holds, and this one when it does not."
+    outside = Grammar.Expr.Not(condition)
+    match when(all, instead)
+        Option.None -> List.concat(narrowed(all, condition, instead), [Case(answer = instead, when = outside)])
+        Option.Some(already) -> List.concat(narrowed(all, condition, instead), [Case(answer = instead, when = Grammar.Expr.Or(already, outside))])
+
+verify during
+    during([], fact(), Answer.Nothing) => [Case(answer = Answer.Nothing, when = Grammar.Expr.Not(fact()))]
+
+fn narrowed(all: List<Case>, condition: Grammar.Expr, instead: Answer) -> List<Case>
+    ? "Only while the condition holds."
+    match all
+        [] -> []
+        [first, ..rest] -> match first.answer == instead
+            true -> narrowed(rest, condition, instead)
+            false -> List.prepend(Case(answer = first.answer, when = narrow(first.when, condition)), narrowed(rest, condition, instead))
+
+verify narrowed
+    narrowed([], fact(), Answer.Nothing) => []
+
+fn narrow(x: Grammar.Expr, condition: Grammar.Expr) -> Grammar.Expr
+    ? "Both, shorter when one is always true."
+    match x == Grammar.Expr.Known(true)
+        true -> condition
+        false -> Grammar.Expr.And(x, condition)
+
+verify narrow
+    narrow(Grammar.Expr.Known(true), fact()) => fact()
+
+fn scores(book: Grammar.Book, all: List<Tuple<String, Grammar.Expr>>, done: List<Score>) -> List<Score>
+    ? "What everyone can have."
+    match all
+        [] -> List.reverse(done)
+        [(who, x), ..rest] -> scores(book, rest, List.prepend(Score(who = who, cases = cases(book, x)), done))
+
+verify scores
+    scores(Grammar.marriage(), [], []) => []
+
+fn best(all: List<Score>) -> List<Case>
+    ? "One of them has the most, or nobody has anything, or the most is there twice."
+    nobody = noneOf(all)
+    winners = wins(all, all, [])
+    List.concat(winners, [Case(answer = Answer.Nothing, when = nobody), Case(answer = Answer.Tie, when = Grammar.Expr.Not(anyOf(winners, nobody)))])
+
+verify best
+    List.len(best([])) => 2
+
+fn noneOf(all: List<Score>) -> Grammar.Expr
+    ? "Nobody has anything."
+    match all
+        [] -> Grammar.Expr.Known(true)
+        [first, ..rest] -> narrow(noneOf(rest), Option.withDefault(when(first.cases, Answer.Nothing), Grammar.Expr.Known(false)))
+
+verify noneOf
+    noneOf([]) => Grammar.Expr.Known(true)
+
+fn anyOf(all: List<Case>, last: Grammar.Expr) -> Grammar.Expr
+    ? "One of these."
+    match all
+        [] -> last
+        [first, ..rest] -> Grammar.Expr.Or(first.when, anyOf(rest, last))
+
+verify anyOf
+    anyOf([], fact()) => fact()
+
+fn wins(left: List<Score>, all: List<Score>, done: List<Case>) -> List<Case>
+    ? "When each of them has more than all the others."
+    match left
+        [] -> List.reverse(done)
+        [first, ..rest] -> wins(rest, all, List.prepend(Case(answer = Answer.Text(first.who), when = leads(first.cases, first.who, all)), done))
+
+verify wins
+    wins([], [], []) => []
+
+fn leads(mine: List<Case>, who: String, all: List<Score>) -> Grammar.Expr
+    ? "With any number I can have, the others are below it."
+    match mine
+        [] -> Grammar.Expr.Known(false)
+        [first, ..rest] -> match first.answer
+            Answer.Text(number) -> Grammar.Expr.Or(beats(first.when, amount(number), who, all), leads(rest, who, all))
+            _ -> leads(rest, who, all)
+
+verify leads
+    leads([], "a", []) => Grammar.Expr.Known(false)
+
+fn amount(text: String) -> Int
+    ? "The number these digits say."
+    Result.withDefault(Int.fromString(text), 0)
+
+verify amount
+    amount("12") => 12
+
+fn beats(x: Grammar.Expr, number: Int, who: String, all: List<Score>) -> Grammar.Expr
+    ? "And nobody else has that much."
+    match all
+        [] -> x
+        [first, ..rest] -> match first.who == who
+            true -> beats(x, number, who, rest)
+            false -> beats(Grammar.Expr.And(x, Grammar.Expr.Not(reaches(first.cases, number))), number, who, rest)
+
+verify beats
+    beats(fact(), 1, "a", []) => fact()
+
+fn reaches(all: List<Case>, number: Int) -> Grammar.Expr
+    ? "This one has that much or more."
+    match all
+        [] -> Grammar.Expr.Known(false)
+        [first, ..rest] -> match first.answer
+            Answer.Text(text) -> match amount(text) >= number
+                true -> Grammar.Expr.Or(first.when, reaches(rest, number))
+                false -> reaches(rest, number)
+            _ -> reaches(rest, number)
+
+verify reaches
+    reaches([Case(answer = Answer.Text("2"), when = fact())], 3) => Grammar.Expr.Known(false)
+
+fn shown(answer: Answer) -> String
+    ? "The way it is written."
+    match answer
+        Answer.Text(text) -> text
+        Answer.Nothing -> "none"
+        Answer.Hidden -> "hidden"
+        Answer.Tie -> "tie"
+        Answer.Yes -> "yes"
+        Answer.No -> "no"
+
+verify shown
+    shown(Answer.Tie) => "tie"

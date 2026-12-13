@@ -2,7 +2,7 @@ module Grammar
     intent =
         "What an expression means: words are replaced by what they stand for, endings too."
         "What is left speaks of events only."
-    exposes [Kind, Arg, Event, Held, Piece, Meaning, Book, Match, Pick, Expr, Here, parse, whole, definition, eventNamed, kindNamed, position, sameShape, show, yesNo, isKind, marriage]
+    exposes [Kind, Arg, Event, Held, Piece, Meaning, Book, Match, Pick, Expr, Here, parse, whole, possible, definition, eventNamed, kindNamed, position, sameShape, show, yesNo, isKind, marriage]
     depends [Text]
     effects []
 
@@ -60,6 +60,10 @@ type Expr
     Or(Expr, Expr)
     Surely(Expr)
     Maybe(Expr)
+    While(Expr, Expr)
+    Visible(Expr, Expr)
+    Highest(List<Tuple<String, Expr>>)
+    Still(List<Match>)
     Const(String)
     Known(Bool)
 
@@ -156,14 +160,37 @@ verify notYet
 
 fn expression(at: Here, tokens: List<String>) -> Result<Got, String>
     ? "Loosest first: or, and, not, is, one term."
-    got = either(at, tokens)?
-    match got.rest
-        [",", "while", .._] -> notYet("while")
-        [",", "visible", .._] -> notYet("visible while")
-        _ -> Result.Ok(got)
+    whiles(at, either(at, tokens)?)
 
 verify expression
-    expression(here("a"), ["marry", "ever", ",", "while", "x"]) => Result.Err("the Aver engine can't do 'while' yet")
+    expression(here("a"), ["Ola", ",", "x"]) => Result.Err("I don't know the word 'Ola'")
+
+fn whiles(at: Here, got: Got) -> Result<Got, String>
+    ? "X, while C is none otherwise. X, visible while C is hidden otherwise."
+    match got.rest
+        [",", "visible", "while", ..rest] -> visibly(at, got.found, either(at, rest)?)
+        [",", "visible", ..rest] -> Result.Err(missing(at, "while", rest))
+        [",", "while", ..rest] -> during(at, got.found, either(at, rest)?)
+        [",", ..rest] -> Result.Err(missing(at, "while", rest))
+        _ -> Result.Ok(got)
+
+verify whiles
+    whiles(here("a"), Got(found = Expr.Const("Ola"), rest = [",", "while", "marry", "ever"])) => Result.Ok(Got(found = Expr.While(Expr.Const("Ola"), Expr.Since([Match(event = "marry", binds = [])], [])), rest = []))
+    whiles(here("a"), Got(found = Expr.Const("Ola"), rest = [",", "x"])) => Result.Err("expected 'while', found 'x' in: a")
+
+fn during(at: Here, x: Expr, got: Got) -> Result<Got, String>
+    ? "Nothing to say when the condition is not met."
+    whiles(at, Got(found = Expr.While(x, condition(got.found)?), rest = got.rest))
+
+verify during
+    during(here("a"), Expr.Const("a"), Got(found = Expr.Known(true), rest = [])) => Result.Ok(Got(found = Expr.While(Expr.Const("a"), Expr.Known(true)), rest = []))
+
+fn visibly(at: Here, x: Expr, got: Got) -> Result<Got, String>
+    ? "There is something, but you can't see it."
+    whiles(at, Got(found = Expr.Visible(x, condition(got.found)?), rest = got.rest))
+
+verify visibly
+    visibly(here("a"), Expr.Const("a"), Got(found = Expr.Known(true), rest = [])) => Result.Ok(Got(found = Expr.Visible(Expr.Const("a"), Expr.Known(true)), rest = []))
 
 fn either(at: Here, tokens: List<String>) -> Result<Got, String>
     ? "X or Y"
@@ -216,6 +243,9 @@ fn yesNo(x: Expr) -> Bool
     match x
         Expr.Last(_) -> false
         Expr.Const(_) -> false
+        Expr.Highest(_) -> false
+        Expr.While(inner, _) -> yesNo(inner)
+        Expr.Visible(inner, _) -> yesNo(inner)
         _ -> true
 
 verify yesNo
@@ -301,13 +331,110 @@ fn term(at: Here, tokens: List<String>) -> Result<Got, String>
         ["number", .._] -> notYet("number of")
         ["sum", .._] -> notYet("sum of")
         ["gap", .._] -> notYet("gap")
-        [first, "of", "highest", .._] -> notYet("{first} of highest")
+        [first, "of", "highest", ..rest] -> highest(at, first, rest)
         [first, "of", "last", ..rest] -> lastOf(at, first, patterns(at, rest, [])?)
         [_, "of", ..rest] -> Result.Err(missing(at, "last", rest))
         [first, ..rest] -> simple(at, first, rest)
 
 verify term
     term(here("a"), ["(", "marry", "ever"]) => Result.Err("expected ')' in: a")
+
+fn highest(at: Here, kind: String, rest: List<String>) -> Result<Got, String>
+    ? "P of highest score-of(P): the one with the most."
+    match kindNamed(at.book.kinds, kind)
+        [] -> Result.Err("{kind} of highest: {kind} must be a kind with a list of values")
+        all -> ranked(scores(at, kind, all, rest, [])?, rest)
+
+verify highest
+    highest(here("a"), "X", []) => Result.Err("X of highest: X must be a kind with a list of values")
+    highest(here("a"), "U", ["loved", "(", "U", ")"]) => Result.Err("only numbers can be ranked, and something here is not a number")
+
+fn scores(at: Here, kind: String, left: List<String>, tokens: List<String>, done: List<Tuple<String, Got>>) -> Result<List<Tuple<String, Got>>, String>
+    ? "The same words read once for everyone."
+    match left
+        [] -> Result.Ok(List.reverse(done))
+        [first, ..rest] -> scores(at, kind, rest, tokens, List.prepend((first, scored(at, term(Here.update(at, vars = List.prepend((kind, first), at.vars)), tokens)?)?), done))
+
+verify scores
+    scores(here("a"), "U", [], [], []) => Result.Ok([])
+
+fn scored(at: Here, got: Got) -> Result<Got, String>
+    ? "Only numbers can be ranked."
+    match numeric(at.book, got.found)
+        true -> Result.Ok(got)
+        false -> Result.Err("only numbers can be ranked, and something here is not a number")
+
+verify scored
+    scored(here("a"), Got(found = Expr.Known(true), rest = [])) => Result.Err("only numbers can be ranked, and something here is not a number")
+
+fn numeric(book: Book, x: Expr) -> Bool
+    ? "Is this always a number, or nothing?"
+    match x
+        Expr.Const(value) -> Text.isNumber(value)
+        Expr.Last(all) -> numbers(possible(book, all))
+        Expr.While(inner, _) -> numeric(book, inner)
+        Expr.Visible(inner, _) -> numeric(book, inner)
+        _ -> false
+
+verify numeric
+    numeric(marriage(), Expr.Last([Pick(event = "love", binds = [], place = 0)])) => false
+    numeric(marriage(), Expr.Const("7")) => true
+
+fn numbers(all: List<String>) -> Bool
+    ? "Are they all numbers?"
+    match all
+        [] -> true
+        [first, ..rest] -> Bool.and(Text.isNumber(first), numbers(rest))
+
+verify numbers
+    numbers(["1", "a"]) => false
+
+fn possible(book: Book, all: List<Pick>) -> List<String>
+    ? "Every value this argument can have."
+    match all
+        [] -> []
+        [first, ..rest] -> merged(kindNamed(book.kinds, kindAt(argsOf(book.events, first.event), first.place)), possible(book, rest))
+
+verify possible
+    possible(marriage(), [Pick(event = "love", binds = [], place = 0)]) => ["Ola", "Jan"]
+
+fn kindAt(args: List<Arg>, place: Int) -> String
+    ? "The kind of the argument with this number."
+    match List.drop(args, place)
+        [] -> ""
+        [first, .._] -> first.kind
+
+verify kindAt
+    kindAt([Arg(role = "a", kind = "U")], 0) => "U"
+
+fn merged(left: List<String>, right: List<String>) -> List<String>
+    ? "Both lists, nothing twice."
+    match right
+        [] -> left
+        [first, ..rest] -> match List.contains(left, first)
+            true -> merged(left, rest)
+            false -> merged(List.concat(left, [first]), rest)
+
+verify merged
+    merged(["a"], ["b", "a"]) => ["a", "b"]
+
+fn ranked(all: List<Tuple<String, Got>>, rest: List<String>) -> Result<Got, String>
+    ? "Reading goes on after the score."
+    match all
+        [] -> Result.Ok(Got(found = Expr.Highest([]), rest = rest))
+        [(_, got), .._] -> Result.Ok(Got(found = Expr.Highest(founds(all)), rest = got.rest))
+
+verify ranked
+    ranked([], ["a"]) => Result.Ok(Got(found = Expr.Highest([]), rest = ["a"]))
+
+fn founds(all: List<Tuple<String, Got>>) -> List<Tuple<String, Expr>>
+    ? "Without the words that are left."
+    match all
+        [] -> []
+        [(who, got), ..rest] -> List.prepend((who, got.found), founds(rest))
+
+verify founds
+    founds([("a", Got(found = Expr.Known(true), rest = ["b"]))]) => [("a", Expr.Known(true))]
 
 fn closed(at: Here, got: Got) -> Result<Got, String>
     ? "The bracket has to end."
@@ -429,7 +556,8 @@ fn asked(at: Here, first: String, got: Matches) -> Result<Got, String>
     ? "What is asked about an event."
     match got.rest
         ["ever", ..rest] -> Result.Ok(Got(found = Expr.Since(got.all, []), rest = rest))
-        ["still", "possible", .._] -> notYet("still possible")
+        ["still", "possible", ..rest] -> Result.Ok(Got(found = Expr.Still(got.all), rest = rest))
+        ["still", ..rest] -> Result.Err(missing(at, "possible", rest))
         ["since", "last", ..rest] -> since(got.all, patterns(at, rest, [])?)
         ["since", ..rest] -> since(got.all, patterns(at, rest, [])?)
         _ -> notWord(at, eventName(eventOf(at, first)), got.rest)

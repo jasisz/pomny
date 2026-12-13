@@ -1,21 +1,31 @@
-"""Aver and the Python engine, side by side: how many situations each finds, and everything that can be noticed
-(answers, and which events are allowed) after every one of 300 random attempts.
+"""Aver and the Python engine, side by side, from the text to the last situation.
+
+Both get the same files: the examples given, then random programs, many of them with a typing mistake in them.
+Either both refuse, or every situation has the same answers, allows the same events and leads to the same places.
 
 python3 aver/compare.py AVER SEED RANDOM_PROGRAMS [FILE...]
 """
 import random
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
+from collections import Counter
 from pathlib import Path
 
-import tree
-from pomny.derive import Memory
-from pomny.runtime import World
-from pomny.syntax import YES, PomnyError
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+from pomny.derive import Memory  # noqa: E402
+from pomny.syntax import PomnyError, Program  # noqa: E402
 
+SNIPPETS = ["ever", "since", "last", "(", ")", "-", "is", "not", "or", ",", ":", "=", "U", "Ola", "meet", "a", "surely", "  ", "word", "ask", "x", "until meet", "v", "ending", "kind"]
+ENDINGS = '''
+ending
+    W-un = not W
+    E-done = E ever
+    E(U)-by = E U since last meet
+    W-for(U)-again = W-for(U) or meet ever
+'''
 PATTERNS = ["a", "b", "c", "d", "a or c", "b or d"]
 
 
@@ -58,46 +68,155 @@ def invent_apart(r):
     return out.replace("v is p", "v is Ola").replace("v is q", "v is Jan")
 
 
-def small(source):
-    """The memory, unless there is too much to look through."""
-    try:
-        return Memory(tree.load(source), limit=150)
-    except PomnyError as e:
-        if "too many" in str(e):
-            return None
-        raise
+def more(r, source):
+    """Questions with other answers than yes and no, and about what can still happen."""
+    p = lambda: phrase(r, 1)
+    if "apart" in source:
+        extra = r.sample(["v", f"v, while {r.choice(['surely', 'maybe'])} (a ever)", "v, visible while maybe w", "v is not Ola, visible while a ever", "surely (v is Ola, visible while maybe x1(Jan))"], 2)
+        return source.replace(" : w, z", f" : w, z, {', '.join(extra)}")
+    dim = lambda: f"({p()}, visible while {p()})"
+    extra = r.sample([f"{dim()} {r.choice(['and', 'or'])} {dim()}", f"not {dim()}", f"{r.choice(['surely', 'maybe'])} {dim()}", f"v, while {r.choice(['', 'maybe '])}{dim()}", "v", f"v, while {p()}", f"v, visible while {p()}", "best", f"best, while {p()}", "best is p", f"not (w0, visible while {p()}) and w0", f"w0 or ({p()}, visible while w0)",
+                      "a still possible", f"not b still possible and {p()}", "v, while c or d still possible", "best, visible while e still possible", "e still possible"], 3)
+    if any("best" in x or x[0] == "e" for x in extra):
+        source = source.replace("\n\nword", f"\n    e X N{'  if ' + p() if r.random() < .6 else ''}\n\nword\n    score(X) = N of last e X{', while ' + p() if r.random() < .5 else ''}\n    best = X of highest score(X)").replace("kind X = p, q", "kind X = p, q\nkind N = 1, 2")
+    return re.sub("anyone : .*", lambda m: f"{m[0]}, {', '.join(extra)}", source)
 
 
-def compare(aver, source, r):
-    p, here = tree.load(source), Path(__file__).resolve().parent
-    memory, events = Memory(p), [r.randrange(len(p.events)) for _ in range(300)]
+def damage(r, source):
+    """A typing mistake: something lost, doubled or put in the wrong place."""
+    parts = re.split(r"(\s+|[(),:=-])", source)
+    i = r.randrange(len(parts))
+    k = r.randrange(4)
+    if k == 0:
+        parts[i] = ""
+    elif k == 1:
+        parts[i] *= 2
+    elif k == 2:
+        parts[i] = r.choice(SNIPPETS)
+    else:
+        j = r.randrange(len(parts))
+        parts[i], parts[j] = parts[j], parts[i]
+    return "".join(parts)
+
+
+def endings(r, source):
+    """The same program with endings in it."""
+    if "apart" not in source:
+        return source
+    extra = r.sample(["a(Ola)-by", "b(U:Jan)-by", "a-done", "w-un", "a(U)-by-un", "c(Jan)-done-un"], 2)
+    return source.replace("\nask", ENDINGS + "\nask").replace(" : w, z", f" : w, z, {', '.join('maybe ' + x for x in extra)}, each U: maybe c(U)-by")
+
+
+
+def python(source):
+    """Every situation: what is answered, and where each allowed event leads."""
+    p = Program(source)
+    m = Memory(p, limit=300)
+    asks = [(who, text) for who, qs in p.questions.items() for text in qs]
+    if p.thing or p.sums or p.open:
+        return None
+    return m.start, [({k: {str(v) for v in m.shared_obs[i][k]} for k in asks if k in m.shared_obs[i]}, {" ".join(e): k for e, (k, _) in m.next[i].items()}) for i in range(m.situations)]
+
+
+def aver(line):
+    """The same, read from what Aver wrote. Also what it says can still happen."""
+    asks, buttons, rows, start = [], [], [], 0
+    for x in line.split("~"):
+        k, _, v = x.partition(" ")
+        if k == "ask":
+            who, text, answers = v.split("|")
+            asks.append((who, text, answers.split(",") if answers else []))
+        elif k == "button":
+            buttons.append(v.split("|")[1])
+        elif k == "start":
+            start = int(v)
+        elif k == "situation":
+            bits, future, *ways = v.split()
+            at, told = 0, {}
+            for who, text, answers in asks:
+                if answers:
+                    told[who, text] = {a for j, a in enumerate(answers) if bits[at + 2 * j + 1] == "1"}
+                else:
+                    told[who, text] = {a for a, yes in (("yes", bits[at + 1] == "1"), ("no", bits[at] == "0")) if yes}
+                at += 2 * max(1, len(answers))
+            ways = dict(w.split(">") for w in ways)
+            rows.append((told, {b: int(ways[str(i)]) for i, b in enumerate(buttons) if bits[at + i] == "1"}, {b for i, b in enumerate(buttons) if future[i] == "1"}))
+    return start, rows
+
+
+def ahead(rows):
+    """What can still happen in each situation, the slow way."""
+    out = []
+    for i in range(len(rows)):
+        seen, todo = {i}, [i]
+        while todo:
+            for k in rows[todo.pop()][1].values():
+                if k not in seen:
+                    seen.add(k)
+                    todo.append(k)
+        out.append({e for k in seen for e in rows[k][1]})
+    return out
+
+
+def same(a, b):
+    """Walk both at once, through everything that can happen."""
+    if len(a[1]) != len(b[1]):
+        return False
+    future, todo, seen = ahead(a[1]), [(a[0], b[0])], set()
+    while todo:
+        i, j = todo.pop()
+        if (i, j) in seen:
+            continue
+        seen.add((i, j))
+        if a[1][i][0] != b[1][j][0] or a[1][i][1].keys() != b[1][j][1].keys() or future[i] != b[1][j][2]:
+            return False
+        todo += [(k, b[1][j][1][e]) for e, k in a[1][i][1].items()]
+    return True
+
+
+def main():
+    binary, seed, count, *files = sys.argv[1:]
+    r, sources = random.Random(int(seed)), [Path(f).read_text() for f in files]
+    for i in range(int(count)):
+        s = more(r, endings(r, (invent_apart if i % 2 else invent)(r)))
+        sources.append(s if r.random() < .7 else damage(r, s))
+    wants, kept = [], []
+    for s in sources:
+        try:
+            wants.append(python(s))
+        except PomnyError as e:
+            if "different situations" in str(e):
+                continue
+            wants.append(f"error {e}")
+        kept.append(s)
     with tempfile.TemporaryDirectory() as d:
-        for n in ("forget.av", "apart.av", "surely.av", "meetings.av", "empty.av", "pasts.av", "joins.av", "lives.av", "glue.av", "find.av"):
-            shutil.copy(here / n, d)
-        (Path(d) / "tree.av").write_text(tree.module(p, events))
-        run = subprocess.run([aver, "run", "tree.av", "--module-root", "."], cwd=d, capture_output=True, text=True, timeout=60)
-    got = run.stdout.split("\n")[:-1]
-    if run.returncode or len(got) != len(events) + 1:
-        raise SystemExit(source + (run.stdout + run.stderr)[-1500:])
-    w, want = World(memory), [str(len(memory.next))]
-    for e in events:
-        if w.may(p.events[e]):
-            w.happen(p.events[e])
-        a = w.answers()
-        want.append("".join(str(int(x)) for x in [m for who, text, _ in tree.questions(p) for m in (a[who, text] == (YES,), YES in a[who, text])] + [w.may(x) for x in p.events]))
-    return len(memory.next), sum(map(len, want[1:])), got == want
+        names = [f"{d}/{i}.pomny" for i in range(len(kept))]
+        for n, s in zip(names, kept):
+            Path(n).write_text(s)
+        got = []
+        for i in range(0, len(names), 100):
+            run = subprocess.run([binary, "run", "compare.av", "--module-root", ".", "--", *names[i:i + 100]], cwd=HERE, capture_output=True, text=True, timeout=600)
+            got += run.stdout.split("\n")[:-1]
+            if run.returncode:
+                sys.exit((run.stdout + run.stderr)[-2000:])
+    n = Counter()
+    for s, want, g in zip(kept, wants, got, strict=True):
+        if g.startswith("error ") and g.endswith(" yet"):
+            n["not in Aver yet"] += 1
+        elif g.startswith("error ") and isinstance(want, str):
+            n["refused by both"] += 1
+            if g != want:
+                n["in other words"] += 1
+                print(f"OTHER WORDS\n   python: {want}\n   aver:   {g}")
+        elif g.startswith("error ") or isinstance(want, str) or want is None or not same(want, aver(g)):
+            n["DIFFERENT"] += 1
+            print(f"DIFFERENT:\n{s}\n   python: {want}\n   aver:   {g}")
+        else:
+            n["the same"] += 1
+            n["situations"] += len(want[1])
+    print(f"{len(kept)} texts, {len(sources) - len(kept)} more were too big: " + ", ".join(f"{v} {k}" for k, v in n.items()))
+    sys.exit(n["DIFFERENT"] > 0)
 
 
 if __name__ == "__main__":
-    aver, seed, count, *files = sys.argv[1:]
-    r, seen, bad, largest, skipped = random.Random(int(seed)), 0, 0, 0, 0
-    for source in [Path(f).read_text() for f in files] + [(invent_apart if i % 2 else invent)(r) for i in range(int(count))]:
-        if small(source) is None:
-            skipped += 1
-            continue
-        size, n, same = compare(aver, source, r)
-        seen, largest, bad = seen + n, max(largest, size), bad + (not same)
-        if not same:
-            print("DIFFERENT:\n" + source)
-    print(f"{len(files) + int(count) - skipped} programs ({skipped} too big and skipped), up to {largest} situations, {seen} results compared, {bad} programs differ")
-    sys.exit(bad > 0)
+    main()
