@@ -1,0 +1,164 @@
+module Surely
+    intent =
+        "What can be known for sure, and what is only possible, when nobody knows the order of things."
+        "A guess picks one order for every chapter. surely: yes under every guess. maybe: yes under some."
+    exposes [Chapter, Ask, book, tidy, says, surely, maybe, orders]
+    depends [Apart, Meetings]
+    effects []
+
+record Chapter
+    mine: List<List<Apart.Write>>
+    yours: List<List<Apart.Write>>
+
+type Ask
+    Is(Int, Int)
+    Not(Ask)
+    And(Ask, Ask)
+    Or(Ask, Ask)
+
+fn book(guess: List<List<Bool>>, chapters: List<Chapter>) -> List<List<Apart.Event>>
+    ? "What happened, if this guess is right. Newest chapter first."
+    match chapters
+        [] -> []
+        [chapter, ..older] -> match guess
+            [] -> []
+            [order, ..rest] -> List.prepend(Apart.weave(order, chapter.mine, chapter.yours), book(rest, older))
+
+verify book
+    book([[true]], [Chapter(mine = [[]], yours = [])]) => [[Apart.Event(mine = true, writes = [])]]
+
+fn tidy(chapters: List<Chapter>) -> List<Chapter>
+    ? "Everyone has forgotten what they overwrote themselves before the next meeting."
+    match chapters
+        [] -> []
+        [chapter, ..older] -> List.prepend(Chapter(mine = Apart.trim(chapter.mine, []), yours = Apart.trim(chapter.yours, [])), tidy(older))
+
+verify tidy
+    tidy([]) => []
+
+fn quarrel() -> List<Chapter>
+    ? "I write 1 to the first place, then to the second. You write 0 to the second, then to the first."
+    [Chapter(mine = [[Apart.Write(place = 2, value = 1)], [Apart.Write(place = 1, value = 1)]], yours = [[Apart.Write(place = 1, value = 0)], [Apart.Write(place = 2, value = 0)]])]
+
+verify quarrel
+    List.len(quarrel()) => 1
+
+verify tidy law sameUnderEveryGuess
+    given guess: List<List<Bool>> = [[], [[true, false, true, false]], [[false, false, true, true]]]
+    given chapters: List<Chapter> = [[], quarrel()]
+    given place: Int = [1, 2]
+    using [Apart.weave.meetingAfterForgetting]
+    Meetings.stands(book(guess, tidy(chapters)), place) => Meetings.stands(book(guess, chapters), place)
+
+fn says(ask: Ask, story: List<List<Apart.Event>>) -> Bool
+    ? "The answer when the order is known."
+    match ask
+        Ask.Is(place, value) -> Meetings.stands(story, place) == Option.Some(value)
+        Ask.Not(inner) -> Bool.not(says(inner, story))
+        Ask.And(one, two) -> Bool.and(says(one, story), says(two, story))
+        Ask.Or(one, two) -> Bool.or(says(one, story), says(two, story))
+
+verify says
+    says(Ask.Is(1, 1), []) => false
+
+verify says law afterForgetting
+    given ask: Ask = [Ask.Is(1, 1), Ask.And(Ask.Is(1, 0), Ask.Not(Ask.Is(2, 1)))]
+    given guess: List<List<Bool>> = [[], [[true, false, true, false]], [[false, false, true, true]]]
+    given chapters: List<Chapter> = [[], quarrel()]
+    induction ask
+    using [tidy.sameUnderEveryGuess]
+    says(ask, book(guess, tidy(chapters))) => says(ask, book(guess, chapters))
+
+fn surely(ask: Ask, guesses: List<List<List<Bool>>>, chapters: List<Chapter>) -> Bool
+    ? "Yes, whatever the order was."
+    match guesses
+        [] -> true
+        [guess, ..rest] -> Bool.and(says(ask, book(guess, chapters)), surely(ask, rest, chapters))
+
+fn maybe(ask: Ask, guesses: List<List<List<Bool>>>, chapters: List<Chapter>) -> Bool
+    ? "Yes, in some order."
+    match guesses
+        [] -> false
+        [guess, ..rest] -> Bool.or(says(ask, book(guess, chapters)), maybe(ask, rest, chapters))
+
+verify surely law afterForgetting
+    given ask: Ask = [Ask.Is(1, 1), Ask.Not(Ask.And(Ask.Is(1, 1), Ask.Is(2, 0)))]
+    given guesses: List<List<List<Bool>>> = [[], [[[true, false, true, false]], [[false, false, true, true]]]]
+    given chapters: List<Chapter> = [[], quarrel()]
+    induction guesses
+    using [says.afterForgetting]
+    surely(ask, guesses, tidy(chapters)) => surely(ask, guesses, chapters)
+
+verify maybe law afterForgetting
+    given ask: Ask = [Ask.Is(1, 1), Ask.And(Ask.Is(1, 1), Ask.Is(2, 0))]
+    given guesses: List<List<List<Bool>>> = [[], [[[true, false, true, false]], [[false, false, true, true]]]]
+    given chapters: List<Chapter> = [[], quarrel()]
+    induction guesses
+    using [says.afterForgetting]
+    maybe(ask, guesses, tidy(chapters)) => maybe(ask, guesses, chapters)
+
+fn onlyMine(mine: List<List<Apart.Write>>) -> List<Bool>
+    ? "Before we meet I see only my own events, and I know their order."
+    match mine
+        [] -> []
+        [_, ..older] -> List.prepend(true, onlyMine(older))
+
+verify onlyMine law sameAfterForgetting
+    given mine: List<List<Apart.Write>> = [[], [[], []]]
+    given newer: List<List<Apart.Write>> = [[], [[]]]
+    using []
+    onlyMine(Apart.trim(mine, newer)) => onlyMine(mine)
+
+fn each(first: Bool, endings: List<List<Bool>>) -> List<List<Bool>>
+    ? "Put this turn in front of every order."
+    match endings
+        [] -> []
+        [order, ..rest] -> List.prepend(List.prepend(first, order), each(first, rest))
+
+verify each
+    each(true, [[], [false]]) => [[true], [true, false]]
+
+fn orders(mine: List<List<Apart.Write>>, yours: List<List<Apart.Write>>) -> List<List<Bool>>
+    ? "Every order in which two whole lives can be put together."
+    match mine
+        [] -> [onlyYours(yours)]
+        [_, ..older] -> List.concat(each(true, orders(older, yours)), afterYours(mine, yours))
+
+fn onlyYours(yours: List<List<Apart.Write>>) -> List<Bool>
+    ? "Nothing of mine is left."
+    match yours
+        [] -> []
+        [_, ..older] -> List.prepend(false, onlyYours(older))
+
+fn afterYours(mine: List<List<Apart.Write>>, yours: List<List<Apart.Write>>) -> List<List<Bool>>
+    ? "The orders whose newest event is yours."
+    match yours
+        [] -> []
+        [_, ..older] -> each(false, orders(mine, older))
+
+verify onlyYours
+    onlyYours([[]]) => [false]
+
+verify afterYours
+    afterYours([], [[]]) => [[false]]
+
+verify orders
+    List.len(orders([], [])) => 1
+    List.len(orders([[], []], [[], []])) => 6
+    List.len(orders([[], [], []], [[], [], []])) => 20
+
+fn allSix() -> List<List<List<Bool>>>
+    ? "Every guess about the quarrel."
+    [[[true, true, false, false]], [[true, false, true, false]], [[true, false, false, true]], [[false, true, true, false]], [[false, true, false, true]], [[false, false, true, true]]]
+
+verify surely
+    surely(Ask.Is(1, 1), allSix(), tidy(quarrel())) => false
+    surely(Ask.Not(Ask.And(Ask.Is(1, 1), Ask.Is(2, 0))), allSix(), tidy(quarrel())) => true
+
+verify maybe
+    maybe(Ask.Is(1, 1), allSix(), tidy(quarrel())) => true
+    maybe(Ask.Is(2, 0), allSix(), tidy(quarrel())) => true
+    maybe(Ask.And(Ask.Is(1, 1), Ask.Is(2, 0)), allSix(), tidy(quarrel())) => false
+
+verify allSix
+    List.len(allSix()) => 6
