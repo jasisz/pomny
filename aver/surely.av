@@ -60,6 +60,8 @@ fn says(ask: Ask, story: List<List<Apart.Event>>) -> Bool
 
 verify says
     says(Ask.Is(1, 1), []) => false
+    says(Ask.Or(Ask.Is(1, 1), Ask.Not(Ask.Is(1, 1))), []) => true
+    says(Ask.And(Ask.Is(1, 1), Ask.Not(Ask.Is(1, 1))), []) => false
 
 verify says law afterForgetting
     given ask: Ask = [Ask.Is(1, 1), Ask.And(Ask.Is(1, 0), Ask.Not(Ask.Is(2, 1)))]
@@ -97,17 +99,62 @@ verify maybe law afterForgetting
     using [says.afterForgetting]
     maybe(ask, guesses, tidy(chapters)) => maybe(ask, guesses, chapters)
 
-fn onlyMine(mine: List<List<Apart.Write>>) -> List<Bool>
-    ? "Before we meet I see only my own events, and I know their order."
-    match mine
-        [] -> []
-        [_, ..older] -> List.prepend(true, onlyMine(older))
+fn guessed(guesses: List<List<List<Bool>>>, guess: List<List<Bool>>) -> Bool
+    ? "Is this guess on the list?"
+    match guesses
+        [] -> false
+        [first, ..rest] -> Bool.or(first == guess, guessed(rest, guess))
 
-verify onlyMine law sameAfterForgetting
-    given mine: List<List<Apart.Write>> = [[], [[], []]]
-    given newer: List<List<Apart.Write>> = [[], [[]]]
+verify guessed
+    guessed([[[true]]], [[true]]) => true
+
+fn promised(ask: Ask, guesses: List<List<List<Bool>>>, chapters: List<Chapter>, guess: List<List<Bool>>) -> Bool
+    ? "What is sure holds under any guess on the list."
+    match Bool.and(surely(ask, guesses, chapters), guessed(guesses, guess))
+        false -> true
+        true -> says(ask, book(guess, chapters))
+
+verify promised law always
+    given ask: Ask = [Ask.Is(1, 1), Ask.Or(Ask.Is(1, 1), Ask.Is(2, 0))]
+    given guesses: List<List<List<Bool>>> = [[], [[[true, false, true, false]], [[false, false, true, true]]]]
+    given chapters: List<Chapter> = [[], quarrel()]
+    given guess: List<List<Bool>> = [[], [[true, false, true, false]], [[false, false, true, true]]]
+    induction guesses
     using []
-    onlyMine(Apart.trim(mine, newer)) => onlyMine(mine)
+    promised(ask, guesses, chapters, guess) holds
+
+fn witness(ask: Ask, guesses: List<List<List<Bool>>>, chapters: List<Chapter>) -> List<List<Bool>>
+    ? "The first guess that says yes."
+    match guesses
+        [] -> []
+        [guess, ..rest] -> match says(ask, book(guess, chapters))
+            true -> guess
+            false -> witness(ask, rest, chapters)
+
+verify witness
+    witness(Ask.Is(1, 1), [], []) => []
+
+fn shown(ask: Ask, guesses: List<List<List<Bool>>>, chapters: List<Chapter>) -> Bool
+    ? "What is possible has a guess on the list that shows it."
+    match maybe(ask, guesses, chapters)
+        false -> true
+        true -> Bool.and(guessed(guesses, witness(ask, guesses, chapters)), says(ask, book(witness(ask, guesses, chapters), chapters)))
+
+verify shown law always
+    given ask: Ask = [Ask.Is(1, 1), Ask.Or(Ask.Is(1, 1), Ask.Is(2, 0))]
+    given guesses: List<List<List<Bool>>> = [[], [[[true, false, true, false]], [[false, false, true, true]]]]
+    given chapters: List<Chapter> = [[], quarrel()]
+    induction guesses
+    using []
+    shown(ask, guesses, chapters) holds
+
+verify maybe law isNotSurelyNot
+    given ask: Ask = [Ask.Is(1, 1), Ask.Or(Ask.Is(1, 1), Ask.Is(2, 0))]
+    given guesses: List<List<List<Bool>>> = [[], [[[true, false, true, false]], [[false, false, true, true]]]]
+    given chapters: List<Chapter> = [[], quarrel()]
+    induction guesses
+    using []
+    maybe(ask, guesses, chapters) => Bool.not(surely(Ask.Not(ask), guesses, chapters))
 
 fn each(first: Bool, endings: List<List<Bool>>) -> List<List<Bool>>
     ? "Put this turn in front of every order."
@@ -118,34 +165,317 @@ fn each(first: Bool, endings: List<List<Bool>>) -> List<List<Bool>>
 verify each
     each(true, [[], [false]]) => [[true], [true, false]]
 
+fn bits(shape: List<List<Apart.Write>>) -> List<List<Bool>>
+    ? "Every row of turns as long as this list."
+    match shape
+        [] -> [[]]
+        [_, ..rest] -> List.concat(each(true, bits(rest)), each(false, bits(rest)))
+
+verify bits
+    bits([[]]) => [[true], [false]]
+
+fn myTurns(order: List<Bool>) -> Int
+    ? "How many turns are mine."
+    match order
+        [] -> 0
+        [me, ..rest] -> match me
+            true -> myTurns(rest) + 1
+            false -> myTurns(rest)
+
+verify myTurns
+    myTurns([true, false, true]) => 2
+
+fn yourTurns(order: List<Bool>) -> Int
+    ? "How many turns are yours."
+    match order
+        [] -> 0
+        [me, ..rest] -> match me
+            true -> yourTurns(rest)
+            false -> yourTurns(rest) + 1
+
+verify yourTurns
+    yourTurns([true, false, true]) => 1
+
+verify myTurns law together
+    given order: List<Bool> = [[], [true], [false, true], [true, true, false]]
+    induction order
+    using []
+    myTurns(order) + yourTurns(order) => List.len(order)
+
+fn full(order: List<Bool>, mine: List<List<Apart.Write>>, yours: List<List<Apart.Write>>) -> Bool
+    ? "Does this order use up both lives, exactly?"
+    Bool.and(myTurns(order) == List.len(mine), yourTurns(order) == List.len(yours))
+
+verify full
+    full([true, false], [[]], [[]]) => true
+    full([true, true], [[]], [[]]) => false
+    full([true], [[]], [[]]) => false
+
+fn sameTurn(one: Bool, two: Bool) -> Bool
+    ? "Both mine, or both yours."
+    match one
+        true -> two
+        false -> Bool.not(two)
+
+verify sameTurn
+    sameTurn(true, true) => true
+    sameTurn(true, false) => false
+    sameTurn(false, false) => true
+
+verify sameTurn law itself
+    given turn: Bool = [true, false]
+    using []
+    sameTurn(turn, turn) => true
+
+fn either(turn: Bool, kept: Bool) -> Bool
+    ? "A turn is mine or yours, so asking for either asks for nothing."
+    match turn
+        true -> Bool.or(Bool.and(turn, kept), Bool.and(Bool.not(turn), kept))
+        false -> Bool.or(Bool.and(turn, kept), Bool.and(Bool.not(turn), kept))
+
+verify either law asksNothing
+    given turn: Bool = [true, false]
+    given kept: Bool = [true, false]
+    using []
+    either(turn, kept) => kept
+
+verify either law writtenOut
+    given turn: Bool = [true, false]
+    given kept: Bool = [true, false]
+    because either(turn, kept) == kept
+    using [either.asksNothing]
+    Bool.or(Bool.and(turn, kept), Bool.and(Bool.not(turn), kept)) => kept
+
+fn starts(order: List<Bool>, turn: Bool) -> Bool
+    ? "Is this the newest turn?"
+    match order
+        [] -> false
+        [me, ..rest] -> sameTurn(turn, me)
+
+verify starts
+    starts([true], true) => true
+    starts([], true) => false
+
+fn some(order: List<Bool>) -> Bool
+    ? "Is there any turn?"
+    match order
+        [] -> false
+        [me, ..rest] -> true
+
+verify some
+    some([]) => false
+
+fn earlier(order: List<Bool>) -> List<Bool>
+    ? "The order without its newest turn."
+    match order
+        [] -> []
+        [me, ..rest] -> rest
+
+verify earlier
+    earlier([true, false]) => [false]
+
+fn alike(one: List<Bool>, two: List<Bool>) -> Bool
+    ? "The same order, turn by turn."
+    match one
+        [] -> Bool.not(some(two))
+        [me, ..rest] -> Bool.and(starts(two, me), alike(rest, earlier(two)))
+
+verify alike
+    alike([true, false], [true, false]) => true
+    alike([true], [true, false]) => false
+    alike([], [true]) => false
+
+verify alike law itself
+    given order: List<Bool> = [[], [true], [false, true], [true, true, false]]
+    induction order
+    using [sameTurn.itself]
+    alike(order, order) => true
+
+fn equalWhen(same: Bool, a: Int, b: Int) -> Bool
+    ? "If they are the same, these numbers are equal."
+    match same
+        true -> a == b
+        false -> true
+
+verify equalWhen
+    equalWhen(true, 1, 2) => false
+
+verify alike law sameMine
+    given one: List<Bool> = [[], [true], [false, true]]
+    given two: List<Bool> = [[], [true], [false, true]]
+    using []
+    equalWhen(alike(one, two), myTurns(one), myTurns(two)) holds
+
+verify alike law sameYours
+    given one: List<Bool> = [[], [true], [false, true]]
+    given two: List<Bool> = [[], [true], [false, true]]
+    using []
+    equalWhen(alike(one, two), yourTurns(one), yourTurns(two)) holds
+
+fn among(all: List<List<Bool>>, order: List<Bool>) -> Bool
+    ? "Is this order on the list?"
+    match all
+        [] -> false
+        [first, ..rest] -> Bool.or(alike(first, order), among(rest, order))
+
+verify among
+    among([[true]], [true]) => true
+    among([[true]], []) => false
+
+verify among law joined
+    given all: List<List<Bool>> = [[], [[true]]]
+    given more: List<List<Bool>> = [[], [[false]]]
+    given order: List<Bool> = [[], [true], [false, true], [true, true, false]]
+    induction all
+    using []
+    among(List.concat(all, more), order) => Bool.or(among(all, order), among(more, order))
+
+fn shared(start: Bool, here: Bool, later: Bool) -> Bool
+    ? "A shared start can be taken out."
+    Bool.and(start, Bool.or(here, later))
+
+verify shared law out
+    given start: Bool = [true, false]
+    given here: Bool = [true, false]
+    given later: Bool = [true, false]
+    using []
+    Bool.or(Bool.and(start, here), Bool.and(start, later)) => Bool.and(start, Bool.or(here, later))
+
+verify each law exactly
+    given turn: Bool = [true, false]
+    given endings: List<List<Bool>> = [[], [[], [true]]]
+    given order: List<Bool> = [[], [true], [false, true], [true, true, false]]
+    induction endings
+    using [shared.out]
+    among(each(turn, endings), order) => Bool.and(starts(order, turn), among(endings, earlier(order)))
+
+verify starts law oneOrTheOther
+    given order: List<Bool> = [[], [true], [false, true], [true, true, false]]
+    given kept: Bool = [true, false]
+    using [either.writtenOut]
+    Bool.or(Bool.and(starts(order, true), kept), Bool.and(starts(order, false), kept)) => Bool.and(some(order), kept)
+
+fn oneMoreThan(order: List<Bool>, count: Int) -> Bool
+    ? "One turn, and then this many."
+    match order
+        [] -> false
+        [me, ..others] -> List.len(others) == count
+
+verify earlier law putTogether
+    given order: List<Bool> = [[], [true], [false, true]]
+    given count: Int = [0, 1]
+    using []
+    Bool.and(some(order), List.len(earlier(order)) == count) => oneMoreThan(order, count)
+
+verify oneMoreThan law counted
+    given order: List<Bool> = [[], [true], [false, true]]
+    given count: Int = [0, 1]
+    using []
+    oneMoreThan(order, count) => Bool.and(some(order), List.len(order) == count + 1)
+
+fn asLong(shape: List<List<Apart.Write>>, order: List<Bool>) -> Bool
+    ? "One turn for every event."
+    match shape
+        [] -> Bool.not(some(order))
+        [day, ..rest] -> Bool.and(some(order), asLong(rest, earlier(order)))
+
+verify asLong
+    asLong([[]], [true]) => true
+    asLong([[]], []) => false
+
+verify asLong law sameLength
+    given shape: List<List<Apart.Write>> = [[], [[]], [[], []]]
+    given order: List<Bool> = [[], [true], [false, true], [true, true, false]]
+    using [earlier.putTogether, oneMoreThan.counted]
+    asLong(shape, order) => List.len(order) == List.len(shape)
+
+verify asLong law isBits
+    given shape: List<List<Apart.Write>> = [[], [[]], [[], []]]
+    given order: List<Bool> = [[], [true], [false, true], [true, true, false]]
+    using [among.joined, each.exactly, starts.oneOrTheOther]
+    asLong(shape, order) => among(bits(shape), order)
+
+verify bits law exactly
+    given shape: List<List<Apart.Write>> = [[], [[]], [[], []]]
+    given order: List<Bool> = [[], [true], [false, true], [true, true, false]]
+    because asLong(shape, order) == among(bits(shape), order)
+    because asLong(shape, order) == (List.len(order) == List.len(shape))
+    using [asLong.isBits, asLong.sameLength]
+    among(bits(shape), order) => List.len(order) == List.len(shape)
+
+fn keepIf(fits: Bool, order: List<Bool>, rest: List<List<Bool>>) -> List<List<Bool>>
+    ? "Keep it only when it fits."
+    match fits
+        true -> List.prepend(order, rest)
+        false -> rest
+
+verify keepIf
+    keepIf(false, [true], []) => []
+
+fn select(all: List<List<Bool>>, mine: List<List<Apart.Write>>, yours: List<List<Apart.Write>>) -> List<List<Bool>>
+    ? "Only the full ones."
+    match all
+        [] -> []
+        [newest, ..rest] -> keepIf(full(newest, mine, yours), newest, select(rest, mine, yours))
+
+verify select
+    select([[true], []], [[]], []) => [[true]]
+
+verify keepIf law exactly
+    given fits: Bool = [true, false]
+    given newest: List<Bool> = [[], [true]]
+    given rest: List<List<Bool>> = [[], [[true]]]
+    given order: List<Bool> = [[], [true], [false, true], [true, true, false]]
+    using []
+    among(keepIf(fits, newest, rest), order) => Bool.or(Bool.and(alike(newest, order), fits), among(rest, order))
+
+verify full law sameForAlike
+    given one: List<Bool> = [[], [true], [false, true]]
+    given two: List<Bool> = [[], [true], [false, true]]
+    given mine: List<List<Apart.Write>> = [[], [[]], [[], []]]
+    given yours: List<List<Apart.Write>> = [[], [[]]]
+    because equalWhen(alike(one, two), myTurns(one), myTurns(two))
+    because equalWhen(alike(one, two), yourTurns(one), yourTurns(two))
+    using [alike.sameMine, alike.sameYours]
+    Bool.and(alike(one, two), full(one, mine, yours)) => Bool.and(alike(one, two), full(two, mine, yours))
+
+fn spreadOut(here: Bool, later: Bool, wanted: Bool) -> Bool
+    ? "A shared condition."
+    Bool.and(Bool.or(here, later), wanted)
+
+verify spreadOut law right
+    given here: Bool = [true, false]
+    given later: Bool = [true, false]
+    given wanted: Bool = [true, false]
+    using []
+    Bool.or(Bool.and(here, wanted), Bool.and(later, wanted)) => Bool.and(Bool.or(here, later), wanted)
+
+verify select law exactly
+    given all: List<List<Bool>> = [[], [[true], [], [false, true]]]
+    given order: List<Bool> = [[], [true], [false, true], [true, true, false]]
+    given mine: List<List<Apart.Write>> = [[], [[]], [[], []]]
+    given yours: List<List<Apart.Write>> = [[], [[]]]
+    induction all
+    using [keepIf.exactly, full.sameForAlike, spreadOut.right]
+    among(select(all, mine, yours), order) => Bool.and(among(all, order), full(order, mine, yours))
+
 fn orders(mine: List<List<Apart.Write>>, yours: List<List<Apart.Write>>) -> List<List<Bool>>
     ? "Every order in which two whole lives can be put together."
-    match mine
-        [] -> [onlyYours(yours)]
-        [_, ..older] -> List.concat(each(true, orders(older, yours)), afterYours(mine, yours))
-
-fn onlyYours(yours: List<List<Apart.Write>>) -> List<Bool>
-    ? "Nothing of mine is left."
-    match yours
-        [] -> []
-        [_, ..older] -> List.prepend(false, onlyYours(older))
-
-fn afterYours(mine: List<List<Apart.Write>>, yours: List<List<Apart.Write>>) -> List<List<Bool>>
-    ? "The orders whose newest event is yours."
-    match yours
-        [] -> []
-        [_, ..older] -> each(false, orders(mine, older))
-
-verify onlyYours
-    onlyYours([[]]) => [false]
-
-verify afterYours
-    afterYours([], [[]]) => [[false]]
+    select(bits(List.concat(mine, yours)), mine, yours)
 
 verify orders
     List.len(orders([], [])) => 1
     List.len(orders([[], []], [[], []])) => 6
     List.len(orders([[], [], []], [[], [], []])) => 20
+
+verify orders law exactlyTheFullOnes
+    given order: List<Bool> = [[], [true], [false, true], [true, true, false]]
+    given mine: List<List<Apart.Write>> = [[], [[]], [[], []]]
+    given yours: List<List<Apart.Write>> = [[], [[]]]
+    because myTurns(order) + yourTurns(order) == List.len(order)
+    because List.len(List.concat(mine, yours)) == List.len(mine) + List.len(yours)
+    using [select.exactly, bits.exactly, myTurns.together]
+    among(orders(mine, yours), order) => full(order, mine, yours)
 
 fn allSix() -> List<List<List<Bool>>>
     ? "Every guess about the quarrel."
