@@ -1,0 +1,182 @@
+module Forget
+    intent =
+        "The heart of Pomny: a question about the past can be answered from a small memory."
+        "ask reads the whole history. answer reads only the memory. The laws say they agree."
+    exposes [Word, Memory, ask, answer, blank, notice, recall]
+    effects []
+
+type Word
+    Since(List<Int>, List<Int>)
+    Not(Word)
+    And(Word, Word)
+    Or(Word, Word)
+
+type Memory
+    Bit(Bool)
+    One(Memory)
+    Two(Memory, Memory)
+
+fn has(events: List<Int>, event: Int) -> Bool
+    ? "Is this event on the list?"
+    match events
+        [] -> false
+        [first, ..rest] -> Bool.or(first == event, has(rest, event))
+
+verify has
+    has([1, 2], 2) => true
+    has([1, 2], 3) => false
+
+fn since(on: List<Int>, off: List<Int>, past: List<Int>) -> Bool
+    ? "Did something from on happen after everything from off? The past is listed from the newest event."
+    match past
+        [] -> false
+        [event, ..older] -> turned(on, off, event, since(on, off, older))
+
+verify since
+    since([1], [2], [1]) => true
+    since([1], [2], [2, 1]) => false
+    since([1], [2], [3, 1, 2]) => true
+
+fn turned(on: List<Int>, off: List<Int>, event: Int, before: Bool) -> Bool
+    ? "What one event does to a since."
+    match has(on, event)
+        true -> true
+        false -> Bool.and(before, Bool.not(has(off, event)))
+
+verify turned
+    turned([1], [2], 1, false) => true
+    turned([1], [2], 2, true) => false
+    turned([1], [2], 3, true) => true
+
+fn ask(word: Word, past: List<Int>) -> Bool
+    ? "The answer read off the whole history."
+    match word
+        Word.Since(on, off) -> since(on, off, past)
+        Word.Not(inner) -> Bool.not(ask(inner, past))
+        Word.And(one, two) -> Bool.and(ask(one, past), ask(two, past))
+        Word.Or(one, two) -> Bool.or(ask(one, past), ask(two, past))
+
+verify ask
+    ask(Word.Since([1], [2]), [1]) => true
+    ask(Word.Not(Word.Since([1], [2])), [1]) => false
+
+fn blank(word: Word) -> Memory
+    ? "What is remembered before anything happens."
+    match word
+        Word.Since(_, _) -> Memory.Bit(false)
+        Word.Not(inner) -> Memory.One(blank(inner))
+        Word.And(one, two) -> Memory.Two(blank(one), blank(two))
+        Word.Or(one, two) -> Memory.Two(blank(one), blank(two))
+
+verify blank
+    blank(Word.Since([1], [2])) => Memory.Bit(false)
+
+fn notice(word: Word, memory: Memory, event: Int) -> Memory
+    ? "The memory after one more event. The event itself is thrown away."
+    match word
+        Word.Since(on, off) -> Memory.Bit(turned(on, off, event, bit(memory)))
+        Word.Not(inner) -> Memory.One(notice(inner, left(memory), event))
+        Word.And(first, second) -> Memory.Two(notice(first, left(memory), event), notice(second, right(memory), event))
+        Word.Or(first, second) -> Memory.Two(notice(first, left(memory), event), notice(second, right(memory), event))
+
+verify notice
+    notice(Word.Since([1], [2]), Memory.Bit(false), 1) => Memory.Bit(true)
+
+fn bit(memory: Memory) -> Bool
+    ? "The one bit a since needs."
+    match memory
+        Memory.Bit(value) -> value
+        Memory.One(_) -> false
+        Memory.Two(_, _) -> false
+
+verify bit
+    bit(Memory.Bit(true)) => true
+
+fn left(memory: Memory) -> Memory
+    ? "The memory of the first part."
+    match memory
+        Memory.Bit(_) -> memory
+        Memory.One(inner) -> inner
+        Memory.Two(first, _) -> first
+
+verify left
+    left(Memory.Two(Memory.Bit(true), Memory.Bit(false))) => Memory.Bit(true)
+
+fn right(memory: Memory) -> Memory
+    ? "The memory of the second part."
+    match memory
+        Memory.Bit(_) -> memory
+        Memory.One(inner) -> inner
+        Memory.Two(_, second) -> second
+
+verify right
+    right(Memory.Two(Memory.Bit(true), Memory.Bit(false))) => Memory.Bit(false)
+
+fn recall(word: Word, past: List<Int>) -> Memory
+    ? "The memory left after a whole history, built one event at a time."
+    match past
+        [] -> blank(word)
+        [event, ..older] -> notice(word, recall(word, older), event)
+
+verify recall law sinceIsOneBit
+    given on: List<Int> = [[1], []]
+    given off: List<Int> = [[2], [1]]
+    given past: List<Int> = [[], [1], [2, 1], [3, 1]]
+    recall(Word.Since(on, off), past) => Memory.Bit(since(on, off, past))
+
+verify recall law notIsOne
+    given inner: Word = [Word.Since([1], [2])]
+    given past: List<Int> = [[], [1], [2, 1]]
+    recall(Word.Not(inner), past) => Memory.One(recall(inner, past))
+
+verify recall law andIsTwo
+    given first: Word = [Word.Since([1], [2])]
+    given second: Word = [Word.Since([2], [1])]
+    given past: List<Int> = [[], [1], [2, 1]]
+    recall(Word.And(first, second), past) => Memory.Two(recall(first, past), recall(second, past))
+
+verify recall law orIsTwo
+    given first: Word = [Word.Since([1], [2])]
+    given second: Word = [Word.Since([2], [1])]
+    given past: List<Int> = [[], [1], [2, 1]]
+    recall(Word.Or(first, second), past) => Memory.Two(recall(first, past), recall(second, past))
+
+fn answer(word: Word, memory: Memory) -> Bool
+    ? "The answer read off the memory alone."
+    match word
+        Word.Since(_, _) -> bit(memory)
+        Word.Not(inner) -> Bool.not(answer(inner, left(memory)))
+        Word.And(first, second) -> Bool.and(answer(first, left(memory)), answer(second, right(memory)))
+        Word.Or(first, second) -> Bool.or(answer(first, left(memory)), answer(second, right(memory)))
+
+verify answer law memoryIsEnough
+    given word: Word = [Word.Since([1], [2]), Word.Not(Word.Since([1], [2])), Word.And(Word.Since([1], []), Word.Not(Word.Since([2], [1])))]
+    given past: List<Int> = [[], [1], [2, 1], [1, 2, 3]]
+    induction word
+    using [recall.sinceIsOneBit, recall.notIsOne, recall.andIsTwo, recall.orIsTwo]
+    answer(word, recall(word, past)) => ask(word, past)
+
+fn resume(word: Word, memory: Memory, future: List<Int>) -> Memory
+    ? "Carry on from a memory alone. The future is also listed from the newest event."
+    match future
+        [] -> memory
+        [event, ..older] -> notice(word, resume(word, memory, older), event)
+
+verify resume law pastIsNotNeeded
+    given word: Word = [Word.Since([1], [2]), Word.Not(Word.Since([1], [2]))]
+    given past: List<Int> = [[], [1], [2, 1]]
+    given future: List<Int> = [[], [2], [1, 3]]
+    induction future
+    using []
+    recall(word, List.concat(future, past)) => resume(word, recall(word, past), future)
+
+verify ask law sameMemorySameFuture
+    given word: Word = [Word.Since([1], [2]), Word.Not(Word.Since([1], [2]))]
+    given past: List<Int> = [[], [1], [2, 1]]
+    given other: List<Int> = [[], [3, 1], [2, 2]]
+    given future: List<Int> = [[], [2], [1, 3]]
+    when recall(word, past) == recall(word, other)
+    because answer(word, recall(word, List.concat(future, past))) == ask(word, List.concat(future, past))
+    because answer(word, recall(word, List.concat(future, other))) == ask(word, List.concat(future, other))
+    using [answer.memoryIsEnough, resume.pastIsNotNeeded]
+    ask(word, List.concat(future, past)) => ask(word, List.concat(future, other))
