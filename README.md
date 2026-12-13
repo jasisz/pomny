@@ -355,11 +355,11 @@ Other pieces are just as old. Reading facts off events goes back to the [event c
 
 Pomny is an alpha. The engine is written in Python because the meaning still changes. It is moving to [Aver](https://github.com/jasisz/aver), a language with laws the compiler can prove. The part in [`aver/`](aver) already has proofs:
 
-- For programs with only yes/no words, including `if`, Aver finds the situations itself. A small check then accepts or rejects them. The proof covers the check: when it accepts, the answers and the allowed events are the same as with the full history, after any sequence of the program's events. Questions that end with `until` are not supported there yet.
-- Last values and sums read from memory are the same as those read from the full history. This part is not connected to the rest yet.
-- In a model of two people living `apart`, each may forget what they overwrote themselves. Take any order in which their events could have happened: the values after they meet are the same as if nobody had forgotten anything. This is not connected to the rest yet either.
+- The core covers yes/no words, last values, `if`, `surely` and `maybe`, and two people who live `apart` and meet as often as they like. For every program in it, and whatever happens, forgetting changes nothing: the answers and the allowed events are the same as with the full history.
+- Aver also finds the situations of such a program itself. Finding them is not proved, but a small check accepts or rejects the result, and the check is.
+- Sums read from memory are the same as those read from the full history. This part is not connected to the rest yet.
 
-Nothing is proved about the Python engine or about the translation from `.pomny` files, which are only tested. Whole programs with `apart`, things made with `new`, and `surely` and `maybe` are not in Aver yet, and Python still reads the `.pomny` files.
+Nothing is proved about the Python engine or about the translation from `.pomny` files, which are only tested. Numbers, things made with `new`, questions that end with `until` and more than two people `apart` are not in Aver yet, and Python still reads the `.pomny` files.
 
 There is no saving to disk and no network. Pomny simulates both sides of a missing link in one process. Memory is not promised to be minimal, and it can grow with the number of live things and the length of their texts.
 

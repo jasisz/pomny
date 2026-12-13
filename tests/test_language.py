@@ -253,6 +253,8 @@ class Refused(unittest.TestCase):
         "surely or maybe": "kind U = Ola, Jan\napart U until sync\nhappen\n  on U\n  off U if on since last off\n  sync\nask U : on ever",
         "defined through itself": "happen a\nword x = not x\nask user : x",
         "nobody asks": "happen a",
+        "'none' can't be a value": "kind V = none, p\nhappen put V\nask user : put ever",
+        "'hidden' can't be a value": "kind V = p, hidden\nhappen put V\nask user : put ever",
         "not an event": "happen a\nask user : b ever",
         "I don't know the word": "happen a\nask user : c",
         "two arguments called the same": "kind U = Ola, Jan\nhappen pay U U\nask user : pay ever",

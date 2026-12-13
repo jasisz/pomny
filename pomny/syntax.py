@@ -134,6 +134,9 @@ class Program:
                 bad = [v for v in self.kinds[name] if not re.fullmatch(r"\w+", v)]
                 if bad or len(set(self.kinds[name])) < len(self.kinds[name]):
                     raise PomnyError(f"kind {name}: every value must be a different single word")
+                for v in (NONE, HIDDEN):
+                    if v in self.kinds[name]:
+                        raise PomnyError(f"kind {name}: '{v}' can't be a value, it already means something in answers")
         elif key == "happen":
             self._declare_event(text, phase)
         elif key == "apart":
