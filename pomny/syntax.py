@@ -466,11 +466,15 @@ class Program:
 
     def _about_one_thing(self, x):
         if x[0] == "sum":
-            if any(v == THING for _, v in x[2][1] + x[4]):
-                raise PomnyError(f"a sum about a single {self.thing} is not supported yet; a sum can only go over all of them")
+            if any(v == THING for _, v in x[4]):
+                raise PomnyError(f"this sum adds something about one {self.thing}; then say so after 'over' too, like: over {x[2][0]} {self.thing}")
             if self.apart and x[3]:
                 raise PomnyError("sum ... since: not supported together with 'apart'")
-            if any(self.thing in self.arg_kinds[p[0]] for p in x[3]):
+            if self.about_one(x):
+                for q in x[3]:
+                    if self.thing in self.arg_kinds[q[0]] and THING not in dict(q[1]).values():
+                        raise PomnyError(f"which {self.thing} does '{q[0]}' mean here? write: since last {q[0]} {self.thing}")
+            elif any(self.thing in self.arg_kinds[p[0]] for p in x[3]):
                 raise PomnyError("sum ... since: the reset can't be about a single thing")
             return
         for p in x[1] + (x[2] if x[0] == "since" else ()):
@@ -508,6 +512,11 @@ class Program:
         if person not in self.people:
             raise PomnyError(f"ask {person}: with 'apart', only {self.apart} can ask")
         return self.people.index(person)
+
+    @staticmethod
+    def about_one(s):
+        """Is this sum about a single thing? Then that thing carries it."""
+        return any(v == THING for _, v in s[2][1])
 
     def about_thing(self, event):
         return self.thing is not None and self.thing in self.arg_kinds[event[0]]

@@ -269,7 +269,8 @@ class Memory:
         needed = [numbers(self.shared_obs[i]) | {c for cs in self.conditions[i].values() for c in cs} for i in size]
         for shared, thing in pairs:
             needed[shared] |= numbers(self.thing_obs[thing]) | {c for e, cs in self.conditions[thing].items() if about(e) for c in cs}
-        self.parts = [(s, d) for s in p.sums for d in range(1 + self.apart)]
+        self.parts = [(s, d) for s in p.sums if not p.about_one(s) for d in range(1 + self.apart)]
+        self.own_parts = [(s, d) for s in p.sums if p.about_one(s) for d in range(1 + self.apart)]
         self.gone_basis = {i: Basis() for i in self.gone}
         self.sum_basis = {i: Basis() for i in size if not self.made[i]}
         todo, before = deque(), {}
@@ -292,22 +293,42 @@ class Memory:
                     new = i in self.gone and self.gone_basis[i].add([at[self.next[x][e][0]] for x in self.gone[i]])
                 if new:
                     todo.append((kind, i, len((self.sum_basis if kind else self.gone_basis)[i].rows) - 1))
+        self._own_numbers(numbers)
+
+    def _own_numbers(self, numbers):
+        """The numbers each thing carries itself. They are gone when the thing is."""
+        about, before, todo = self.program.about_thing, {}, deque()
+        self.own_basis = {i: Basis() for i in range(len(self.next)) if self.made[i]}
+        for i, basis in self.own_basis.items():
+            for e, (k, _) in self.next[i].items():
+                before.setdefault(k, []).append((i, e))
+            needed = numbers(self.thing_obs[i]) | {c for e, cs in self.conditions[i].items() if about(e) for c in cs}
+            for y in sorted(needed, key=repr):
+                if basis.add(self.sum_row(y, self.own_parts)):
+                    todo.append((i, len(basis.rows) - 1))
+        while todo:
+            k, j = todo.popleft()
+            for i, e in before.get(k, []):
+                if self.own_basis[i].add(self.pull_back(self.own_basis[k].rows[j], e, self.own_parts)):
+                    todo.append((i, len(self.own_basis[i].rows) - 1))
 
     def gone_row(self, number, shared):
         """How much each kind of forgotten thing still adds to this number."""
         return [sum(c * self.counted[x][k] for k, c in number[2] if k[0][0] == "count") for x in self.gone.get(shared, [])]
 
-    def sum_row(self, number):
+    def sum_row(self, number, parts=None):
         """Everyone knows what was shared at the last meeting and what they did on their own since."""
-        row = dict.fromkeys(self.parts, 0)
+        parts = self.parts if parts is None else parts
+        row = dict.fromkeys(parts, 0)
         for (x, d), c in number[2]:
-            if x[0] == "sum":
+            if (x, 0) in row:
                 row[x, 0] += c
                 if self.apart:
                     row[x, 1 + d] += c
-        return [row[q] for q in self.parts]
+        return [row[q] for q in parts]
 
-    def pull_back(self, row, event):
+    def pull_back(self, row, event, parts=None):
         """The same number, written with the sums from just before the event."""
-        at = dict(zip(self.parts, row))
-        return [0 if any(matches(event, q) for q in s[3]) else at[s, 0] if self.apart and event[0] == self.program.sync else at[s, d] for s, d in self.parts]
+        parts = self.parts if parts is None else parts
+        at = dict(zip(parts, row))
+        return [0 if any(matches(event, q) for q in s[3]) else at[s, 0] if self.apart and event[0] == self.program.sync else at[s, d] for s, d in parts]

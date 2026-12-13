@@ -105,6 +105,8 @@ Running `python3 -m pomny demo servers` ends with:
 still remembered: which of 12 situations it is in, 1 text, 3 numbers
 ```
 
+More small programs are in `examples/`. In `boxes.pomny` every box carries its own count, and scrapping a box removes the count with it.
+
 ## A love story
 
 The last example is bigger. Meeting combines the separate views. Leaving ends the relationship part of the program. The purse remains.
@@ -235,7 +237,7 @@ A second, slow implementation in `tests/history.py` keeps every event and tries 
 
 Pomny is an alpha. The engine is written in Python because the meaning still changes. The goal is to implement it in [Aver](https://github.com/jasisz/aver), a language with laws the compiler can prove. The first law to prove is that the derived memory gives the same answers as the full history.
 
-The number of possible situations can blow up. The limit is 200,000. Texts can be carried and shown, but their contents cannot be inspected. Only one kind of thing can be made with `new`, and an event can be about one of them at a time. A sum can go over all things, but there is no sum per thing yet. Sums and counts can be shown, or compared in an event condition. A program that needs more is refused with a reason.
+The number of possible situations can blow up. The limit is 200,000. Texts can be carried and shown, but their contents cannot be inspected. Only one kind of thing can be made with `new`, and an event can be about one of them at a time. Sums and counts can be shown, or compared in an event condition. A program that needs more is refused with a reason.
 
 There is no saving to disk and no network. Pomny simulates both sides of a missing link in one process. Memory is small, but it is not promised to be minimal.
 

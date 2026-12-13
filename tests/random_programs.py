@@ -52,6 +52,12 @@ def random_program(seed):
         return f"(D of last {pattern(scope, ['g'])})" if k == "last" else r.choice("123")
 
     def number(scope, deep=1):
+        if "M" in scope and r.random() < .7:                      # a number that belongs to one thing
+            u = r.choice(["", " U"])
+            back = f" since last e{r.choice(['', ' U'])} M" if not apart and r.random() < .4 else ""
+            if "f" in events:
+                return f"sum of {r.choice('NN1')} over f{u} M{back}"
+            return f"sum of 1 over {r.choice('de')}{u} M{back}"
         k = r.choice(["sum", "sum", "one", "weight"] + ["count"] * 2 * things + ["both"] * 2 * deep)
         if k == "both":
             return f"{number(scope, 0)} {r.choice('+-')} {r.choice([number(scope, 0), small(scope)])}"
@@ -79,5 +85,5 @@ def random_program(seed):
         shown = f"T of last d M, while maybe {alive}" if texts else f"U of last d M, while maybe {alive}"
         out.append(f"    U : each M: {shown}" + r.choice(["", f", visible while a U since last d M"]))
         if r.random() < .5:
-            out.append(f"    U : each M: {number(['U'])}, while surely (d M since last e M)")
+            out.append(f"    U : each M: {number(['U', 'M'])}, while surely (d M since last e M)")
     return "\n".join(out) + "\n"

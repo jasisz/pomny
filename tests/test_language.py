@@ -173,7 +173,7 @@ class Refused(unittest.TestCase):
         "not an event": "happen a\nask user : b ever",
         "I don't know the word": "happen a\nask user : c",
         "two arguments called the same": "kind U = Ola, Jan\nhappen pay U U\nask user : pay ever",
-        "about a single M": "kind M\nkind N = 1..\nhappen make new M\nhappen add M N\nask user : each M: sum of N over add M, while make M ever",
+        "say so after 'over' too": "kind M\nkind D = 1, 2\nhappen make new M\nhappen set M D\nhappen tick\nask user : each M: sum of (D of last set M) over tick, while make M ever",
         "about two things": "kind M\nhappen make new M\nhappen link M to:M\nask user : each M: link M ever",
         "not used inside": "happen add\nask user : surely(sum of 1 over add > 0)",
         "can't be an answer": "kind M\nhappen make new M\nask user : each M: M of last make M",
@@ -207,6 +207,15 @@ class Forgetting(unittest.TestCase):
         w.happen("burn Ola n1")
         self.assertEqual((w.remembers()["texts"], w.remembers()["things"]), (0, 0))
         self.assertTrue(w.same_as(World(w.memory)))
+
+    def test_a_thing_takes_its_numbers_with_it(self):
+        w = world((ROOT / "examples/boxes.pomny").read_text(encoding="utf-8"), "make", "make", "fill n1 5", "fill n2 7", "take n1 2")
+        self.assertEqual(w.answers()["robot", "inside(n1)"], ("3",))
+        self.assertEqual(w.answers()["robot", "inside(n2)"], ("7",))
+        self.assertFalse(w.may(("take", "n1", "4")))
+        numbers = w.remembers()["numbers"]
+        w.happen("scrap n1")
+        self.assertEqual(w.remembers()["numbers"], numbers - 1)
 
     def test_different_pasts_one_world(self):
         love = (ROOT / "examples/love.pomny").read_text(encoding="utf-8")
