@@ -34,6 +34,19 @@ class Basis:
         return True
 
 
+def simplest(basis):
+    """The same numbers, written so that one which adds nothing is 0 and need not be kept.
+    Example: the total, what Ola did since the last meeting, and what Jan did, instead of three different totals."""
+    out = Basis()
+    for pivot, _, _ in sorted(basis.reduced):
+        row = next(list(r) for p, r, _ in basis.reduced if p == pivot)
+        for other, r, _ in sorted(basis.reduced):
+            if other != pivot and row[other]:
+                row = [a - row[other] * b for a, b in zip(row, r)]
+        out.add(row)
+    return out
+
+
 class Memory:
     def __init__(self, program, limit=200_000):
         self.program, self.limit = program, limit
@@ -44,6 +57,9 @@ class Memory:
         self._merge()
         self._dead_things()
         self._numbers()
+        for bases in (self.sum_basis, self.gone_basis, self.own_basis):
+            for i in bases:
+                bases[i] = simplest(bases[i])
 
     # ---------------------------------------------------------------- what has to be followed
     def _registers(self):
@@ -129,7 +145,7 @@ class Memory:
         nobody = ((),) * self.apart
         start = (False, tuple((frozenset([tuple(NONE if r[0] == "last" else NO for r in g)]), nobody) for g in self.groups))
         ids, todo = {start: 0}, deque([start])
-        self.made, self.shared_obs, self.thing_obs, self.next, self.weights, self.conditions, self.counted = [], [], [], [], [], [], []
+        self.made, self.shared_obs, self.thing_obs, self.next, self.weights, self.conditions, self.counted, self.blocked, self.whys = [], [], [], [], [], [], [], [], []
         while todo:
             state = todo.popleft()
             views = self._views(state)
@@ -144,16 +160,19 @@ class Memory:
             self.thing_obs.append({k: v for k, v in obs.items() if THING in k[1]})
             self.shared_obs.append({k: v for k, v in obs.items() if THING not in k[1]})
             self.counted.append({(c, d): int(self._values(c[1], d, views) == {YES}) for c in self.counts for d in range(len(views))})
-            steps, weights, conditions = {}, {}, {}
+            steps, weights, conditions, blocked, whys = {}, {}, {}, {}, {}
             for e in p.events:
                 d = p.who(e)
                 if state[0] if e[0] == p.maker else p.about_thing(e) and not state[0]:
                     continue
                 if self._values(p.guards[e], d, views) != {YES}:
+                    blocked[e] = frozenset(text for text, x in p.needs[e] if self._values(x, d, views) != {YES})
                     continue
                 left = [next(iter(self._values(c, d, views))) for c in p.number_guards[e]]
                 if NO in left or NONE in left:
+                    blocked[e] = frozenset(text for text, v in zip(p.number_needs[e], left) if v in (NO, NONE))
                     continue
+                whys[e] = [text for text, v in zip(p.number_needs[e], left) if v != YES]
                 conditions[e] = [c for c in left if c != YES]
                 for s in p.sums:
                     w = p.weights.get((s, e))
@@ -172,6 +191,8 @@ class Memory:
             self.next.append(steps)
             self.weights.append(weights)
             self.conditions.append(conditions)
+            self.blocked.append(blocked)
+            self.whys.append(whys)
         self.explored = len(ids)
 
     def _live_texts(self):
@@ -218,8 +239,15 @@ class Memory:
         for i in size:
             first.setdefault(cls[i], i)
         pick = [first[c] for c in range(n)]
+        for i in size:                        # a reason is given only when it is the same for every past that looks like this
+            at = first[cls[i]]
+            for e in self.blocked[at]:
+                self.blocked[at][e] &= self.blocked[i].get(e, frozenset())
+            for e, texts in self.whys[at].items():
+                if self.whys[i].get(e) != texts:
+                    self.whys[at][e] = [""] * len(texts)
         self.next = [{e: (cls[k], {a: names[a] for a in self.live[k]}) for e, (k, names) in self.next[i].items()} for i in pick]
-        for t in ("made", "thing_obs", "shared_obs", "weights", "conditions", "counted", "live"):
+        for t in ("made", "thing_obs", "shared_obs", "weights", "conditions", "counted", "live", "blocked", "whys"):
             setattr(self, t, [getattr(self, t)[i] for i in pick])
         self.start = cls[0]
         self.situations = n

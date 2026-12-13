@@ -51,11 +51,20 @@ class World:
             elif k not in p.open and a not in p.kinds[k]:
                 return f"'{a}' is not a {k}"
         e = self._abstract(event)
-        if e not in self.memory.next[state]:
-            return "not now"
+        m = self.memory
+        if e not in m.next[state]:
+            return self._needs(name, m.blocked[state].get(e, ()))
         args = dict(zip(names, args))
-        if any(compare(c[3], self._number(c, args, state, own)) == NO for c in self.memory.conditions[state][e]):
+        failed = [why for c, why in zip(m.conditions[state][e], m.whys[state][e]) if compare(c[3], self._number(c, args, state, own)) == NO]
+        if failed:
+            return self._needs(name, failed)
+
+    def _needs(self, name, failed):
+        """The conditions that failed, in the author's words; the whole condition when it was forgotten which one."""
+        if None in failed:
             return "not now"
+        text = " and ".join(t for t in self.program.need_order[name] if t in failed) or self.program.guard_text[name][1]
+        return f"needs {text}" if text else "not now"
 
     def _abstract(self, event):
         p = self.program
@@ -151,8 +160,8 @@ class World:
         return out
 
     def remembers(self):
-        """How much is kept right now."""
-        return {"things": len(self.things), "texts": len(self.texts) + sum(len(t) for _, t, _ in self.things.values()), "numbers": len(self.gone) + len(self.sums) + sum(len(n) for *_, n in self.things.values())}
+        """How much is kept right now. A number that is 0 need not be kept."""
+        return {"things": len(self.things), "texts": len(self.texts) + sum(len(t) for _, t, _ in self.things.values()), "numbers": sum(n != 0 for ns in (self.gone, self.sums, *(own for *_, own in self.things.values())) for n in ns)}
 
     def same_as(self, other):
         """No question and no permission, now or later, tells these two worlds apart (names of things aside)."""

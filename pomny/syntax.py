@@ -158,8 +158,8 @@ class Program:
                     raise PomnyError(f"'{name[0][0]}' already means something else")
                 self.words[shape] = ([a for _, a in name if a], right.strip(), self.line)
             else:
-                if len(name) < 2 or name[0][1]:
-                    raise PomnyError("an ending looks like W-ending, W-of(K)-ending(K) or, for events, E-ending")
+                if len(name) < 2 or name[0][1] and len(name) != 2:
+                    raise PomnyError("an ending looks like W-ending, W-of(K)-ending(K) or, for events, E-ending and E(K)-ending")
                 if shape[-1] in self.endings:
                     raise PomnyError(f"the ending '-{name[-1][0]}' is defined twice")
                 self.endings[shape[-1]] = (name, right.strip(), self.line)
@@ -249,19 +249,26 @@ class Program:
 
     def _read_guards(self):
         """Conditions on numbers are kept apart: they can only be settled while the program runs."""
-        self.guards, self.number_guards = {}, {}
+        self.guards, self.number_guards, self.needs, self.number_needs, self.need_order = {}, {}, {}, {}, {}
         for e in self.events:
             self.line, text, phase = self.guard_text[e[0]]
             try:
                 parts = self._conjuncts(self.parse(text, self.event_env(e))) if text else []
+                why = [(t, c) for t in self._pieces(text) for c in self._conjuncts(self.parse(t, self.event_env(e)))]
+                if [c for _, c in why] != parts:
+                    why = [(text, c) for c in parts]
                 if phase:
-                    parts.append(("not", self.ended(phase)))
+                    why.append((f"not {phase} ever", ("not", self.ended(phase))))
                 if self.apart and self.about_thing(e) and e[0] != self.maker:
-                    parts.append(self.known())
+                    why.append((None, self.known()))
+                parts = [c for _, c in why]
             except PomnyError as err:
                 raise self._at(err)
             needs_number = lambda c: is_numeric(c) or any(y[0] == "arg" for y in walk(c))
             self.number_guards[e] = [c for c in parts if needs_number(c)]
+            self.number_needs[e] = [t for t, c in why if needs_number(c)]
+            self.needs[e] = [(t, c) for t, c in why if not needs_number(c)]
+            self.need_order[e[0]] = list(dict.fromkeys(t for t, _ in why if t))
             plain = [c for c in parts if not needs_number(c)] or [("const", YES)]
             guard = plain[0]
             for c in plain[1:]:
@@ -270,6 +277,20 @@ class Program:
             for c in self.number_guards[e]:
                 if c[0] != "cmp":
                     raise PomnyError(f"line {self.line}: a condition on a number must stand on its own, joined with 'and'")
+
+    @staticmethod
+    def _pieces(text):
+        """'a and (b or c)' -> a, (b or c); a condition that is not a plain list of things to meet stays whole."""
+        out, depth = [[]], 0
+        for t in re.findall(r"[()]|[^\s()]+|\s+", text):
+            depth += (t == "(") - (t == ")")
+            if not depth and t in ("or", "while", "visible"):
+                return [text]
+            if not depth and t == "and":
+                out.append([])
+            else:
+                out[-1].append(t)
+        return [p for p in ("".join(o).strip() for o in out) if p]
 
     def _conjuncts(self, g):
         return self._conjuncts(g[1]) + self._conjuncts(g[2]) if g[0] == "and" else [g]
@@ -573,7 +594,9 @@ class Parser:
             return ("not", self.compare())
         x = self.term() if self.counting else self.add()
         if self.skip("is"):
-            return ("is", x, self.value(self.take()))
+            no = self.skip("not")
+            x = ("is", x, self.value(self.take()))
+            return ("not", x) if no else x
         if not self.counting and self.peek() in (">=", "<=", ">", "<"):
             op, y = self.take(), self.add()
             so_far = self.skip("so")
@@ -706,8 +729,6 @@ class Parser:
                 role = self.peek()
                 if role not in names or self.peek(1) == "of":
                     break
-                if role in dict(binds):
-                    raise PomnyError(f"{role} of '{e}' is given twice")
                 self.take()
                 var = self.take() if self.skip(":") else role
                 waiting_names = [self.p.arg_names[w] for w in waiting]
@@ -718,7 +739,10 @@ class Parser:
                 v = self.env[var]
                 if isinstance(v, tuple):
                     raise PomnyError(f"'{var}' has no list of values, so events can't be matched by it")
-                binds.append((role, v))
+                if dict(binds).get(role, v) != v:
+                    raise PomnyError(f"{role} of '{e}' is given twice")
+                if role not in dict(binds):
+                    binds.append((role, v))
             if not binds and not one and self.peek() == "or" and self.event(self.peek(1)):
                 waiting.append(e)
                 self.take()
@@ -823,6 +847,15 @@ def meaning(self, name):
         for s, _ in pattern[1:-1]:
             if have.get(s) is None:
                 raise PomnyError(f"the ending '-{name[-1][0]}' goes only on words with -{s}(...), not on '{show(base)}'")
+        if pattern[0][1]:                                         # E(U)-ending takes its U from love(U)
+            if not self.is_event(base):
+                raise PomnyError(f"'{show(base)}' is not an event, so this ending does not go on it")
+            (var, kind), e = pattern[0][1], base[0][0]
+            kinds = dict(zip(self.arg_names[e], self.arg_kinds[e]))
+            given = [v for r, v in base[0][1] or () if r == var] or [v for r, v in base[0][1] or () if kinds[r] == kind]
+            if len(given) != 1:
+                raise PomnyError(f"the ending '-{name[-1][0]}' needs to know which {var}, like: {e}({var})-{name[-1][0]}")
+            bind([pattern[0][1]], given)
         marked = [(p, have[s]) for s, p in pattern[1:-1]] + [(pattern[-1][1], name[-1][1])] * bool(pattern[-1][1])
         bind([p for p, _ in marked], [v for _, v in marked])
         sub = (pattern[0][0], tuple((s, True) for s, _ in pattern[1:-1]), base)

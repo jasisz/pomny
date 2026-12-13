@@ -2,7 +2,7 @@
 
 Pomny (POM-nih) is Polish for "mindful, remembering".
 
-Pomny is an experimental programming language. You write down what can happen and what may be asked, whether it is about a robot, a pair of servers or two people in love. You never declare any state. The runtime works out what it has to remember, and forgets the rest.
+Pomny is an experimental programming language. You write down what can happen and what may be asked, whether it is about a robot, a pair of servers or two people in love. You never declare any state. The runtime works out what it has to remember, and forgets as much of the rest as it can. The words you ask with are yours too, and so is the grammar that bends them.
 
 ## In plain words
 
@@ -30,10 +30,22 @@ Running `python3 -m pomny demo marriage` prints:
 > leave
     anyone: married = no
 
-still remembered: nothing
+still remembered: nothing, it is all as at the start
 ```
 
 The only thing you can ever ask is whether they are married, so one yes or no is enough. Nobody can ask how many weddings there were, so nobody counts them. After `leave` everything is as it was at the start, and there is nothing left to remember.
+
+All the memory there is, from `python3 -m pomny situations marriage`:
+
+```text
+1. at the start
+    marry -> 2
+2. marry
+    anyone: married = yes
+    leave -> 1
+```
+
+`situation 4 of 11` at the end of a demo is a line from such a list.
 
 If you know event sourcing, this is event sourcing the other way round. There you keep every event, because someone may need it one day. Here the questions are known up front, so an event can be thrown away as soon as no answer depends on it.
 
@@ -68,14 +80,16 @@ Running `python3 -m pomny demo robot` ends with:
 > move 3
     robot: here = 3, used = 11
 > move 9
-    refused: not now
+    refused: needs used + gap(here, X) <= 12
 > move 0
-    refused: not now
+    refused: needs used + gap(here, X) <= 12
 > move 2
     robot: here = 2, used = 12
 
-still remembered: which of 11 situations it is in, 1 number
+still remembered: situation 4 of 11, 1 number
 ```
+
+In `gap(here, X)` the robot has not moved yet: conditions and sums look at the moment just before the event.
 
 Asking a different question changes what is kept. Remove `used` from the program and no number is remembered at all.
 
@@ -135,7 +149,7 @@ Running `python3 -m pomny demo servers` ends with:
 > sync
     paris: now = 6 euro
 
-still remembered: which of 12 situations it is in, 1 text, 3 numbers
+still remembered: situation 5 of 12, 1 text, 1 number
 ```
 
 More small programs are in `examples/`. In `boxes.pomny` every box carries its own count, and scrapping a box removes the count with it.
@@ -160,11 +174,11 @@ until leave
         pass U           if not answered(U)
 
         write U new L T
-        open U L         if surely whole-of(L) and not author-of(L) is U
+        open U L         if surely whole-of(L) and author-of(L) is not U
         burn U L         if surely whole-of(L)
 
         propose U        if match and not proposed
-        accept U         if proposed and maybe not proposer is U and not married
+        accept U         if proposed and maybe proposer is not U and not married
 
         leave U
 
@@ -181,7 +195,7 @@ always
         U : purse, ended
 
 word
-    answered(U)      = love or pass U ever
+    answered(U)      = love U or pass U ever
     loves(U)         = love U ever
     match            = loves(Ola) and loves(Jan)
 
@@ -189,7 +203,7 @@ word
     author-of(L)     = U of last write L
     text-of(L)       = T of last write L, while surely whole-of(L)
     read-of(L)-by(U) = open U L ever
-    new-of(L)-for(U) = surely whole-of(L) and not author-of(L) is U and not read-of(L)-by(U)
+    new-of(L)-for(U) = surely whole-of(L) and author-of(L) is not U and not read-of(L)-by(U)
     waiting(U)       = number of L with new-of(L)-for(U)
 
     proposed         = propose ever
@@ -235,14 +249,14 @@ Running `python3 -m pomny demo love` ends with:
 > meet
     Ola: ended = yes, match is gone, proposer is gone, married is gone, waiting(Ola) is gone, text-of(n2)-to(Ola) is gone
 
-still remembered: which of 48 situations it is in, 3 numbers
+still remembered: situation 14 of 48, which is final, 1 number
 ```
 
 ## Your own grammar
 
 A word names something that follows from events. An ending makes new words out of the ones you have, the way grammar does. You define what it means once, and it goes on anything it fits.
 
-In an ending, `W` stands for any word and `E` for any event:
+In an ending, `W` stands for any word and `E` for any event. `E(U)` also takes the person from the event it is put on:
 
 ```pomny
 -- Aspect. None of these endings is built in, the program defines them.
@@ -251,33 +265,33 @@ kind U = Ola, Jan
 
 happen
     love U
-    propose U     if love-ing(U) and not propose-ed
-    leave U       if love-ing(U)
+    propose U     if love(U)-ing and not propose-ed
+    leave U       if love(U)-ing
 
 ending
     E-ed      = E ever                      -- it happened, whatever came later
-    E-ing(U)  = E U since last leave U      -- it happened and it still lasts
+    E(U)-ing  = E U since last leave U      -- it happened and it still lasts
     E-er      = U of last E                 -- who did it last
     W-un      = not W
 
 ask
-    anyone : love(Ola)-ed, love-ing(Ola), love(Jan)-ed-un, propose-er
+    anyone : love(Ola)-ed, love(Ola)-ing, love(Jan)-ed-un, propose-er
 ```
 
 Running `python3 -m pomny demo grammar` prints:
 
 ```text
 > love Ola
-    anyone: love(Ola)-ed = yes, love-ing(Ola) = yes
+    anyone: love(Ola)-ed = yes, love(Ola)-ing = yes
 > love Jan
     anyone: love(Jan)-ed-un = no
 > propose Jan
     anyone: propose-er = Jan
 > leave Jan
 > leave Ola
-    anyone: love-ing(Ola) = no
+    anyone: love(Ola)-ing = no
 
-still remembered: which of 21 situations it is in
+still remembered: situation 21 of 21
 ```
 
 `love(Ola)-ed` stays true after Ola leaves, `love-ing(Ola)` does not. Nobody had to define a proposer either: `-er` on `propose` is whoever proposed last. Endings are read from the left, each one working on everything before it, so `love(Jan)-ed-un` means that Jan has never loved.
@@ -295,7 +309,15 @@ still remembered: which of 21 situations it is in
 | `surely` / `maybe` | A condition holds in every possible situation / at least one possible situation. |
 | `so far` | Accepts a numeric check against the local view before synchronization. |
 | `visible while` | Shows an answer only while its visibility condition holds. |
-| `none` / `hidden` | There is no value / visibility is blocked. |
+| `none` / `hidden` | There is nothing there / there may be something, but you can't see it. The demos print both as `is gone`. |
+
+What binds first: `is` and comparisons, then `not`, `and`, `or`, and `, while` last. `surely` and `maybe` reach to the next `and` or `or`.
+
+## What it works for
+
+A Pomny program is a finite automaton with a few counters. Anything with a listed set of values ends up in a finite number of situations, which can grow quickly: the Python engine gives up at 200,000. Numbers can be added up, counted and compared, but a comparison can't go inside `or` or `not`. Texts are only carried. There can be any number of things made with `new`, but only of one kind, and each lives on its own.
+
+So permissions, reservations, simple games and workflows fit. "The five newest letters", searching in a text or connecting two things do not.
 
 ## Running it
 
@@ -305,6 +327,7 @@ Run it with Python 3.9 or later. There are no dependencies.
 python3 -m pomny demo robot
 python3 -m pomny run program.pomny --events history.txt
 python3 -m pomny check program.pomny
+python3 -m pomny situations program.pomny
 python3 -m unittest
 ```
 
@@ -324,6 +347,8 @@ McCarthy described an interpreter that keeps the whole history, and a future com
 
 [Edelweiss](https://www.vldb.org/pvldb/vol7/p481-conway.pdf) (2014) is close too. You write programs over event logs that only grow, and it works out which entries can be thrown away. It is made for real networks, which Pomny only simulates. Pomny keeps no log. It works out ahead of time which pasts no later question can tell apart, and treats them as one.
 
+Two prices that both survive a `sync` are known from [CRDTs](https://inria.hal.science/inria-00555588) (2011). `so far` touches the question behind [CALM](https://arxiv.org/abs/1901.01930) (2019), by some of the people behind Edelweiss: what can you decide without waiting for the others?
+
 Other pieces are just as old. Reading facts off events goes back to the [event calculus](https://doi.org/10.1007/BF03037383) (1986). `surely` and `maybe` are close to [knowledge-based programs](https://dblp.org/rec/conf/podc/FaginHMV95) (1995). Work on [monitors](https://link.springer.com/chapter/10.1007/3-540-46002-0_24) (2002) showed that questions about the past can be answered in constant memory. [Cozy](https://homes.cs.washington.edu/~mernst/pubs/generalized-synthesis-icse2018.pdf) (2018) builds data structures from the queries you want to ask, but you still describe the state.
 
 ## Status
@@ -334,9 +359,7 @@ Pomny is an alpha. The engine is written in Python because the meaning still cha
 - Last values and sums read from memory are the same as those read from the full history. This part is not connected to the rest yet.
 - In a model of two people living `apart`, each may forget what they overwrote themselves. Take any order in which their events could have happened: the values after they meet are the same as if nobody had forgotten anything. This is not connected to the rest yet either.
 
-Nothing is proved about the Python engine or about the translation from `.pomny` files, which are only tested. Whole programs with `apart`, things made with `new`, and `surely` and `maybe` are not in Aver yet, and Python still reads the `.pomny` files. There is no proof that the memory is the smallest possible.
-
-The number of possible situations can blow up. The Python engine stops at 200,000. Texts can be carried and shown, but their contents cannot be inspected. Only one kind of thing can be made with `new`, and an event can be about one of them at a time. Sums and counts can be shown, or compared in an event condition. A program that needs more is refused with a reason.
+Nothing is proved about the Python engine or about the translation from `.pomny` files, which are only tested. Whole programs with `apart`, things made with `new`, and `surely` and `maybe` are not in Aver yet, and Python still reads the `.pomny` files.
 
 There is no saving to disk and no network. Pomny simulates both sides of a missing link in one process. Memory is not promised to be minimal, and it can grow with the number of live things and the length of their texts.
 

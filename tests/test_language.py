@@ -53,6 +53,8 @@ class Readme(unittest.TestCase):
                 self.assertIn((ROOT / f"examples/{name}.pomny").read_text(encoding="utf-8").strip(), readme)
                 out = subprocess.run([sys.executable, "-m", "pomny", "run", f"examples/{name}.pomny", "--events", f"examples/{name}.events"], cwd=ROOT, capture_output=True, text=True)
                 self.assertIn(out.stdout.strip(), readme)
+        listed = subprocess.run([sys.executable, "-m", "pomny", "situations", "marriage"], cwd=ROOT, capture_output=True, text=True)
+        self.assertIn(listed.stdout.strip(), readme)
 
 
 class RandomPrograms(unittest.TestCase):
@@ -165,10 +167,10 @@ ask
 
     def test_an_ending_on_an_event_means_what_it_says(self):
         base = "kind U = Ola, Jan\nkind N = 1, 2\nhappen\n    love U\n    leave U\n    pay from:U to:U N\n    tick\n"
-        endings = "ending\n    E-ed = E ever\n    E-ing(U) = E U since last leave U\n    E-er = U of last E\n    E-held = E or tick since last leave\n    E-what = N of last E\n    W-un = not W\n    E-never = E-ed-un\n"
+        endings = "ending\n    E-ed = E ever\n    E-ing(U) = E U since last leave U\n    E(U)-still = E U since last leave U\n    E-er = U of last E\n    E-held = E or tick since last leave\n    E-what = N of last E\n    W-un = not W\n    E-never = E-ed-un\n"
         same = {
             "love-ed": "love ever", "love(Ola)-ed": "love U:x ever", "love-er": "U of last love", "love-ed-un": "not love ever",
-            "love(Ola)-never": "not love U:x ever", "love-ing(Jan)": "love U:y since last leave U:y", "love(Ola)-held": "love U:x or tick since last leave",
+            "love(Ola)-never": "not love U:x ever", "love-ing(Jan)": "love U:y since last leave U:y", "love(Jan)-still": "love U:y since last leave U:y", "love(Jan)-still-un": "not (love U:y since last leave U:y)", "love(Ola)-held": "love U:x or tick since last leave",
             "pay(from:Ola)-ed": "pay from:x ever", "pay(from:Ola, to:Jan)-what": "N of last pay from:x to:y", "pay(2, to:Jan)-ed": "pay N:n to:y ever",
         }
         for short, long in same.items():
@@ -181,6 +183,58 @@ ask
     def test_an_event_in_a_parameterised_ending_may_vary(self):
         source = "kind U = Ola, Jan\nhappen love U if not been(U)\nword been(U) = love(U)-ed\nending E-ed = E ever\nask user : been(Ola), been(Jan)"
         self.assertEqual(world(source, "love Ola").answers(), {("user", "been(Ola)"): ("yes",), ("user", "been(Jan)"): ("no",)})
+
+    def test_is_not(self):
+        base = "kind U = Ola, Jan\nkind C = red, blue\nhappen a U C\nword c = C of last a\nask user : "
+        self.assertEqual(Program(base + "c is not red and a ever").questions["user"]["c is not red and a ever"], Program(base + "(not c is red) and a ever").questions["user"]["(not c is red) and a ever"])
+
+    def test_a_refusal_says_what_is_missing(self):
+        source = """
+kind N = 1..
+happen
+    put N
+    take N if opened and not locked and left >= N
+    open
+    lock if opened or locked
+    end
+until end
+    happen peek
+word
+    opened = open ever
+    locked = lock ever
+    left = sum of N over put - sum of N over take
+ask
+    user : opened, locked, left
+"""
+        w = world(source)
+        for event, why in (("take 1", "needs opened"), ("lock", "needs opened or locked")):
+            with self.assertRaisesRegex(PomnyError, f"{why}$"):
+                w.happen(event)
+        w.happen("open")
+        with self.assertRaisesRegex(PomnyError, "needs left >= N$"):
+            w.happen("take 1")
+        w.happen("put 3")
+        w.happen("take 2")
+        w.happen("lock")
+        w.happen("end")
+        for event, why in (("take 1", "needs not locked"), ("peek", "needs not end ever")):
+            with self.assertRaisesRegex(PomnyError, f"{why}$"):
+                w.happen(event)
+
+    def test_a_forgotten_reason_is_not_made_up(self):
+        source = "happen a\nhappen b\nhappen c if a ever and b ever and not (a ever and b ever)\nask user : 1 > 2"
+        w = world(source, "a")
+        self.assertEqual(w.remembers(), {"things": 0, "texts": 0, "numbers": 0})
+        with self.assertRaisesRegex(PomnyError, "needs a ever and b ever and not"):
+            w.happen("c")
+
+    def test_one_number_is_left_after_a_meeting(self):
+        source = "kind S = paris, tokyo, rome\nkind N = 1..\napart S until sync\nhappen\n    stock S N\n    sell S N if left >= N so far\n    sync\nword left = sum of N over stock - sum of N over sell\nask S : left"
+        w = world(source)
+        for event, kept in (("stock paris 9", 1), ("sync", 1), ("sell paris 2", 2), ("sell tokyo 3", 3), ("sell rome 1", 4), ("sync", 1), ("sell rome 3", 2), ("stock paris 4", 3)):
+            w.happen(event)
+            self.assertEqual(w.remembers()["numbers"], kept, event)
+        compare(source, SECONDS)
 
     def test_typos_are_errors(self):
         base = "kind U = Ola, Jan\nkind N = 1, 2\nhappen score U N\nword points(U) = N of last score U\n"
@@ -213,6 +267,8 @@ class Refused(unittest.TestCase):
         "an event, not a word": "happen a\nending W-un = not W\nask user : a-un",
         "is not an event, so this ending": "happen a\nword x = a ever\nending E-ed = E ever\nask user : x-ed",
         "given twice": "kind U = Ola, Jan\nhappen a U\nending E-ing(U) = E U ever\nask user : a(Ola)-ing(Jan)",
+        "needs to know which U": "kind U = Ola, Jan\nhappen a U\nending E(U)-ing = E U ever\nask user : a-ing",
+        "'x' is not an event": "kind U = Ola, Jan\nhappen a U\nword x = a ever\nending E(U)-ing = E U ever\nask user : x-ing",
         "say which argument": "kind U = Ola, Jan\nhappen pay from:U to:U\nending E-ed = E ever\nask user : pay(Ola)-ed",
         "has no argument Ewa": "kind U = Ola, Jan\nhappen a U\nending E-ed = E ever\nask user : a(Ewa)-ed",
         "more than 50 words deep": "happen a\n" + "\n".join(f"word x{i} = x{i + 1}" for i in range(61)) + "\nword x61 = a ever\nask user : x0",

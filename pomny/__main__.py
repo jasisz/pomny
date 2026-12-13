@@ -1,10 +1,12 @@
-"""python3 -m pomny demo letter  |  python3 -m pomny run program.pomny [--events history.txt]"""
+"""python3 -m pomny demo letter  |  run program.pomny [--events history.txt]  |  situations program.pomny"""
 import argparse
 import pathlib
 import sys
+from collections import deque
 
 from . import Memory, PomnyError, Program, World
 from .runtime import quiet
+from .syntax import NO, OPEN, THING
 
 EXAMPLES = pathlib.Path(__file__).resolve().parent.parent / "examples"
 
@@ -42,8 +44,56 @@ def play(world, lines, live=False):
     kept = [f"{n} {what if n != 1 else what[:-1]}" for what, n in world.remembers().items() if n]
     memory = world.memory
     if world.shared != memory.start:
-        kept.insert(0, f"which of {memory.made.count(False)} situations it is in")
-    print(f"\nstill remembered: {', '.join(kept) or 'nothing'}")
+        ways, _ = shared_situations(memory)
+        last = all(k == world.shared for e, (k, _) in memory.next[world.shared].items() if not memory.program.about_thing(e))
+        kept.insert(0, f"situation {list(ways).index(world.shared) + 1} of {len(ways)}" + (", which is final" if last else ""))
+    print(f"\nstill remembered: {', '.join(kept) or 'nothing, it is all as at the start'}")
+
+
+def shared_situations(memory):
+    """{situation: the shortest way to it}, leaving single things aside, and where each event leads."""
+    ways, todo, leads = {memory.start: ()}, deque([memory.start]), {}
+    while todo:
+        i = todo.popleft()
+        leads[i] = [(e, k) for e, (k, _) in memory.next[i].items() if not memory.program.about_thing(e)]
+        for e, k in leads[i]:
+            if k not in ways:
+                ways[k] = ways[i] + (e,)
+                todo.append(k)
+    return ways, leads
+
+
+def situations(memory):
+    """Everything that can be told apart: how to get there, what is answered there, what may happen next."""
+    p = memory.program
+
+    def event(e):
+        return " ".join([e[0]] + [k if a in (OPEN, THING) else a for a, k in zip(e[1:], p.arg_kinds[e[0]])])
+
+    def answer(v):
+        return "a number" if isinstance(v, tuple) and v[0] == "linear" else "depends on a number" if isinstance(v, tuple) else "a text" if v.startswith("#") else v
+
+    def several(answers):
+        texts = answers.count("a text")
+        return " or ".join(dict.fromkeys(f"one of {texts} texts" if a == "a text" and texts > 1 else a for a in answers))
+    ways, leads = shared_situations(memory)
+    number = {i: n for n, i in enumerate(ways, 1)}
+    for i, n in number.items():
+        print(f"{n}. " + (", ".join(map(event, ways[i])) or "at the start"))
+        people = {}
+        for (who, label), vs in memory.shared_obs[i].items():
+            if vs != (NO,) and not quiet(vs):
+                people.setdefault(who, []).append(f"{label} = {several([answer(v) for v in vs])}")
+        for who, a in people.items():
+            print(f"    {who}: {', '.join(a)}")
+        stay = [event(e) for e, k in leads[i] if k == i]
+        for e, k in leads[i]:
+            if k != i:
+                print(f"    {event(e)} -> {number[k]}")
+        if stay:
+            print(f"    stays here: {', '.join(stay)}")
+    if p.thing:
+        print(f"\nEvery {p.thing} is in one of {sum(memory.made)} situations of its own, not listed here.")
 
 
 def main():
@@ -56,7 +106,11 @@ def main():
     run.add_argument("--events", help="file with one event per line")
     check = sub.add_parser("check", help="only check a program")
     check.add_argument("program")
+    show = sub.add_parser("situations", help="list every situation a program can be in")
+    show.add_argument("program", help="a program, or the name of an example")
     a = parser.parse_args()
+    if a.command == "situations" and not pathlib.Path(a.program).exists() and (EXAMPLES / f"{a.program}.pomny").exists():
+        a.program = EXAMPLES / f"{a.program}.pomny"
     if a.command == "demo":
         names = sorted(f.stem for f in EXAMPLES.glob("*.events"))
         if a.name not in names:
@@ -69,6 +123,8 @@ def main():
         memory = Memory(Program(text))
         if a.command == "check":
             return print(f"ok: {memory.situations} situations worth telling apart (out of {memory.explored})")
+        if a.command == "situations":
+            return situations(memory)
         if a.events:
             play(World(memory), pathlib.Path(a.events).read_text(encoding="utf-8").splitlines())
         else:
