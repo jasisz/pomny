@@ -1,0 +1,812 @@
+module Judge
+    intent =
+        "The slow, obvious way to run a program: keep every event and try every possible order."
+        "Only the reader is shared with the real engine. What everything means is written here a second time, on purpose."
+    exposes [Fact, Value, World, Heard, world, may, add, answers, quiet, things]
+    depends [Grammar, Reader]
+    effects []
+
+record Fact
+    name: String
+    values: List<String>
+    thing: String
+    who: String
+
+type Value
+    Yes
+    No
+    Nothing
+    Hidden
+    Word(String)
+
+record World
+    found: Reader.Found
+    past: List<Fact>
+    far: Int
+
+record Heard
+    who: String
+    label: String
+    answers: List<Value>
+
+record Eye
+    me: String
+    thing: String
+
+fn world(found: Reader.Found, far: Int) -> World
+    ? "Nothing has happened yet. The past is kept newest first. Far: how many events to try before saying that something can't happen any more."
+    World(found = found, past = [], far = far)
+
+verify world
+    world(nobody(), 3).past => []
+
+fn nobody() -> Reader.Found
+    ? "For the examples below."
+    Reader.Found(draft = Reader.nothing(), happenings = [], needs = [], queries = [])
+
+verify nobody
+    nobody().queries => []
+
+fn pair() -> Reader.Found
+    ? "Two people who are apart. For the examples below."
+    Result.withDefault(Reader.read("kind U = Ola, Jan\nkind N = 1..\napart U until sync\nhappen\n    say U\n    put U N if surely (say U ever)\n    sync\nask U : U of last say, sum of N over put"), nobody())
+
+verify pair
+    List.len(pair().queries) => 4
+
+fn said(name: String) -> Fact
+    ? "This person says something."
+    Fact(name = "say", values = [name], thing = "", who = name)
+
+verify said
+    said("Ola").who => "Ola"
+
+fn met() -> Fact
+    ? "They meet."
+    Fact(name = "sync", values = [], thing = "", who = "")
+
+verify met
+    met().values => []
+
+fn both(past: List<Fact>) -> World
+    ? "The two of them after these events, newest first."
+    World(found = pair(), past = past, far = 3)
+
+verify both
+    both([]).past => []
+
+fn add(here: World, one: Fact) -> World
+    ? "It has happened."
+    World.update(here, past = List.prepend(one, here.past))
+
+verify add
+    List.len(add(world(nobody(), 3), met()).past) => 1
+
+fn fits(one: Fact, wanted: Grammar.Match, thing: String) -> Bool
+    ? "Is it this event, with these arguments?"
+    Bool.and(one.name == wanted.event, bound(wanted.binds, one.values, thing))
+
+verify fits
+    fits(said("Ola"), Grammar.Match(event = "say", binds = [(0, "Ola")]), "") => true
+    fits(said("Jan"), Grammar.Match(event = "say", binds = [(0, "Ola")]), "") => false
+
+fn bound(binds: List<Tuple<Int, String>>, values: List<String>, thing: String) -> Bool
+    ? "Every argument that was named."
+    match binds
+        [] -> true
+        [(at, "@"), ..rest] -> Bool.and(valueAt(values, at) == thing, bound(rest, values, thing))
+        [(at, wanted), ..rest] -> Bool.and(valueAt(values, at) == wanted, bound(rest, values, thing))
+
+verify bound
+    bound([(0, "@")], ["n1"], "n1") => true
+
+fn valueAt(values: List<String>, at: Int) -> String
+    ? "The argument in this place."
+    match List.drop(values, at)
+        [] -> ""
+        [first, .._] -> first
+
+verify valueAt
+    valueAt(["a", "b"], 1) => "b"
+
+fn fitsAny(one: Fact, all: List<Grammar.Match>, thing: String) -> Bool
+    ? "One of them."
+    match all
+        [] -> false
+        [first, ..rest] -> Bool.or(fits(one, first, thing), fitsAny(one, rest, thing))
+
+verify fitsAny
+    fitsAny(met(), [], "") => false
+
+fn parts(x: Grammar.Expr) -> List<Grammar.Match>
+    ? "Events whose order matters here: not those under surely, maybe, number of or sum of, which look for themselves."
+    match x
+        Grammar.Expr.Since(all, resets) -> List.concat(all, resets)
+        Grammar.Expr.Last(picks) -> picked(picks)
+        Grammar.Expr.Is(one, _) -> parts(one)
+        Grammar.Expr.Not(one) -> parts(one)
+        Grammar.Expr.And(one, two) -> List.concat(parts(one), parts(two))
+        Grammar.Expr.Or(one, two) -> List.concat(parts(one), parts(two))
+        Grammar.Expr.While(one, two) -> List.concat(parts(one), parts(two))
+        Grammar.Expr.Visible(one, two) -> List.concat(parts(one), parts(two))
+        Grammar.Expr.Highest(all) -> inScores(all)
+        Grammar.Expr.Plus(one, two) -> List.concat(parts(one), parts(two))
+        Grammar.Expr.Minus(one, two) -> List.concat(parts(one), parts(two))
+        Grammar.Expr.Gap(one, two) -> List.concat(parts(one), parts(two))
+        Grammar.Expr.Compare(_, one, two, _) -> List.concat(parts(one), parts(two))
+        _ -> []
+
+verify parts
+    parts(Grammar.Expr.Surely(Grammar.Expr.Since([Grammar.Match(event = "a", binds = [])], []))) => []
+
+fn picked(picks: List<Grammar.Pick>) -> List<Grammar.Match>
+    ? "The events without the place."
+    match picks
+        [] -> []
+        [first, ..rest] -> List.prepend(Grammar.Match(event = first.event, binds = first.binds), picked(rest))
+
+verify picked
+    picked([Grammar.Pick(event = "a", binds = [], place = 0)]) => [Grammar.Match(event = "a", binds = [])]
+
+fn inScores(all: List<Tuple<String, Grammar.Expr>>) -> List<Grammar.Match>
+    ? "In every score."
+    match all
+        [] -> []
+        [(_, x), ..rest] -> List.concat(parts(x), inScores(rest))
+
+verify inScores
+    inScores([]) => []
+
+fn orders(here: World, past: List<Fact>, eye: Eye, wanted: List<Grammar.Match>) -> List<List<Fact>>
+    ? "Every order of the events that matter that this person has to reckon with, newest first."
+    match here.found.draft.apart
+        "" -> [kept(past, wanted, eye.thing)]
+        _ -> alone(here, past, eye, wanted, [])
+
+verify orders
+    orders(both([said("Jan"), said("Ola")]), [said("Jan"), said("Ola")], Eye(me = "Ola", thing = ""), [Grammar.Match(event = "say", binds = [])]) => [[said("Ola")]]
+    List.len(orders(both([]), [met(), said("Jan"), said("Ola")], Eye(me = "Ola", thing = ""), [Grammar.Match(event = "say", binds = [])])) => 2
+
+fn kept(past: List<Fact>, wanted: List<Grammar.Match>, thing: String) -> List<Fact>
+    ? "Only the events that matter."
+    match past
+        [] -> []
+        [first, ..rest] -> match fitsAny(first, wanted, thing)
+            true -> List.prepend(first, kept(rest, wanted, thing))
+            false -> kept(rest, wanted, thing)
+
+verify kept
+    kept([met()], [], "") => []
+
+fn alone(here: World, past: List<Fact>, eye: Eye, wanted: List<Grammar.Match>, mine: List<Fact>) -> List<List<Fact>>
+    ? "Since the last meeting I know only what I did myself."
+    match past
+        [] -> [List.reverse(mine)]
+        [first, ..rest] -> match first.name == here.found.draft.sync
+            true -> inFront(List.reverse(mine), together(here, past, eye, wanted))
+            false -> match Bool.and(first.who == eye.me, fitsAny(first, wanted, eye.thing))
+                true -> alone(here, rest, eye, wanted, List.prepend(first, mine))
+                false -> alone(here, rest, eye, wanted, mine)
+
+verify alone
+    alone(both([]), [said("Jan")], Eye(me = "Ola", thing = ""), [], []) => [[]]
+
+fn inFront(some: List<Fact>, all: List<List<Fact>>) -> List<List<Fact>>
+    ? "The same events after each of them."
+    match all
+        [] -> []
+        [first, ..rest] -> List.prepend(List.concat(some, first), inFront(some, rest))
+
+verify inFront
+    inFront([met()], [[], [met()]]) => [[met()], [met(), met()]]
+
+fn together(here: World, past: List<Fact>, eye: Eye, wanted: List<Grammar.Match>) -> List<List<Fact>>
+    ? "What everyone knows: after each meeting the lives before it can be shuffled in any way."
+    match past
+        [] -> [[]]
+        [meeting, ..rest] -> combined(kept([meeting], wanted, eye.thing), shuffled(lives(here.found.draft.book.people, untilMeeting(rest, here.found.draft.sync, []), wanted, eye.thing)), together(here, sinceMeeting(rest, here.found.draft.sync), eye, wanted), [])
+
+verify together
+    together(both([]), [], Eye(me = "Ola", thing = ""), []) => [[]]
+
+fn combined(meeting: List<Fact>, ways: List<List<Fact>>, older: List<List<Fact>>, done: List<List<Fact>>) -> List<List<Fact>>
+    ? "Every way with every older one, each once."
+    match ways
+        [] -> done
+        [first, ..rest] -> combined(meeting, rest, older, joined(inFront(List.concat(meeting, first), older), done))
+
+verify combined
+    combined([], [[said("Ola")]], [[], []], []) => [[said("Ola")]]
+
+fn joined(new: List<List<Fact>>, done: List<List<Fact>>) -> List<List<Fact>>
+    ? "Nothing twice."
+    match new
+        [] -> done
+        [first, ..rest] -> match List.contains(done, first)
+            true -> joined(rest, done)
+            false -> joined(rest, List.prepend(first, done))
+
+verify joined
+    joined([[], []], []) => [[]]
+
+fn untilMeeting(past: List<Fact>, sync: String, done: List<Fact>) -> List<Fact>
+    ? "Events after the meeting before."
+    match past
+        [] -> List.reverse(done)
+        [first, ..rest] -> match first.name == sync
+            true -> List.reverse(done)
+            false -> untilMeeting(rest, sync, List.prepend(first, done))
+
+verify untilMeeting
+    untilMeeting([said("Ola"), met(), said("Jan")], "sync", []) => [said("Ola")]
+
+fn sinceMeeting(past: List<Fact>, sync: String) -> List<Fact>
+    ? "That meeting and everything before it."
+    match past
+        [] -> []
+        [first, ..rest] -> match first.name == sync
+            true -> past
+            false -> sinceMeeting(rest, sync)
+
+verify sinceMeeting
+    sinceMeeting([said("Ola"), met(), said("Jan")], "sync") => [met(), said("Jan")]
+
+fn lives(people: List<String>, past: List<Fact>, wanted: List<Grammar.Match>, thing: String) -> List<List<Fact>>
+    ? "One for each person."
+    match people
+        [] -> []
+        [first, ..rest] -> List.prepend(kept(doneBy(past, first), wanted, thing), lives(rest, past, wanted, thing))
+
+verify lives
+    lives(["Ola", "Jan"], [said("Ola")], [Grammar.Match(event = "say", binds = [])], "") => [[said("Ola")], []]
+
+fn doneBy(past: List<Fact>, who: String) -> List<Fact>
+    ? "Only this person's."
+    match past
+        [] -> []
+        [first, ..rest] -> match first.who == who
+            true -> List.prepend(first, doneBy(rest, who))
+            false -> doneBy(rest, who)
+
+verify doneBy
+    doneBy([said("Ola"), said("Jan")], "Jan") => [said("Jan")]
+
+fn shuffled(queues: List<List<Fact>>) -> List<List<Fact>>
+    ? "All ways to put the lives into one."
+    match queues
+        [] -> [[]]
+        [first, ..rest] -> withLife(first, shuffled(rest), [])
+
+verify shuffled
+    List.len(shuffled([[said("Ola"), said("Ola")], [said("Jan")]])) => 3
+    List.len(shuffled([[said("Ola")], [said("Jan")], [said("Ewa")]])) => 6
+
+fn withLife(life: List<Fact>, all: List<List<Fact>>, done: List<List<Fact>>) -> List<List<Fact>>
+    ? "One more life into each of them."
+    match all
+        [] -> done
+        [first, ..rest] -> withLife(life, rest, joined(mixed(life, first), done))
+
+verify withLife
+    withLife([met()], [[]], []) => [[met()]]
+
+fn mixed(one: List<Fact>, two: List<Fact>) -> List<List<Fact>>
+    ? "All ways to shuffle two together."
+    match one
+        [] -> [two]
+        [a, ..restOne] -> match two
+            [] -> [one]
+            [b, ..restTwo] -> List.concat(inFront([a], mixed(restOne, two)), inFront([b], mixed(one, restTwo)))
+
+verify mixed
+    mixed([said("Ola")], [said("Jan")]) => [[said("Ola"), said("Jan")], [said("Jan"), said("Ola")]]
+
+fn possible(here: World, past: List<Fact>, x: Grammar.Expr, eye: Eye) -> List<Value>
+    ? "Everything the answer can be, each once."
+    valued(here, past, x, eye, orders(here, past, eye, parts(x)), [])
+
+verify possible
+    possible(both([]), [met(), said("Jan"), said("Ola")], Grammar.Expr.Last([Grammar.Pick(event = "say", binds = [], place = 0)]), Eye(me = "Ola", thing = "")) => [Value.Word("Jan"), Value.Word("Ola")]
+
+fn valued(here: World, past: List<Fact>, x: Grammar.Expr, eye: Eye, all: List<List<Fact>>, done: List<Value>) -> List<Value>
+    ? "Order by order."
+    match all
+        [] -> done
+        [first, ..rest] -> valued(here, past, x, eye, rest, once(value(here, past, x, eye, first), done))
+
+verify valued
+    valued(both([]), [], Grammar.Expr.Known(true), Eye(me = "Ola", thing = ""), [[], []], []) => [Value.Yes]
+
+fn once(one: Value, done: List<Value>) -> List<Value>
+    ? "Nothing twice."
+    match List.contains(done, one)
+        true -> done
+        false -> List.prepend(one, done)
+
+verify once
+    once(Value.Yes, [Value.Yes]) => [Value.Yes]
+
+fn value(here: World, past: List<Fact>, x: Grammar.Expr, eye: Eye, order: List<Fact>) -> Value
+    ? "What it means when things happened in this order."
+    match x
+        Grammar.Expr.Since(all, resets) -> since(order, all, resets, eye.thing)
+        Grammar.Expr.Last(picks) -> lastOf(order, picks, eye.thing)
+        Grammar.Expr.Is(one, wanted) -> same(value(here, past, one, eye, order), wanted, eye.thing)
+        Grammar.Expr.Not(one) -> opposite(value(here, past, one, eye, order))
+        Grammar.Expr.And(one, two) -> andThen(value(here, past, one, eye, order), value(here, past, two, eye, order))
+        Grammar.Expr.Or(one, two) -> orElse(value(here, past, one, eye, order), value(here, past, two, eye, order))
+        Grammar.Expr.Surely(one) -> truth(possible(here, past, one, eye) == [Value.Yes])
+        Grammar.Expr.Maybe(one) -> truth(perhaps(possible(here, past, one, eye)))
+        Grammar.Expr.While(one, two) -> when(value(here, past, two, eye, order), value(here, past, one, eye, order), Value.Nothing)
+        Grammar.Expr.Visible(one, two) -> when(value(here, past, two, eye, order), value(here, past, one, eye, order), Value.Hidden)
+        Grammar.Expr.Highest(all) -> highest(scores(here, past, all, eye, order), [], Option.None)
+        Grammar.Expr.Still(all) -> truth(ahead(World.update(here, past = past), all, here.far))
+        Grammar.Expr.Sum(text, wanted, resets, vars) -> number(summed(here, past, text, wanted, resets, vars, eye, here.found.draft.apart == ""))
+        Grammar.Expr.Given(name) -> Value.Word(name)
+        Grammar.Expr.Number(one) -> number(howMany(here, past, one, eye, things(here.found.draft.book.maker, past)))
+        Grammar.Expr.Plus(one, two) -> counted("+", value(here, past, one, eye, order), value(here, past, two, eye, order))
+        Grammar.Expr.Minus(one, two) -> counted("-", value(here, past, one, eye, order), value(here, past, two, eye, order))
+        Grammar.Expr.Gap(one, two) -> counted("gap", value(here, past, one, eye, order), value(here, past, two, eye, order))
+        Grammar.Expr.Compare(sign, one, two, _) -> counted(sign, value(here, past, one, eye, order), value(here, past, two, eye, order))
+        Grammar.Expr.Const(text) -> Value.Word(text)
+        Grammar.Expr.Known(so) -> truth(so)
+
+verify value
+    value(both([]), [], Grammar.Expr.Gap(Grammar.Expr.Const("2"), Grammar.Expr.Const("5")), Eye(me = "", thing = ""), []) => Value.Word("3")
+
+fn truth(so: Bool) -> Value
+    ? "Yes or no."
+    match so
+        true -> Value.Yes
+        false -> Value.No
+
+verify truth
+    truth(true) => Value.Yes
+
+fn number(count: Int) -> Value
+    ? "As it is written."
+    Value.Word(String.fromInt(count))
+
+verify number
+    number(3) => Value.Word("3")
+
+fn since(order: List<Fact>, all: List<Grammar.Match>, resets: List<Grammar.Match>, thing: String) -> Value
+    ? "Which came last, the one or the other?"
+    match order
+        [] -> Value.No
+        [first, ..rest] -> match fitsAny(first, all, thing)
+            true -> Value.Yes
+            false -> match fitsAny(first, resets, thing)
+                true -> Value.No
+                false -> since(rest, all, resets, thing)
+
+verify since
+    since([met(), said("Ola")], [Grammar.Match(event = "say", binds = [])], [Grammar.Match(event = "sync", binds = [])], "") => Value.No
+    since([said("Ola"), met()], [Grammar.Match(event = "say", binds = [])], [Grammar.Match(event = "sync", binds = [])], "") => Value.Yes
+
+fn lastOf(order: List<Fact>, picks: List<Grammar.Pick>, thing: String) -> Value
+    ? "The argument of the latest one."
+    match order
+        [] -> Value.Nothing
+        [first, ..rest] -> match pickedBy(first, picks, thing)
+            Option.Some(text) -> Value.Word(text)
+            Option.None -> lastOf(rest, picks, thing)
+
+verify lastOf
+    lastOf([met(), said("Ola")], [Grammar.Pick(event = "say", binds = [], place = 0)], "") => Value.Word("Ola")
+
+fn pickedBy(one: Fact, picks: List<Grammar.Pick>, thing: String) -> Option<String>
+    ? "When it is one of these."
+    match picks
+        [] -> Option.None
+        [first, ..rest] -> match fits(one, Grammar.Match(event = first.event, binds = first.binds), thing)
+            true -> Option.Some(valueAt(one.values, first.place))
+            false -> pickedBy(one, rest, thing)
+
+verify pickedBy
+    pickedBy(met(), [], "") => Option.None
+
+fn same(one: Value, wanted: String, thing: String) -> Value
+    ? "What is hidden can't be compared."
+    match one
+        Value.Hidden -> Value.Hidden
+        Value.Word(text) -> match wanted
+            "@" -> truth(text == thing)
+            _ -> truth(text == wanted)
+        _ -> Value.No
+
+verify same
+    same(Value.Word("red"), "red", "") => Value.Yes
+    same(Value.Nothing, "red", "") => Value.No
+
+fn opposite(one: Value) -> Value
+    ? "Whatever is not yes turns into yes, unless it is hidden."
+    match one
+        Value.Yes -> Value.No
+        Value.Hidden -> Value.Hidden
+        _ -> Value.Yes
+
+verify opposite
+    opposite(Value.Nothing) => Value.Yes
+
+fn andThen(one: Value, two: Value) -> Value
+    ? "A no is a no, even next to something hidden."
+    match Bool.and(one == Value.Yes, two == Value.Yes)
+        true -> Value.Yes
+        false -> match Bool.and(List.contains([Value.Yes, Value.Hidden], one), List.contains([Value.Yes, Value.Hidden], two))
+            true -> Value.Hidden
+            false -> Value.No
+
+verify andThen
+    andThen(Value.Yes, Value.Hidden) => Value.Hidden
+    andThen(Value.No, Value.Hidden) => Value.No
+
+fn orElse(one: Value, two: Value) -> Value
+    ? "A yes is a yes, even next to something hidden."
+    match Bool.or(one == Value.Yes, two == Value.Yes)
+        true -> Value.Yes
+        false -> match Bool.or(one == Value.Hidden, two == Value.Hidden)
+            true -> Value.Hidden
+            false -> Value.No
+
+verify orElse
+    orElse(Value.Hidden, Value.Yes) => Value.Yes
+
+fn when(condition: Value, one: Value, other: Value) -> Value
+    ? "Only while it holds."
+    match condition
+        Value.Yes -> one
+        _ -> other
+
+verify when
+    when(Value.Hidden, Value.Yes, Value.Nothing) => Value.Nothing
+
+fn perhaps(all: List<Value>) -> Bool
+    ? "It can be yes, or nobody lets me see."
+    Bool.or(List.contains(all, Value.Yes), List.contains(all, Value.Hidden))
+
+verify perhaps
+    perhaps([Value.No, Value.Hidden]) => true
+
+fn counted(sign: String, one: Value, two: Value) -> Value
+    ? "Numbers, unless one of them is hidden or missing."
+    match Bool.or(one == Value.Hidden, two == Value.Hidden)
+        true -> Value.Hidden
+        false -> match Bool.or(one == Value.Nothing, two == Value.Nothing)
+            true -> Value.Nothing
+            false -> result(sign, size(one), size(two))
+
+verify counted
+    counted("+", Value.Word("2"), Value.Nothing) => Value.Nothing
+
+fn size(one: Value) -> Int
+    ? "Read it."
+    match one
+        Value.Word(text) -> Result.withDefault(Int.fromString(text), 0)
+        _ -> 0
+
+verify size
+    size(Value.Word("12")) => 12
+
+fn result(sign: String, one: Int, two: Int) -> Value
+    ? "Add, subtract or compare."
+    match sign
+        "+" -> number(one + two)
+        "-" -> number(one - two)
+        "gap" -> match one > two
+            true -> number(one - two)
+            false -> number(two - one)
+        ">=" -> truth(one >= two)
+        "<=" -> truth(one <= two)
+        ">" -> truth(one > two)
+        _ -> truth(one < two)
+
+verify result
+    result("gap", 2, 5) => Value.Word("3")
+    result("<", 2, 5) => Value.Yes
+
+fn scores(here: World, past: List<Fact>, all: List<Tuple<String, Grammar.Expr>>, eye: Eye, order: List<Fact>) -> List<Tuple<String, Value>>
+    ? "Everyone with their score."
+    match all
+        [] -> []
+        [(name, x), ..rest] -> List.prepend((name, value(here, past, x, eye, order)), scores(here, past, rest, eye, order))
+
+verify scores
+    scores(both([]), [], [], Eye(me = "", thing = ""), []) => []
+
+fn highest(all: List<Tuple<String, Value>>, names: List<String>, top: Option<Int>) -> Value
+    ? "The one with the most, if there is one."
+    match all
+        [] -> match names
+            [] -> Value.Nothing
+            [only] -> Value.Word(only)
+            _ -> Value.Word("tie")
+        [(_, Value.Nothing), ..rest] -> highest(rest, names, top)
+        [(name, score), ..rest] -> match top
+            Option.None -> highest(rest, [name], Option.Some(size(score)))
+            Option.Some(most) -> match size(score) > most
+                true -> highest(rest, [name], Option.Some(size(score)))
+                false -> match size(score) == most
+                    true -> highest(rest, List.prepend(name, names), top)
+                    false -> highest(rest, names, top)
+
+verify highest
+    highest([("Ola", Value.Word("2")), ("Jan", Value.Word("2"))], [], Option.None) => Value.Word("tie")
+    highest([("Ola", Value.Word("2")), ("Jan", Value.Word("3"))], [], Option.None) => Value.Word("Jan")
+    highest([("Ola", Value.Nothing)], [], Option.None) => Value.Nothing
+
+fn summed(here: World, past: List<Fact>, text: String, wanted: Grammar.Match, resets: List<Grammar.Match>, vars: List<Tuple<String, String>>, eye: Eye, known: Bool) -> Int
+    ? "Add up every such event this person knows about. Known: we are past the last meeting."
+    match past
+        [] -> 0
+        [first, ..rest] -> addOne(here, first, rest, text, wanted, resets, vars, eye, Bool.or(known, first.name == here.found.draft.sync))
+
+verify summed
+    summed(both([]), [Fact(name = "put", values = ["Jan", "4"], thing = "", who = "Jan"), met(), Fact(name = "put", values = ["Jan", "3"], thing = "", who = "Jan")], "N", Grammar.Match(event = "put", binds = []), [], [], Eye(me = "Ola", thing = ""), false) => 3
+
+fn addOne(here: World, one: Fact, rest: List<Fact>, text: String, wanted: Grammar.Match, resets: List<Grammar.Match>, vars: List<Tuple<String, String>>, eye: Eye, known: Bool) -> Int
+    ? "This one, and what was before it, unless it starts again here."
+    match Bool.or(known, one.who == eye.me)
+        false -> summed(here, rest, text, wanted, resets, vars, eye, known)
+        true -> weight(here, one, rest, text, wanted, vars, eye) + before(here, one, rest, text, wanted, resets, vars, eye, known)
+
+verify addOne
+    addOne(both([]), met(), [], "N", Grammar.Match(event = "put", binds = []), [], [], Eye(me = "Ola", thing = ""), true) => 0
+
+fn before(here: World, one: Fact, rest: List<Fact>, text: String, wanted: Grammar.Match, resets: List<Grammar.Match>, vars: List<Tuple<String, String>>, eye: Eye, known: Bool) -> Int
+    ? "Nothing, when the sum starts again here."
+    match fitsAny(one, resets, eye.thing)
+        true -> 0
+        false -> summed(here, rest, text, wanted, resets, vars, eye, known)
+
+verify before
+    before(both([]), met(), [], "N", Grammar.Match(event = "put", binds = []), [], [], Eye(me = "Ola", thing = ""), true) => 0
+
+fn weight(here: World, one: Fact, rest: List<Fact>, text: String, wanted: Grammar.Match, vars: List<Tuple<String, String>>, eye: Eye) -> Int
+    ? "How much it was worth just before it happened, to whoever did it."
+    match fits(one, wanted, eye.thing)
+        false -> 0
+        true -> onlyOne(possible(here, rest, meant(here, text, one, vars), Eye(me = doer(one, eye.me), thing = one.thing)))
+
+verify weight
+    weight(both([]), met(), [], "N", Grammar.Match(event = "put", binds = []), [], Eye(me = "Ola", thing = "")) => 0
+
+fn onlyOne(all: List<Value>) -> Int
+    ? "Nobody adds what they don't know."
+    match all
+        [one] -> size(one)
+        _ -> -1000000
+
+verify onlyOne
+    onlyOne([Value.Word("4")]) => 4
+
+fn doer(one: Fact, me: String) -> String
+    ? "Whoever did it, or me when it was nobody in particular."
+    match one.who
+        "" -> me
+        name -> name
+
+verify doer
+    doer(met(), "Ola") => "Ola"
+
+fn meant(here: World, text: String, one: Fact, vars: List<Tuple<String, String>>) -> Grammar.Expr
+    ? "The text with the arguments of this event in it."
+    Result.withDefault(Grammar.parse(text, here.found.draft.book, List.concat(Reader.named(argsOf(here, one.name), withoutName(one.values, one.thing)), vars)), Grammar.Expr.Known(false))
+
+verify meant
+    meant(both([]), "N", Fact(name = "put", values = ["Ola", "3"], thing = "", who = "Ola"), []) => Grammar.Expr.Const("3")
+
+fn argsOf(here: World, name: String) -> List<Grammar.Arg>
+    ? "What comes with this event."
+    match Grammar.eventNamed(here.found.draft.book.events, name)
+        Option.None -> []
+        Option.Some(event) -> event.args
+
+verify argsOf
+    argsOf(both([]), "sync") => []
+
+fn withoutName(values: List<String>, thing: String) -> List<String>
+    ? "The thing is called @ while we think about it."
+    match values
+        [] -> []
+        [first, ..rest] -> match Bool.and(first == thing, thing != "")
+            true -> List.prepend("@", rest)
+            false -> List.prepend(first, withoutName(rest, thing))
+
+verify withoutName
+    withoutName(["Ola", "n1"], "n1") => ["Ola", "@"]
+
+fn things(maker: String, past: List<Fact>) -> List<String>
+    ? "Everything ever made, oldest first."
+    match past
+        [] -> []
+        [first, ..rest] -> match first.name == maker
+            true -> List.concat(things(maker, rest), [first.thing])
+            false -> things(maker, rest)
+
+verify things
+    things("make", [Fact(name = "make", values = ["n1"], thing = "n1", who = "")]) => ["n1"]
+
+fn howMany(here: World, past: List<Fact>, x: Grammar.Expr, eye: Eye, left: List<String>) -> Int
+    ? "Things it is surely true of."
+    match left
+        [] -> 0
+        [first, ..rest] -> match possible(here, past, x, Eye.update(eye, thing = first)) == [Value.Yes]
+            true -> 1 + howMany(here, past, x, eye, rest)
+            false -> howMany(here, past, x, eye, rest)
+
+verify howMany
+    howMany(both([]), [], Grammar.Expr.Known(true), Eye(me = "", thing = ""), ["n1", "n2"]) => 2
+
+fn ahead(here: World, wanted: List<Grammar.Match>, far: Int) -> Bool
+    ? "Try out every order of the next events, one by one."
+    all = allowed(here, here.found.happenings)
+    match anyFits(all, wanted)
+        true -> true
+        false -> match far
+            0 -> false
+            _ -> oneStep(here, all, wanted, far - 1)
+
+verify ahead
+    ahead(world(Result.withDefault(Reader.read("happen a\nhappen b if a ever\nask you : a ever"), nobody()), 3), [Grammar.Match(event = "b", binds = [])], 3) => true
+    ahead(world(Result.withDefault(Reader.read("happen a\nhappen b if a ever\nask you : a ever"), nobody()), 3), [Grammar.Match(event = "b", binds = [])], 0) => false
+
+fn anyFits(all: List<Fact>, wanted: List<Grammar.Match>) -> Bool
+    ? "One of them is it."
+    match all
+        [] -> false
+        [first, ..rest] -> Bool.or(fitsAny(first, wanted, ""), anyFits(rest, wanted))
+
+verify anyFits
+    anyFits([met()], [Grammar.Match(event = "sync", binds = [])]) => true
+
+fn oneStep(here: World, all: List<Fact>, wanted: List<Grammar.Match>, far: Int) -> Bool
+    ? "After each of these."
+    match all
+        [] -> false
+        [first, ..rest] -> match ahead(add(here, first), wanted, far)
+            true -> true
+            false -> oneStep(here, rest, wanted, far)
+
+verify oneStep
+    oneStep(both([]), [], [], 0) => false
+
+fn allowed(here: World, all: List<Reader.Happening>) -> List<Fact>
+    ? "Events without numbers, texts and things that can happen now."
+    match all
+        [] -> []
+        [first, ..rest] -> tried(here, Fact(name = first.event.name, values = first.values, thing = "", who = ""), closed(first.values), allowed(here, rest))
+
+verify allowed
+    allowed(both([]), []) => []
+
+fn closed(values: List<String>) -> Bool
+    ? "Is everything on a list?"
+    match values
+        [] -> true
+        [first, ..rest] -> Bool.and(Bool.not(Bool.or(String.startsWith(first, "#"), first == "@")), closed(rest))
+
+verify closed
+    closed(["Ola", "#N"]) => false
+
+fn tried(here: World, one: Fact, so: Bool, rest: List<Fact>) -> List<Fact>
+    ? "Is this one of them?"
+    match Bool.and(so, may(here, one))
+        true -> List.prepend(one, rest)
+        false -> rest
+
+verify tried
+    tried(both([]), met(), false, []) => []
+
+fn may(here: World, one: Fact) -> Bool
+    ? "Are its conditions surely met, as far as the one who does it knows? Its arguments are the right kind already."
+    match Grammar.eventNamed(here.found.draft.book.events, one.name)
+        Option.None -> false
+        Option.Some(event) -> match Bool.and(one.thing != "", Bool.and(one.name != here.found.draft.book.maker, Bool.not(List.contains(things(here.found.draft.book.maker, here.past), one.thing))))
+            true -> false
+            false -> everyOne(here, conditions(here, event, one), Eye(me = doer(one, firstPerson(here)), thing = one.thing))
+
+verify may
+    may(both([]), Fact(name = "put", values = ["Ola", "3"], thing = "", who = "Ola")) => false
+    may(both([said("Ola")]), Fact(name = "put", values = ["Ola", "3"], thing = "", who = "Ola")) => true
+    may(both([said("Ola")]), Fact(name = "put", values = ["Jan", "3"], thing = "", who = "Jan")) => false
+
+fn firstPerson(here: World) -> String
+    ? "When it is nobody in particular."
+    match here.found.draft.book.people
+        [] -> ""
+        [first, .._] -> first
+
+verify firstPerson
+    firstPerson(both([])) => "Ola"
+
+fn conditions(here: World, event: Grammar.Event, one: Fact) -> List<Grammar.Expr>
+    ? "Its own, that its section is not over, and that I have heard of this thing."
+    List.concat(own(here, event, one), List.concat(unlessOver(event.phase), heardOf(here, one)))
+
+verify conditions
+    conditions(both([]), Grammar.Event(name = "sync", args = [], needs = "", phase = "", line = 1), met()) => []
+
+fn own(here: World, event: Grammar.Event, one: Fact) -> List<Grammar.Expr>
+    ? "As it was written."
+    match event.needs
+        "" -> []
+        text -> [meant(here, text, one, [])]
+
+verify own
+    own(both([]), Grammar.Event(name = "sync", args = [], needs = "", phase = "", line = 1), met()) => []
+
+fn unlessOver(phase: String) -> List<Grammar.Expr>
+    ? "The event that ends it has not happened."
+    match phase
+        "" -> []
+        _ -> [Grammar.Expr.Not(Grammar.Expr.Since([Grammar.Match(event = phase, binds = [])], []))]
+
+verify unlessOver
+    unlessOver("") => []
+
+fn heardOf(here: World, one: Fact) -> List<Grammar.Expr>
+    ? "It was made, and I know it."
+    match Bool.or(one.thing == "", one.name == here.found.draft.book.maker)
+        true -> []
+        false -> [Grammar.wasMade(here.found.draft.book)]
+
+verify heardOf
+    heardOf(both([]), met()) => []
+
+fn everyOne(here: World, all: List<Grammar.Expr>, eye: Eye) -> Bool
+    ? "Nothing else is possible than yes."
+    match all
+        [] -> true
+        [first, ..rest] -> match possible(here, here.past, first, eye) == [Value.Yes]
+            true -> everyOne(here, rest, eye)
+            false -> false
+
+verify everyOne
+    everyOne(both([]), [Grammar.Expr.Known(true), Grammar.Expr.Known(false)], Eye(me = "", thing = "")) => false
+
+fn answers(here: World) -> List<Heard>
+    ? "Every question of every person, about every thing it can be about."
+    asked(here, here.found.queries, things(here.found.draft.book.maker, here.past))
+
+verify answers
+    answers(both([met(), Fact(name = "put", values = ["Jan", "3"], thing = "", who = "Jan"), said("Jan")])) => [Heard(who = "Ola", label = "U of last say", answers = [Value.Word("Jan")]), Heard(who = "Ola", label = "sum of N over put", answers = [Value.Word("3")]), Heard(who = "Jan", label = "U of last say", answers = [Value.Word("Jan")]), Heard(who = "Jan", label = "sum of N over put", answers = [Value.Word("3")])]
+
+fn asked(here: World, queries: List<Reader.Query>, all: List<String>) -> List<Heard>
+    ? "Question by question."
+    match queries
+        [] -> []
+        [first, ..rest] -> match String.contains(first.label, "@")
+            true -> List.concat(aboutEach(here, first, all), asked(here, rest, all))
+            false -> List.concat(aboutEach(here, first, [""]), asked(here, rest, all))
+
+verify asked
+    asked(both([]), [], []) => []
+
+fn aboutEach(here: World, query: Reader.Query, left: List<String>) -> List<Heard>
+    ? "Unless the question is over."
+    match left
+        [] -> []
+        [first, ..rest] -> match over(here, query.closed, Eye(me = query.who, thing = first))
+            true -> aboutEach(here, query, rest)
+            false -> List.prepend(Heard(who = query.who, label = String.replace(query.label, "@", first), answers = possible(here, here.past, query.meaning, Eye(me = query.who, thing = first))), aboutEach(here, query, rest))
+
+verify aboutEach
+    aboutEach(both([]), Reader.Query(who = "Ola", label = "a", meaning = Grammar.Expr.Known(true), closed = Option.Some(Grammar.Expr.Known(true))), [""]) => []
+
+fn over(here: World, so: Option<Grammar.Expr>, eye: Eye) -> Bool
+    ? "Surely."
+    match so
+        Option.None -> false
+        Option.Some(x) -> possible(here, here.past, x, eye) == [Value.Yes]
+
+verify over
+    over(both([]), Option.None, Eye(me = "", thing = "")) => false
+
+fn quiet(all: List<Value>) -> Bool
+    ? "The same as no answer."
+    List.contains([[Value.No], [Value.Nothing], [Value.Hidden]], all)
+
+verify quiet
+    quiet([Value.No]) => true
+    quiet([Value.No, Value.Yes]) => false

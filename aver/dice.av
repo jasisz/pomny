@@ -1,0 +1,330 @@
+module Dice
+    intent =
+        "Small random programs. Many make no sense and get refused, the rest must answer like the full history."
+        "The same number always gives the same program, so a difference can be looked at again."
+    exposes [roll, child, program, pick]
+    depends []
+    effects []
+
+record Deck
+    people: List<String>
+    apart: Bool
+    things: Bool
+    texts: Bool
+    fills: Bool
+
+fn child(seed: Int, place: Int) -> Int
+    ? "A new number for every place in the program."
+    mixed(mixed(seed + place * 7919 + 1))
+
+verify child
+    child(1, 1) == child(1, 2) => false
+
+fn mixed(seed: Int) -> Int
+    ? "It looks like chance."
+    Int.mod(seed * 48271 + 11, 2147483647)
+
+verify mixed
+    mixed(1) => 48282
+
+fn roll(seed: Int, sides: Int) -> Int
+    ? "From 0 up to one less than that."
+    match sides > 0
+        false -> 0
+        true -> Result.withDefault(Int.mod(Int.div(mixed(seed), 7), sides), 0)
+
+verify roll
+    roll(5, 1) => 0
+
+fn chance(seed: Int, percent: Int) -> Bool
+    ? "So many times in a hundred."
+    roll(seed, 100) < percent
+
+verify chance
+    chance(5, 100) => true
+    chance(5, 0) => false
+
+fn pick(seed: Int, all: List<String>) -> String
+    ? "One of them."
+    first(List.drop(all, roll(seed, List.len(all))))
+
+verify pick
+    pick(3, ["a"]) => "a"
+
+fn first(all: List<String>) -> String
+    ? "Nothing when there is none."
+    match all
+        [] -> ""
+        [one, .._] -> one
+
+verify first
+    first(["a", "b"]) => "a"
+
+fn maybe(so: Bool, text: String) -> String
+    ? "Only when it is so."
+    match so
+        true -> text
+        false -> ""
+
+verify maybe
+    maybe(false, "a") => ""
+
+fn also(so: Bool, more: List<String>, all: List<String>) -> List<String>
+    ? "With these too, when it is so."
+    match so
+        true -> List.concat(all, more)
+        false -> all
+
+verify also
+    also(true, ["b"], ["a"]) => ["a", "b"]
+
+fn deck(s: Int) -> Deck
+    ? "What kind of program it will be."
+    things = chance(child(s, 3), 50)
+    Deck(people = List.take(["Ola", "Jan", "Ewa"], 2 + Int.div(roll(child(s, 1), 3), 2)), apart = chance(child(s, 2), 60), things = things, texts = chance(child(s, 4), 40), fills = Bool.and(things, chance(child(s, 5), 50)))
+
+verify deck
+    deck(1) == deck(1) => true
+
+fn program(s: Int) -> String
+    ? "The whole text."
+    d = deck(s)
+    String.join(List.concat(kinds(d), List.concat(["happen"], List.concat(events(child(s, 10), d), List.concat(["ask"], asks(child(s, 11), d))))), "\n")
+
+verify program
+    program(7) == program(7) => true
+    program(7) == program(8) => false
+
+fn kinds(d: Deck) -> List<String>
+    ? "What there is."
+    also(d.apart, ["apart U until sync"], also(d.texts, ["kind T"], also(d.things, ["kind M"], ["kind U = {String.join(d.people, ", ")}", "kind C = red, blue", "kind D = 1, 3", "kind N = 1.."])))
+
+verify kinds
+    List.len(kinds(Deck(people = ["Ola"], apart = false, things = false, texts = false, fills = false))) => 4
+
+fn named(d: Deck) -> List<String>
+    ? "Events one can speak of."
+    also(d.fills, ["f"], also(d.things, ["d", "e"], ["a", "b", "c", "g"]))
+
+verify named
+    named(Deck(people = [], apart = false, things = true, texts = false, fills = false)) => ["a", "b", "c", "g", "d", "e"]
+
+fn takes(d: Deck, event: String) -> List<String>
+    ? "Its arguments."
+    match event
+        "a" -> ["U"]
+        "b" -> ["U", "C"]
+        "c" -> ["U", "N"]
+        "g" -> ["U", "D"]
+        "d" -> also(d.texts, ["T"], ["U", "M"])
+        "e" -> ["U", "M"]
+        "f" -> ["U", "M", "N"]
+        _ -> []
+
+verify takes
+    takes(Deck(people = [], apart = false, things = true, texts = true, fills = false), "d") => ["U", "M", "T"]
+
+fn pattern(s: Int, d: Deck, scope: List<String>, names: List<String>) -> String
+    ? "An event with some of its arguments."
+    match names
+        [] -> about(s, d, scope, pick(child(s, 1), List.concat(named(d), maybeSync(chance(child(s, 2), 30), d))), false)
+        _ -> about(s, d, scope, pick(child(s, 1), names), true)
+
+verify pattern
+    pattern(1, Deck(people = [], apart = false, things = false, texts = false, fills = false), [], ["a"]) => "a"
+
+fn maybeSync(so: Bool, d: Deck) -> List<String>
+    ? "The meeting too, sometimes."
+    match Bool.and(so, d.apart)
+        true -> ["sync"]
+        false -> []
+
+verify maybeSync
+    maybeSync(false, Deck(people = [], apart = true, things = false, texts = false, fills = false)) => []
+
+fn about(s: Int, d: Deck, scope: List<String>, event: String, chosen: Bool) -> String
+    ? "A thing is always named. When there is none to name, speak of something else."
+    args = takes(d, event)
+    match Bool.and(List.contains(args, "M"), Bool.and(Bool.not(chosen), Bool.not(List.contains(scope, "M"))))
+        true -> pattern(child(s, 3), d, scope, ["a", "b", "c", "g"])
+        false -> String.join(List.prepend(event, bound(child(s, 4), args, scope, chosen)), " ")
+
+verify about
+    about(1, Deck(people = [], apart = false, things = false, texts = false, fills = false), [], "a", true) => "a"
+
+fn bound(s: Int, args: List<String>, scope: List<String>, chosen: Bool) -> List<String>
+    ? "Each of them, now and then."
+    match args
+        [] -> []
+        [arg, ..rest] -> match Bool.or(Bool.and(arg == "M", Bool.not(chosen)), Bool.and(List.contains(["U", "C", "D"], arg), Bool.and(List.contains(scope, arg), chance(child(s, 1), 50))))
+            true -> List.prepend(arg, bound(child(s, 2), rest, scope, chosen))
+            false -> bound(child(s, 2), rest, scope, chosen)
+
+verify bound
+    bound(1, ["M"], ["M"], false) => ["M"]
+    bound(1, ["U"], [], false) => []
+
+fn yes(s: Int, d: Deck, scope: List<String>, deep: Int) -> String
+    ? "Something that is true or not."
+    one = child(s, 1)
+    two = child(s, 2)
+    match pick(child(s, 0), also(deep > 0, ["and", "or", "not", "mode", "mode"], ["ever", "since", "since", "is", "is", "than"]))
+        "ever" -> "({pattern(one, d, scope, [])} ever)"
+        "since" -> "({pattern(one, d, scope, [])} since last {pattern(two, d, scope, [])})"
+        "is" -> match chance(child(s, 3), 50)
+            true -> "(C of last {pattern(one, d, scope, ["b"])} is {pick(two, ["red", "blue"])})"
+            false -> "(U of last {pattern(one, d, scope, ["a", "b"])} is {pick(two, d.people)})"
+        "than" -> "({small(one, d, scope)} {pick(child(s, 4), [">=", "<=", ">", "<"])} {small(two, d, scope)})"
+        "not" -> "(not {yes(one, d, scope, deep - 1)})"
+        "mode" -> "{pick(two, ["surely", "maybe"])}({yes(one, d, scope, deep - 1)})"
+        word -> "({yes(one, d, scope, deep - 1)} {word} {yes(two, d, scope, deep - 1)})"
+
+verify yes
+    String.contains(yes(1, deck(1), [], 0), "(") => true
+
+fn small(s: Int, d: Deck, scope: List<String>) -> String
+    ? "A number that is known before the program runs."
+    match pick(child(s, 0), ["last", "last", "gap", "digit"])
+        "gap" -> "gap({small(child(s, 1), d, scope)}, {small(child(s, 2), d, scope)})"
+        "last" -> "(D of last {pattern(child(s, 1), d, scope, ["g"])})"
+        _ -> pick(child(s, 1), ["1", "2", "3"])
+
+verify small
+    small(1, deck(1), []) == "" => false
+
+fn number(s: Int, d: Deck, scope: List<String>, deep: Int) -> String
+    ? "Something to count or add up."
+    match Bool.and(List.contains(scope, "M"), chance(child(s, 0), 70))
+        true -> ofThing(child(s, 1), d)
+        false -> common(child(s, 2), d, scope, deep)
+
+verify number
+    number(1, deck(1), [], 1) == "" => false
+
+fn ofThing(s: Int, d: Deck) -> String
+    ? "A number that belongs to one thing."
+    who = pick(child(s, 1), ["", " U"])
+    back = maybe(Bool.and(Bool.not(d.apart), chance(child(s, 2), 40)), " since last e{pick(child(s, 3), ["", " U"])} M")
+    match d.fills
+        true -> "sum of {pick(child(s, 4), ["N", "N", "1"])} over f{who} M{back}"
+        false -> "sum of 1 over {pick(child(s, 4), ["d", "e"])}{who} M{back}"
+
+verify ofThing
+    String.startsWith(ofThing(1, deck(1)), "sum of") => true
+
+fn common(s: Int, d: Deck, scope: List<String>, deep: Int) -> String
+    ? "A number about everything."
+    one = child(s, 1)
+    open = without(scope, "M")
+    match pick(child(s, 0), also(deep > 0, ["both", "both"], also(d.things, ["count", "count"], ["sum", "sum", "one", "weight"])))
+        "both" -> "{number(one, d, scope, 0)} {pick(child(s, 2), ["+", "-"])} {secondOne(child(s, 3), d, scope)}"
+        "weight" -> "sum of {pick(child(s, 2), ["D", "gap(D, 2)", "gap(D, {smallNow(child(s, 4), d)})"])} over {pattern(one, d, open, ["g"])}"
+        "count" -> "number of M with {maybe(d.apart, "surely")}({yes(one, d, List.concat(open, ["M"]), 1)})"
+        "one" -> "sum of 1 over {pattern(one, d, open, ["a", "b"])}"
+        _ -> "sum of N over {pattern(one, d, open, also(d.fills, ["f"], ["c"]))}{maybe(Bool.and(Bool.not(d.apart), chance(child(s, 2), 40)), " since last {pattern(child(s, 3), d, [], ["a", "b"])}")}"
+
+verify common
+    common(1, deck(1), [], 0) == "" => false
+
+fn smallNow(s: Int, d: Deck) -> String
+    ? "While people are apart nobody knows what was last."
+    match d.apart
+        true -> pick(s, ["1", "2", "3"])
+        false -> small(s, d, [])
+
+verify smallNow
+    smallNow(1, deck(1)) == "" => false
+
+fn secondOne(s: Int, d: Deck, scope: List<String>) -> String
+    ? "Another number, big or small."
+    match chance(child(s, 0), 50)
+        true -> number(child(s, 1), d, scope, 0)
+        false -> small(child(s, 1), d, scope)
+
+verify secondOne
+    secondOne(1, deck(1), []) == "" => false
+
+fn without(all: List<String>, one: String) -> List<String>
+    ? "The others."
+    match all
+        [] -> []
+        [head, ..rest] -> match head == one
+            true -> without(rest, one)
+            false -> List.prepend(head, without(rest, one))
+
+verify without
+    without(["U", "M"], "M") => ["U"]
+
+fn events(s: Int, d: Deck) -> List<String>
+    ? "What can happen."
+    also(d.apart, ["    sync"], declared(s, d, named(d)))
+
+verify events
+    List.len(events(1, Deck(people = ["Ola"], apart = true, things = false, texts = false, fills = false))) => 5
+
+fn declared(s: Int, d: Deck, names: List<String>) -> List<String>
+    ? "Each with its arguments and perhaps a condition."
+    match names
+        [] -> []
+        [name, ..rest] -> List.prepend("    {String.join(List.prepend(name, written(name, takes(d, name))), " ")}{guard(child(s, 1), d, name)}", declared(child(s, 2), d, rest))
+
+verify declared
+    declared(1, deck(1), []) => []
+
+fn written(name: String, args: List<String>) -> List<String>
+    ? "One event makes new things."
+    match name
+        "d" -> List.prepend("U", List.prepend("new M", List.drop(args, 2)))
+        _ -> args
+
+verify written
+    written("d", ["U", "M", "T"]) => ["U", "new M", "T"]
+
+fn guard(s: Int, d: Deck, name: String) -> String
+    ? "When it can happen."
+    scope = scopeOf(d, name)
+    match Bool.and(List.contains(["c", "f"], name), chance(child(s, 0), 50))
+        true -> " if {number(child(s, 1), d, scope, 1)} >= N{maybe(d.apart, " so far")}"
+        false -> match chance(child(s, 2), 50)
+            false -> ""
+            true -> match d.apart
+                true -> " if surely({yes(child(s, 3), d, scope, 1)})"
+                false -> " if {yes(child(s, 3), d, scope, 1)}"
+
+verify guard
+    guard(1, deck(1), "a") == guard(1, deck(1), "a") => true
+
+fn scopeOf(d: Deck, name: String) -> List<String>
+    ? "What its condition can speak of. A new thing is not there yet."
+    all = without(without(takes(d, name), "N"), "T")
+    match name
+        "d" -> without(all, "M")
+        _ -> all
+
+verify scopeOf
+    scopeOf(Deck(people = [], apart = false, things = true, texts = true, fills = false), "d") => ["U"]
+
+fn asks(s: Int, d: Deck) -> List<String>
+    ? "Three or four questions, and some about things."
+    also(Bool.and(d.things, chance(child(s, 4), 50)), ["    U : each M: {number(child(s, 5), d, ["U", "M"], 1)}, while surely (d M since last e M)"], also(d.things, ["    U : each M: {maybeText(d)} of last d M, while maybe (d M since last e M){maybe(chance(child(s, 6), 50), ", visible while d U M ever")}"], also(Bool.and(Bool.not(d.apart), chance(child(s, 3), 50)), ["    U : U of highest (D of last g U)"], ["    U : {yes(child(s, 1), d, ["U"], depth(d))}", "    U : {number(child(s, 2), d, ["U"], 1)}"])))
+
+verify asks
+    List.len(asks(1, Deck(people = ["Ola"], apart = false, things = false, texts = false, fills = false))) >= 2 => true
+
+fn depth(d: Deck) -> Int
+    ? "While people are apart there is a lot to remember anyway."
+    match d.apart
+        true -> 1
+        false -> 2
+
+verify depth
+    depth(deck(1)) > 0 => true
+
+fn maybeText(d: Deck) -> String
+    ? "Its text, or who made it."
+    match d.texts
+        true -> "T"
+        false -> "U"
+
+verify maybeText
+    maybeText(deck(1)) == "" => false

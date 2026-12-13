@@ -80,6 +80,7 @@ record Met
 record Trip
     program: Lives.Program
     events: List<Int>
+    most: Int
 
 fn explore(trip: Trip, wave: List<Lives.World>, next: List<Lives.World>, ids: Map<Lives.World, Int>, count: Int, done: Met) -> Met
     ? "Every memory that can ever come up, one event further each time. The numbers go in the order we meet them."
@@ -87,10 +88,12 @@ fn explore(trip: Trip, wave: List<Lives.World>, next: List<Lives.World>, ids: Ma
         [] -> match next
             [] -> Met(all = List.reverse(done.all), leads = List.reverse(done.leads))
             more -> explore(trip, List.reverse(more), [], ids, count, done)
-        [memory, ..rest] -> after(trip, memory, trip.events, [], rest, next, ids, count, done)
+        [memory, ..rest] -> match count > trip.most
+            true -> Met(all = [], leads = [])
+            false -> after(trip, memory, trip.events, [], rest, next, ids, count, done)
 
 verify explore
-    explore(Trip(program = switch(), events = [0, 1]), [off()], [], {off() => 0}, 1, Met(all = [], leads = [])) => Met(all = [off(), on()], leads = [[Glue.Way(event = 0, target = 1), Glue.Way(event = 1, target = 0)], [Glue.Way(event = 0, target = 1), Glue.Way(event = 1, target = 0)]])
+    explore(Trip(program = switch(), events = [0, 1], most = 100), [off()], [], {off() => 0}, 1, Met(all = [], leads = [])) => Met(all = [off(), on()], leads = [[Glue.Way(event = 0, target = 1), Glue.Way(event = 1, target = 0)], [Glue.Way(event = 0, target = 1), Glue.Way(event = 1, target = 0)]])
 
 fn after(trip: Trip, memory: Lives.World, left: List<Int>, leads: List<Glue.Way>, wave: List<Lives.World>, next: List<Lives.World>, ids: Map<Lives.World, Int>, count: Int, done: Met) -> Met
     ? "The memories one event away."
@@ -99,7 +102,7 @@ fn after(trip: Trip, memory: Lives.World, left: List<Int>, leads: List<Glue.Way>
         [event, ..rest] -> greet(trip, memory, event, Lives.step(trip.program, memory, event), rest, leads, wave, next, ids, count, done)
 
 verify after
-    after(Trip(program = switch(), events = []), off(), [0], [], [], [], {on() => 5}, 6, Met(all = [], leads = [])).leads => [[Glue.Way(event = 0, target = 5)]]
+    after(Trip(program = switch(), events = [], most = 100), off(), [0], [], [], [], {on() => 5}, 6, Met(all = [], leads = [])).leads => [[Glue.Way(event = 0, target = 5)]]
 
 fn greet(trip: Trip, memory: Lives.World, event: Int, new: Lives.World, left: List<Int>, leads: List<Glue.Way>, wave: List<Lives.World>, next: List<Lives.World>, ids: Map<Lives.World, Int>, count: Int, done: Met) -> Met
     ? "Everyone gets a number when we meet for the first time."
@@ -108,7 +111,7 @@ fn greet(trip: Trip, memory: Lives.World, event: Int, new: Lives.World, left: Li
         Option.None -> after(trip, memory, left, List.prepend(Glue.Way(event = event, target = count), leads), wave, List.prepend(new, next), Map.set(ids, new, count), count + 1, done)
 
 verify greet
-    greet(Trip(program = switch(), events = []), off(), 0, on(), [], [], [], [], {on() => 5}, 6, Met(all = [], leads = [])).leads => [[Glue.Way(event = 0, target = 5)]]
+    greet(Trip(program = switch(), events = [], most = 100), off(), 0, on(), [], [], [], [], {on() => 5}, 6, Met(all = [], leads = [])).leads => [[Glue.Way(event = 0, target = 5)]]
 
 record Look
     shows: List<Bool>
@@ -229,10 +232,16 @@ fn index(seen: List<Glue.Seen>, at: Int, ids: Map<Int, Glue.Seen>) -> Map<Int, G
 verify index
     index([], 0, {}) => {}
 
-fn derive(program: Lives.Program) -> Result<Small, String>
+fn derive(program: Lives.Program, most: Int) -> Result<Small, String>
     ? "The situations of a program. Given out only when the proved check accepts them."
     events = Lives.events(program)
-    met = explore(Trip(program = program, events = events), [Lives.begin(program)], [], Map.set({}, Lives.begin(program), 0), 1, Met(all = [], leads = []))
+    met = explore(Trip(program = program, events = events, most = most), [Lives.begin(program)], [], Map.set({}, Lives.begin(program), 0), 1, Met(all = [], leads = []))
+    match met.all
+        [] -> Result.Err("this program has more than {most} different situations; that is too many for this version")
+        _ -> glued(program, events, met)
+
+fn glued(program: Lives.Program, events: List<Int>, met: Met) -> Result<Small, String>
+    ? "Those that look alike and lead to alike ones become one."
     all = looks(program, met, [])
     places = settle(all, firstSort(all, {}, 0, []))
     found = rows(all, places, Vector.fromList(places), 0, [])
@@ -240,6 +249,9 @@ fn derive(program: Lives.Program) -> Result<Small, String>
     match Glue.checked(program, events, found, index(seen, 0, {}), seen)
         true -> Result.Ok(Small(rows = found, start = 0))
         false -> Result.Err("the situations do not pass the check")
+
+verify glued
+    glued(empty(), [], Met(all = [], leads = [])) => Result.Err("the situations do not pass the check")
 
 fn size(found: Result<Small, String>) -> Int
     ? "How many situations there are, -1 for none."
@@ -251,6 +263,7 @@ verify size
     size(Result.Err("no")) => -1
 
 verify derive
-    size(derive(switch())) => 2
-    size(derive(asking(Lives.Word.Or(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(0, 1)))))) => 1
-    size(derive(quarrel())) => 8
+    size(derive(switch(), 100)) => 2
+    size(derive(asking(Lives.Word.Or(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(0, 1)))), 100)) => 1
+    size(derive(quarrel(), 100)) => 8
+    derive(quarrel(), 3) => Result.Err("this program has more than 3 different situations; that is too many for this version")
