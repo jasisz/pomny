@@ -150,13 +150,13 @@ class World:
             if isinstance(v, tuple):
                 n = self._number(v, None, *own)
                 return compare(v[3], n) if v[0] == "compare" else str(n)
-            return texts[v] if v.startswith("#") else v
+            return texts[v] if isinstance(v, str) and v.startswith("#") else v
         for k, vs in m.shared_obs[self.shared].items():
-            out[k] = tuple(sorted({plain(v, self.texts) for v in vs}))
+            out[k] = in_order({plain(v, self.texts) for v in vs})
         for name, (state, texts, own) in self.things.items():
             for k, vs in m.thing_obs[state].items():
                 if not m.silent(k, vs):
-                    out[k[0], k[1].replace(THING, name)] = tuple(sorted({plain(v, texts, state, own) for v in vs}))
+                    out[k[0], k[1].replace(THING, name)] = in_order({plain(v, texts, state, own) for v in vs})
         return out
 
     def remembers(self):
@@ -167,6 +167,10 @@ class World:
         """No question and no permission, now or later, tells these two worlds apart (names of things aside)."""
         key = lambda w: (w.shared, w.texts, sorted((s, sorted(t.items()), n) for s, t, n in w.things.values()), w.gone or [0] * len(other.gone), w.sums)
         return self.memory is other.memory and key(self) == key(other)
+
+
+def in_order(answers):
+    return tuple(sorted(answers, key=lambda v: (str(v), repr(v))))
 
 
 def quiet(answers):

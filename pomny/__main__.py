@@ -6,19 +6,24 @@ from collections import deque
 
 from . import Memory, PomnyError, Program, World
 from .runtime import quiet
-from .syntax import NO, OPEN, THING
+from .syntax import NO, OPEN, THING, Mark
 
 EXAMPLES = pathlib.Path(__file__).resolve().parent.parent / "examples"
+
+
+def said(v):
+    """Somebody's own 'no' or 'none' is in quotes, so it can't be taken for an answer of the language."""
+    return f'"{v}"' if isinstance(v, str) and v in [str(m) for m in Mark] else str(v)
 
 
 def changes(before, now):
     """Only what is new to somebody, one line per person."""
     people = {}
     for key in list(now) + [k for k in before if k not in now]:
-        old, new = before.get(key, ("no",)), now.get(key)
+        old, new = before.get(key, (NO,)), now.get(key)
         if new == old or (new is None or quiet(new)) and quiet(old):
             continue
-        what = "gone" if new is None or quiet(new) and new != ("no",) else " or ".join(new)
+        what = "gone" if new is None or quiet(new) and new != (NO,) else " or ".join(map(said, new))
         people.setdefault(key[0], []).append(f"{key[1]} = {what}" if what != "gone" else f"{key[1]} is gone")
     return [f"    {who}: " + ", ".join(a) for who, a in people.items()]
 
@@ -71,7 +76,7 @@ def situations(memory):
         return " ".join([e[0]] + [k if a in (OPEN, THING) else a for a, k in zip(e[1:], p.arg_kinds[e[0]])])
 
     def answer(v):
-        return "a number" if isinstance(v, tuple) and v[0] == "linear" else "depends on a number" if isinstance(v, tuple) else "a text" if v.startswith("#") else v
+        return "a number" if isinstance(v, tuple) and v[0] == "linear" else "depends on a number" if isinstance(v, tuple) else "a text" if isinstance(v, str) and v.startswith("#") else said(v)
 
     def several(answers):
         texts = answers.count("a text")

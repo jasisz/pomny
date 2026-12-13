@@ -2,6 +2,7 @@
 
 Only the reader is shared with the real engine. Everything about meaning is written here a second time, on purpose.
 """
+from pomny.syntax import HIDDEN, NO, NONE, YES, Mark
 
 
 def fits(event, pattern, thing):
@@ -82,21 +83,21 @@ class History:
                 for name, binds, i in x[1]:
                     if fits(e, (name, binds), thing):
                         return e[1 + i]
-            return "none"
+            return NONE
         if k == "since":
             for e in reversed(order):
                 if any(fits(e, q, thing) for q in x[1]):
-                    return "yes"
+                    return YES
                 if any(fits(e, q, thing) for q in x[2]):
-                    return "no"
-            return "no"
+                    return NO
+            return NO
         if k == "mode":
             vs = self.possible(x[2], me, thing, args, events)
             if x[1] == "surely":
-                return "yes" if vs == {"yes"} else "no"
-            return "yes" if "yes" in vs or "hidden" in vs else "no"
+                return YES if vs == {YES} else NO
+            return YES if YES in vs or HIDDEN in vs else NO
         if k == "count":
-            return sum(self.possible(x[1], me, t, args, events) == {"yes"} for t in self.made())
+            return sum(self.possible(x[1], me, t, args, events) == {YES} for t in self.made())
         if k == "sum":
             total = 0
             for i in self.seen(me, events):
@@ -112,30 +113,30 @@ class History:
                     total += int(v)
             return total
         if k == "highest":
-            score = {name: int(v) for name, y in x[1] if (v := go(y)) != "none"}
+            score = {name: int(v) for name, y in x[1] if (v := go(y)) != NONE}
             top = [n for n in score if score[n] == max(score.values())]
-            return "none" if not top else top[0] if len(top) == 1 else "tie"
+            return NONE if not top else top[0] if len(top) == 1 else "tie"
         if k == "if":
-            return go(x[1]) if go(x[2]) == "yes" else "none"
+            return go(x[1]) if go(x[2]) == YES else NONE
         if k == "visible":
-            return go(x[1]) if go(x[2]) == "yes" else "hidden"
+            return go(x[1]) if go(x[2]) == YES else HIDDEN
         if k == "not":
-            return {"yes": "no", "hidden": "hidden"}.get(go(x[1]), "yes")
+            return {YES: NO, HIDDEN: HIDDEN}.get(go(x[1]), YES)
         if k == "is":
             a = go(x[1])
-            return "hidden" if a == "hidden" else "yes" if a == (thing if x[2] == "@" else x[2]) else "no"
+            return HIDDEN if a == HIDDEN else YES if a == (thing if x[2] == "@" else x[2]) else NO
         a, b = (go(x[2]), go(x[3])) if k == "cmp" else (go(x[1]), go(x[2]))
         if k == "and":
-            return "yes" if a == b == "yes" else "no" if {a, b} - {"yes", "hidden"} else "hidden"
+            return YES if a == b == YES else NO if {a, b} - {YES, HIDDEN} else HIDDEN
         if k == "or":
-            return "yes" if "yes" in (a, b) else "hidden" if "hidden" in (a, b) else "no"
-        if "hidden" in (a, b):
-            return "hidden"
-        if "none" in (a, b):
-            return "none"
+            return YES if YES in (a, b) else HIDDEN if HIDDEN in (a, b) else NO
+        if HIDDEN in (a, b):
+            return HIDDEN
+        if NONE in (a, b):
+            return NONE
         a, b = int(a), int(b)
         if k == "cmp":
-            return "yes" if {">=": a >= b, "<=": a <= b, ">": a > b, "<": a < b}[x[1]] else "no"
+            return YES if {">=": a >= b, "<=": a <= b, ">": a > b, "<": a < b}[x[1]] else NO
         return str({"plus": a + b, "minus": a - b, "gap": abs(a - b)}[k])
 
     def may(self, e):
@@ -154,7 +155,7 @@ class History:
             return False
         me = self.who(e) or p.people[0]
         args = dict(zip(p.arg_names[e[0]], e[1:]))
-        return all(self.possible(c, me, thing, args) == {"yes"} for c in [p.guards[plain], *p.number_guards[plain]])
+        return all(self.possible(c, me, thing, args) == {YES} for c in [p.guards[plain], *p.number_guards[plain]])
 
     def answers(self):
         out = {}
@@ -162,6 +163,6 @@ class History:
             for label, x in questions.items():
                 for t in self.made() if "@" in label else [None]:
                     gone = self.p.closes.get((person, label))
-                    if not gone or self.possible(gone, person, t) != {"yes"}:
-                        out[person, label.replace("@", t or "")] = tuple(sorted(map(str, self.possible(x, person, t))))
+                    if not gone or self.possible(gone, person, t) != {YES}:
+                        out[person, label.replace("@", t or "")] = tuple(sorted((v if isinstance(v, Mark) else str(v) for v in self.possible(x, person, t)), key=lambda v: (str(v), repr(v))))
         return out

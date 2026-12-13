@@ -132,8 +132,8 @@ class Memory:
             groups.append((common, tails))
         names = {}
         for common, tails in groups:
-            for v in [x for vec in sorted(common) for x in vec] + [x for t in tails for w in t for _, x in w]:
-                if v.startswith("#"):
+            for v in [x for vec in sorted(common, key=repr) for x in vec] + [x for t in tails for w in t for _, x in w]:
+                if isinstance(v, str) and v.startswith("#"):
                     names.setdefault(v, f"#{len(names)}")
         r = lambda v: names.get(v, v)
         groups = tuple((frozenset(tuple(map(r, vec)) for vec in common), tuple(tuple(tuple((i, r(x)) for i, x in w) for w in t) for t in tails)) for common, tails in groups)

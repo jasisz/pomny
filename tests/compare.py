@@ -26,7 +26,7 @@ def compare(source, seconds=3, seed=0, runs=10**9, length=None, memory=None):
                     args.append(str(rng.randint(max(0, p.minimum[k] - 1), p.minimum[k] + 4)))
                 elif k in p.open:
                     fresh += 1
-                    args.append(f"t{fresh}")
+                    args.append(rng.choice(["none", "hidden", "yes", "no"]) if rng.random() < .2 else f"t{fresh}")
                 else:
                     args.append(rng.choice(p.kinds[k]))
             e = (name, *args)

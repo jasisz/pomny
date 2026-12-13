@@ -4,14 +4,24 @@ Expressions are plain tuples. A pattern is (event, ((argument index, value), ...
   ("const", v)  ("arg", name)                an argument without a list of values, known only when the event happens
   ("last", ((event, binds, index), ...))     the argument of the latest matching event
   ("since", patterns, resets)                some pattern happened after every reset; no resets means "ever"
-  ("if", x, cond)  ("visible", x, cond)      otherwise "none" / otherwise "hidden"
+  ("if", x, cond)  ("visible", x, cond)      otherwise NONE / otherwise HIDDEN
   ("mode", "surely" | "maybe", x)
   ("count", x)  ("sum", tokens, pattern, resets, env)
 """
+import enum
 import re
 from itertools import product
 
-NONE, HIDDEN, YES, NO = "none", "hidden", "yes", "no"
+
+class Mark(enum.Enum):
+    """The language's own answers. They are not strings, so nobody's text can be mistaken for one."""
+    NONE, HIDDEN, YES, NO = "none", "hidden", "yes", "no"
+
+    def __str__(self):
+        return self.value
+
+
+NONE, HIDDEN, YES, NO = Mark
 THING = "@"        # stands for "some thing made with `new`" while the program is analysed
 OPEN = "#"         # stands for "some value" of a kind without a list
 TOKEN = re.compile(r">=|<=|[<>]|\w+(?:-\w+)*|-\w+(?:-\w+)*|[-+(),:]")
@@ -134,7 +144,7 @@ class Program:
                 bad = [v for v in self.kinds[name] if not re.fullmatch(r"\w+", v)]
                 if bad or len(set(self.kinds[name])) < len(self.kinds[name]):
                     raise PomnyError(f"kind {name}: every value must be a different single word")
-                for v in (NONE, HIDDEN):
+                for v in (str(NONE), str(HIDDEN)):
                     if v in self.kinds[name]:
                         raise PomnyError(f"kind {name}: '{v}' can't be a value, it already means something in answers")
         elif key == "happen":
@@ -255,6 +265,8 @@ class Program:
         self.guards, self.number_guards, self.needs, self.number_needs, self.need_order = {}, {}, {}, {}, {}
         for e in self.events:
             self.line, text, phase = self.guard_text[e[0]]
+            if self.apart and e[0] == self.sync and (text or phase):
+                raise self._at(PomnyError(f"'{self.sync}' can't have a condition or stand under 'until': before you {self.sync}, nobody knows what the others know; " + ("put the condition on what you do afterwards" if text else "put it under 'always'")))
             try:
                 parts = self._conjuncts(self.parse(text, self.event_env(e))) if text else []
                 why = [(t, c) for t in self._pieces(text) for c in self._conjuncts(self.parse(t, self.event_env(e)))]
@@ -466,6 +478,8 @@ class Program:
     def _conditions_only(self, x):
         for y in walk(x):
             k = y[0]
+            if k == "is" and self._yes_or_no(y[1]):
+                raise PomnyError("'is' compares a value, and this is already yes or no; write it on its own, or with 'not'")
             used = y[1:3] if k in ("and", "or") else y[1:2] if k in ("not", "count") else y[2:3] if k in ("if", "visible", "mode") else ()
             if not all(self._yes_or_no(z) for z in used):
                 raise PomnyError("only something that is yes or no can be a condition, or be used with and, or, not, surely, maybe; compare it with 'is' first")

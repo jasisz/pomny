@@ -6,6 +6,7 @@ import sys
 import unittest
 
 from pomny import Memory, PomnyError, Program, World
+from pomny.syntax import HIDDEN, NO, NONE, YES
 from .compare import compare
 from .random_programs import random_program
 
@@ -89,7 +90,7 @@ always
 """
         w = world(source, "ping Ola", "sync")
         self.assertFalse(w.may(("ping", "Jan")))
-        self.assertEqual(w.answers(), {("Ola", "sync ever"): ("yes",), ("Jan", "sync ever"): ("yes",)})
+        self.assertEqual(w.answers(), {("Ola", "sync ever"): (YES,), ("Jan", "sync ever"): (YES,)})
         compare(source, SECONDS)
 
     def test_one_person_is_never_two_people(self):
@@ -106,8 +107,8 @@ ask
 """
         a = world(source, "set Ola", "set Jan", "set Ewa", "sync").answers()
         self.assertEqual(a["Ola", "who"], ("Ewa", "Jan", "Ola"))
-        self.assertEqual(a["Ola", "maybe(who is Ola and who is Jan)"], ("no",))
-        self.assertEqual(a["Ola", "maybe(who is Ola)"], ("yes",))
+        self.assertEqual(a["Ola", "maybe(who is Ola and who is Jan)"], (NO,))
+        self.assertEqual(a["Ola", "maybe(who is Ola)"], (YES,))
         compare(source, SECONDS)
 
     def test_numbers_asked_only_about_things(self):
@@ -161,7 +162,7 @@ ask
 
     def test_a_question_in_two_phases_lasts_as_long_as_either(self):
         source = "happen a\nhappen stop\nhappen finish\nuntil stop\n    ask user : a ever\nuntil finish\n    ask user : a ever\n"
-        self.assertEqual(world(source, "a", "stop").answers(), {("user", "a ever"): ("yes",)})
+        self.assertEqual(world(source, "a", "stop").answers(), {("user", "a ever"): (YES,)})
         self.assertEqual(world(source, "a", "stop", "finish").answers(), {})
         compare(source, SECONDS)
 
@@ -182,7 +183,7 @@ ask
 
     def test_an_event_in_a_parameterised_ending_may_vary(self):
         source = "kind U = Ola, Jan\nhappen love U if not been(U)\nword been(U) = love(U)-ed\nending E-ed = E ever\nask user : been(Ola), been(Jan)"
-        self.assertEqual(world(source, "love Ola").answers(), {("user", "been(Ola)"): ("yes",), ("user", "been(Jan)"): ("no",)})
+        self.assertEqual(world(source, "love Ola").answers(), {("user", "been(Ola)"): (YES,), ("user", "been(Jan)"): (NO,)})
 
     def test_is_not(self):
         base = "kind U = Ola, Jan\nkind C = red, blue\nhappen a U C\nword c = C of last a\nask user : "
@@ -236,6 +237,17 @@ ask
             self.assertEqual(w.remembers()["numbers"], kept, event)
         compare(source, SECONDS)
 
+    def test_somebody_can_say_no(self):
+        """A text or a value that looks like an answer of the language is still only what somebody wrote."""
+        source = "kind T\nhappen say T\nask user : T of last say, say ever"
+        self.assertEqual(world(source).answers()["user", "T of last say"], (NONE,))
+        for text in ("none", "hidden", "yes", "no"):
+            self.assertEqual(world(source, f"say {text}").answers()["user", "T of last say"], (text,))
+        source = "kind M\nkind V = yes, no\nhappen\n    vote V new M\n    drop M if vote M ever and not drop M ever\nask user : each M: V of last vote M, while not (drop M ever)"
+        w = world(source, "vote no")
+        self.assertEqual((w.remembers()["things"], list(w.answers().values())), (1, [("no",)]))
+        compare(source, SECONDS)
+
     def test_typos_are_errors(self):
         base = "kind U = Ola, Jan\nkind N = 1, 2\nhappen score U N\nword points(U) = N of last score U\n"
         with self.assertRaises(PomnyError):
@@ -253,6 +265,9 @@ class Refused(unittest.TestCase):
         "surely or maybe": "kind U = Ola, Jan\napart U until sync\nhappen\n  on U\n  off U if on since last off\n  sync\nask U : on ever",
         "defined through itself": "happen a\nword x = not x\nask user : x",
         "nobody asks": "happen a",
+        "put the condition on what you do afterwards": "kind U = Ola, Jan\napart U until sync\nhappen\n  on U\n  sync if on ever\nask U : on ever",
+        "put it under 'always'": "kind U = Ola, Jan\napart U until sync\nuntil leave\n  happen\n    leave U\n    sync\nask U : leave ever",
+        "already yes or no": "kind V = yes, no\nhappen put V\nask user : put ever is yes",
         "'none' can't be a value": "kind V = none, p\nhappen put V\nask user : put ever",
         "'hidden' can't be a value": "kind V = p, hidden\nhappen put V\nask user : put ever",
         "not an event": "happen a\nask user : b ever",

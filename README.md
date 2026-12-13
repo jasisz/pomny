@@ -305,11 +305,11 @@ still remembered: situation 21 of 21
 | `ending` | Defines reusable endings for words (`W-to(U)`) and for events (`E-ed`). |
 | `ask` | Says what may be asked, and by whom or what. |
 | `until` / `always` | An `until` block ends at the named event. An `always` block stays active. |
-| `apart` | Devices, servers or people each see only their own events until the named event brings them together. |
+| `apart` | Devices, servers or people each see only their own events until the named event brings them together. That event can't have a condition. |
 | `surely` / `maybe` | A condition holds in every possible situation / at least one possible situation. |
 | `so far` | Accepts a numeric check against the local view before synchronization. |
 | `visible while` | Shows an answer only while its visibility condition holds. |
-| `none` / `hidden` | There is nothing there / there may be something, but you can't see it. The demos print both as `is gone`. |
+| `none` / `hidden` | There is nothing there / there may be something, but you can't see it. The demos print both as `is gone`, and a text that says `none` in quotes. |
 
 What binds first: `is` and comparisons, then `not`, `and`, `or`, and `, while` last. `surely` and `maybe` reach to the next `and` or `or`.
 
