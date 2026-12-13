@@ -38,7 +38,7 @@ class Examples(unittest.TestCase):
 class Readme(unittest.TestCase):
     def test_programs_and_outputs_are_real(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        for name in ("robot", "servers", "love"):
+        for name in ("marriage", "robot", "servers", "love"):
             with self.subTest(name):
                 self.assertIn((ROOT / f"examples/{name}.pomny").read_text(encoding="utf-8").strip(), readme)
                 out = subprocess.run([sys.executable, "-m", "pomny", "run", f"examples/{name}.pomny", "--events", f"examples/{name}.events"], cwd=ROOT, capture_output=True, text=True)

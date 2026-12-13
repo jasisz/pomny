@@ -4,6 +4,39 @@ Pomny (POM-nih) is Polish for "mindful, remembering".
 
 Pomny is an experimental programming language. You write down what can happen and what may be asked, whether it is about a robot, a pair of servers or two people in love. You never declare any state. The runtime works out what it has to remember, and forgets the rest.
 
+## In plain words
+
+Usually you decide what to store: a variable, a table, a flag. Then you keep it up to date and hope you did not miss anything.
+
+In Pomny there are no variables and no tables. There are only things that happen, and questions you may ask about them later. Here is a whole program:
+
+```pomny
+happen
+    marry     if not married
+    leave     if married
+
+word
+    married = marry since last leave
+
+ask
+    anyone : married
+```
+
+Running `python3 -m pomny demo marriage` prints:
+
+```text
+> marry
+    anyone: married = yes
+> leave
+    anyone: married = no
+
+still remembered: nothing
+```
+
+The only thing you can ever ask is whether they are married, so one yes or no is enough. Nobody can ask how many weddings there were, so nobody counts them. After `leave` everything is as it was at the start, and there is nothing left to remember.
+
+If you know event sourcing, this is event sourcing the other way round. There you keep every event, because someone may need it one day. Here the questions are known up front, so an event can be thrown away as soon as no answer depends on it.
+
 ## A robot with a battery
 
 The robot moves along a track. It may go only as far as the battery allows, and it can charge at 0. No variable holds the position or the distance. Both are read from what happened.
