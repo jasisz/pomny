@@ -2,13 +2,14 @@ module Grammar
     intent =
         "What an expression means: words are replaced by what they stand for, endings too."
         "What is left speaks of events only."
-    exposes [Kind, Arg, Event, Held, Piece, Meaning, Book, Match, Pick, Expr, Here, parse, whole, possible, definition, eventNamed, kindNamed, position, sameShape, show, yesNo, isKind, marriage]
+    exposes [Kind, Arg, Event, Held, Piece, Meaning, Book, Match, Pick, Expr, Here, parse, whole, possible, numeric, definition, eventNamed, kindNamed, position, sameShape, show, yesNo, isKind, marriage]
     depends [Text]
     effects []
 
 record Kind
     name: String
     values: List<String>
+    least: Option<Int>
 
 record Arg
     role: String
@@ -64,6 +65,12 @@ type Expr
     Visible(Expr, Expr)
     Highest(List<Tuple<String, Expr>>)
     Still(List<Match>)
+    Sum(String, Match, List<Match>, List<Tuple<String, String>>)
+    Given(String)
+    Plus(Expr, Expr)
+    Minus(Expr, Expr)
+    Gap(Expr, Expr)
+    Compare(String, Expr, Expr, Bool)
     Const(String)
     Known(Bool)
 
@@ -106,7 +113,7 @@ record Holding
 
 fn marriage() -> Book
     ? "A small book for the examples below."
-    Book(kinds = [Kind(name = "U", values = ["Ola", "Jan"])], events = [Event(name = "marry", args = [], needs = "", phase = "", line = 1), Event(name = "love", args = [Arg(role = "U", kind = "U")], needs = "", phase = "", line = 2)], words = [Meaning(name = [Piece(word = "loved", held = Held.Param("U", "U"))], text = "love U ever", line = 3)], endings = [Meaning(name = [Piece(word = "W", held = Held.Nothing), Piece(word = "un", held = Held.Nothing)], text = "not W", line = 4), Meaning(name = [Piece(word = "E", held = Held.Param("U", "U")), Piece(word = "ing", held = Held.Nothing)], text = "E U since last marry", line = 5)])
+    Book(kinds = [Kind(name = "U", values = ["Ola", "Jan"], least = Option.None)], events = [Event(name = "marry", args = [], needs = "", phase = "", line = 1), Event(name = "love", args = [Arg(role = "U", kind = "U")], needs = "", phase = "", line = 2)], words = [Meaning(name = [Piece(word = "loved", held = Held.Param("U", "U"))], text = "love U ever", line = 3)], endings = [Meaning(name = [Piece(word = "W", held = Held.Nothing), Piece(word = "un", held = Held.Nothing)], text = "not W", line = 4), Meaning(name = [Piece(word = "E", held = Held.Param("U", "U")), Piece(word = "ing", held = Held.Nothing)], text = "E U since last marry", line = 5)])
 
 verify marriage
     List.len(marriage().events) => 2
@@ -244,6 +251,11 @@ fn yesNo(x: Expr) -> Bool
         Expr.Last(_) -> false
         Expr.Const(_) -> false
         Expr.Highest(_) -> false
+        Expr.Sum(_, _, _, _) -> false
+        Expr.Given(_) -> false
+        Expr.Plus(_, _) -> false
+        Expr.Minus(_, _) -> false
+        Expr.Gap(_, _) -> false
         Expr.While(inner, _) -> yesNo(inner)
         Expr.Visible(inner, _) -> yesNo(inner)
         _ -> true
@@ -265,7 +277,7 @@ fn compare(at: Here, tokens: List<String>) -> Result<Got, String>
     ? "not X, or a term that may be compared with a value"
     match tokens
         ["not", ..rest] -> negated(compare(at, rest)?)
-        _ -> compared(at, term(at, tokens)?)
+        _ -> compared(at, added(at, tokens)?)
 
 verify compare
     compare(here("a"), ["not", "marry", "ever"]) => Result.Ok(Got(found = Expr.Not(Expr.Since([Match(event = "marry", binds = [])], [])), rest = []))
@@ -282,13 +294,60 @@ fn compared(at: Here, got: Got) -> Result<Got, String>
     match got.rest
         ["is", "not", value, ..rest] -> negated(Got(found = same(at, got.found, value)?, rest = rest))
         ["is", value, ..rest] -> Result.Ok(Got(found = same(at, got.found, value)?, rest = rest))
-        [sign, .._] -> match List.contains([">=", "<=", ">", "<", "+", "-"], sign)
-            true -> notYet(sign)
+        [sign, ..rest] -> match List.contains([">=", "<=", ">", "<"], sign)
+            true -> against(at, sign, counted(at, got)?, counted(at, added(at, rest)?)?)
             false -> Result.Ok(got)
         [] -> Result.Ok(got)
 
 verify compared
     compared(here("a"), Got(found = Expr.Const("Ola"), rest = ["is", "not", "Jan"])) => Result.Ok(Got(found = Expr.Not(Expr.Known(false)), rest = []))
+
+fn counted(at: Here, got: Got) -> Result<Got, String>
+    ? "Only numbers can be compared."
+    match numeric(at.book, got.found)
+        true -> Result.Ok(got)
+        false -> Result.Err("only numbers can be compared, and something here is not a number")
+
+verify counted
+    counted(here("a"), Got(found = Expr.Const("7"), rest = [])) => Result.Ok(Got(found = Expr.Const("7"), rest = []))
+
+fn against(at: Here, sign: String, one: Got, two: Got) -> Result<Got, String>
+    ? "X >= Y, with 'so far' when what others did may be missing."
+    match two.rest
+        ["so", "far", ..rest] -> Result.Ok(Got(found = Expr.Compare(sign, one.found, two.found, true), rest = rest))
+        ["so", ..rest] -> Result.Err(missing(at, "far", rest))
+        _ -> Result.Ok(Got(found = Expr.Compare(sign, one.found, two.found, false), rest = two.rest))
+
+verify against
+    against(here("a"), ">", Got(found = Expr.Const("1"), rest = []), Got(found = Expr.Const("2"), rest = ["so", "far"])) => Result.Ok(Got(found = Expr.Compare(">", Expr.Const("1"), Expr.Const("2"), true), rest = []))
+
+fn added(at: Here, tokens: List<String>) -> Result<Got, String>
+    ? "X + Y - Z"
+    adding(at, term(at, tokens)?)
+
+verify added
+    added(here("a"), ["1", "+", "2"]) => Result.Ok(Got(found = Expr.Plus(Expr.Const("1"), Expr.Const("2")), rest = []))
+
+fn adding(at: Here, got: Got) -> Result<Got, String>
+    ? "As many as there are."
+    match got.rest
+        ["+", ..rest] -> addNext(at, "+", got, term(at, rest)?)
+        ["-", ..rest] -> addNext(at, "-", got, term(at, rest)?)
+        _ -> Result.Ok(got)
+
+verify adding
+    adding(here("a"), Got(found = Expr.Const("1"), rest = [])) => Result.Ok(Got(found = Expr.Const("1"), rest = []))
+
+fn addNext(at: Here, sign: String, one: Got, two: Got) -> Result<Got, String>
+    ? "Only numbers can be added."
+    match Bool.and(numeric(at.book, one.found), numeric(at.book, two.found))
+        false -> Result.Err("only numbers can be added or subtracted, and something here is not a number")
+        true -> match sign
+            "+" -> adding(at, Got(found = Expr.Plus(one.found, two.found), rest = two.rest))
+            _ -> adding(at, Got(found = Expr.Minus(one.found, two.found), rest = two.rest))
+
+verify addNext
+    addNext(here("a"), "-", Got(found = Expr.Const("1"), rest = []), Got(found = Expr.Const("2"), rest = [])) => Result.Ok(Got(found = Expr.Minus(Expr.Const("1"), Expr.Const("2")), rest = []))
 
 fn same(at: Here, x: Expr, name: String) -> Result<Expr, String>
     ? "Compare it with a value of some kind."
@@ -329,8 +388,10 @@ fn term(at: Here, tokens: List<String>) -> Result<Got, String>
         ["surely", ..rest] -> sure(compare(at, rest)?)
         ["maybe", ..rest] -> maybe(compare(at, rest)?)
         ["number", .._] -> notYet("number of")
-        ["sum", .._] -> notYet("sum of")
-        ["gap", .._] -> notYet("gap")
+        ["sum", "of", ..rest] -> summed(at, rest, 0, [])
+        ["sum", ..rest] -> Result.Err(missing(at, "of", rest))
+        ["gap", "(", ..rest] -> gapFrom(at, added(at, rest)?)
+        ["gap", ..rest] -> Result.Err(missing(at, "(", rest))
         [first, "of", "highest", ..rest] -> highest(at, first, rest)
         [first, "of", "last", ..rest] -> lastOf(at, first, patterns(at, rest, [])?)
         [_, "of", ..rest] -> Result.Err(missing(at, "last", rest))
@@ -374,6 +435,11 @@ fn numeric(book: Book, x: Expr) -> Bool
         Expr.Last(all) -> numbers(possible(book, all))
         Expr.While(inner, _) -> numeric(book, inner)
         Expr.Visible(inner, _) -> numeric(book, inner)
+        Expr.Sum(_, _, _, _) -> true
+        Expr.Given(_) -> true
+        Expr.Plus(_, _) -> true
+        Expr.Minus(_, _) -> true
+        Expr.Gap(_, _) -> true
         _ -> false
 
 verify numeric
@@ -472,15 +538,115 @@ verify maybe
 fn simple(at: Here, first: String, rest: List<String>) -> Result<Got, String>
     ? "A number, an event, a name, or a word."
     match Text.isNumber(first)
-        true -> notYet("numbers")
+        true -> Result.Ok(Got(found = Expr.Const(first), rest = rest))
         false -> match Bool.and(isSome(eventOf(at, first)), Bool.not(goesOn(rest)))
             true -> asked(at, first, patterns(at, List.prepend(first, rest), [])?)
             false -> match known(at.vars, first)
-                true -> Result.Ok(Got(found = Expr.Const(Text.stands(first, at.vars)), rest = rest))
+                true -> Result.Ok(Got(found = named(Text.stands(first, at.vars)), rest = rest))
                 false -> word(at, first, rest)
 
 verify simple
-    simple(here("7"), "7", []) => Result.Err("the Aver engine can't do 'numbers' yet")
+    simple(here("7"), "7", []) => Result.Ok(Got(found = Expr.Const("7"), rest = []))
+
+fn named(value: String) -> Expr
+    ? "A value from a list, or #N: the number given with the event."
+    match String.startsWith(value, "#")
+        true -> Expr.Given(String.slice(value, 1, String.len(value)))
+        false -> Expr.Const(value)
+
+verify named
+    named("#N") => Expr.Given("N")
+    named("Ola") => Expr.Const("Ola")
+
+fn gapFrom(at: Here, one: Got) -> Result<Got, String>
+    ? "gap(X, Y): how far apart two numbers are."
+    match one.rest
+        [",", ..rest] -> gapTo(at, one, added(at, rest)?)
+        _ -> Result.Err(missing(at, ",", one.rest))
+
+verify gapFrom
+    gapFrom(here("a"), Got(found = Expr.Const("1"), rest = [])) => Result.Err("expected ',' in: a")
+
+fn gapTo(at: Here, one: Got, two: Got) -> Result<Got, String>
+    ? "And the other one."
+    match Bool.and(numeric(at.book, one.found), numeric(at.book, two.found))
+        false -> Result.Err("only numbers can be added or subtracted, and something here is not a number")
+        true -> closed(at, Got(found = Expr.Gap(one.found, two.found), rest = two.rest))
+
+verify gapTo
+    gapTo(here("a"), Got(found = Expr.Const("1"), rest = []), Got(found = Expr.Const("2"), rest = [")"])) => Result.Ok(Got(found = Expr.Gap(Expr.Const("1"), Expr.Const("2")), rest = []))
+
+fn summed(at: Here, tokens: List<String>, depth: Int, weight: List<String>) -> Result<Got, String>
+    ? "sum of WEIGHT over EVENT since last EVENT. The weight is read later, for every event on its own."
+    match tokens
+        [] -> Result.Err("expected more in: {at.text}")
+        [first, ..rest] -> match Bool.and(first == "over", depth == 0)
+            true -> overEvent(at, List.reverse(weight), rest)
+            false -> summed(at, rest, deeper(first, depth), List.prepend(first, weight))
+
+verify summed
+    summed(here("a"), [], 0, []) => Result.Err("expected more in: a")
+
+fn deeper(token: String, depth: Int) -> Int
+    ? "How many brackets are open."
+    match token
+        "(" -> depth + 1
+        ")" -> depth - 1
+        _ -> depth
+
+verify deeper
+    deeper("(", 0) => 1
+
+fn overEvent(at: Here, weight: List<String>, tokens: List<String>) -> Result<Got, String>
+    ? "One event, and maybe what starts the sum again."
+    match tokens
+        [] -> Result.Err("expected more in: {at.text}")
+        [first, ..rest] -> match eventOf(at, first)
+            Option.None -> Result.Err(notEvent(at, first))
+            Option.Some(event) -> overMatch(at, weight, event, roles(at, event, [], already(at, first), rest)?)
+
+verify overEvent
+    overEvent(here("a"), ["1"], ["marry"]) => Result.Ok(Got(found = Expr.Sum("1", Match(event = "marry", binds = []), [], []), rest = []))
+
+fn overMatch(at: Here, weight: List<String>, event: Event, got: Marks) -> Result<Got, String>
+    ? "Which of these events count."
+    one = Match(event = event.name, binds = placed(event.args, got.all))
+    kept = needed(at.vars, weight, event.args, [])
+    text = tight(String.join(weight, " "), [("( ", "("), (" )", ")"), (" (", "("), (" ,", ",")])
+    match got.rest
+        ["since", "last", ..rest] -> sumSince(text, one, patterns(at, rest, [])?, kept)
+        ["since", ..rest] -> sumSince(text, one, patterns(at, rest, [])?, kept)
+        _ -> Result.Ok(Got(found = Expr.Sum(text, one, [], kept), rest = got.rest))
+
+verify overMatch
+    overMatch(here("a"), ["1"], Event(name = "a", args = [], needs = "", phase = "", line = 1), Marks(all = [], rest = [])) => Result.Ok(Got(found = Expr.Sum("1", Match(event = "a", binds = []), [], []), rest = []))
+
+fn tight(text: String, all: List<Tuple<String, String>>) -> String
+    ? "The way people write it."
+    match all
+        [] -> text
+        [(old, new), ..rest] -> tight(String.replace(text, old, new), rest)
+
+verify tight
+    tight("gap ( a , b )", [("( ", "("), (" )", ")"), (" (", "("), (" ,", ",")]) => "gap(a, b)"
+
+fn sumSince(text: String, one: Match, resets: Matches, kept: List<Tuple<String, String>>) -> Result<Got, String>
+    ? "Nothing from before these counts."
+    Result.Ok(Got(found = Expr.Sum(text, one, resets.all, kept), rest = resets.rest))
+
+verify sumSince
+    sumSince("1", Match(event = "a", binds = []), Matches(all = [], rest = []), []) => Result.Ok(Got(found = Expr.Sum("1", Match(event = "a", binds = []), [], []), rest = []))
+
+fn needed(vars: List<Tuple<String, String>>, weight: List<String>, args: List<Arg>, done: List<Tuple<String, String>>) -> List<Tuple<String, String>>
+    ? "The names the weight uses that do not come with the event."
+    match vars
+        [] -> List.reverse(done)
+        [(role, value), ..rest] -> match Bool.and(List.contains(weight, role), Bool.and(position(args, role, 0) < 0, Bool.not(known(done, role))))
+            true -> needed(rest, weight, args, List.prepend((role, value), done))
+            false -> needed(rest, weight, args, done)
+
+verify needed
+    needed([("U", "Ola"), ("M", "a")], ["U"], [], []) => [("U", "Ola")]
 
 fn isSome(event: Option<Event>) -> Bool
     ? "Is there one?"
@@ -614,10 +780,19 @@ fn pick(at: Here, arg: String, one: Match) -> Result<Pick, String>
     place = position(argsOf(at.book.events, one.event), arg, 0)
     match place < 0
         true -> Result.Err("'{one.event}' has no argument {arg}")
-        false -> Result.Ok(Pick(event = one.event, binds = one.binds, place = place))
+        false -> listedPick(at, arg, Pick(event = one.event, binds = one.binds, place = place))
 
 verify pick
     pick(here("a"), "U", Match(event = "marry", binds = [])) => Result.Err("'marry' has no argument U")
+
+fn listedPick(at: Here, arg: String, found: Pick) -> Result<Pick, String>
+    ? "A number given with an event can be added up, but not carried around yet."
+    match kindNamed(at.book.kinds, kindAt(argsOf(at.book.events, found.event), found.place))
+        [] -> Result.Err("the Aver engine can't do '{arg} of last' for a kind without a list of values yet")
+        _ -> Result.Ok(found)
+
+verify listedPick
+    listedPick(here("a"), "U", Pick(event = "love", binds = [], place = 0)) => Result.Ok(Pick(event = "love", binds = [], place = 0))
 
 fn argsOf(events: List<Event>, name: String) -> List<Arg>
     ? "The arguments of this event."
@@ -747,15 +922,24 @@ fn roleIs(at: Here, event: Event, waiting: List<Event>, binds: List<Tuple<String
     lacking = without(waiting, role)
     value = Text.stands(name, at.vars)
     match Bool.and(lacking == "", known(at.vars, name))
-        true -> match Bool.and(known(binds, role), Text.stands(role, binds) != value)
-            true -> Result.Err("{role} of '{event.name}' is given twice")
-            false -> roles(at, event, waiting, adding(binds, role, value), rest)
+        true -> match String.startsWith(value, "#")
+            true -> Result.Err("'{name}' has no list of values, so events can't be matched by it")
+            false -> bindOnce(at, event, waiting, binds, role, value, rest)
         false -> match lacking
             "" -> Result.Err("'{name}' is not known here; leave it out to mean any {name}")
             _ -> Result.Err("'{lacking}' has no argument {role}")
 
 verify roleIs
     roleIs(here("a"), Event(name = "a", args = [], needs = "", phase = "", line = 1), [], [], "U", "U", []) => Result.Err("'U' is not known here; leave it out to mean any U")
+
+fn bindOnce(at: Here, event: Event, waiting: List<Event>, binds: List<Tuple<String, String>>, role: String, value: String, rest: List<String>) -> Result<Marks, String>
+    ? "The same argument can't be two things."
+    match Bool.and(known(binds, role), Text.stands(role, binds) != value)
+        true -> Result.Err("{role} of '{event.name}' is given twice")
+        false -> roles(at, event, waiting, binding(binds, role, value), rest)
+
+verify bindOnce
+    bindOnce(here("a"), Event(name = "a", args = [], needs = "", phase = "", line = 1), [], [("U", "Ola")], "U", "Jan", []) => Result.Err("U of 'a' is given twice")
 
 fn without(events: List<Event>, role: String) -> String
     ? "The first event that has no such argument, empty when they all do."
@@ -769,15 +953,15 @@ verify without
     without(marriage().events, "U") => "marry"
     without([], "U") => ""
 
-fn adding(binds: List<Tuple<String, String>>, role: String, value: String) -> List<Tuple<String, String>>
+fn binding(binds: List<Tuple<String, String>>, role: String, value: String) -> List<Tuple<String, String>>
     ? "Once is enough."
     match known(binds, role)
         true -> binds
         false -> List.concat(binds, [(role, value)])
 
-verify adding
-    adding([], "U", "Ola") => [("U", "Ola")]
-    adding([("U", "Ola")], "U", "Ola") => [("U", "Ola")]
+verify binding
+    binding([], "U", "Ola") => [("U", "Ola")]
+    binding([("U", "Ola")], "U", "Ola") => [("U", "Ola")]
 
 fn word(at: Here, first: String, rest: List<String>) -> Result<Got, String>
     ? "A word of the program, with endings or without."

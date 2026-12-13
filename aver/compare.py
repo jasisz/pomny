@@ -2,6 +2,7 @@
 
 Both get the same files: the examples given, then random programs, many of them with a typing mistake in them.
 Either both refuse, or every situation has the same answers, allows the same events and leads to the same places.
+Programs with numbers have no last situation, so for them both play the same random story.
 
 python3 aver/compare.py AVER SEED RANDOM_PROGRAMS [FILE...]
 """
@@ -11,12 +12,15 @@ import subprocess
 import sys
 import tempfile
 from collections import Counter
+from itertools import product
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 from pomny.derive import Memory  # noqa: E402
-from pomny.syntax import PomnyError, Program  # noqa: E402
+from pomny.meaning import compare  # noqa: E402
+from pomny.runtime import World  # noqa: E402
+from pomny.syntax import NO, PomnyError, Program  # noqa: E402
 
 SNIPPETS = ["ever", "since", "last", "(", ")", "-", "is", "not", "or", ",", ":", "=", "U", "Ola", "meet", "a", "surely", "  ", "word", "ask", "x", "until meet", "v", "ending", "kind"]
 ENDINGS = '''
@@ -108,40 +112,117 @@ def endings(r, source):
 
 
 
-def python(source):
-    """Every situation: what is answered, and where each allowed event leads."""
+def numbered(r, source):
+    """The same program with numbers that have no end, added up and compared."""
+    p = lambda: phrase(r, 1)
+    apart = "apart" in source
+    k = "U" if apart else "X"
+    who = lambda: r.choice(["Ola", "Jan"]) if apart else r.choice("pq")
+    adds = lambda: r.choice(["M", "M", "M", "2", "1"])
+    since = lambda: f" since last {r.choice('abc')}" if not apart and r.random() < .4 else ""
+    own = "".join(f"    s{i}({k}) = sum of {adds()} over {e} {k}{since()}\n" for i, e in enumerate(["put", "take", r.choice(["put", "take"])]))
+    one = lambda: f"s{r.randrange(3)}({who()})" if r.random() < .6 else f"sum of {adds()} over {r.choice(['put', 'take'])}{since()}"
+    total = " ".join([one(), *(f"{r.choice('+-')} {r.choice([one(), one(), '3'])}" for _ in range(r.choice([0, 1, 1, 2])))])
+    sign, far = lambda: r.choice([">=", ">=", "<=", ">", "<"]), lambda: " so far" if apart and r.random() < .7 or r.random() < .05 else ""
+    limit = lambda: r.choice(["tot", "tot", "rest", "tot + M", f"s0({k})", f"s0({k}) - s1({k})", one()]) + f" {sign()} {r.choice(['M', 'M', '0', '7', '2'])}{far()}"
+    need = lambda: r.choice(["", f"    if {limit()}", f"    if {limit()} and {limit()}", f"    if {'maybe ' if apart else ''}({p() if not apart else 'a ever'}) and {limit()}"])
+    source = source.replace("\n\nword\n", f"\n    put {k} M{need()}\n    take {k} M{need()}\n\nword\n{own}    tot = {total}\n    rest = {one()} - tot\n", 1).replace("\n\n", "\nkind M = 1..\n\n", 1)
+    if not apart and r.random() < .3:
+        source = source.replace("\n\nword\n", f"\n    size N\n\nword\n    big = N of last size\n    grown = sum of {r.choice(['N', 'gap(1, N)', 'gap(big, N)'])} over size{since()}\n", 1).replace("kind M", "kind N = 0..2\nkind M" if "kind N" not in source else "kind M").replace("word\n    big", "word\n    big", 1)
+        source = re.sub("( : .*)", r"\1, grown", source)
+    extra = r.sample(["tot", "rest", "tot + 1", "tot, while a ever", "gap(1, 3)", "tot, visible while surely (b ever)", "2 - tot", "a still possible" if not apart else "tot"], 2)
+    return re.sub("( : .*)", lambda m: f"{m[0]}, {', '.join(extra)}", source)
+
+
+def everything(p):
+    """Every event with every choice of arguments, in the same order as in Aver. #M is a number without an end."""
+    return [(name, *args) for name, kinds in p.arg_kinds.items() for args in product(*(["#" + a] if k in p.open else p.kinds[k] for a, k in zip(p.arg_names[name], kinds)))]
+
+
+def script(r, p):
+    """What happens, one after another, with small and big numbers. Now and then back to the start."""
+    all, out = everything(p), []
+    for _ in range(60):
+        i = r.randrange(len(all))
+        out.append("start" if r.random() < .05 else " ".join([str(i), *(str(r.choice([0, 1, 2, 3, 5, 8, 40])) for a in all[i][1:] if a[0] == "#")]))
+    return out
+
+
+def python(source, r):
+    """Every situation: what is answered, and where each allowed event leads. With numbers: what is seen in a random story."""
     p = Program(source)
     m = Memory(p, limit=300)
-    asks = [(who, text) for who, qs in p.questions.items() for text in qs]
-    if p.thing or p.sums or p.open:
+    if p.thing or any(k not in p.minimum for k in p.open):
         return None
+    asks = [(who, text) for who, qs in p.questions.items() for text in qs]
+    if p.sums or p.open:
+        return story(p, m, asks, script(r, p))
     return m.start, [({k: {str(v) for v in m.shared_obs[i][k]} for k in asks if k in m.shared_obs[i]}, {" ".join(e): k for e, (k, _) in m.next[i].items()}) for i in range(m.situations)]
+
+
+def story(p, m, asks, play):
+    """What everyone sees after each event."""
+    w, all, seen = World(m), everything(p), []
+    for step in [None, *play]:
+        if step == "start":
+            w = World(m)
+        elif step:
+            i, *numbers = step.split()
+            event = tuple(numbers.pop(0) if a[0] == "#" else a for a in all[int(i)])
+            if w.may(event):
+                w.happen(event)
+        told = w.answers()
+        seen.append(([{str(v) for v in told[k]} for k in asks if k in told], [state(p, w, e) for e in all], w.remembers()["numbers"]))
+    return play, seen, [" ".join(e) for e in all], asks
+
+
+def state(p, w, e):
+    """1 it may happen, 0 it may not, ? it depends on the number."""
+    key = w._abstract(e)
+    if key not in w.memory.next[w.shared]:
+        return "0"
+    numbers = [c for c in w.memory.conditions[w.shared][key]]
+    if any(x[0] == "arg" for c in numbers for (x, _), _ in c[2]):
+        return "?"
+    return "1" if all(compare(c[3], w._number(c, {}, w.shared)) != NO for c in numbers) else "0"
 
 
 def aver(line):
     """The same, read from what Aver wrote. Also what it says can still happen."""
-    asks, buttons, rows, start = [], [], [], 0
-    for x in line.split("~"):
+    names, *others = line.split("^^")
+    names, rows, asks, buttons = names.split("~"), [], [], []
+    here, views = [x for x in others if x.startswith("ways")], [view(x) for x in others if not x.startswith("ways")]
+    for x in names:
         k, _, v = x.partition(" ")
         if k == "ask":
-            who, text, answers = v.split("|")
-            asks.append((who, text, answers.split(",") if answers else []))
+            asks.append(tuple(v.split("|", 1)))
         elif k == "button":
             buttons.append(v.split("|")[1])
-        elif k == "start":
-            start = int(v)
-        elif k == "situation":
-            bits, future, *ways = v.split()
-            at, told = 0, {}
-            for who, text, answers in asks:
-                if answers:
-                    told[who, text] = {a for j, a in enumerate(answers) if bits[at + 2 * j + 1] == "1"}
-                else:
-                    told[who, text] = {a for a, yes in (("yes", bits[at + 1] == "1"), ("no", bits[at] == "0")) if yes}
-                at += 2 * max(1, len(answers))
-            ways = dict(w.split(">") for w in ways)
-            rows.append((told, {b: int(ways[str(i)]) for i, b in enumerate(buttons) if bits[at + i] == "1"}, {b for i, b in enumerate(buttons) if future[i] == "1"}))
-    return start, rows
+    for x in here:
+        ways, _, rest = x[4:].partition("~")
+        ways = dict(w.split(">") for w in ways.split())
+        told, states = view(rest)[:2]
+        rows.append((dict(zip(asks, told, strict=True)), {b: int(ways[str(i)]) for i, b in enumerate(buttons) if str(i) in ways}, {b for b, c in zip(buttons, states) if c != "x"}))
+    return rows, views, buttons, asks
+
+
+def view(text):
+    """Answers, what may happen, how many numbers are kept."""
+    at, numbers, states, *answers = text.split("~")
+    return [set(a.split("|")) for a in answers], states, sum(n != "0" for n in numbers.split()), int(at)
+
+
+def same_story(want, got):
+    """Every step shows the same."""
+    play, seen, names, asks = want
+    rows, views, buttons, mine = got
+    if names != buttons or asks != mine or len(seen) != len(views):
+        return False
+    for step, a, b in zip(["start", *play], seen, views):
+        if a[0] != b[0] or "".join(a[1]) != b[1].replace("x", "0"):
+            print(f"after '{step}'\n   {a[0]} {''.join(a[1])}\n   {b[0]} {b[1]}")
+            return False
+    return True
 
 
 def ahead(rows):
@@ -160,8 +241,9 @@ def ahead(rows):
 
 def same(a, b):
     """Walk both at once, through everything that can happen."""
-    if len(a[1]) != len(b[1]):
+    if len(a[1]) != len(b[0]):
         return False
+    b = b[1][0][3], b[0]
     future, todo, seen = ahead(a[1]), [(a[0], b[0])], set()
     while todo:
         i, j = todo.pop()
@@ -179,11 +261,12 @@ def main():
     r, sources = random.Random(int(seed)), [Path(f).read_text() for f in files]
     for i in range(int(count)):
         s = more(r, endings(r, (invent_apart if i % 2 else invent)(r)))
+        s = numbered(r, s) if r.random() < .5 else s
         sources.append(s if r.random() < .7 else damage(r, s))
     wants, kept = [], []
     for s in sources:
         try:
-            wants.append(python(s))
+            wants.append(python(s, r))
         except PomnyError as e:
             if "different situations" in str(e):
                 continue
@@ -193,6 +276,9 @@ def main():
         names = [f"{d}/{i}.pomny" for i in range(len(kept))]
         for n, s in zip(names, kept):
             Path(n).write_text(s)
+        for n, w in zip(names, wants):
+            if isinstance(w, tuple) and len(w) == 4:
+                Path(n + ".play").write_text("\n".join(w[0]))
         got = []
         for i in range(0, len(names), 100):
             run = subprocess.run([binary, "run", "compare.av", "--module-root", ".", "--", *names[i:i + 100]], cwd=HERE, capture_output=True, text=True, timeout=600)
@@ -201,19 +287,24 @@ def main():
                 sys.exit((run.stdout + run.stderr)[-2000:])
     n = Counter()
     for s, want, g in zip(kept, wants, got, strict=True):
+        g = g.split("^^")[0] if g.startswith("error ") else g
         if g.startswith("error ") and g.endswith(" yet"):
             n["not in Aver yet"] += 1
         elif g.startswith("error ") and isinstance(want, str):
             n["refused by both"] += 1
-            if g != want:
+            if g != want and re.sub(r"line \d+: ", "", g) != want:
                 n["in other words"] += 1
                 print(f"OTHER WORDS\n   python: {want}\n   aver:   {g}")
-        elif g.startswith("error ") or isinstance(want, str) or want is None or not same(want, aver(g)):
+        elif g.startswith("error ") or isinstance(want, str) or want is None or not (same if len(want) == 2 else same_story)(want, aver(g)):
             n["DIFFERENT"] += 1
-            print(f"DIFFERENT:\n{s}\n   python: {want}\n   aver:   {g}")
+            print(f"DIFFERENT:\n{s}\n   python: {str(want)[:500]}\n   aver:   {g[:500]}")
         else:
             n["the same"] += 1
-            n["situations"] += len(want[1])
+            n["situations" if len(want) == 2 else "steps with numbers"] += len(want[1])
+            if len(want) == 4:
+                mine, theirs = (max(x[2] for x in xs) for xs in (want[1], aver(g)[1]))
+                n["kept more numbers than Python"] += theirs > mine
+                n["kept fewer"] += theirs < mine
     print(f"{len(kept)} texts, {len(sources) - len(kept)} more were too big: " + ", ".join(f"{v} {k}" for k, v in n.items()))
     sys.exit(n["DIFFERENT"] > 0)
 

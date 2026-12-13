@@ -1,0 +1,921 @@
+module Program
+    intent =
+        "Turns what was read into a program for the engine, which knows only yes and no."
+        "Every other answer, every number to add and every limit becomes a few questions more. The tables here say how to read them back."
+    exposes [Thing, Part, Said, Button, Asked, Gain, Move, Page, make]
+    depends [Text, Grammar, Worth, Reader, Apart, Lives]
+    effects []
+
+type Thing
+    Sum(Int)
+    Given(Int)
+
+record Part
+    what: Thing
+    times: Int
+
+type Said
+    Word(String)
+    Count(List<Part>, Int)
+    Check(String, List<Part>, Int)
+
+record Button
+    name: String
+    who: String
+    needs: String
+    least: List<Int>
+
+record Asked
+    who: String
+    text: String
+    side: Int
+    answers: List<Said>
+    ahead: List<Int>
+
+record Gain
+    sum: Int
+    weight: String
+    amounts: List<Said>
+
+record Move
+    side: Int
+    limits: List<List<Said>>
+    gains: List<Gain>
+    resets: List<Int>
+
+record Page
+    program: Lives.Program
+    buttons: List<Button>
+    asked: List<Asked>
+    moves: List<Move>
+    people: List<String>
+    aheads: List<List<Int>>
+    apart: Bool
+
+record Places
+    at: List<Grammar.Expr>
+    names: List<String>
+
+record Built
+    word: Lives.Word
+    places: Places
+
+record BuiltAll
+    words: List<Lives.Word>
+    places: Places
+
+record Written
+    writes: List<Apart.Write>
+    names: List<String>
+
+record Acts
+    acts: List<Lives.Act>
+    names: List<String>
+
+fn make(source: String) -> Result<Page, String>
+    ? "From text to questions."
+    page(Reader.read(source)?)
+
+verify make
+    make("happen a") => Result.Err("nobody asks anything, so there is nothing to remember; add an 'ask'")
+
+fn page(found: Reader.Found) -> Result<Page, String>
+    ? "Find what is added up and what lies ahead, then ask about all of it."
+    sums = atoms(Reader.walk(List.concat(meanings(found.queries), limitsOf(found.needs)), []), true, [])
+    aheads = atoms(Reader.walk(meanings(found.queries), []), false, [])
+    all = efforts(found.draft, found.happenings, found.needs, sums)?
+    _sure = watched(found.draft, all, all)?
+    written(found, sums, aheads, all)
+
+verify page
+    page(Reader.Found(draft = Reader.nothing(), happenings = [], needs = [], queries = [])) => Result.Ok(Page(program = Lives.Program(places = 0, acts = [], asked = []), buttons = [], asked = [], moves = [], people = [], aheads = [], apart = false))
+
+fn written(found: Reader.Found, sums: List<Grammar.Expr>, aheads: List<Grammar.Expr>, all: List<Effort>) -> Result<Page, String>
+    ? "Give every fact a place and write the program down."
+    draft = found.draft
+    tasks = prepared(draft, found.queries, sums, aheads)
+    extra = efforted(draft, all, sums)
+    words = built(wordsOf(List.concat(tasks, extra)), Places(at = [], names = []), [])?
+    conditions = built(plains(found.needs), words.places, [])?
+    done = acts(draft, found.happenings, conditions.words, conditions.places.at, conditions.places.names, [])
+    Result.Ok(Page(program = Lives.Program(places = List.len(conditions.places.at), acts = done.acts, asked = posing(List.concat(tasks, extra), words.words)), buttons = buttons(draft, found.happenings), asked = labels(draft, tasks), moves = moves(draft, all, sums), people = shown(draft, found.queries), aheads = eventsOf(aheads, found.happenings), apart = draft.apart != ""))
+
+verify written
+    written(Reader.Found(draft = Reader.nothing(), happenings = [], needs = [], queries = []), [], [], []) => page(Reader.Found(draft = Reader.nothing(), happenings = [], needs = [], queries = []))
+
+record Weight
+    sum: Int
+    text: String
+    cases: List<Worth.Case>
+
+record Effort
+    happening: Reader.Happening
+    checks: List<Reader.Check>
+    weights: List<Weight>
+
+record Task
+    who: Lives.Who
+    asked: Option<Asked>
+    words: List<Grammar.Expr>
+
+fn plains(needs: List<Reader.Need>) -> List<Grammar.Expr>
+    ? "The conditions without numbers."
+    match needs
+        [] -> []
+        [first, ..rest] -> List.prepend(first.plain, plains(rest))
+
+verify plains
+    plains([Reader.Need(plain = Grammar.Expr.Known(true), checks = [])]) => [Grammar.Expr.Known(true)]
+
+fn limitsOf(needs: List<Reader.Need>) -> List<Grammar.Expr>
+    ? "What the limits are counted from."
+    match needs
+        [] -> []
+        [first, ..rest] -> List.concat(inChecks(first.checks), limitsOf(rest))
+
+verify limitsOf
+    limitsOf([]) => []
+
+fn inChecks(checks: List<Reader.Check>) -> List<Grammar.Expr>
+    ? "Every sum in them."
+    match checks
+        [] -> []
+        [first, ..rest] -> List.concat(inCases(first.cases), inChecks(rest))
+
+verify inChecks
+    inChecks([]) => []
+
+fn inCases(cases: List<Worth.Case>) -> List<Grammar.Expr>
+    ? "Every sum here."
+    match cases
+        [] -> []
+        [first, ..rest] -> match first.answer
+            Worth.Answer.Check(_, terms, _) -> List.concat(inTerms(terms), inCases(rest))
+            _ -> inCases(rest)
+
+verify inCases
+    inCases([]) => []
+
+fn inTerms(terms: List<Worth.Term>) -> List<Grammar.Expr>
+    ? "Without the numbers in front."
+    match terms
+        [] -> []
+        [first, ..rest] -> List.prepend(first.what, inTerms(rest))
+
+verify inTerms
+    inTerms([]) => []
+
+fn efforts(draft: Reader.Draft, all: List<Reader.Happening>, needs: List<Reader.Need>, sums: List<Grammar.Expr>) -> Result<List<Effort>, String>
+    ? "For every event: its limits, and what it adds to each sum."
+    match all
+        [] -> Result.Ok([])
+        [first, ..rest] -> match needs
+            [] -> Result.Ok([])
+            [need, ..others] -> Result.Ok(List.prepend(Effort(happening = first, checks = need.checks, weights = weights(draft, first, sums, 0)?), efforts(draft, rest, others, sums)?))
+
+verify efforts
+    efforts(Reader.nothing(), [], [], []) => Result.Ok([])
+
+fn weights(draft: Reader.Draft, one: Reader.Happening, sums: List<Grammar.Expr>, at: Int) -> Result<List<Weight>, String>
+    ? "Only the sums this event belongs to."
+    match sums
+        [] -> Result.Ok([])
+        [first, ..rest] -> match first
+            Grammar.Expr.Sum(text, wanted, _, vars) -> weighed(weight(draft, one, text, wanted, vars)?, at, text, weights(draft, one, rest, at + 1)?)
+            _ -> weights(draft, one, rest, at + 1)
+
+verify weights
+    weights(Reader.nothing(), Reader.Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = []), [], 0) => Result.Ok([])
+
+fn weighed(cases: List<Worth.Case>, at: Int, text: String, rest: List<Weight>) -> Result<List<Weight>, String>
+    ? "Nothing to add, nothing to write down."
+    match cases
+        [] -> Result.Ok(rest)
+        _ -> Result.Ok(List.prepend(Weight(sum = at, text = text, cases = cases), rest))
+
+verify weighed
+    weighed([], 0, "", []) => Result.Ok([])
+
+fn weight(draft: Reader.Draft, one: Reader.Happening, text: String, wanted: Grammar.Match, vars: List<Tuple<String, String>>) -> Result<List<Worth.Case>, String>
+    ? "How much this one event adds."
+    match happensIn(one, [wanted])
+        false -> Result.Ok([])
+        true -> amount(draft, text, Grammar.parse(text, draft.book, List.concat(Reader.named(one.event.args, one.values), vars))?)
+
+verify weight
+    weight(Reader.nothing(), Reader.Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = []), "1", Grammar.Match(event = "b", binds = []), []) => Result.Ok([])
+
+fn amount(draft: Reader.Draft, text: String, x: Grammar.Expr) -> Result<List<Worth.Case>, String>
+    ? "The number given with the event, or something the situation knows."
+    match x
+        Grammar.Expr.Given(_) -> Result.Ok(Worth.cases(draft.book, x))
+        _ -> match wrong(Reader.walk([x], []), draft.apart != "")
+            "" -> match Grammar.numeric(draft.book, x)
+                true -> Result.Ok(Worth.cases(draft.book, x))
+                false -> Result.Err("sum of {text}: that is not a number")
+            why -> Result.Err("sum of {text}: {why}")
+
+verify amount
+    amount(Reader.nothing(), "x", Grammar.Expr.Known(true)) => Result.Err("sum of x: that is not a number")
+
+fn wrong(all: List<Grammar.Expr>, apart: Bool) -> String
+    ? "What can't be added up, empty when it all can."
+    match all
+        [] -> ""
+        [first, ..rest] -> match first
+            Grammar.Expr.Given(_) -> "use the argument alone"
+            Grammar.Expr.Visible(_, _) -> "a hidden value can't be added"
+            Grammar.Expr.Plus(_, _) -> "split it into separate sums"
+            Grammar.Expr.Minus(_, _) -> "split it into separate sums"
+            Grammar.Expr.Sum(_, _, _, _) -> "a sum of sums is not supported"
+            Grammar.Expr.Last(_) -> unordered(rest, apart)
+            Grammar.Expr.Since(_, _) -> unordered(rest, apart)
+            _ -> wrong(rest, apart)
+
+verify wrong
+    wrong([Grammar.Expr.Given("N")], false) => "use the argument alone"
+
+fn unordered(rest: List<Grammar.Expr>, apart: Bool) -> String
+    ? "What people who are apart can't agree on."
+    match apart
+        true -> "what it adds depends on an order nobody knows"
+        false -> wrong(rest, apart)
+
+verify unordered
+    unordered([], false) => ""
+
+fn watched(draft: Reader.Draft, left: List<Effort>, all: List<Effort>) -> Result<Bool, String>
+    ? "While people are apart, could someone else break a limit, and nobody would notice?"
+    match left
+        [] -> Result.Ok(true)
+        [first, ..rest] -> match broken(draft, first, first.checks, all)
+            "" -> watched(draft, rest, all)
+            who -> Result.Err("line {first.happening.event.line}: '{first.happening.event.name}' checks a number that {who} can change before you {draft.sync}, and nobody will notice; add 'so far' to accept that")
+
+verify watched
+    watched(Reader.nothing(), [], []) => Result.Ok(true)
+
+fn broken(draft: Reader.Draft, one: Effort, checks: List<Reader.Check>, all: List<Effort>) -> String
+    ? "The first one who could, empty when nobody can."
+    match checks
+        [] -> ""
+        [first, ..rest] -> match Bool.or(first.soFar, draft.apart == "")
+            true -> broken(draft, one, rest, all)
+            false -> Reader.firstOf([inAnswers(draft, one, first.cases, all), broken(draft, one, rest, all)])
+
+verify broken
+    broken(Reader.nothing(), Effort(happening = Reader.Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = []), checks = [], weights = []), [], []) => ""
+
+fn inAnswers(draft: Reader.Draft, one: Effort, cases: List<Worth.Case>, all: List<Effort>) -> String
+    ? "Every limit it can be."
+    match cases
+        [] -> ""
+        [first, ..rest] -> match first.answer
+            Worth.Answer.Check(sign, terms, _) -> Reader.firstOf([byTerm(draft, one, terms, direction(sign), all), inAnswers(draft, one, rest, all)])
+            _ -> inAnswers(draft, one, rest, all)
+
+verify inAnswers
+    inAnswers(Reader.nothing(), Effort(happening = Reader.Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = []), checks = [], weights = []), [], []) => ""
+
+fn direction(sign: String) -> Int
+    ? "Should it be big or small?"
+    match String.startsWith(sign, ">")
+        true -> 1
+        false -> -1
+
+verify direction
+    direction(">=") => 1
+    direction("<") => -1
+
+fn byTerm(draft: Reader.Draft, one: Effort, terms: List<Worth.Term>, way: Int, all: List<Effort>) -> String
+    ? "Every sum in it."
+    match terms
+        [] -> ""
+        [first, ..rest] -> Reader.firstOf([byOthers(draft, one, first.what, first.times * way, all), byTerm(draft, one, rest, way, all)])
+
+verify byTerm
+    byTerm(Reader.nothing(), Effort(happening = Reader.Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = []), checks = [], weights = []), [], 1, []) => ""
+
+fn byOthers(draft: Reader.Draft, one: Effort, what: Grammar.Expr, way: Int, all: List<Effort>) -> String
+    ? "Everyone else, with everything they can do."
+    match all
+        [] -> ""
+        [first, ..rest] -> match harmful(draft, one, what, way, first)
+            true -> "{doer(draft, first.happening)} ({first.happening.event.name})"
+            false -> byOthers(draft, one, what, way, rest)
+
+verify byOthers
+    byOthers(Reader.nothing(), Effort(happening = Reader.Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = []), checks = [], weights = []), Grammar.Expr.Known(true), 1, []) => ""
+
+fn harmful(draft: Reader.Draft, one: Effort, what: Grammar.Expr, way: Int, other: Effort) -> Bool
+    ? "Done by someone else, and it moves the number the wrong way, or we can't tell which way."
+    theirs = doer(draft, other.happening)
+    match List.contains(["", doer(draft, one.happening)], theirs)
+        true -> false
+        false -> match what
+            Grammar.Expr.Sum(_, wanted, _, _) -> Bool.and(happensIn(other.happening, [wanted]), worse(draft, other.happening, what, way))
+            _ -> false
+
+verify harmful
+    harmful(Reader.nothing(), Effort(happening = Reader.Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = []), checks = [], weights = []), Grammar.Expr.Known(true), 1, Effort(happening = Reader.Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = []), checks = [], weights = [])) => false
+
+fn worse(draft: Reader.Draft, other: Reader.Happening, what: Grammar.Expr, way: Int) -> Bool
+    ? "Does it move the number the wrong way?"
+    match what
+        Grammar.Expr.Sum(text, wanted, _, vars) -> match weight(draft, other, text, wanted, vars)
+            Result.Ok([only]) -> wrongWay(only.answer, way)
+            _ -> true
+        _ -> true
+
+verify worse
+    worse(Reader.nothing(), Reader.Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = []), Grammar.Expr.Known(true), 1) => true
+
+fn wrongWay(answer: Worth.Answer, way: Int) -> Bool
+    ? "Numbers given with an event are never below zero."
+    match answer
+        Worth.Answer.Count(_, _) -> way < 0
+        Worth.Answer.Text(text) -> Result.withDefault(Int.fromString(text), -1) * way < 0
+        _ -> true
+
+verify wrongWay
+    wrongWay(Worth.Answer.Text("3"), -1) => true
+    wrongWay(Worth.Answer.Text("3"), 1) => false
+
+fn prepared(draft: Reader.Draft, queries: List<Reader.Query>, sums: List<Grammar.Expr>, aheads: List<Grammar.Expr>) -> List<Task>
+    ? "One yes or no for each answer, all of them again for each thing that may lie ahead or not."
+    match queries
+        [] -> []
+        [query, ..rest] -> List.prepend(task(draft, query, Worth.cases(draft.book, query.meaning), atoms(Reader.walk([query.meaning], []), false, []), sums, aheads), prepared(draft, rest, sums, aheads))
+
+verify prepared
+    prepared(Reader.nothing(), [], [], []) => []
+
+fn task(draft: Reader.Draft, query: Reader.Query, all: List<Worth.Case>, mine: List<Grammar.Expr>, sums: List<Grammar.Expr>, aheads: List<Grammar.Expr>) -> Task
+    ? "One question."
+    Task(who = side(draft, query.who), asked = Option.Some(Asked(who = query.who, text = query.label, side = number3(side(draft, query.who), draft.apart != ""), answers = saids(all, sums, []), ahead = numbered(mine, aheads))), words = versions(conditionsOf(all), mine))
+
+verify task
+    task(Reader.nothing(), Reader.Query(who = "a", label = "b", meaning = Grammar.Expr.Const("x")), [], [], [], []).words => []
+
+fn number3(who: Lives.Who, apart: Bool) -> Int
+    ? "0 for everyone, 1 and 2 for the two who are apart."
+    match apart
+        false -> 0
+        true -> match who
+            Lives.Who.Me -> 1
+            Lives.Who.You -> 2
+            Lives.Who.Together -> 0
+
+verify number3
+    number3(Lives.Who.You, true) => 2
+
+fn saids(all: List<Worth.Case>, sums: List<Grammar.Expr>, args: List<String>) -> List<Said>
+    ? "The answers, with sums and arguments by number."
+    match all
+        [] -> []
+        [first, ..rest] -> List.prepend(said(first.answer, sums, args), saids(rest, sums, args))
+
+verify saids
+    saids([], [], []) => []
+
+fn said(answer: Worth.Answer, sums: List<Grammar.Expr>, args: List<String>) -> Said
+    ? "One answer."
+    match answer
+        Worth.Answer.Count(terms, known) -> Said.Count(partsOf(terms, sums, args), known)
+        Worth.Answer.Check(sign, terms, known) -> Said.Check(sign, partsOf(terms, sums, args), known)
+        _ -> Said.Word(Worth.shown(answer))
+
+verify said
+    said(Worth.Answer.Tie, [], []) => Said.Word("tie")
+
+fn partsOf(terms: List<Worth.Term>, sums: List<Grammar.Expr>, args: List<String>) -> List<Part>
+    ? "What is added up here, and how many times."
+    match terms
+        [] -> []
+        [first, ..rest] -> List.prepend(Part(what = thing(first.what, sums, args), times = first.times), partsOf(rest, sums, args))
+
+verify partsOf
+    partsOf([Worth.Term(what = Grammar.Expr.Given("N"), times = 2)], [], ["#N"]) => [Part(what = Thing.Given(0), times = 2)]
+
+fn thing(x: Grammar.Expr, sums: List<Grammar.Expr>, args: List<String>) -> Thing
+    ? "Which sum, or which of the numbers given."
+    match x
+        Grammar.Expr.Given(role) -> Thing.Given(placeOf(onlyOpen(args), "#" + role, 0))
+        _ -> Thing.Sum(indexOf(sums, x, 0))
+
+verify thing
+    thing(Grammar.Expr.Given("N"), [], ["Ola", "#N"]) => Thing.Given(0)
+
+fn onlyOpen(values: List<String>) -> List<String>
+    ? "Only the numbers nobody knows yet."
+    match values
+        [] -> []
+        [first, ..rest] -> match String.startsWith(first, "#")
+            true -> List.prepend(first, onlyOpen(rest))
+            false -> onlyOpen(rest)
+
+verify onlyOpen
+    onlyOpen(["Ola", "#N"]) => ["#N"]
+
+fn placeOf(all: List<String>, what: String, at: Int) -> Int
+    ? "Its number."
+    match all
+        [] -> at
+        [first, ..rest] -> match first == what
+            true -> at
+            false -> placeOf(rest, what, at + 1)
+
+verify placeOf
+    placeOf(["a", "b"], "b", 0) => 1
+
+fn efforted(draft: Reader.Draft, all: List<Effort>, sums: List<Grammar.Expr>) -> List<Task>
+    ? "Which limit it is now, and how much is added now, asked by whoever does it."
+    match all
+        [] -> []
+        [first, ..rest] -> List.prepend(Task(who = whose(draft, first.happening), asked = Option.None, words = List.concat(checkWords(first.checks), weightWords(first.weights))), efforted(draft, rest, sums))
+
+verify efforted
+    efforted(Reader.nothing(), [], []) => []
+
+fn checkWords(checks: List<Reader.Check>) -> List<Grammar.Expr>
+    ? "When each limit is the one."
+    match checks
+        [] -> []
+        [first, ..rest] -> List.concat(conditionsOf(first.cases), checkWords(rest))
+
+verify checkWords
+    checkWords([]) => []
+
+fn weightWords(all: List<Weight>) -> List<Grammar.Expr>
+    ? "When each amount is the one."
+    match all
+        [] -> []
+        [first, ..rest] -> List.concat(conditionsOf(first.cases), weightWords(rest))
+
+verify weightWords
+    weightWords([]) => []
+
+fn moves(draft: Reader.Draft, all: List<Effort>, sums: List<Grammar.Expr>) -> List<Move>
+    ? "How to read it back."
+    match all
+        [] -> []
+        [first, ..rest] -> List.prepend(Move(side = number3(whose(draft, first.happening), draft.apart != ""), limits = limited(first.checks, sums, first.happening.values), gains = gained(first.weights, sums, first.happening.values), resets = resetsOf(first.happening, sums, 0)), moves(draft, rest, sums))
+
+verify moves
+    moves(Reader.nothing(), [], []) => []
+
+fn limited(checks: List<Reader.Check>, sums: List<Grammar.Expr>, args: List<String>) -> List<List<Said>>
+    ? "Every limit it can be."
+    match checks
+        [] -> []
+        [first, ..rest] -> List.prepend(saids(first.cases, sums, args), limited(rest, sums, args))
+
+verify limited
+    limited([], [], []) => []
+
+fn gained(all: List<Weight>, sums: List<Grammar.Expr>, args: List<String>) -> List<Gain>
+    ? "Every amount it can be."
+    match all
+        [] -> []
+        [first, ..rest] -> List.prepend(Gain(sum = first.sum, weight = first.text, amounts = saids(first.cases, sums, args)), gained(rest, sums, args))
+
+verify gained
+    gained([], [], []) => []
+
+fn resetsOf(one: Reader.Happening, sums: List<Grammar.Expr>, at: Int) -> List<Int>
+    ? "The sums this event starts again."
+    match sums
+        [] -> []
+        [first, ..rest] -> match startsAgain(one, first)
+            true -> List.prepend(at, resetsOf(one, rest, at + 1))
+            false -> resetsOf(one, rest, at + 1)
+
+verify resetsOf
+    resetsOf(Reader.Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = []), [], 0) => []
+
+fn startsAgain(one: Reader.Happening, sum: Grammar.Expr) -> Bool
+    ? "Is it what this sum counts from?"
+    match sum
+        Grammar.Expr.Sum(_, _, all, _) -> happensIn(one, all)
+        _ -> false
+
+verify startsAgain
+    startsAgain(Reader.Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = []), Grammar.Expr.Known(true)) => false
+
+fn conditionsOf(all: List<Worth.Case>) -> List<Grammar.Expr>
+    ? "When each of them is the one."
+    match all
+        [] -> []
+        [one, ..rest] -> List.prepend(one.when, conditionsOf(rest))
+
+verify conditionsOf
+    conditionsOf([]) => []
+
+fn numbered(mine: List<Grammar.Expr>, aheads: List<Grammar.Expr>) -> List<Int>
+    ? "Which of them all these are."
+    match mine
+        [] -> []
+        [one, ..rest] -> List.prepend(indexOf(aheads, one, 0), numbered(rest, aheads))
+
+verify numbered
+    numbered([Grammar.Expr.Still([])], [Grammar.Expr.Still([])]) => [0]
+
+fn versions(words: List<Grammar.Expr>, mine: List<Grammar.Expr>) -> List<Grammar.Expr>
+    ? "First as if it could still happen, then as if it could not."
+    match mine
+        [] -> words
+        [one, ..rest] -> List.concat(versions(supposing(words, one, true), rest), versions(supposing(words, one, false), rest))
+
+verify versions
+    versions([Grammar.Expr.Still([])], [Grammar.Expr.Still([])]) => [Grammar.Expr.Known(true), Grammar.Expr.Known(false)]
+
+fn supposing(words: List<Grammar.Expr>, what: Grammar.Expr, so: Bool) -> List<Grammar.Expr>
+    ? "Every word with this settled."
+    match words
+        [] -> []
+        [one, ..rest] -> List.prepend(suppose(one, what, so), supposing(rest, what, so))
+
+verify supposing
+    supposing([], Grammar.Expr.Still([]), true) => []
+
+fn suppose(x: Grammar.Expr, what: Grammar.Expr, so: Bool) -> Grammar.Expr
+    ? "One word with this settled."
+    match x == what
+        true -> Grammar.Expr.Known(so)
+        false -> match x
+            Grammar.Expr.Not(inner) -> Grammar.Expr.Not(suppose(inner, what, so))
+            Grammar.Expr.Surely(inner) -> Grammar.Expr.Surely(suppose(inner, what, so))
+            Grammar.Expr.Maybe(inner) -> Grammar.Expr.Maybe(suppose(inner, what, so))
+            Grammar.Expr.And(one, two) -> Grammar.Expr.And(suppose(one, what, so), suppose(two, what, so))
+            Grammar.Expr.Or(one, two) -> Grammar.Expr.Or(suppose(one, what, so), suppose(two, what, so))
+            _ -> x
+
+verify suppose
+    suppose(Grammar.Expr.Not(Grammar.Expr.Still([])), Grammar.Expr.Still([]), true) => Grammar.Expr.Not(Grammar.Expr.Known(true))
+
+fn atoms(all: List<Grammar.Expr>, sums: Bool, done: List<Grammar.Expr>) -> List<Grammar.Expr>
+    ? "Every sum there is, or everything that is asked about the future. Each of them once."
+    match all
+        [] -> List.reverse(done)
+        [x, ..rest] -> match x
+            Grammar.Expr.Still(_) -> atoms(rest, sums, picky(x, Bool.not(sums), done))
+            Grammar.Expr.Sum(_, _, _, _) -> atoms(rest, sums, picky(x, sums, done))
+            _ -> atoms(rest, sums, done)
+
+verify atoms
+    atoms([Grammar.Expr.Still([]), Grammar.Expr.Still([])], false, []) => [Grammar.Expr.Still([])]
+    atoms([Grammar.Expr.Still([])], true, []) => []
+
+fn picky(x: Grammar.Expr, wanted: Bool, done: List<Grammar.Expr>) -> List<Grammar.Expr>
+    ? "Only what we are looking for."
+    match wanted
+        true -> once(x, done)
+        false -> done
+
+verify picky
+    picky(Grammar.Expr.Known(true), false, []) => []
+
+fn once(x: Grammar.Expr, done: List<Grammar.Expr>) -> List<Grammar.Expr>
+    ? "Nothing twice."
+    match List.contains(done, x)
+        true -> done
+        false -> List.prepend(x, done)
+
+verify once
+    once(Grammar.Expr.Known(true), [Grammar.Expr.Known(true)]) => [Grammar.Expr.Known(true)]
+
+fn eventsOf(aheads: List<Grammar.Expr>, all: List<Reader.Happening>) -> List<List<Int>>
+    ? "The events each of them is about."
+    match aheads
+        [] -> []
+        [one, ..rest] -> match one
+            Grammar.Expr.Still(wanted) -> List.prepend(fitting(wanted, all, 0), eventsOf(rest, all))
+            _ -> eventsOf(rest, all)
+
+verify eventsOf
+    eventsOf([], []) => []
+
+fn fitting(wanted: List<Grammar.Match>, all: List<Reader.Happening>, at: Int) -> List<Int>
+    ? "The numbers of the events that fit."
+    match all
+        [] -> []
+        [one, ..rest] -> match happensIn(one, wanted)
+            true -> List.prepend(at, fitting(wanted, rest, at + 1))
+            false -> fitting(wanted, rest, at + 1)
+
+verify fitting
+    fitting([], [], 0) => []
+
+fn meanings(queries: List<Reader.Query>) -> List<Grammar.Expr>
+    ? "Only what they ask."
+    match queries
+        [] -> []
+        [query, ..rest] -> List.prepend(query.meaning, meanings(rest))
+
+verify meanings
+    meanings([]) => []
+
+fn wordsOf(tasks: List<Task>) -> List<Grammar.Expr>
+    ? "All the words there are, in order."
+    match tasks
+        [] -> []
+        [one, ..rest] -> List.concat(one.words, wordsOf(rest))
+
+verify wordsOf
+    wordsOf([]) => []
+
+fn labels(draft: Reader.Draft, tasks: List<Task>) -> List<Asked>
+    ? "Who asks, how it reads and what the answers are."
+    match tasks
+        [] -> []
+        [one, ..rest] -> match one.asked
+            Option.Some(found) -> List.prepend(found, labels(draft, rest))
+            Option.None -> labels(draft, rest)
+
+verify labels
+    labels(Reader.nothing(), []) => []
+
+fn built(all: List<Grammar.Expr>, places: Places, done: List<Lives.Word>) -> Result<BuiltAll, String>
+    ? "Every expression as the engine wants it."
+    match all
+        [] -> Result.Ok(BuiltAll(words = List.reverse(done), places = places))
+        [first, ..rest] -> builtOne(rest, build(first, places)?, done)
+
+verify built
+    built([], Places(at = [], names = []), []) => Result.Ok(BuiltAll(words = [], places = Places(at = [], names = [])))
+
+fn builtOne(rest: List<Grammar.Expr>, got: Built, done: List<Lives.Word>) -> Result<BuiltAll, String>
+    ? "Keep it and go on."
+    built(rest, got.places, List.prepend(got.word, done))
+
+verify builtOne
+    builtOne([], Built(word = Lives.Word.Known(true), places = Places(at = [], names = [])), []) => Result.Ok(BuiltAll(words = [Lives.Word.Known(true)], places = Places(at = [], names = [])))
+
+fn build(x: Grammar.Expr, places: Places) -> Result<Built, String>
+    ? "One expression. Facts that are asked about get a place of their own."
+    match x
+        Grammar.Expr.Since(_, _) -> Result.Ok(placed(x, places, "", List.len(places.at)))
+        Grammar.Expr.Is(inner, value) -> Result.Ok(placed(inner, places, value, List.len(places.at)))
+        Grammar.Expr.Known(answer) -> Result.Ok(Built(word = Lives.Word.Known(answer), places = places))
+        Grammar.Expr.Not(inner) -> wrapped("not", build(inner, places)?)
+        Grammar.Expr.Surely(inner) -> wrapped("surely", build(inner, places)?)
+        Grammar.Expr.Maybe(inner) -> wrapped("maybe", build(inner, places)?)
+        Grammar.Expr.And(one, two) -> second("and", two, build(one, places)?)
+        Grammar.Expr.Or(one, two) -> second("or", two, build(one, places)?)
+        _ -> Result.Err("the Aver engine can only answer yes or no yet")
+
+verify build
+    build(Grammar.Expr.Known(true), Places(at = [], names = [])) => Result.Ok(Built(word = Lives.Word.Known(true), places = Places(at = [], names = [])))
+
+fn wrapped(how: String, got: Built) -> Result<Built, String>
+    ? "Something around one expression."
+    match how
+        "not" -> Result.Ok(Built.update(got, word = Lives.Word.Not(got.word)))
+        "surely" -> Result.Ok(Built.update(got, word = Lives.Word.Surely(got.word)))
+        _ -> Result.Ok(Built.update(got, word = Lives.Word.Maybe(got.word)))
+
+verify wrapped
+    wrapped("not", Built(word = Lives.Word.Known(true), places = Places(at = [], names = []))) => Result.Ok(Built(word = Lives.Word.Not(Lives.Word.Known(true)), places = Places(at = [], names = [])))
+
+fn second(how: String, two: Grammar.Expr, got: Built) -> Result<Built, String>
+    ? "The other side."
+    other = build(two, got.places)?
+    match how
+        "and" -> Result.Ok(Built.update(other, word = Lives.Word.And(got.word, other.word)))
+        _ -> Result.Ok(Built.update(other, word = Lives.Word.Or(got.word, other.word)))
+
+verify second
+    second("and", Grammar.Expr.Known(false), Built(word = Lives.Word.Known(true), places = Places(at = [], names = []))) => Result.Ok(Built(word = Lives.Word.And(Lives.Word.Known(true), Lives.Word.Known(false)), places = Places(at = [], names = [])))
+
+fn placed(x: Grammar.Expr, places: Places, value: String, size: Int) -> Built
+    ? "The place of this fact, a new one when nobody asked for it before."
+    old = indexOf(places.at, x, 0)
+    names = withName(places.names, value)
+    match old < 0
+        true -> Built(word = Lives.Word.Is(size, number(names, value)), places = Places(at = List.concat(places.at, [x]), names = names))
+        false -> Built(word = Lives.Word.Is(old, number(names, value)), places = Places(at = places.at, names = names))
+
+verify placed
+    placed(Grammar.Expr.Last([]), Places(at = [], names = ["a"]), "b", 0).word => Lives.Word.Is(0, 2)
+    placed(Grammar.Expr.Since([], []), Places(at = [], names = ["a"]), "", 0).word => Lives.Word.Is(0, 1)
+
+fn indexOf(all: List<Grammar.Expr>, x: Grammar.Expr, from: Int) -> Int
+    ? "Where this fact is, -1 when it is new."
+    match all
+        [] -> -1
+        [first, ..rest] -> match first == x
+            true -> from
+            false -> indexOf(rest, x, from + 1)
+
+verify indexOf
+    indexOf([], Grammar.Expr.Known(true), 0) => -1
+
+fn withName(names: List<String>, value: String) -> List<String>
+    ? "Values get numbers in the order they are met."
+    match Bool.or(List.contains(["", "none"], value), List.contains(names, value))
+        true -> names
+        false -> List.concat(names, [value])
+
+verify withName
+    withName(["a"], "a") => ["a"]
+    withName(["a"], "b") => ["a", "b"]
+
+fn number(names: List<String>, value: String) -> Int
+    ? "The number of this value. A plain yes is 1."
+    match value
+        "" -> 1
+        "none" -> 0
+        _ -> numberFrom(names, value, 1)
+
+verify number
+    number([], "") => 1
+
+fn numberFrom(names: List<String>, value: String, from: Int) -> Int
+    ? "Count from one."
+    match names
+        [] -> 0
+        [first, ..rest] -> match first == value
+            true -> from
+            false -> numberFrom(rest, value, from + 1)
+
+verify numberFrom
+    numberFrom(["a", "b"], "b", 1) => 2
+
+fn acts(draft: Reader.Draft, all: List<Reader.Happening>, needs: List<Lives.Word>, places: List<Grammar.Expr>, names: List<String>, done: List<Lives.Act>) -> Acts
+    ? "Every event: who does it, when it may happen and what it writes."
+    match all
+        [] -> Acts(acts = List.reverse(done), names = names)
+        [first, ..rest] -> match needs
+            [] -> Acts(acts = List.reverse(done), names = names)
+            [need, ..others] -> act(draft, first, rest, need, others, places, writes(first, places, 0, names, []), done)
+
+verify acts
+    acts(Reader.nothing(), [], [], [], [], []) => Acts(acts = [], names = [])
+
+fn act(draft: Reader.Draft, one: Reader.Happening, rest: List<Reader.Happening>, need: Lives.Word, others: List<Lives.Word>, places: List<Grammar.Expr>, got: Written, done: List<Lives.Act>) -> Acts
+    ? "Keep this one and go on."
+    acts(draft, rest, others, places, got.names, List.prepend(Lives.Act(who = whose(draft, one), needs = need, writes = got.writes), done))
+
+verify act
+    act(Reader.nothing(), Reader.Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = []), [], Lives.Word.Known(true), [], [], Written(writes = [], names = []), []) => Acts(acts = [Lives.Act(who = Lives.Who.Together, needs = Lives.Word.Known(true), writes = [])], names = [])
+
+fn doer(draft: Reader.Draft, one: Reader.Happening) -> String
+    ? "Who does it, empty when it is nobody in particular."
+    match Bool.or(draft.apart == "", one.event.name == draft.sync)
+        true -> ""
+        false -> Text.stands(draft.apart, Reader.named(one.event.args, one.values))
+
+verify doer
+    doer(Reader.nothing(), Reader.Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = [])) => ""
+
+fn whose(draft: Reader.Draft, one: Reader.Happening) -> Lives.Who
+    ? "Whose life this belongs to."
+    match doer(draft, one)
+        "" -> Lives.Who.Together
+        name -> side(draft, name)
+
+verify whose
+    whose(Reader.nothing(), Reader.Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = [])) => Lives.Who.Together
+
+fn side(draft: Reader.Draft, name: String) -> Lives.Who
+    ? "The second of two people is you, everyone else is me."
+    match Grammar.kindNamed(draft.book.kinds, draft.apart)
+        [_, other] -> match other == name
+            true -> Lives.Who.You
+            false -> Lives.Who.Me
+        _ -> Lives.Who.Me
+
+verify side
+    side(Reader.nothing(), "a") => Lives.Who.Me
+
+fn writes(one: Reader.Happening, places: List<Grammar.Expr>, place: Int, names: List<String>, done: List<Apart.Write>) -> Written
+    ? "What this event changes, place by place."
+    match places
+        [] -> Written(writes = List.reverse(done), names = names)
+        [first, ..rest] -> match first
+            Grammar.Expr.Since(all, resets) -> match happensIn(one, all)
+                true -> writes(one, rest, place + 1, names, List.prepend(Apart.Write(place = place, value = 1), done))
+                false -> match happensIn(one, resets)
+                    true -> writes(one, rest, place + 1, names, List.prepend(Apart.Write(place = place, value = 0), done))
+                    false -> writes(one, rest, place + 1, names, done)
+            Grammar.Expr.Last(picks) -> wrote(one, rest, place, names, done, picked(one, picks))
+            _ -> writes(one, rest, place + 1, names, done)
+
+verify writes
+    writes(Reader.Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = []), [Grammar.Expr.Since([Grammar.Match(event = "a", binds = [])], [])], 0, [], []) => Written(writes = [Apart.Write(place = 0, value = 1)], names = [])
+
+fn wrote(one: Reader.Happening, rest: List<Grammar.Expr>, place: Int, names: List<String>, done: List<Apart.Write>, value: String) -> Written
+    ? "A last value is overwritten only by an event that has one."
+    so = withName(names, value)
+    match value
+        "" -> writes(one, rest, place + 1, names, done)
+        _ -> writes(one, rest, place + 1, so, List.prepend(Apart.Write(place = place, value = number(so, value)), done))
+
+verify wrote
+    wrote(Reader.Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = []), [], 0, [], [], "x") => Written(writes = [Apart.Write(place = 0, value = 1)], names = ["x"])
+
+fn happensIn(one: Reader.Happening, all: List<Grammar.Match>) -> Bool
+    ? "Is it one of these events?"
+    match all
+        [] -> false
+        [first, ..rest] -> Bool.or(Bool.and(first.event == one.event.name, fits(first.binds, one.values)), happensIn(one, rest))
+
+verify happensIn
+    happensIn(Reader.Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = []), []) => false
+
+fn fits(binds: List<Tuple<Int, String>>, values: List<String>) -> Bool
+    ? "Are the arguments the ones that are meant?"
+    match binds
+        [] -> true
+        [(place, value), ..rest] -> Bool.and(nth(values, place) == value, fits(rest, values))
+
+verify fits
+    fits([(1, "b")], ["a", "b"]) => true
+    fits([(0, "b")], ["a", "b"]) => false
+
+fn nth(values: List<String>, place: Int) -> String
+    ? "The value with this number."
+    Text.firstOf(List.drop(values, place))
+
+verify nth
+    nth(["a", "b"], 1) => "b"
+
+fn picked(one: Reader.Happening, picks: List<Grammar.Pick>) -> String
+    ? "The value this event leaves behind, empty when it leaves none."
+    match picks
+        [] -> ""
+        [first, ..rest] -> match Bool.and(first.event == one.event.name, fits(first.binds, one.values))
+            true -> nth(one.values, first.place)
+            false -> picked(one, rest)
+
+verify picked
+    picked(Reader.Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = ["x"]), [Grammar.Pick(event = "a", binds = [], place = 0)]) => "x"
+
+fn posing(tasks: List<Task>, words: List<Lives.Word>) -> List<Lives.Question>
+    ? "The questions for the engine."
+    match tasks
+        [] -> []
+        [one, ..rest] -> List.concat(posed(one.who, List.take(words, List.len(one.words))), posing(rest, List.drop(words, List.len(one.words))))
+
+verify posing
+    posing([], []) => []
+
+fn posed(who: Lives.Who, words: List<Lives.Word>) -> List<Lives.Question>
+    ? "All by the same person."
+    match words
+        [] -> []
+        [one, ..rest] -> List.prepend(Lives.Question(who = who, word = one), posed(who, rest))
+
+verify posed
+    posed(Lives.Who.Me, [Lives.Word.Known(true)]) => [Lives.Question(who = Lives.Who.Me, word = Lives.Word.Known(true))]
+
+fn buttons(draft: Reader.Draft, all: List<Reader.Happening>) -> List<Button>
+    ? "What can be done, by whom, and how small the numbers given with it can be."
+    match all
+        [] -> []
+        [first, ..rest] -> List.prepend(Button(name = String.join(List.prepend(first.event.name, first.values), " "), who = doer(draft, first), needs = first.event.needs, least = smallest(draft, first.event.args)), buttons(draft, rest))
+
+verify buttons
+    buttons(Reader.nothing(), []) => []
+
+fn smallest(draft: Reader.Draft, args: List<Grammar.Arg>) -> List<Int>
+    ? "Only for the kinds without an end."
+    match args
+        [] -> []
+        [first, ..rest] -> match least(draft.book.kinds, first.kind)
+            Option.Some(size) -> List.prepend(size, smallest(draft, rest))
+            Option.None -> smallest(draft, rest)
+
+verify smallest
+    smallest(Reader.nothing(), []) => []
+
+fn least(kinds: List<Grammar.Kind>, name: String) -> Option<Int>
+    ? "Where this kind starts."
+    match kinds
+        [] -> Option.None
+        [first, ..rest] -> match first.name == name
+            true -> first.least
+            false -> least(rest, name)
+
+verify least
+    least([Grammar.Kind(name = "N", values = [], least = Option.Some(1))], "N") => Option.Some(1)
+
+fn shown(draft: Reader.Draft, queries: List<Reader.Query>) -> List<String>
+    ? "Everyone with a screen of their own."
+    match draft.apart
+        "" -> askers(queries, [])
+        kindName -> Grammar.kindNamed(draft.book.kinds, kindName)
+
+verify shown
+    shown(Reader.nothing(), []) => []
+
+fn askers(queries: List<Reader.Query>, done: List<String>) -> List<String>
+    ? "Everyone who asks, once."
+    match queries
+        [] -> List.reverse(done)
+        [first, ..rest] -> match List.contains(done, first.who)
+            true -> askers(rest, done)
+            false -> askers(rest, List.prepend(first.who, done))
+
+verify askers
+    askers([], []) => []

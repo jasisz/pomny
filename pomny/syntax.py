@@ -543,7 +543,10 @@ class Program:
                 return parts(x[1], k) + parts(x[2], k if x[0] == "plus" else -k)
             return [(x, k)] if x[0] in ("count", "sum") else []
         sign = 1 if c[1][0] == ">" else -1
+        net = {}
         for x, k in parts(c[2], sign) + parts(c[3], -sign):
+            net[x] = net.get(x, 0) + k
+        for x, k in ((x, k) for x, k in net.items() if k):
             if x[0] == "count":
                 return "someone else"
             for e in self.events:
@@ -739,7 +742,7 @@ class Parser:
             self.skip("last")
             resets = self.patterns()
         env = tuple(sorted((k, v) for k, v in self.env.items() if k in weight and k not in self.p.arg_names[pattern[0]]))
-        return ("sum", " ".join(weight).replace("( ", "(").replace(" )", ")").replace(" (", "("), pattern, resets, env)
+        return ("sum", " ".join(weight).replace("( ", "(").replace(" )", ")").replace(" (", "(").replace(" ,", ","), pattern, resets, env)
 
     def event(self, t):
         """The event this stands for: its name, or the E of an ending put on an event."""

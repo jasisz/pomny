@@ -1,8 +1,8 @@
 module Worth
     intent =
         "The engine knows only yes and no. Any other question becomes a few of those, one for each answer there can be."
-        "Exactly one of them is yes in every possible past."
-    exposes [Answer, Case, cases, yes, plain, shown]
+        "Exactly one of them is yes in every possible past. A sum stays a name, because nobody knows it before the program runs."
+    exposes [Answer, Case, Term, cases, yes, shown, met]
     depends [Grammar]
     effects []
 
@@ -13,6 +13,12 @@ type Answer
     Tie
     Yes
     No
+    Count(List<Term>, Int)
+    Check(String, List<Term>, Int)
+
+record Term
+    what: Grammar.Expr
+    times: Int
 
 record Case
     answer: Answer
@@ -56,16 +62,6 @@ verify yes
     yes(truth(fact())) => fact()
     yes([]) => Grammar.Expr.Known(false)
 
-fn plain(all: List<Case>) -> Bool
-    ? "Is it just yes or no?"
-    match all
-        [one, two] -> Bool.and(one.answer == Answer.Yes, two.answer == Answer.No)
-        _ -> false
-
-verify plain
-    plain(truth(fact())) => true
-    plain([]) => false
-
 fn cases(book: Grammar.Book, x: Grammar.Expr) -> List<Case>
     ? "Every answer there can be, and when it is the one."
     match x
@@ -80,11 +76,169 @@ fn cases(book: Grammar.Book, x: Grammar.Expr) -> List<Case>
         Grammar.Expr.While(inner, condition) -> during(cases(book, inner), yes(cases(book, condition)), Answer.Nothing)
         Grammar.Expr.Visible(inner, condition) -> during(cases(book, inner), yes(cases(book, condition)), Answer.Hidden)
         Grammar.Expr.Highest(all) -> best(scores(book, all, []))
+        Grammar.Expr.Sum(_, _, _, _) -> unknown(x)
+        Grammar.Expr.Given(_) -> unknown(x)
+        Grammar.Expr.Plus(one, two) -> paired("+", cases(book, one), cases(book, two), [])
+        Grammar.Expr.Minus(one, two) -> paired("-", cases(book, one), cases(book, two), [])
+        Grammar.Expr.Gap(one, two) -> paired("gap", cases(book, one), cases(book, two), [])
+        Grammar.Expr.Compare(sign, one, two, _) -> paired(sign, cases(book, one), cases(book, two), [])
         _ -> truth(x)
 
 verify cases
     cases(Grammar.marriage(), fact()) => truth(fact())
     cases(Grammar.marriage(), Grammar.Expr.While(Grammar.Expr.Const("a"), fact())) => [Case(answer = Answer.Text("a"), when = fact()), Case(answer = Answer.Nothing, when = Grammar.Expr.Not(fact()))]
+
+fn unknown(x: Grammar.Expr) -> List<Case>
+    ? "A number known only while the program runs."
+    [Case(answer = Answer.Count([Term(what = x, times = 1)], 0), when = Grammar.Expr.Known(true))]
+
+verify unknown
+    List.len(unknown(Grammar.Expr.Given("N"))) => 1
+
+fn paired(how: String, one: List<Case>, two: List<Case>, done: List<Case>) -> List<Case>
+    ? "Every answer here with every answer there."
+    match one
+        [] -> List.reverse(done)
+        [first, ..rest] -> paired(how, rest, two, against(how, first, two, done))
+
+verify paired
+    paired("+", [Case(answer = Answer.Text("1"), when = fact())], [Case(answer = Answer.Text("2"), when = Grammar.Expr.Known(true))], []) => [Case(answer = Answer.Text("3"), when = fact())]
+
+fn against(how: String, one: Case, two: List<Case>, done: List<Case>) -> List<Case>
+    ? "One answer with every other."
+    match two
+        [] -> done
+        [first, ..rest] -> against(how, one, rest, added(done, Case(answer = result(how, one.answer, first.answer), when = narrow(one.when, first.when)), []))
+
+verify against
+    against("+", Case(answer = Answer.Nothing, when = fact()), [], []) => []
+
+fn added(left: List<Case>, new: Case, seen: List<Case>) -> List<Case>
+    ? "The same answer twice is one answer."
+    match left
+        [] -> List.prepend(new, List.reverse(seen))
+        [first, ..rest] -> match first.answer == new.answer
+            true -> List.concat(List.reverse(seen), List.prepend(Case(answer = first.answer, when = Grammar.Expr.Or(first.when, new.when)), rest))
+            false -> added(rest, new, List.prepend(first, seen))
+
+verify added
+    added([], Case(answer = Answer.Yes, when = fact()), []) => [Case(answer = Answer.Yes, when = fact())]
+    List.len(added(truth(fact()), Case(answer = Answer.Yes, when = fact()), [])) => 2
+
+fn result(how: String, one: Answer, two: Answer) -> Answer
+    ? "What is hidden stays hidden, and with nothing there is nothing to count."
+    match Bool.or(one == Answer.Hidden, two == Answer.Hidden)
+        true -> Answer.Hidden
+        false -> match Bool.or(one == Answer.Nothing, two == Answer.Nothing)
+            true -> Answer.Nothing
+            false -> computed(how, terms(one), knownPart(one), terms(two), knownPart(two))
+
+verify result
+    result("gap", Answer.Text("7"), Answer.Text("9")) => Answer.Text("2")
+    result("+", Answer.Nothing, Answer.Text("9")) => Answer.Nothing
+    result(">=", Answer.Text("7"), Answer.Text("9")) => Answer.No
+
+fn terms(answer: Answer) -> List<Term>
+    ? "The part nobody knows yet."
+    match answer
+        Answer.Count(all, _) -> all
+        _ -> []
+
+verify terms
+    terms(Answer.Text("7")) => []
+
+fn knownPart(answer: Answer) -> Int
+    ? "The part that is known."
+    match answer
+        Answer.Count(_, known) -> known
+        Answer.Text(text) -> amount(text)
+        _ -> 0
+
+verify knownPart
+    knownPart(Answer.Text("7")) => 7
+
+fn computed(how: String, one: List<Term>, here: Int, two: List<Term>, there: Int) -> Answer
+    ? "Added, taken away or compared."
+    match how
+        "gap" -> Answer.Text(String.fromInt(distance(here - there)))
+        "+" -> counted(together(one, two, 1), here + there)
+        "-" -> counted(together(one, two, -1), here - there)
+        _ -> check(how, together(one, two, -1), here - there)
+
+verify computed
+    computed("-", [], 5, [], 7) => Answer.Text("-2")
+
+fn distance(difference: Int) -> Int
+    ? "Without the sign."
+    match difference < 0
+        true -> 0 - difference
+        false -> difference
+
+verify distance
+    distance(-3) => 3
+
+fn counted(all: List<Term>, known: Int) -> Answer
+    ? "A plain number when nothing is open."
+    match all
+        [] -> Answer.Text(String.fromInt(known))
+        _ -> Answer.Count(all, known)
+
+verify counted
+    counted([], 3) => Answer.Text("3")
+
+fn check(sign: String, all: List<Term>, known: Int) -> Answer
+    ? "Settled now if it can be."
+    match all
+        [] -> truly(met(sign, known))
+        _ -> Answer.Check(sign, all, known)
+
+verify check
+    check(">", [], 0) => Answer.No
+
+fn truly(so: Bool) -> Answer
+    ? "Yes or no."
+    match so
+        true -> Answer.Yes
+        false -> Answer.No
+
+verify truly
+    truly(true) => Answer.Yes
+
+fn met(sign: String, size: Int) -> Bool
+    ? "How it stands against zero."
+    match sign
+        ">=" -> size >= 0
+        "<=" -> size <= 0
+        ">" -> size > 0
+        _ -> size < 0
+
+verify met
+    met(">=", 0) => true
+    met("<", 0) => false
+    met(">", 0) => false
+    met("<=", 0) => true
+
+fn together(one: List<Term>, two: List<Term>, sign: Int) -> List<Term>
+    ? "The same thing twice is counted once, with a bigger number in front."
+    match two
+        [] -> one
+        [first, ..others] -> together(joined(one, first.what, first.times * sign, []), others, sign)
+
+verify together
+    together([Term(what = fact(), times = 1)], [Term(what = fact(), times = 1)], -1) => []
+
+fn joined(left: List<Term>, what: Grammar.Expr, times: Int, seen: List<Term>) -> List<Term>
+    ? "Add it to what is there, and drop what comes to zero."
+    match left
+        [] -> List.concat(List.reverse(seen), [Term(what = what, times = times)])
+        [first, ..others] -> match first.what == what
+            false -> joined(others, what, times, List.prepend(first, seen))
+            true -> match first.times + times
+                0 -> List.concat(List.reverse(seen), others)
+                more -> List.concat(List.reverse(seen), List.prepend(Term(what = what, times = more), others))
+
+verify joined
+    joined([], fact(), 2, []) => [Term(what = fact(), times = 2)]
 
 fn lasts(x: Grammar.Expr, values: List<String>, done: List<Case>) -> List<Case>
     ? "The last value is one of these, or there was none."
@@ -190,10 +344,13 @@ fn narrow(x: Grammar.Expr, condition: Grammar.Expr) -> Grammar.Expr
     ? "Both, shorter when one is always true."
     match x == Grammar.Expr.Known(true)
         true -> condition
-        false -> Grammar.Expr.And(x, condition)
+        false -> match condition == Grammar.Expr.Known(true)
+            true -> x
+            false -> Grammar.Expr.And(x, condition)
 
 verify narrow
     narrow(Grammar.Expr.Known(true), fact()) => fact()
+    narrow(fact(), Grammar.Expr.Known(true)) => fact()
 
 fn scores(book: Grammar.Book, all: List<Tuple<String, Grammar.Expr>>, done: List<Score>) -> List<Score>
     ? "What everyone can have."
@@ -291,6 +448,8 @@ fn shown(answer: Answer) -> String
         Answer.Tie -> "tie"
         Answer.Yes -> "yes"
         Answer.No -> "no"
+        Answer.Count(_, known) -> String.fromInt(known)
+        Answer.Check(sign, _, known) -> "{sign} {known}"
 
 verify shown
     shown(Answer.Tie) => "tie"

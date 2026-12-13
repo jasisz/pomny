@@ -11,7 +11,7 @@ from pathlib import Path
 
 WEB = Path(__file__).resolve().parent
 ROOT = WEB.parent
-EXAMPLES = [ROOT / "examples/fridge.pomny", ROOT / "examples/marriage.pomny", ROOT / "examples/cards.pomny", ROOT / "examples/wedding.pomny", ROOT / "examples/grammar.pomny"]
+EXAMPLES = [ROOT / "examples/fridge.pomny", ROOT / "examples/marriage.pomny", ROOT / "examples/purse.pomny", ROOT / "examples/cards.pomny", ROOT / "examples/wedding.pomny", ROOT / "examples/grammar.pomny", ROOT / "examples/bank.pomny", ROOT / "examples/robot.pomny"]
 
 with tempfile.TemporaryDirectory() as d:
     subprocess.run([sys.argv[1], "compile", "web.av", "--module-root", ".", "--target", "wasm-gc", "--optimize", "size", "-o", d], cwd=ROOT / "aver", check=True, stdout=subprocess.DEVNULL)
