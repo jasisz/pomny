@@ -1,0 +1,63 @@
+module Meetings
+    intent =
+        "Two people meet again and again. Between two meetings is a chapter, lived apart."
+        "In every chapter each may forget what they overwrote themselves, and no later meeting can tell."
+    exposes [stands, tidy, oneBook]
+    depends [Apart]
+    effects []
+
+fn stands(chapters: List<List<Apart.Event>>, place: Int) -> Option<Int>
+    ? "What stands here after the newest meeting. Chapters are listed from the newest; the newest one that wrote here wins."
+    match chapters
+        [] -> Option.None
+        [chapter, ..older] -> Apart.pick(Apart.read(Apart.written(chapter), place), stands(older, place))
+
+verify stands
+    stands([[], [Apart.Event(mine = true, writes = [Apart.Write(place = 1, value = 5)])]], 1) => Option.Some(5)
+
+fn tidy(chapters: List<List<Apart.Event>>) -> List<List<Apart.Event>>
+    ? "Every chapter with everything forgotten that its own people overwrote in it."
+    match chapters
+        [] -> []
+        [chapter, ..older] -> List.prepend(Apart.bothForget(chapter), tidy(older))
+
+verify tidy
+    tidy([]) => []
+
+fn story() -> List<Apart.Event>
+    ? "I write 5 and then 7 in the first place, you write 0 in between."
+    [Apart.Event(mine = true, writes = [Apart.Write(place = 1, value = 7)]), Apart.Event(mine = false, writes = [Apart.Write(place = 1, value = 0)]), Apart.Event(mine = true, writes = [Apart.Write(place = 1, value = 5), Apart.Write(place = 2, value = 6)])]
+
+verify story
+    Apart.read(Apart.written(story()), 1) => Option.Some(7)
+
+verify tidy law noMeetingCanTell
+    given chapters: List<List<Apart.Event>> = [[], [story()], [[], story()], [[Apart.Event(mine = false, writes = [Apart.Write(place = 2, value = 1)])], story()]]
+    given place: Int = [1, 2, 3]
+    induction chapters
+    using [Apart.bothForget.noOneCanTell]
+    stands(tidy(chapters), place) => stands(chapters, place)
+
+fn oneBook(chapters: List<List<Apart.Event>>) -> List<Apart.Event>
+    ? "All chapters as one long story."
+    match chapters
+        [] -> []
+        [chapter, ..older] -> List.concat(chapter, oneBook(older))
+
+verify oneBook
+    List.len(oneBook([story(), story()])) => 6
+
+verify stands law joined
+    given chapter: List<Apart.Event> = [[], story()]
+    given older: List<Apart.Event> = [[], story()]
+    given place: Int = [1, 2, 3]
+    induction chapter
+    using []
+    Apart.read(Apart.written(List.concat(chapter, older)), place) => Apart.pick(Apart.read(Apart.written(chapter), place), Apart.read(Apart.written(older), place))
+
+verify stands law isTheWholeBook
+    given chapters: List<List<Apart.Event>> = [[], [story()], [[], story()]]
+    given place: Int = [1, 2, 3]
+    induction chapters
+    using [stands.joined]
+    stands(chapters, place) => Apart.read(Apart.written(oneBook(chapters)), place)
