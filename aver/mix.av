@@ -2,7 +2,7 @@ module Mix
     intent =
         "A program, run whole or as a few smaller ones side by side."
         "A part is already a table. Where every part is, is all there is to remember."
-    exposes [Part, Game, Spot, begin, step, shows, run, events, right, rightAll, known, places, side]
+    exposes [Part, Game, Spot, alone, begin, step, shows, run, events, right, rightAll, known, places, sure, truthful]
     depends [Lives, Rows, Split]
     effects []
 
@@ -18,6 +18,13 @@ record Game
 type Spot
     Alone(Lives.World)
     Side(List<Int>)
+
+fn alone(program: Lives.Program) -> Game
+    ? "The program taken whole."
+    Game(program = program, parts = [])
+
+verify alone
+    alone(Split.sample()).parts => []
 
 fn side(place: Int) -> Part
     ? "For the examples: a part that says yes to everything."
@@ -290,3 +297,84 @@ verify inStepEnds law always
     induction attempts
     using [walks.fromTheStart]
     inStepEnds(parts, program, attempts) holds
+
+verify run law alone
+    given program: Lives.Program = [Split.sample()]
+    given attempts: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    induction attempts
+    using []
+    run(alone(program), attempts) => Spot.Alone(Lives.run(program, attempts))
+
+verify run law sideBySide
+    given first: Part = [side(0)]
+    given rest: List<Part> = [[], [side(1)]]
+    given program: Lives.Program = [Split.sample()]
+    given attempts: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    induction attempts
+    using []
+    run(Game(program = program, parts = List.prepend(first, rest)), attempts) => Spot.Side(follow(List.prepend(first, rest), program, attempts))
+
+verify shows law alone
+    given program: Lives.Program = [Split.sample()]
+    given attempts: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    using [run.alone, Lives.run.showsLikeHistory]
+    shows(alone(program), run(alone(program), attempts)) => Lives.tells(program, attempts)
+
+fn truthful(parts: List<Part>, program: Lives.Program, attempts: List<Int>) -> Bool
+    ? "The parts together say what the history says."
+    match sure(parts, program, attempts)
+        false -> true
+        true -> shown(parts, follow(parts, program, attempts), program) == Lives.tells(program, attempts)
+
+fn fromWalks(parts: List<Part>, program: Lives.Program, past: List<Int>) -> Bool
+    ? "The same about a history that really happened."
+    match Bool.and(right(parts, program, past), Split.fits(places(parts), program))
+        false -> true
+        true -> shown(parts, walks(parts, past), program) == Split.noticed(program, past)
+
+verify fromWalks law always
+    given parts: List<Part> = [[], [side(0), side(1)]]
+    given program: Lives.Program = [Split.sample()]
+    given past: List<Int> = [[], [2, 1, 0]]
+    using [shown.likeTheWhole]
+    fromWalks(parts, program, past) holds
+
+fn moreSure(parts: List<Part>, program: Lives.Program, attempts: List<Int>) -> Bool
+    ? "When they are in step."
+    match Bool.and(sure(parts, program, attempts), inStep(parts, program, attempts))
+        false -> true
+        true -> shown(parts, follow(parts, program, attempts), program) == Split.noticed(program, Lives.happened(program, attempts))
+
+fn swapped(parts: List<Part>, one: List<Int>, two: List<Int>, program: Lives.Program) -> Bool
+    ? "Equal places say the same."
+    match one == two
+        false -> true
+        true -> shown(parts, one, program) == shown(parts, two, program)
+
+verify swapped law always
+    given parts: List<Part> = [[], [side(0), side(1)]]
+    given one: List<Int> = [[0, 0]]
+    given two: List<Int> = [[0, 0], [1]]
+    given program: Lives.Program = [Split.sample()]
+    using []
+    swapped(parts, one, two, program) holds
+
+verify moreSure law always
+    given parts: List<Part> = [[], [side(0), side(1)]]
+    given program: Lives.Program = [Split.sample()]
+    given attempts: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    because fromWalks(parts, program, Lives.happened(program, attempts))
+    because now(parts, program, attempts)
+    because swapped(parts, follow(parts, program, attempts), walks(parts, Lives.happened(program, attempts)), program)
+    using [fromWalks.always, now.always, swapped.always]
+    moreSure(parts, program, attempts) holds
+
+verify truthful law always
+    given parts: List<Part> = [[], [side(0), side(1)]]
+    given program: Lives.Program = [Split.sample()]
+    given attempts: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    because inStepAll(parts, program, attempts)
+    because inStepEnds(parts, program, attempts)
+    because moreSure(parts, program, attempts)
+    using [inStepAll.always, inStepEnds.always, moreSure.always]
+    truthful(parts, program, attempts) holds

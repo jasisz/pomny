@@ -1,0 +1,247 @@
+module Whole
+    intent =
+        "The last check, and the last word: what a program turned into says the same as its whole history."
+        "It doesn't matter whether the program was taken whole or in parts, and who split it."
+    exposes [Found, checked, parts]
+    depends [Forget, Glue, Lives, Mix, Rows, Split]
+    effects []
+
+record Found
+    places: List<Int>
+    rows: List<Rows.Row>
+    ids: Map<Int, Glue.Seen>
+    seen: List<Glue.Seen>
+
+fn whole() -> Found
+    ? "For the examples: one switch."
+    Found(places = [0], rows = Glue.toggle(), ids = Glue.all(), seen = [Glue.second(), Glue.second()])
+
+verify whole
+    whole().places => [0]
+
+fn part(one: Found) -> Mix.Part
+    ? "What is needed to follow it."
+    Mix.Part(places = one.places, rows = one.rows, start = Glue.get(one.ids, 0).place)
+
+verify part
+    part(whole()).start => 0
+
+fn parts(found: List<Found>) -> List<Mix.Part>
+    ? "The same for all of them."
+    match found
+        [] -> []
+        [first, ..rest] -> List.prepend(part(first), parts(rest))
+
+verify parts
+    List.len(parts([whole(), whole()])) => 2
+
+fn passed(one: Found, program: Lives.Program, events: List<Int>) -> Bool
+    ? "Is the table of this part right?"
+    Glue.safe(Mix.alone(Split.piece(one.places, program)), events, one.rows, one.ids, one.seen, [], [])
+
+verify passed
+    passed(whole(), Glue.switch().program, [0, 1]) => true
+
+fn allPassed(found: List<Found>, program: Lives.Program, events: List<Int>) -> Bool
+    ? "And of every part?"
+    match found
+        [] -> true
+        [first, ..rest] -> match passed(first, program, events)
+            true -> allPassed(rest, program, events)
+            false -> false
+
+verify allPassed
+    allPassed([whole()], Glue.switch().program, [0, 1]) => true
+
+fn fitting(found: List<Found>, program: Lives.Program, events: List<Int>) -> Bool
+    ? "The parts are right and nothing is missing. A program taken whole has no parts."
+    match found
+        [] -> true
+        [_, .._] -> Bool.and(allPassed(found, program, events), Split.fits(Mix.places(parts(found)), program))
+
+verify fitting
+    fitting([], Glue.switch().program, [0, 1]) => true
+    fitting([whole()], Glue.switch().program, [0, 1]) => true
+
+fn checked(program: Lives.Program, events: List<Int>, found: List<Found>, rows: List<Rows.Row>, ids: Map<Int, Glue.Seen>, seen: List<Glue.Seen>) -> Bool
+    ? "The whole check."
+    Bool.and(Bool.and(events == Lives.events(program), fitting(found, program, events)), Glue.checked(Mix.Game(program = program, parts = parts(found)), events, rows, ids, seen))
+
+verify checked
+    checked(Glue.switch().program, [0, 1], [], Glue.toggle(), Glue.all(), [Glue.second(), Glue.second()]) => true
+    checked(Glue.switch().program, [0], [], Glue.toggle(), Glue.all(), [Glue.second(), Glue.second()]) => false
+
+fn onlyThese(program: Lives.Program, events: List<Int>, attempts: List<Int>) -> Bool
+    ? "What really happened was tried."
+    match Rows.inside(events, attempts)
+        false -> true
+        true -> Rows.inside(events, Lives.happened(program, attempts))
+
+verify onlyThese law always
+    given program: Lives.Program = [Glue.switch().program]
+    given events: List<Int> = [[0, 1]]
+    given attempts: List<Int> = [[], [0], [1, 0], [2]]
+    induction attempts
+    using []
+    onlyThese(program, events, attempts) holds
+
+fn partTells(places: List<Int>, program: Lives.Program, attempts: List<Int>) -> Bool
+    ? "After what really happened, a part tells what can be noticed in it."
+    Lives.tells(Split.piece(places, program), Lives.happened(program, attempts)) == Split.noticed(Split.piece(places, program), Lives.happened(program, attempts))
+
+fn sameHistory(piece: Lives.Program, past: List<Int>, other: List<Int>) -> Bool
+    ? "Equal histories show the same."
+    match past == other
+        false -> true
+        true -> Split.noticed(piece, past) == Split.noticed(piece, other)
+
+verify sameHistory law always
+    given piece: Lives.Program = [Glue.switch().program]
+    given past: List<Int> = [[], [0], [1, 0], [2]]
+    given other: List<Int> = [[0]]
+    using []
+    sameHistory(piece, past, other) holds
+
+verify partTells law always
+    given places: List<Int> = [[0], []]
+    given program: Lives.Program = [Glue.switch().program]
+    given attempts: List<Int> = [[], [0], [1, 0], [2]]
+    because Split.livesOn(places, program, attempts)
+    because sameHistory(Split.piece(places, program), Lives.happened(Split.piece(places, program), Lives.happened(program, attempts)), Lives.happened(program, attempts))
+    using [Split.livesOn.always, sameHistory.always]
+    partTells(places, program, attempts) holds
+
+fn tale(piece: Lives.Program, past: List<Int>, shut: List<Int>) -> List<Bool>
+    ? "What the history tells, shut as well."
+    match shut
+        [] -> Lives.tells(piece, past)
+        [_, ..rest] -> tale(piece, past, rest)
+
+verify tale
+    tale(Glue.switch().program, [0], []) => [true, true, true, true]
+
+fn heard(piece: Lives.Program, past: List<Int>, shut: List<Int>) -> List<Bool>
+    ? "What can be noticed after a history that really happened."
+    match shut
+        [] -> Split.noticed(piece, past)
+        [_, ..rest] -> heard(piece, past, rest)
+
+verify heard
+    heard(Glue.switch().program, [0], []) => [true, true, true, true]
+
+verify tale law opened
+    given piece: Lives.Program = [Glue.switch().program]
+    given past: List<Int> = [[], [0], [1, 0], [2]]
+    given shut: List<Int> = [[], [1]]
+    induction shut
+    using []
+    tale(piece, past, shut) => Lives.tells(piece, past)
+
+verify tale law alone
+    given piece: Lives.Program = [Glue.switch().program]
+    given past: List<Int> = [[], [0], [1, 0], [2]]
+    given shut: List<Int> = [[], [1]]
+    using [Glue.plays.opened, tale.opened, Mix.shows.alone]
+    Glue.plays(Mix.alone(piece), past, shut) => tale(piece, past, shut)
+
+fn taleHeard(places: List<Int>, program: Lives.Program, attempts: List<Int>, shut: List<Int>) -> Bool
+    ? "After what really happened it is the same."
+    tale(Split.piece(places, program), Lives.happened(program, attempts), shut) == heard(Split.piece(places, program), Lives.happened(program, attempts), shut)
+
+verify taleHeard law always
+    given places: List<Int> = [[0], []]
+    given program: Lives.Program = [Glue.switch().program]
+    given attempts: List<Int> = [[], [0], [1, 0], [2]]
+    given shut: List<Int> = [[], [1]]
+    because partTells(places, program, attempts)
+    using [partTells.always]
+    induction shut
+    taleHeard(places, program, attempts, shut) holds
+
+fn said(one: Found, program: Lives.Program, events: List<Int>, past: List<Int>, shut: List<Int>) -> Bool
+    ? "When one part was checked, its table is right after this history."
+    match Glue.okay(Mix.alone(Split.piece(one.places, program)), events, one.rows, one.ids, one.seen, past, shut)
+        false -> true
+        true -> Glue.reads(one.rows, one.ids, past, shut) == heard(Split.piece(one.places, program), past, shut)
+
+verify said
+    said(whole(), Glue.switch().program, [0, 1], [0], []) => true
+
+verify said law always
+    given one: Found = [whole()]
+    given program: Lives.Program = [Glue.switch().program]
+    given events: List<Int> = [[0, 1]]
+    given attempts: List<Int> = [[], [0], [1, 0], [2]]
+    given shut: List<Int> = [[], [1]]
+    because Glue.okayed(Mix.alone(Split.piece(one.places, program)), events, one.rows, one.ids, one.seen, Lives.happened(program, attempts), shut)
+    because Glue.plays(Mix.alone(Split.piece(one.places, program)), Lives.happened(program, attempts), shut) == tale(Split.piece(one.places, program), Lives.happened(program, attempts), shut)
+    because taleHeard(one.places, program, attempts, shut)
+    using [Glue.okayed.always, tale.alone, taleHeard.always]
+    said(one, program, events, Lives.happened(program, attempts), shut) holds
+
+fn okAll(found: List<Found>, program: Lives.Program, events: List<Int>, past: List<Int>, shut: List<Int>) -> Bool
+    ? "Every part was checked."
+    match found
+        [] -> true
+        [one, ..rest] -> Bool.and(Glue.okay(Mix.alone(Split.piece(one.places, program)), events, one.rows, one.ids, one.seen, past, shut), okAll(rest, program, events, past, shut))
+
+verify okAll
+    okAll([whole()], Glue.switch().program, [0, 1], [0], []) => true
+
+fn rightNow(found: List<Found>, program: Lives.Program, past: List<Int>, shut: List<Int>) -> Bool
+    ? "Every part is right after this history."
+    match found
+        [] -> true
+        [one, ..rest] -> Bool.and(Glue.reads(one.rows, one.ids, past, shut) == heard(Split.piece(one.places, program), past, shut), rightNow(rest, program, past, shut))
+
+verify rightNow
+    rightNow([whole()], Glue.switch().program, [0], []) => true
+
+fn saidAll(found: List<Found>, program: Lives.Program, events: List<Int>, past: List<Int>, shut: List<Int>) -> Bool
+    ? "The reason, part by part."
+    match found
+        [] -> true
+        [one, ..rest] -> Bool.and(said(one, program, events, past, shut), saidAll(rest, program, events, past, shut))
+
+verify saidAll law always
+    given found: List<Found> = [[], [whole()]]
+    given program: Lives.Program = [Glue.switch().program]
+    given events: List<Int> = [[0, 1]]
+    given attempts: List<Int> = [[], [0], [1, 0], [2]]
+    given shut: List<Int> = [[], [1]]
+    induction found
+    using [said.always]
+    saidAll(found, program, events, Lives.happened(program, attempts), shut) holds
+
+fn allRight(found: List<Found>, program: Lives.Program, events: List<Int>, past: List<Int>, shut: List<Int>) -> Bool
+    ? "When every part was checked, every part is right."
+    match okAll(found, program, events, past, shut)
+        false -> true
+        true -> rightNow(found, program, past, shut)
+
+fn allRightEnds(found: List<Found>, program: Lives.Program, events: List<Int>, past: List<Int>, shut: List<Int>) -> Bool
+    ? "The reason is enough."
+    match saidAll(found, program, events, past, shut)
+        false -> true
+        true -> allRight(found, program, events, past, shut)
+
+verify allRightEnds law always
+    given found: List<Found> = [[], [whole()]]
+    given program: Lives.Program = [Glue.switch().program]
+    given events: List<Int> = [[0, 1]]
+    given past: List<Int> = [[], [0], [1, 0], [2]]
+    given shut: List<Int> = [[], [1]]
+    induction found
+    using []
+    allRightEnds(found, program, events, past, shut) holds
+
+verify allRight law always
+    given found: List<Found> = [[], [whole()]]
+    given program: Lives.Program = [Glue.switch().program]
+    given events: List<Int> = [[0, 1]]
+    given attempts: List<Int> = [[], [0], [1, 0], [2]]
+    given shut: List<Int> = [[], [1]]
+    because saidAll(found, program, events, Lives.happened(program, attempts), shut)
+    because allRightEnds(found, program, events, Lives.happened(program, attempts), shut)
+    using [saidAll.always, allRightEnds.always]
+    allRight(found, program, events, Lives.happened(program, attempts), shut) holds
