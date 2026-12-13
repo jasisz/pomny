@@ -17,6 +17,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent), str(HERE.parent / "tests")]
+from pomny.__main__ import said
 from pomny.derive import Memory  # noqa: E402
 from pomny.meaning import compare  # noqa: E402
 from pomny.runtime import World  # noqa: E402
@@ -177,7 +178,7 @@ def python(source, r, limit=1000):
     asks = [(who, text) for who, qs in p.questions.items() for text in qs]
     if p.sums or p.open or p.thing:
         return story(p, m, asks, script(r, p))
-    return m.start, [({k: {str(v) for v in m.shared_obs[i][k]} for k in asks if k in m.shared_obs[i]}, {" ".join(e): k for e, (k, _) in m.next[i].items()}) for i in range(m.situations)]
+    return m.start, [({k: {said(v) for v in m.shared_obs[i][k]} for k in asks if k in m.shared_obs[i]}, {" ".join(e): k for e, (k, _) in m.next[i].items()}) for i in range(m.situations)]
 
 
 def story(p, m, asks, play):
@@ -193,7 +194,7 @@ def story(p, m, asks, play):
                 w.happen(event)
         states = "".join("-" if THING in e and e[0] != p.maker else state(p, w, e, w.shared) for e in all)
         things = {n: "".join(state(p, w, e, at, own) if THING in e and e[0] != p.maker else "-" for e in all) for n, (at, _, own) in w.things.items()}
-        seen.append(({k: {str(v) for v in vs} for k, vs in w.answers().items()}, states, things, w.remembers()))
+        seen.append(({k: {said(v) for v in vs} for k, vs in w.answers().items()}, states, things, w.remembers()))
     return play, seen, [written(p, e) for e in all], asks, m.situations
 
 
@@ -286,7 +287,7 @@ def same(a, b):
 def answered(binary, names):
     """What Aver says about these programs, one line each."""
     try:
-        run = subprocess.run([binary, "run", "compare.av", "--module-root", ".", "--", *names], cwd=HERE, capture_output=True, text=True, timeout=60 * len(names) ** .5)
+        run = subprocess.run([binary, "run", "compare.av", "--module-root", ".", "--wasm-gc", "--", *names], cwd=HERE, capture_output=True, text=True, timeout=60 * len(names) ** .5)
     except subprocess.TimeoutExpired:
         return ["error too slow yet"] if len(names) == 1 else [x for n in names for x in answered(binary, [n])]
     if run.returncode:

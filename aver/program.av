@@ -2,7 +2,7 @@ module Program
     intent =
         "Turns what was read into a program for the engine, which knows only yes and no."
         "Every other answer, every number to add and every limit becomes a few questions more. The tables here say how to read them back."
-    exposes [Thing, Part, Said, Button, Asked, Gain, Move, Flag, Page, make, empty]
+    exposes [quoted, Thing, Part, Said, Button, Asked, Gain, Move, Flag, Page, make, empty]
     depends [Text, Grammar, Worth, Reader, Apart, Lives]
     effects []
 
@@ -25,6 +25,8 @@ record Button
     name: String
     who: String
     needs: String
+    words: List<String>
+    limits: List<String>
     least: List<Option<Int>>
 
 record Asked
@@ -66,7 +68,7 @@ record Page
     own: List<Int>
     sums: Int
     flags: List<Flag>
-    thing: String
+    book: Grammar.Book
 
 record Sight
     draft: Reader.Draft
@@ -97,7 +99,7 @@ record Acts
 
 fn empty() -> Page
     ? "Nothing happens and nobody asks."
-    Page(program = Lives.Program(people = 0, places = 0, acts = [], asked = []), buttons = [], asked = [], moves = [], people = [], aheads = [], apart = false, own = [], sums = 0, flags = [], thing = "")
+    Page(program = Lives.Program(people = 0, places = 0, acts = [], asked = []), buttons = [], asked = [], moves = [], people = [], aheads = [], apart = false, own = [], sums = 0, flags = [], book = Reader.nothing().book)
 
 verify empty
     empty().sums => 0
@@ -131,7 +133,7 @@ fn written(found: Reader.Found, sums: List<Grammar.Expr>, aheads: List<Grammar.E
     words = built(wordsOf(extra), Places(at = [], names = []), [])?
     conditions = built(plains(found.needs), words.places, [])?
     done = acts(draft, found.happenings, conditions.words, conditions.places.at, conditions.places.names, [])
-    Result.Ok(Page(program = Lives.Program(people = people, places = List.len(conditions.places.at), acts = done.acts, asked = posing(extra, words.words)), buttons = buttons(draft, found.happenings), asked = labels(draft, tasks), moves = moves(all, sight), people = shown(draft, found.queries), aheads = eventsOf(aheads, found.happenings), apart = draft.apart != "", own = ownSums(sums, 0), sums = List.len(sums), flags = flags, thing = draft.book.thing))
+    Result.Ok(Page(program = Lives.Program(people = people, places = List.len(conditions.places.at), acts = done.acts, asked = posing(extra, words.words)), buttons = buttons(draft, found.happenings, found.needs), asked = labels(draft, tasks), moves = moves(all, sight), people = shown(draft, found.queries), aheads = eventsOf(aheads, found.happenings), apart = draft.apart != "", own = ownSums(sums, 0), sums = List.len(sums), flags = flags, book = draft.book))
 
 verify written
     written(Reader.Found(draft = Reader.nothing(), happenings = [], needs = [], queries = []), [], [], []) => page(Reader.Found(draft = Reader.nothing(), happenings = [], needs = [], queries = []))
@@ -232,7 +234,7 @@ fn plains(needs: List<Reader.Need>) -> List<Grammar.Expr>
         [first, ..rest] -> List.prepend(first.plain, plains(rest))
 
 verify plains
-    plains([Reader.Need(plain = Grammar.Expr.Known(true), checks = [])]) => [Grammar.Expr.Known(true)]
+    plains([Reader.Need(plain = Grammar.Expr.Known(true), checks = [], words = [])]) => [Grammar.Expr.Known(true)]
 
 fn limitsOf(needs: List<Reader.Need>) -> List<Grammar.Expr>
     ? "What the limits are counted from."
@@ -535,19 +537,37 @@ fn said(answer: Worth.Answer, sight: Sight) -> Said
     match answer
         Worth.Answer.Count(terms, known) -> Said.Count(partsOf(terms, sight.sums, sight.args), known)
         Worth.Answer.Check(sign, terms, known) -> Said.Check(sign, partsOf(terms, sight.sums, sight.args), known)
-        Worth.Answer.Carried(x, name) -> carriedBy(indexOf(sight.carried, x, 0), placeOfPerson(sight.draft, name), sight.side)
+        Worth.Answer.Carried(x, name) -> carriedBy(indexOf(sight.carried, x, 0) * seats(sight.draft) + placeOfPerson(sight.draft, name), placeOfPerson(sight.draft, name), sight.side)
+        Worth.Answer.Text(text) -> Said.Word(quoted(text))
         _ -> Said.Word(Worth.shown(answer))
 
 verify said
     said(Worth.Answer.Tie, blind()) => Said.Word("tie")
 
-fn carriedBy(register: Int, author: Int, viewer: Int) -> Said
+fn quoted(text: String) -> String
+    ? "Somebody's own 'no' or 'none' is in quotes, so it can't be taken for an answer of the language."
+    match List.contains(["yes", "no", "none", "hidden"], text)
+        true -> "\"{text}\""
+        false -> text
+
+verify quoted
+    quoted("no") => "\"no\""
+    quoted("well") => "well"
+
+fn seats(draft: Reader.Draft) -> Int
+    ? "A place for each person, and one for nobody in particular."
+    1 + List.len(Grammar.kindNamed(draft.book.kinds, draft.apart))
+
+verify seats
+    seats(Reader.nothing()) => 1
+
+fn carriedBy(slot: Int, author: Int, viewer: Int) -> Said
     ? "Everyone knows their own latest text, and of the others only what was there at the last meeting."
-    Said.Carried(register * 3 + author, Bool.or(author == 0, author == viewer))
+    Said.Carried(slot, Bool.or(author == 0, author == viewer))
 
 verify carriedBy
-    carriedBy(1, 2, 1) => Said.Carried(5, false)
-    carriedBy(0, 1, 1) => Said.Carried(1, true)
+    carriedBy(5, 2, 1) => Said.Carried(5, false)
+    carriedBy(1, 1, 1) => Said.Carried(1, true)
 
 fn placeOfPerson(draft: Reader.Draft, name: String) -> Int
     ? "0 for nobody in particular."
@@ -638,30 +658,24 @@ verify moves
 fn moveOf(one: Effort, happening: Reader.Happening, sight: Sight) -> Move
     ? "One event."
     place = number3(whose(sight.draft, happening), sight.draft.apart != "")
-    Move(side = place, limits = limited(one.checks, sight), gains = gained(one.weights, sight), resets = resetsOf(happening, sight.sums, 0), makes = happening.event.name == sight.draft.book.maker, about = List.contains(happening.values, "@"), carries = textsOf(happening, sight.carried, place))
+    Move(side = place, limits = limited(one.checks, sight), gains = gained(one.weights, sight), resets = resetsOf(happening, sight.sums, 0), makes = happening.event.name == sight.draft.book.maker, about = List.contains(happening.values, "@"), carries = textsFrom(happening, sight.carried, place, seats(sight.draft)))
 
 verify moveOf
     moveOf(Effort(happening = Reader.Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = []), checks = [], weights = []), Reader.Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = []), blind()).gains => []
 
-fn textsOf(one: Reader.Happening, carried: List<Grammar.Expr>, place: Int) -> List<Tuple<Int, Int>>
+fn textsFrom(one: Reader.Happening, carried: List<Grammar.Expr>, slot: Int, seatsHere: Int) -> List<Tuple<Int, Int>>
     ? "Which texts it replaces, and with which of the things given."
-    textsFrom(one, carried, place)
-
-verify textsOf
-    textsOf(Reader.Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = ["##T"]), [Grammar.Expr.Last([Grammar.Pick(event = "a", binds = [], place = 0)])], 2) => [(2, 0)]
-
-fn textsFrom(one: Reader.Happening, carried: List<Grammar.Expr>, slot: Int) -> List<Tuple<Int, Int>>
-    ? "Three places for each."
     match carried
         [] -> []
         [first, ..rest] -> match first
             Grammar.Expr.Last(picks) -> match pickedPlace(one, picks)
-                Option.Some(at) -> List.prepend((slot, at), textsFrom(one, rest, slot + 3))
-                Option.None -> textsFrom(one, rest, slot + 3)
-            _ -> textsFrom(one, rest, slot + 3)
+                Option.Some(at) -> List.prepend((slot, at), textsFrom(one, rest, slot + seatsHere, seatsHere))
+                Option.None -> textsFrom(one, rest, slot + seatsHere, seatsHere)
+            _ -> textsFrom(one, rest, slot + seatsHere, seatsHere)
 
 verify textsFrom
-    textsFrom(Reader.Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = []), [], 0) => []
+    textsFrom(Reader.Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = []), [], 0, 3) => []
+    textsFrom(Reader.Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = ["##T"]), [Grammar.Expr.Last([Grammar.Pick(event = "a", binds = [], place = 0)])], 2, 3) => [(2, 0)]
 
 fn pickedPlace(one: Reader.Happening, picks: List<Grammar.Pick>) -> Option<Int>
     ? "Counted among the things that are given."
@@ -1096,14 +1110,25 @@ fn posed(who: Lives.Who, words: List<Lives.Word>) -> List<Lives.Question>
 verify posed
     posed(Lives.Who.Person(0), [Lives.Word.Known(true)]) => [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Known(true))]
 
-fn buttons(draft: Reader.Draft, all: List<Reader.Happening>) -> List<Button>
-    ? "What can be done, by whom, and how small the numbers given with it can be."
+fn buttons(draft: Reader.Draft, all: List<Reader.Happening>, needs: List<Reader.Need>) -> List<Button>
+    ? "What can be done, by whom, what it needs, and how small the numbers given with it can be."
     match all
         [] -> []
-        [first, ..rest] -> List.prepend(Button(name = String.join(List.prepend(first.event.name, withoutNew(draft, first)), " "), who = doer(draft, first), needs = first.event.needs, least = smallest(draft, first.event.args)), buttons(draft, rest))
+        [first, ..rest] -> match needs
+            [] -> []
+            [need, ..others] -> List.prepend(Button(name = String.join(List.prepend(first.event.name, withoutNew(draft, first)), " "), who = doer(draft, first), needs = first.event.needs, words = need.words, limits = limitTexts(need.checks), least = smallest(draft, first.event.args)), buttons(draft, rest, others))
 
 verify buttons
-    buttons(Reader.nothing(), []) => []
+    buttons(Reader.nothing(), [], []) => []
+
+fn limitTexts(checks: List<Reader.Check>) -> List<String>
+    ? "As they were written."
+    match checks
+        [] -> []
+        [first, ..rest] -> List.prepend(first.text, limitTexts(rest))
+
+verify limitTexts
+    limitTexts([Reader.Check(cases = [], soFar = false, text = "a > 1")]) => ["a > 1"]
 
 fn withoutNew(draft: Reader.Draft, one: Reader.Happening) -> List<String>
     ? "A new thing gets its name from the program."

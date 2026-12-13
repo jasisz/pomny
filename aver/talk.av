@@ -1,0 +1,639 @@
+module Talk
+    intent =
+        "Pomny in a terminal: a line typed by somebody goes in, lines to print come out."
+        "Nothing here touches a file or a screen."
+    exposes [Story, Told, begin, tell, kept, listed]
+    depends [Grammar, Program, Machine, Web]
+    effects []
+
+record Story
+    game: Web.Game
+    memory: Machine.Memory
+    known: List<Machine.Seen>
+
+record Told
+    story: Story
+    name: String
+    lines: List<String>
+
+record Call
+    event: Int
+    args: List<String>
+
+record Change
+    who: String
+    what: List<String>
+
+record Visit
+    at: Int
+    way: List<String>
+
+fn begin(game: Web.Game) -> Story
+    ? "Before anything happened."
+    Story(game = game, memory = Web.start(game), known = Machine.answers(game.machine, Web.start(game)))
+
+verify begin
+    begin(none()).known => []
+
+fn none() -> Web.Game
+    ? "Nothing to play with. For the examples below."
+    Web.open("")
+
+verify none
+    none().why => "nobody asks anything, so there is nothing to remember; add an 'ask'"
+
+fn pots() -> Story
+    ? "A small game for the examples below."
+    begin(Web.open("kind N = 1..\nhappen\n    put N\n    take N if opened and pot >= N\n    open\nword\n    opened = open ever\n    pot = sum of N over put - sum of N over take\nask\n    you : pot"))
+
+verify pots
+    pots().game.why => ""
+
+fn tell(story: Story, line: String) -> Told
+    ? "One event, and what is new to whom."
+    match understood(story.game.machine.world.page, line)
+        Result.Err(why) -> Told(story = story, name = "", lines = ["    " + why])
+        Result.Ok(call) -> settled(story, call, Machine.whyNot(story.game.machine, story.memory, call.event, call.args))
+
+verify tell
+    tell(pots(), "put 5").lines => ["    you: pot = 5"]
+    tell(pots(), "take 5").lines => ["    refused: needs opened"]
+    tell(tell(pots(), "open").story, "take 5").lines => ["    refused: needs pot >= N"]
+    tell(pots(), "put 0").lines => ["    refused: N must be a whole number, at least 1"]
+    tell(pots(), "put").lines => ["    refused: 'put' takes: N"]
+    tell(pots(), "open now").lines => ["    refused: 'open' takes no arguments"]
+    tell(pots(), "sing").lines => ["    there is no event 'sing'"]
+
+fn settled(story: Story, call: Call, why: String) -> Told
+    ? "It happens, or it is refused."
+    match why
+        "" -> told(story, Machine.happen(story.game.machine, story.memory, call.event, call.args))
+        _ -> Told(story = story, name = "", lines = ["    refused: " + why])
+
+verify settled
+    settled(pots(), Call(event = 0, args = []), "no").lines => ["    refused: no"]
+
+fn told(story: Story, memory: Machine.Memory) -> Told
+    ? "Look again and say what changed."
+    now = Machine.answers(story.game.machine, memory)
+    Told(story = Story.update(story, memory = memory, known = now), name = newName(story.memory.made, memory.made), lines = changes(story.known, now))
+
+verify told
+    told(pots(), pots().memory).lines => []
+
+fn newName(before: Int, after: Int) -> String
+    ? "Of the thing just made, if any."
+    match before == after
+        true -> ""
+        false -> "n{after}"
+
+verify newName
+    newName(0, 1) => "n1"
+    newName(1, 1) => ""
+
+fn understood(page: Program.Page, line: String) -> Result<Call, String>
+    ? "Which event it is, and what comes with it."
+    match wordsOf(String.split(line, " "))
+        [] -> Result.Err("there is no event ''")
+        [name, ..args] -> match Grammar.eventNamed(page.book.events, name)
+            Option.None -> Result.Err("there is no event '{name}'")
+            Option.Some(event) -> matched(page, event, wanted(event.args, page.book, name), args)
+
+verify understood
+    understood(pots().game.machine.world.page, "put  5") => Result.Ok(Call(event = 0, args = ["5"]))
+
+fn wordsOf(parts: List<String>) -> List<String>
+    ? "Without the empty ones."
+    match parts
+        [] -> []
+        ["", ..rest] -> wordsOf(rest)
+        [first, ..rest] -> List.prepend(first, wordsOf(rest))
+
+verify wordsOf
+    wordsOf(["a", "", "b"]) => ["a", "b"]
+
+fn wanted(args: List<Grammar.Arg>, book: Grammar.Book, event: String) -> List<Grammar.Arg>
+    ? "A new thing gets its name from the program."
+    match args
+        [] -> []
+        [first, ..rest] -> match Bool.and(event == book.maker, first.kind == book.thing)
+            true -> wanted(rest, book, event)
+            false -> List.prepend(first, wanted(rest, book, event))
+
+verify wanted
+    wanted([Grammar.Arg(role = "L", kind = "L")], Grammar.Book.update(Grammar.marriage(), thing = "L", maker = "write"), "write") => []
+
+fn matched(page: Program.Page, event: Grammar.Event, args: List<Grammar.Arg>, given: List<String>) -> Result<Call, String>
+    ? "Argument by argument."
+    words = sentence(page.book, args, given)
+    match List.len(words) == List.len(args)
+        false -> Result.Err("refused: {takes(event.name, args)}")
+        true -> found(page, List.prepend(event.name, names(page.book, args, words)?), about(page.book, args, words), opens(page.book, args, words))
+
+verify matched
+    matched(pots().game.machine.world.page, Grammar.Event(name = "open", args = [], needs = "", phase = "", line = 1), [], []) => Result.Ok(Call(event = 2, args = []))
+
+fn takes(name: String, args: List<Grammar.Arg>) -> String
+    ? "What should have been there."
+    match args
+        [] -> "'{name}' takes no arguments"
+        _ -> "'{name}' takes: {String.join(roles(args), " ")}"
+
+verify takes
+    takes("a", []) => "'a' takes no arguments"
+
+fn roles(args: List<Grammar.Arg>) -> List<String>
+    ? "Their names."
+    match args
+        [] -> []
+        [first, ..rest] -> List.prepend(first.role, roles(rest))
+
+verify roles
+    roles([Grammar.Arg(role = "to", kind = "U")]) => ["to"]
+
+fn sentence(book: Grammar.Book, args: List<Grammar.Arg>, given: List<String>) -> List<String>
+    ? "A text at the end can have spaces in it."
+    match args
+        [] -> given
+        [last] -> match Bool.and(isText(book, last.kind), List.len(given) > 1)
+            true -> [String.join(given, " ")]
+            false -> given
+        [_, ..rest] -> match given
+            [] -> []
+            [first, ..more] -> List.prepend(first, sentence(book, rest, more))
+
+verify sentence
+    sentence(Grammar.marriage(), [], ["a"]) => ["a"]
+
+fn isText(book: Grammar.Book, kind: String) -> Bool
+    ? "Neither a list, nor a number, nor a thing."
+    Bool.and(kind != book.thing, Bool.and(Grammar.kindNamed(book.kinds, kind) == [], Grammar.leastOf(book.kinds, kind) == Option.None))
+
+verify isText
+    isText(Grammar.Book.update(Grammar.marriage(), thing = "L"), "L") => false
+
+fn names(book: Grammar.Book, args: List<Grammar.Arg>, words: List<String>) -> Result<List<String>, String>
+    ? "The same arguments the way buttons have them."
+    match args
+        [] -> Result.Ok([])
+        [first, ..rest] -> match words
+            [] -> Result.Ok([])
+            [word, ..more] -> Result.Ok(List.prepend(asButton(book, first, word)?, names(book, rest, more)?))
+
+verify names
+    names(Grammar.marriage(), [], []) => Result.Ok([])
+
+fn asButton(book: Grammar.Book, arg: Grammar.Arg, word: String) -> Result<String, String>
+    ? "A listed value stays, the rest becomes a place to fill in."
+    match arg.kind == book.thing
+        true -> Result.Ok("@")
+        false -> match Grammar.kindNamed(book.kinds, arg.kind)
+            [] -> opened(arg, Grammar.leastOf(book.kinds, arg.kind), word)
+            all -> match List.contains(all, word)
+                true -> Result.Ok(word)
+                false -> Result.Err("refused: '{word}' is not a {arg.kind}")
+
+verify asButton
+    asButton(Grammar.Book.update(Grammar.marriage(), thing = "L"), Grammar.Arg(role = "L", kind = "L"), "n1") => Result.Ok("@")
+
+fn opened(arg: Grammar.Arg, least: Option<Int>, word: String) -> Result<String, String>
+    ? "A number big enough, or any text."
+    match least
+        Option.None -> Result.Ok("##" + arg.role)
+        Option.Some(lowest) -> match Result.withDefault(Int.fromString(word), lowest - 1) >= lowest
+            true -> Result.Ok("#" + arg.role)
+            false -> Result.Err("refused: {arg.kind} must be a whole number, at least {lowest}")
+
+verify opened
+    opened(Grammar.Arg(role = "N", kind = "N"), Option.Some(1), "0") => Result.Err("refused: N must be a whole number, at least 1")
+    opened(Grammar.Arg(role = "N", kind = "N"), Option.Some(1), "7") => Result.Ok("#N")
+
+fn about(book: Grammar.Book, args: List<Grammar.Arg>, words: List<String>) -> List<String>
+    ? "The thing it happens to."
+    match args
+        [] -> []
+        [first, ..rest] -> match words
+            [] -> []
+            [word, ..more] -> match first.kind == book.thing
+                true -> [word]
+                false -> about(book, rest, more)
+
+verify about
+    about(Grammar.Book.update(Grammar.marriage(), thing = "L"), [Grammar.Arg(role = "L", kind = "L")], ["n1"]) => ["n1"]
+
+fn opens(book: Grammar.Book, args: List<Grammar.Arg>, words: List<String>) -> List<String>
+    ? "Numbers and texts."
+    match args
+        [] -> []
+        [first, ..rest] -> match words
+            [] -> []
+            [word, ..more] -> match Bool.and(first.kind != book.thing, Grammar.kindNamed(book.kinds, first.kind) == [])
+                true -> List.prepend(word, opens(book, rest, more))
+                false -> opens(book, rest, more)
+
+verify opens
+    opens(Grammar.marriage(), [], []) => []
+
+fn found(page: Program.Page, name: List<String>, thing: List<String>, rest: List<String>) -> Result<Call, String>
+    ? "The button with this name."
+    match place(page.buttons, String.join(name, " "), 0)
+        Option.None -> Result.Err("refused: not now")
+        Option.Some(event) -> Result.Ok(Call(event = event, args = List.concat(thing, rest)))
+
+verify found
+    found(Program.empty(), ["a"], [], []) => Result.Err("refused: not now")
+
+fn place(buttons: List<Program.Button>, name: String, at: Int) -> Option<Int>
+    ? "Which one it is."
+    match buttons
+        [] -> Option.None
+        [first, ..rest] -> match first.name == name
+            true -> Option.Some(at)
+            false -> place(rest, name, at + 1)
+
+verify place
+    place([], "a", 0) => Option.None
+
+fn changes(before: List<Machine.Seen>, now: List<Machine.Seen>) -> List<String>
+    ? "Only what is new to somebody, one line for each person."
+    lines(List.reverse(gone(before, now, fresh(now, before, []))), [])
+
+verify changes
+    changes([], [Machine.Seen(who = "Ola", label = "a", answers = ["yes"]), Machine.Seen(who = "Ola", label = "b", answers = ["no"]), Machine.Seen(who = "Ola", label = "c", answers = ["2", "1"])]) => ["    Ola: a = yes, c = 1 or 2"]
+    changes([Machine.Seen(who = "Ola", label = "a", answers = ["yes"])], []) => ["    Ola: a is gone"]
+    changes([Machine.Seen(who = "Ola", label = "a", answers = ["yes"])], [Machine.Seen(who = "Ola", label = "a", answers = ["no"])]) => ["    Ola: a = no"]
+
+fn fresh(now: List<Machine.Seen>, before: List<Machine.Seen>, all: List<Change>) -> List<Change>
+    ? "What is answered now."
+    match now
+        [] -> all
+        [first, ..rest] -> match Bool.or(sorted(first.answers, []) == sorted(answered(before, first), []), Bool.and(quiet(first.answers), quiet(answered(before, first))))
+            true -> fresh(rest, before, all)
+            false -> fresh(rest, before, List.prepend(Change(who = first.who, what = [first.label + heard(first.answers)]), all))
+
+verify fresh
+    fresh([], [], []) => []
+
+fn answered(all: List<Machine.Seen>, one: Machine.Seen) -> List<String>
+    ? "What was the answer? Nobody said anything: no."
+    match all
+        [] -> ["no"]
+        [first, ..rest] -> match Bool.and(first.who == one.who, first.label == one.label)
+            true -> first.answers
+            false -> answered(rest, one)
+
+verify answered
+    answered([], Machine.Seen(who = "Ola", label = "a", answers = [])) => ["no"]
+
+fn quiet(answers: List<String>) -> Bool
+    ? "Nothing to say."
+    List.contains([["none"], ["hidden"], ["no"]], answers)
+
+verify quiet
+    quiet(["none"]) => true
+    quiet(["yes", "no"]) => false
+
+fn heard(answers: List<String>) -> String
+    ? "It is gone, or it is this or that."
+    match List.contains([["none"], ["hidden"]], answers)
+        true -> " is gone"
+        false -> " = " + String.join(sorted(answers, []), " or ")
+
+verify heard
+    heard(["b", "a"]) => " = a or b"
+
+fn sorted(all: List<String>, done: List<String>) -> List<String>
+    ? "In order."
+    match all
+        [] -> done
+        [first, ..rest] -> sorted(rest, placed(first, done))
+
+verify sorted
+    sorted(["b", "c", "a"], []) => ["a", "b", "c"]
+
+fn placed(one: String, all: List<String>) -> List<String>
+    ? "Before the first one that comes later."
+    match all
+        [] -> [one]
+        [first, ..rest] -> match one < first
+            true -> List.prepend(one, all)
+            false -> List.prepend(first, placed(one, rest))
+
+verify placed
+    placed("b", ["a", "c"]) => ["a", "b", "c"]
+
+fn gone(before: List<Machine.Seen>, now: List<Machine.Seen>, all: List<Change>) -> List<Change>
+    ? "What is not answered any more."
+    match before
+        [] -> all
+        [first, ..rest] -> match Bool.or(quiet(first.answers), there(now, first))
+            true -> gone(rest, now, all)
+            false -> gone(rest, now, List.prepend(Change(who = first.who, what = [first.label + " is gone"]), all))
+
+verify gone
+    gone([], [], []) => []
+
+fn there(all: List<Machine.Seen>, one: Machine.Seen) -> Bool
+    ? "Is it still answered?"
+    match all
+        [] -> false
+        [first, ..rest] -> Bool.or(Bool.and(first.who == one.who, first.label == one.label), there(rest, one))
+
+verify there
+    there([], Machine.Seen(who = "Ola", label = "a", answers = [])) => false
+
+fn lines(all: List<Change>, done: List<Change>) -> List<String>
+    ? "Everything about one person goes on one line."
+    match all
+        [] -> written(done)
+        [first, ..rest] -> lines(rest, joined(done, first))
+
+verify lines
+    lines([Change(who = "a", what = ["1"]), Change(who = "b", what = ["2"]), Change(who = "a", what = ["3"])], []) => ["    a: 1, 3", "    b: 2"]
+
+fn joined(all: List<Change>, one: Change) -> List<Change>
+    ? "Next to what is there about the same person."
+    match all
+        [] -> [one]
+        [first, ..rest] -> match first.who == one.who
+            true -> List.prepend(Change.update(first, what = List.concat(first.what, one.what)), rest)
+            false -> List.prepend(first, joined(rest, one))
+
+verify joined
+    joined([], Change(who = "a", what = [])) => [Change(who = "a", what = [])]
+
+fn written(all: List<Change>) -> List<String>
+    ? "Ready to print."
+    match all
+        [] -> []
+        [first, ..rest] -> List.prepend("    {first.who}: {String.join(first.what, ", ")}", written(rest))
+
+verify written
+    written([]) => []
+
+fn kept(story: Story) -> String
+    ? "How much is remembered at the end."
+    memory = story.memory
+    all = List.concat(where(story.game.machine, memory.at), List.concat(some(List.len(memory.things), "thing"), List.concat(some(List.len(Machine.textsKept(memory)), "text"), some(List.len(Machine.numbersKept(memory)), "number"))))
+    match all
+        [] -> "still remembered: nothing, it is all as at the start"
+        _ -> "still remembered: " + String.join(all, ", ")
+
+verify kept
+    kept(pots()) => "still remembered: nothing, it is all as at the start"
+    kept(tell(pots(), "put 5").story) => "still remembered: 1 number"
+    kept(tell(pots(), "open").story) => "still remembered: situation 2 of 2, which is final"
+
+fn some(count: Int, what: String) -> List<String>
+    ? "1 text, 2 texts"
+    match count
+        0 -> []
+        1 -> ["1 {what}"]
+        _ -> ["{count} {what}s"]
+
+verify some
+    some(2, "text") => ["2 texts"]
+
+fn where(machine: Machine.Machine, at: Int) -> List<String>
+    ? "Which situation it is, when it is not the start."
+    match at == machine.start
+        true -> []
+        false -> ["situation {numberOf(visits(machine), at, 1)} of {List.len(visits(machine))}{final(around(machine, at), at)}"]
+
+verify where
+    where(Machine.none(), 0) => []
+
+fn final(steps: List<Machine.Step>, at: Int) -> String
+    ? "Nothing leads out of it."
+    match steps
+        [] -> ", which is final"
+        [first, ..rest] -> match first.target == at
+            true -> final(rest, at)
+            false -> ""
+
+verify final
+    final([], 0) => ", which is final"
+
+fn numberOf(all: List<Visit>, at: Int, number: Int) -> Int
+    ? "In the order they are listed."
+    match all
+        [] -> 0
+        [first, ..rest] -> match first.at == at
+            true -> number
+            false -> numberOf(rest, at, number + 1)
+
+verify numberOf
+    numberOf([Visit(at = 4, way = []), Visit(at = 7, way = [])], 7, 1) => 2
+
+fn around(machine: Machine.Machine, at: Int) -> List<Machine.Step>
+    ? "Where one can go from here, leaving single things aside."
+    match Vector.get(machine.world.spots, at)
+        Option.None -> []
+        Option.Some(spot) -> shared(spot.steps, machine.world.moves)
+
+verify around
+    around(Machine.none(), 0) => []
+
+fn shared(steps: List<Machine.Step>, moves: Vector<Program.Move>) -> List<Machine.Step>
+    ? "Events that are not about one thing."
+    match steps
+        [] -> []
+        [first, ..rest] -> match Vector.get(moves, first.event)
+            Option.None -> shared(rest, moves)
+            Option.Some(move) -> match move.about
+                true -> shared(rest, moves)
+                false -> List.prepend(first, shared(rest, moves))
+
+verify shared
+    shared([], Vector.fromList([])) => []
+
+fn visits(machine: Machine.Machine) -> List<Visit>
+    ? "Every situation with the shortest way to it."
+    visiting(machine, [Visit(at = machine.start, way = [])], [], {machine.start => true}, [])
+
+verify visits
+    visits(Machine.none()) => [Visit(at = 0, way = [])]
+
+fn visiting(machine: Machine.Machine, front: List<Visit>, back: List<Visit>, seen: Map<Int, Bool>, all: List<Visit>) -> List<Visit>
+    ? "The nearest first."
+    match front
+        [] -> match back
+            [] -> List.reverse(all)
+            _ -> visiting(machine, List.reverse(back), [], seen, all)
+        [first, ..rest] -> onward(machine, around(machine, first.at), first, rest, back, seen, List.prepend(first, all))
+
+verify visiting
+    visiting(Machine.none(), [], [], {}, []) => []
+
+fn onward(machine: Machine.Machine, steps: List<Machine.Step>, from: Visit, front: List<Visit>, back: List<Visit>, seen: Map<Int, Bool>, all: List<Visit>) -> List<Visit>
+    ? "Those not seen yet go to the back of the line."
+    match steps
+        [] -> visiting(machine, front, back, seen, all)
+        [first, ..rest] -> match Map.has(seen, first.target)
+            true -> onward(machine, rest, from, front, back, seen, all)
+            false -> onward(machine, rest, from, front, List.prepend(Visit(at = first.target, way = List.concat(from.way, [called(machine, first.event)])), back), Map.set(seen, first.target, true), all)
+
+verify onward
+    onward(Machine.none(), [], Visit(at = 0, way = []), [], [], {}, []) => []
+
+fn called(machine: Machine.Machine, event: Int) -> String
+    ? "The event, with N in place of a number."
+    match List.drop(machine.world.page.buttons, event)
+        [] -> ""
+        [first, .._] -> String.replace(first.name, "#", "")
+
+verify called
+    called(pots().game.machine, 0) => "put N"
+
+fn listed(game: Web.Game) -> List<String>
+    ? "Every situation: how to get there, what is answered there, where one can go."
+    all = visits(game.machine)
+    List.concat(entries(game.machine, all, all, 1), theThings(game.machine))
+
+verify listed
+    listed(pots().game) => ["1. at the start", "    you: pot = a number", "    open -> 2", "    stays here: put N", "2. open", "    you: pot = a number", "    stays here: put N, take N, open"]
+
+fn entries(machine: Machine.Machine, left: List<Visit>, all: List<Visit>, number: Int) -> List<String>
+    ? "One after another."
+    match left
+        [] -> []
+        [first, ..rest] -> List.concat(entry(machine, first, all, number), entries(machine, rest, all, number + 1))
+
+verify entries
+    entries(Machine.none(), [], [], 1) => []
+
+fn entry(machine: Machine.Machine, one: Visit, all: List<Visit>, number: Int) -> List<String>
+    ? "One situation."
+    steps = around(machine, one.at)
+    List.prepend("{number}. {way(one.way)}", List.concat(lines(shows(machine, one.at), []), List.concat(leading(machine, steps, one.at, all), staying(machine, steps, one.at, []))))
+
+verify entry
+    entry(Machine.none(), Visit(at = 0, way = []), [], 1) => ["1. at the start"]
+
+fn way(events: List<String>) -> String
+    ? "What to do to get there."
+    match events
+        [] -> "at the start"
+        _ -> String.join(events, ", ")
+
+verify way
+    way(["a", "b"]) => "a, b"
+
+fn shows(machine: Machine.Machine, at: Int) -> List<Change>
+    ? "The answers there."
+    match Vector.get(machine.world.spots, at)
+        Option.None -> []
+        Option.Some(spot) -> showing(spot.answers, machine.world.page.asked)
+
+verify shows
+    shows(Machine.none(), 0) => []
+
+fn showing(all: List<List<Program.Said>>, asked: List<Program.Asked>) -> List<Change>
+    ? "Only those that say something."
+    match all
+        [] -> []
+        [first, ..rest] -> match asked
+            [] -> []
+            [one, ..others] -> match Bool.or(first == [], quiet(kinds(first)))
+                true -> showing(rest, others)
+                false -> List.prepend(Change(who = one.who, what = ["{one.text} = {several(kinds(first))}"]), showing(rest, others))
+
+verify showing
+    showing([], []) => []
+
+fn kinds(all: List<Program.Said>) -> List<String>
+    ? "What each answer looks like before anything is known."
+    match all
+        [] -> []
+        [first, ..rest] -> List.prepend(kindOf(first), kinds(rest))
+
+verify kinds
+    kinds([Program.Said.Word("yes"), Program.Said.Carried(0, true)]) => ["yes", "a text"]
+
+fn kindOf(said: Program.Said) -> String
+    ? "A number or a text is only known when the program runs."
+    match said
+        Program.Said.Word(text) -> text
+        Program.Said.Count([], known) -> String.fromInt(known)
+        Program.Said.Count(_, _) -> "a number"
+        Program.Said.Check(_, _, _) -> "depends on a number"
+        Program.Said.Carried(_, _) -> "a text"
+
+verify kindOf
+    kindOf(Program.Said.Count([], 3)) => "3"
+
+fn several(all: List<String>) -> String
+    ? "This or that."
+    texts = List.len(only(all, "a text"))
+    match texts > 1
+        false -> String.join(List.reverse(once(all, [])), " or ")
+        true -> String.replace(String.join(List.reverse(once(all, [])), " or "), "a text", "one of {texts} texts")
+
+verify several
+    several(["a text", "none", "a text"]) => "one of 2 texts or none"
+
+fn only(all: List<String>, one: String) -> List<String>
+    ? "The ones like this."
+    match all
+        [] -> []
+        [first, ..rest] -> match first == one
+            true -> List.prepend(first, only(rest, one))
+            false -> only(rest, one)
+
+verify only
+    only(["a", "b"], "a") => ["a"]
+
+fn once(all: List<String>, done: List<String>) -> List<String>
+    ? "Nothing twice."
+    match all
+        [] -> done
+        [first, ..rest] -> match List.contains(done, first)
+            true -> once(rest, done)
+            false -> once(rest, List.prepend(first, done))
+
+verify once
+    once(["a", "a"], []) => ["a"]
+
+fn leading(machine: Machine.Machine, steps: List<Machine.Step>, at: Int, all: List<Visit>) -> List<String>
+    ? "Events that change the situation."
+    match steps
+        [] -> []
+        [first, ..rest] -> match first.target == at
+            true -> leading(machine, rest, at, all)
+            false -> List.prepend("    {called(machine, first.event)} -> {numberOf(all, first.target, 1)}", leading(machine, rest, at, all))
+
+verify leading
+    leading(Machine.none(), [], 0, []) => []
+
+fn staying(machine: Machine.Machine, steps: List<Machine.Step>, at: Int, done: List<String>) -> List<String>
+    ? "Events after which it is the same."
+    match steps
+        [] -> match done
+            [] -> []
+            _ -> ["    stays here: {String.join(List.reverse(done), ", ")}"]
+        [first, ..rest] -> match first.target == at
+            true -> staying(machine, rest, at, List.prepend(called(machine, first.event), done))
+            false -> staying(machine, rest, at, done)
+
+verify staying
+    staying(Machine.none(), [], 0, ["a", "b"]) => ["    stays here: b, a"]
+
+fn theThings(machine: Machine.Machine) -> List<String>
+    ? "Each has situations of its own."
+    match machine.world.page.book.thing
+        "" -> []
+        thing -> ["", "Every {thing} is in one of {made(machine, 0)} situations of its own, not listed here."]
+
+verify theThings
+    theThings(Machine.none()) => []
+
+fn made(machine: Machine.Machine, at: Int) -> Int
+    ? "How many there are."
+    match Vector.get(machine.world.spots, at)
+        Option.None -> 0
+        Option.Some(spot) -> match spot.made
+            true -> 1 + made(machine, at + 1)
+            false -> made(machine, at + 1)
+
+verify made
+    made(Machine.none(), 0) => 0

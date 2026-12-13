@@ -1,0 +1,177 @@
+module Pomny
+    intent =
+        "Runs .pomny programs in a terminal."
+        "demo letter  |  run program.pomny [--events history.txt]  |  check program.pomny  |  situations program.pomny"
+    exposes [main]
+    depends [Talk, Web]
+    effects [Args.get, Console.print, Console.readLine, Disk.exists, Disk.listDir, Disk.readText]
+
+fn main() -> Result<Unit, String>
+    ? "What was asked for."
+    ! [Args.get, Console.print, Console.readLine, Disk.exists, Disk.listDir, Disk.readText]
+    match Args.get()
+        ["demo", name] -> demo(name)
+        ["demo"] -> demo("")
+        ["run", path] -> typed(Talk.begin(opened(path)?))
+        ["run", path, "--events", events] -> played(opened(path)?, Disk.readText(events)?)
+        ["check", path] -> checked(opened(path)?)
+        ["situations", name] -> listed(opened(example(name, Disk.exists(name)))?)
+        _ -> Result.Err(usage())
+
+fn usage() -> String
+    ? "How to ask."
+    "say one of: demo NAME, run PROGRAM, run PROGRAM --events FILE, check PROGRAM, situations PROGRAM"
+
+verify usage
+    String.contains(usage(), "demo") => true
+
+fn example(name: String, exists: Bool) -> String
+    ? "A file, or the name of an example."
+    match exists
+        true -> name
+        false -> "examples/{name}.pomny"
+
+verify example
+    example("letter", false) => "examples/letter.pomny"
+    example("a.pomny", true) => "a.pomny"
+
+fn opened(path: String) -> Result<Web.Game, String>
+    ? "Read a program and find its situations."
+    ! [Disk.readText]
+    ready(path, Web.open(Disk.readText(path)?))
+
+fn ready(path: String, game: Web.Game) -> Result<Web.Game, String>
+    ? "Or say what is wrong with it."
+    match game.why
+        "" -> Result.Ok(game)
+        why -> Result.Err("{path}: {why}")
+
+verify ready
+    ready("a.pomny", Web.open("happen a")) => Result.Err("a.pomny: nobody asks anything, so there is nothing to remember; add an 'ask'")
+
+fn demo(name: String) -> Result<Unit, String>
+    ? "The program first, then what happens."
+    ! [Console.print, Disk.listDir, Disk.readText]
+    names = demos(Disk.listDir("examples")?, [])
+    match List.contains(names, name)
+        false -> Result.Err("examples: " + String.join(names, ", "))
+        true -> shown(example(name, false), Disk.readText(example(name, false))?, Disk.readText("examples/{name}.events")?)
+
+fn shown(path: String, text: String, events: String) -> Result<Unit, String>
+    ? "With a line in between."
+    ! [Console.print]
+    Console.print(String.trim(text) + "\n\n" + "------------------------------------------------------------")
+    played(ready(path, Web.open(text))?, events)
+
+fn demos(files: List<String>, done: List<String>) -> List<String>
+    ? "Examples with a list of events."
+    match files
+        [] -> done
+        [first, ..rest] -> match String.endsWith(first, ".events")
+            true -> demos(rest, placed(String.replace(first, ".events", ""), done))
+            false -> demos(rest, done)
+
+verify demos
+    demos(["b.events", "a.events", "c.pomny"], []) => ["a", "b"]
+
+fn placed(one: String, all: List<String>) -> List<String>
+    ? "In order."
+    match all
+        [] -> [one]
+        [first, ..rest] -> match one < first
+            true -> List.prepend(one, all)
+            false -> List.prepend(first, placed(one, rest))
+
+verify placed
+    placed("b", ["a", "c"]) => ["a", "b", "c"]
+
+fn played(game: Web.Game, events: String) -> Result<Unit, String>
+    ? "Line by line, then what is left."
+    ! [Console.print]
+    Console.print(String.join(story(Talk.begin(game), String.split(events, "\n"), []), "\n"))
+    Result.Ok(Unit)
+
+fn story(now: Talk.Story, lines: List<String>, done: List<String>) -> List<String>
+    ? "Newest first while it grows."
+    match lines
+        [] -> List.reverse(List.prepend(Talk.kept(now), List.prepend("", done)))
+        [first, ..rest] -> match without(first)
+            "" -> story(now, rest, done)
+            line -> next(line, Talk.tell(now, line), rest, done)
+
+verify story
+    story(Talk.begin(Web.open("happen a\nask you : a ever")), ["a  -- first", ""], []) => ["> a", "    you: a ever = yes", "", "still remembered: situation 2 of 2, which is final"]
+
+fn next(line: String, told: Talk.Told, rest: List<String>, done: List<String>) -> List<String>
+    ? "The event, what it changed, and the others."
+    story(told.story, rest, List.concat(List.reverse(told.lines), List.prepend("> {line}{named(told.name)}", done)))
+
+verify next
+    next("a", Talk.tell(Talk.begin(Web.open("happen a\nask you : a ever")), "a"), [], []) => ["> a", "    you: a ever = yes", "", "still remembered: situation 2 of 2, which is final"]
+
+fn named(name: String) -> String
+    ? "How to call the new thing."
+    match name
+        "" -> ""
+        _ -> "   (this is {name})"
+
+verify named
+    named("n1") => "   (this is n1)"
+
+fn without(line: String) -> String
+    ? "No comments."
+    match String.split(line, "--")
+        [] -> ""
+        [first, .._] -> String.trim(first)
+
+verify without
+    without("a 1 -- well") => "a 1"
+
+fn typed(now: Talk.Story) -> Result<Unit, String>
+    ? "Events typed by somebody, until there are no more."
+    ! [Console.print, Console.readLine]
+    match Console.readLine()
+        Result.Err(_) -> ended(now)
+        Result.Ok(line) -> match without(line)
+            "" -> typed(now)
+            event -> answered(Talk.tell(now, event))
+
+fn ended(now: Talk.Story) -> Result<Unit, String>
+    ? "What is left."
+    ! [Console.print]
+    Console.print("\n" + Talk.kept(now))
+    Result.Ok(Unit)
+
+fn answered(told: Talk.Told) -> Result<Unit, String>
+    ? "Say it at once and wait for the next one."
+    ! [Console.print, Console.readLine]
+    print(List.concat(naming(told.name), told.lines))
+    typed(told.story)
+
+fn naming(name: String) -> List<String>
+    ? "The new thing, on a line of its own."
+    match name
+        "" -> []
+        _ -> ["    this is {name}"]
+
+verify naming
+    naming("") => []
+
+fn print(lines: List<String>) -> Unit
+    ? "One after another."
+    ! [Console.print]
+    match lines
+        [] -> Unit
+        _ -> Console.print(String.join(lines, "\n"))
+
+fn checked(game: Web.Game) -> Result<Unit, String>
+    ? "Only whether it is all right."
+    ! [Console.print]
+    Console.print("ok: {Vector.len(game.machine.world.spots)} situations worth telling apart")
+    Result.Ok(Unit)
+
+fn listed(game: Web.Game) -> Result<Unit, String>
+    ? "Every situation there is."
+    ! [Console.print]
+    Console.print(String.join(Talk.listed(game), "\n"))
+    Result.Ok(Unit)
