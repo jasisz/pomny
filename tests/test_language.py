@@ -1,6 +1,7 @@
 """python3 -m unittest"""
 import os
 import pathlib
+import random
 import subprocess
 import sys
 import unittest
@@ -8,6 +9,7 @@ import unittest
 from pomny import Memory, PomnyError, Program, World
 from pomny.syntax import HIDDEN, NO, NONE, YES
 from .compare import compare
+from .history import History
 from .random_programs import random_program
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -237,6 +239,27 @@ ask
             self.assertEqual(w.remembers()["numbers"], kept, event)
         compare(source, SECONDS)
 
+    def test_what_can_still_happen(self):
+        """The engine looks at its situations; the full history tries out every order of the next events."""
+        rng, said = random.Random(5), {YES: 0, NO: 0}
+        for _ in range(800):
+            fact = lambda: rng.choice(["not ", ""]) + rng.choice([f"{x} ever" for x in "abcd"] + [f"({x} since last {y})" for x in "abcd" for y in "abcd" if x != y])
+            guard = lambda: rng.choice(["", f" if {fact()}", f" if {fact()} and {fact()}", f" if {fact()} or {fact()}"])
+            source = "happen\n" + "".join(f"    {e}{guard()}\n" for e in "abcd") + "ask user : a still possible\n"
+            memory = Memory(Program(source))
+            w, full = World(memory), History(memory.program)
+            full.far = 5
+            for e in [""] + rng.choices("abcd", k=6):
+                if e and not w.may((e,)):
+                    continue
+                if e:
+                    w.happen((e,))
+                    full.add((e,))
+                answer, = w.answers()["user", "a still possible"]
+                said[answer] += 1
+                self.assertEqual((answer,), full.answers()["user", "a still possible"], f"{source}after {full.events}")
+        self.assertGreater(min(said.values()), 30, said)
+
     def test_somebody_can_say_no(self):
         """A text or a value that looks like an answer of the language is still only what somebody wrote."""
         source = "kind T\nhappen say T\nask user : T of last say, say ever"
@@ -265,6 +288,9 @@ class Refused(unittest.TestCase):
         "surely or maybe": "kind U = Ola, Jan\napart U until sync\nhappen\n  on U\n  off U if on since last off\n  sync\nask U : on ever",
         "defined through itself": "happen a\nword x = not x\nask user : x",
         "nobody asks": "happen a",
+        "can only be asked about": "happen\n  a if b still possible\n  b\nask user : a ever",
+        "depends on a number": "kind N = 1..\nhappen\n  put N\n  win if pot >= 10\nword pot = sum of N over put\nask user : win still possible",
+        "together with 'apart' yet": "kind U = Ola, Jan\napart U until sync\nhappen\n  on U\n  sync\nask U : on still possible",
         "put the condition on what you do afterwards": "kind U = Ola, Jan\napart U until sync\nhappen\n  on U\n  sync if on ever\nask U : on ever",
         "put it under 'always'": "kind U = Ola, Jan\napart U until sync\nuntil leave\n  happen\n    leave U\n    sync\nask U : leave ever",
         "already yes or no": "kind V = yes, no\nhappen put V\nask user : put ever is yes",

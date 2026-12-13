@@ -91,6 +91,8 @@ class History:
                 if any(fits(e, q, thing) for q in x[2]):
                     return NO
             return NO
+        if k == "still":
+            return YES if self.ahead(x[1], self.far) else NO
         if k == "mode":
             vs = self.possible(x[2], me, thing, args, events)
             if x[1] == "surely":
@@ -138,6 +140,21 @@ class History:
         if k == "cmp":
             return YES if {">=": a >= b, "<=": a <= b, ">": a > b, "<": a < b}[x[1]] else NO
         return str({"plus": a + b, "minus": a - b, "gap": abs(a - b)}[k])
+
+    far = 3                                   # how many events to try before saying that something can't happen any more
+
+    def ahead(self, patterns, steps):
+        """Try out every order of the next events, one by one."""
+        can = [e for e in self.p.events if self.may(e)]
+        if any(fits(e, q, None) for e in can for q in patterns):
+            return True
+        for e in can if steps else ():
+            self.events.append(e)
+            found = self.ahead(patterns, steps - 1)
+            self.events.pop()
+            if found:
+                return True
+        return False
 
     def may(self, e):
         p = self.p

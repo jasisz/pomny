@@ -272,10 +272,11 @@ ending
     E-ed      = E ever                      -- it happened, whatever came later
     E(U)-ing  = E U since last leave U      -- it happened and it still lasts
     E-er      = U of last E                 -- who did it last
+    E-able    = E still possible            -- it can happen, now or one day
     W-un      = not W
 
 ask
-    anyone : love(Ola)-ed, love(Ola)-ing, love(Jan)-ed-un, propose-er
+    anyone : love(Ola)-ed, love(Ola)-ing, love(Jan)-ed-un, propose-er, propose-able
 ```
 
 Running `python3 -m pomny demo grammar` prints:
@@ -286,7 +287,7 @@ Running `python3 -m pomny demo grammar` prints:
 > love Jan
     anyone: love(Jan)-ed-un = no
 > propose Jan
-    anyone: propose-er = Jan
+    anyone: propose-er = Jan, propose-able = no
 > leave Jan
 > leave Ola
     anyone: love(Ola)-ing = no
@@ -294,7 +295,7 @@ Running `python3 -m pomny demo grammar` prints:
 still remembered: situation 21 of 21
 ```
 
-`love(Ola)-ed` stays true after Ola leaves, `love-ing(Ola)` does not. Nobody had to define a proposer either: `-er` on `propose` is whoever proposed last. Endings are read from the left, each one working on everything before it, so `love(Jan)-ed-un` means that Jan has never loved.
+`love(Ola)-ed` stays true after Ola leaves, `love-ing(Ola)` does not. `propose-er` is whoever proposed last. `propose-able` looks ahead: after the first proposal it is `no` for good, and knowing that takes no extra memory. Endings are read from the left, each one working on everything before it, so `love(Jan)-ed-un` means that Jan has never loved.
 
 ## Reading the language
 
@@ -306,6 +307,7 @@ still remembered: situation 21 of 21
 | `ask` | Says what may be asked, and by whom or what. |
 | `until` / `always` | An `until` block ends at the named event. An `always` block stays active. |
 | `apart` | Devices, servers or people each see only their own events until the named event brings them together. That event can't have a condition. |
+| `E still possible` | `E` can happen, now or after something else. Only in questions, and not yet with `apart`. |
 | `surely` / `maybe` | A condition holds in every possible situation / at least one possible situation. |
 | `so far` | Accepts a numeric check against the local view before synchronization. |
 | `visible while` | Shows an answer only while its visibility condition holds. |

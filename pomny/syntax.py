@@ -4,6 +4,7 @@ Expressions are plain tuples. A pattern is (event, ((argument index, value), ...
   ("const", v)  ("arg", name)                an argument without a list of values, known only when the event happens
   ("last", ((event, binds, index), ...))     the argument of the latest matching event
   ("since", patterns, resets)                some pattern happened after every reset; no resets means "ever"
+  ("still", patterns)                        some pattern can happen now or one day
   ("if", x, cond)  ("visible", x, cond)      otherwise NONE / otherwise HIDDEN
   ("mode", "surely" | "maybe", x)
   ("count", x)  ("sum", tokens, pattern, resets, env)
@@ -25,7 +26,7 @@ NONE, HIDDEN, YES, NO = Mark
 THING = "@"        # stands for "some thing made with `new`" while the program is analysed
 OPEN = "#"         # stands for "some value" of a kind without a list
 TOKEN = re.compile(r">=|<=|[<>]|\w+(?:-\w+)*|-\w+(?:-\w+)*|[-+(),:]")
-RESERVED = {"last", "since", "ever", "if", "while", "visible", "and", "or", "not", "is", "surely", "maybe", "number", "sum", "of", "with", "over", "so", "far", "each", "highest", "gap", "new", "like", "until", "always", "apart"}
+RESERVED = {"last", "since", "ever", "if", "while", "visible", "and", "or", "not", "is", "surely", "maybe", "number", "sum", "of", "with", "over", "so", "far", "each", "highest", "gap", "new", "like", "until", "always", "apart", "still", "possible"}
 
 
 class PomnyError(Exception):
@@ -379,7 +380,7 @@ class Program:
     def uncertain(self, x):
         """Can the answer be "I don't know"?"""
         k = x[0]
-        if k in ("mode", "const", "count", "sum", "arg", "open"):
+        if k in ("mode", "const", "count", "sum", "arg", "open", "still"):
             return False
         if k == "visible":
             return True
@@ -407,6 +408,9 @@ class Program:
     def _check(self):
         for e, g in self.guards.items():
             self._decision(g, f"may '{e[0]}' happen?")
+        asked = [id(x) for qs in self.questions.values() for x in qs.values()]
+        for x in self.roots():
+            self._future(x, id(x) in asked)
         for x in self.roots():
             for y in walk(x):
                 k = y[0]
@@ -473,7 +477,7 @@ class Program:
 
     def _yes_or_no(self, x):
         k = x[0]
-        return k in ("since", "is", "and", "or", "not", "mode", "cmp") or x == ("const", YES) or k in ("if", "visible") and self._yes_or_no(x[1])
+        return k in ("since", "still", "is", "and", "or", "not", "mode", "cmp") or x == ("const", YES) or k in ("if", "visible") and self._yes_or_no(x[1])
 
     def _conditions_only(self, x):
         for y in walk(x):
@@ -501,6 +505,18 @@ class Program:
             raise PomnyError(f"{what} depends on a number here; numbers can only be compared in the condition of an event")
         if self.uncertain(x):
             raise PomnyError(f"{what} the answer can be \"I don't know\"; say what to do then, with surely or maybe")
+
+    def _future(self, x, asked):
+        for y in walk(x):
+            if y[0] == "count" and any(z[0] == "still" for z in walk(y)):
+                raise PomnyError("'still possible' can't be used inside 'number of'")
+            if y[0] == "still":
+                if not asked:
+                    raise PomnyError("'still possible' can only be asked about; what may happen can't depend on what may happen later")
+                if self.apart:
+                    raise PomnyError("'still possible' does not work together with 'apart' yet")
+                if any(q[0] != self.maker and self.thing in self.arg_kinds[q[0]] for q in y[1]):
+                    raise PomnyError(f"'still possible' does not work for what happens to a {self.thing} yet")
 
     def _about_one_thing(self, x):
         if x[0] == "sum":
@@ -692,6 +708,9 @@ class Parser:
             a = self.patterns()
             if self.skip("ever"):
                 return ("since", a, ())
+            if self.skip("still"):
+                self.take("possible")
+                return ("still", a)
             if self.peek() in (None, ")", ",", "and", "or", "is"):
                 raise PomnyError(f"'{self.event(t)}' is an event, not a word; say what you ask about it, like: {self.event(t)} ever")
             self.take("since"); self.skip("last")
@@ -701,7 +720,7 @@ class Parser:
             return ("arg", v[1]) if isinstance(v, tuple) else ("const", v)
         if t is None or t in RESERVED or not re.match(r"\w", t):
             raise PomnyError(f"expected a word{f', found {t!r}' if t else ''} in: {self.text.strip()}")
-        if self.peek(1) in ("ever", "since"):
+        if self.peek(1) in ("ever", "since", "still"):
             self.not_event(t)
         return self.resolve(self.name())
 

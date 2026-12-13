@@ -149,16 +149,7 @@ class Memory:
         while todo:
             state = todo.popleft()
             views = self._views(state)
-            obs = {}
-            for person, questions in p.questions.items():
-                d = p.asker(person)
-                for label, x in questions.items():
-                    gone = p.closes.get((person, label))
-                    if not gone or self._values(gone, d, views) != {YES}:
-                        obs[person, label] = tuple(sorted(self._values(x, d, views), key=repr))
             self.made.append(state[0])
-            self.thing_obs.append({k: v for k, v in obs.items() if THING in k[1]})
-            self.shared_obs.append({k: v for k, v in obs.items() if THING not in k[1]})
             self.counted.append({(c, d): int(self._values(c[1], d, views) == {YES}) for c in self.counts for d in range(len(views))})
             steps, weights, conditions, blocked, whys = {}, {}, {}, {}, {}
             for e in p.events:
@@ -194,6 +185,54 @@ class Memory:
             self.blocked.append(blocked)
             self.whys.append(whys)
         self.explored = len(ids)
+        self._ask(list(ids))
+
+    def _ask(self, states):
+        """Every answer in every state. Nothing has to be remembered for the future: it follows from the state."""
+        p = self.program
+        ahead = {y: self._ahead(y[1]) for qs in p.questions.values() for x in qs.values() for y in walk(x) if y[0] == "still"}
+
+        def told(x, i):
+            if not isinstance(x, tuple):
+                return x
+            return ("const", YES if i in ahead[x] else NO) if x in ahead else tuple(told(y, i) for y in x)
+        for i, state in enumerate(states):
+            views, obs = self._views(state), {}
+            for person, questions in p.questions.items():
+                d = p.asker(person)
+                for label, x in questions.items():
+                    gone = p.closes.get((person, label))
+                    if not gone or self._values(gone, d, views) != {YES}:
+                        obs[person, label] = tuple(sorted(self._values(told(x, i) if ahead else x, d, views), key=repr))
+            self.thing_obs.append({k: v for k, v in obs.items() if THING in k[1]})
+            self.shared_obs.append({k: v for k, v in obs.items() if THING not in k[1]})
+
+    def _ahead(self, patterns):
+        """The states from which one of these events can happen, now or after something else."""
+        p, size = self.program, range(len(self.next))
+
+        def reach(sure):
+            """Walking backwards. sure: without any step that depends on a number."""
+            back, good = [[] for _ in size], []
+            for i in size:
+                for e, (k, _) in self.next[i].items():
+                    if sure and self.conditions[i][e]:
+                        continue
+                    if any(matches(e, q) for q in patterns):
+                        good.append(i)
+                    if not p.about_thing(e):                      # what happens to one thing changes nothing for the others
+                        back[k].append(i)
+            seen, todo = set(good), deque(good)
+            while todo:
+                for i in back[todo.popleft()]:
+                    if i not in seen:
+                        seen.add(i)
+                        todo.append(i)
+            return seen
+        sure = reach(True)
+        if any(not self.made[i] for i in reach(False) - sure):
+            raise PomnyError(f"'{' or '.join(dict.fromkeys(q[0] for q in patterns))} still possible' depends on a number, and that can't be answered yet")
+        return sure
 
     def _live_texts(self):
         """A text is kept only while somebody can still be shown it."""
