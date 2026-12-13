@@ -251,7 +251,13 @@ Other pieces are just as old. Reading facts off events goes back to the [event c
 
 ## Status
 
-Pomny is an alpha. The engine is written in Python because the meaning still changes. The goal is to implement it in [Aver](https://github.com/jasisz/aver), a language with laws the compiler can prove. The first law to prove is that the derived memory gives the same answers as the full history.
+Pomny is an alpha. The engine is written in Python because the meaning still changes. It is moving to [Aver](https://github.com/jasisz/aver), a language with laws the compiler can prove. The part in [`aver/`](aver) already has proofs:
+
+- For programs with only yes/no words, including `if`, Aver finds the situations itself. A small check then accepts or rejects them. The proof covers the check: when it accepts, the answers and the allowed events are the same as with the full history.
+- Last values and sums read from memory are the same as those read from the full history. This part is not connected to the rest yet.
+- Two people living `apart` may each forget what they overwrote themselves. When they meet, the result is the same for every order in which their events could have happened.
+
+Nothing is proved about the Python engine, which is only tested. Whole programs with `apart`, things made with `new`, and `surely` and `maybe` are not in Aver yet, and Python still reads the `.pomny` files. There is no proof that the memory is the smallest possible.
 
 The number of possible situations can blow up. The limit is 200,000. Texts can be carried and shown, but their contents cannot be inspected. Only one kind of thing can be made with `new`, and an event can be about one of them at a time. Sums and counts can be shown, or compared in an event condition. A program that needs more is refused with a reason.
 
