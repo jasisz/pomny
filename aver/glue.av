@@ -63,13 +63,6 @@ verify go
     go([Way(event = 7, target = 0), Way(event = 8, target = 1)], 8) => 1
     go([], 8) => -1
 
-verify go law onlyFromSomewhere
-    given rows: List<Row> = [[Row(shows = [true, true, true], ways = [Way(event = 0, target = 0)])]]
-    given at: Int = [-1, 0, 1]
-    given event: Int = [1, 2]
-    when go(row(rows, at).ways, event) >= 0
-    at >= 0 holds
-
 fn walk(rows: List<Row>, start: Int, past: List<Int>) -> Int
     ? "The situation after a whole history, listed from the newest event. No memory here, only a number."
     match past
@@ -89,11 +82,30 @@ fn truth(program: Play.Program, seen: List<Seen>, memory: Play.World, events: Li
 verify truth
     truth(switch(), [], sample(true), [1]) => [Way(event = 1, target = -1)]
 
+fn total(ways: List<Way>) -> Bool
+    ? "Every event leads to a known situation."
+    match ways
+        [] -> true
+        [first, ..rest] -> Bool.and(first.target >= 0, total(rest))
+
+verify total
+    total([Way(event = 1, target = -1)]) => false
+
+fn inside(events: List<Int>, past: List<Int>) -> Bool
+    ? "Only events of the program were tried."
+    match past
+        [] -> true
+        [event, ..older] -> Bool.and(Forget.has(events, event), inside(events, older))
+
+verify inside
+    inside([0, 1], [1, 0]) => true
+    inside([0, 1], [2]) => false
+
 fn told(program: Play.Program, seen: List<Seen>, memory: Play.World, events: List<Int>, event: Int) -> Bool
-    ? "The true row either does not know this event or says where it leads."
-    match go(truth(program, seen, memory, events), event) == -1
-        true -> true
-        false -> go(truth(program, seen, memory, events), event) == place(seen, Play.step(program, memory, event))
+    ? "A total true row says where every event leads, and it is a known situation."
+    match Bool.and(Forget.has(events, event), total(truth(program, seen, memory, events)))
+        false -> true
+        true -> Bool.and(go(truth(program, seen, memory, events), event) >= 0, go(truth(program, seen, memory, events), event) == place(seen, Play.step(program, memory, event)))
 
 verify told law always
     given program: Play.Program = [switch()]
@@ -155,10 +167,10 @@ verify both
     List.len(both()) => 2
 
 fn good(program: Play.Program, events: List<Int>, rows: List<Row>, seen: List<Seen>, todo: List<Seen>) -> Bool
-    ? "Every memory on the list has the row it deserves."
+    ? "Every memory on the list has the row it deserves, and no event leads out of the table."
     match todo
         [] -> true
-        [first, ..rest] -> Bool.and(row(rows, first.place) == honest(program, events, seen, first.memory), good(program, events, rows, seen, rest))
+        [first, ..rest] -> Bool.and(Bool.and(row(rows, first.place) == honest(program, events, seen, first.memory), total(truth(program, seen, first.memory, events))), good(program, events, rows, seen, rest))
 
 verify good
     good(switch(), [0, 1], toggle(), both(), both()) => true
@@ -169,7 +181,7 @@ fn settled(program: Play.Program, events: List<Int>, rows: List<Row>, seen: List
         false -> true
         true -> match place(todo, memory) == -1
             true -> true
-            false -> row(rows, place(todo, memory)) == honest(program, events, seen, memory)
+            false -> Bool.and(row(rows, place(todo, memory)) == honest(program, events, seen, memory), total(truth(program, seen, memory, events)))
 
 verify settled law always
     given program: Play.Program = [switch()]
@@ -183,13 +195,16 @@ verify settled law always
     settled(program, events, rows, seen, todo, memory) holds
 
 fn checked(program: Play.Program, events: List<Int>, rows: List<Row>, seen: List<Seen>, start: Int) -> Bool
-    ? "The check: the start is right, and everything seen has the row it deserves."
-    Bool.and(place(seen, Play.begin(program)) == start, good(program, events, rows, seen, seen))
+    ? "The check: every event is here, the start is right and known, and everything seen has the row it deserves."
+    Bool.and(Bool.and(events == Play.events(program), Bool.and(start >= 0, place(seen, Play.begin(program)) == start)), good(program, events, rows, seen, seen))
 
 verify checked
     checked(switch(), [0, 1], toggle(), both(), 0) => true
     checked(switch(), [0, 1], toggle(), both(), 1) => false
     checked(stuck(), [0, 1], toggle(), both(), 0) => false
+    checked(switch(), [0], toggle(), both(), 0) => false
+    checked(switch(), [0, 1], [], [], -1) => false
+    checked(switch(), [0, 1], [Row(shows = [false, true, true], ways = [Way(event = 0, target = -1), Way(event = 1, target = 0)])], [Seen(memory = sample(false), place = 0)], 0) => false
 
 fn same(left: Row, right: Row, event: Int) -> Bool
     ? "Equal rows answer alike and lead to the same place."
@@ -205,12 +220,10 @@ verify same law always
     same(left, right, event) holds
 
 fn guided(program: Play.Program, events: List<Int>, seen: List<Seen>, memory: Play.World, known: Row, event: Int) -> Bool
-    ? "A deserved row leads where the memory goes, or does not know the event."
-    match known == honest(program, events, seen, memory)
+    ? "A deserved row leads where the memory goes."
+    match Bool.and(known == honest(program, events, seen, memory), Bool.and(Forget.has(events, event), total(truth(program, seen, memory, events))))
         false -> true
-        true -> match go(known.ways, event) == -1
-            true -> true
-            false -> go(known.ways, event) == place(seen, Play.step(program, memory, event))
+        true -> Bool.and(go(known.ways, event) >= 0, go(known.ways, event) == place(seen, Play.step(program, memory, event)))
 
 verify guided law always
     given program: Play.Program = [switch()]
@@ -225,12 +238,10 @@ verify guided law always
     guided(program, events, seen, memory, known, event) holds
 
 fn moved(program: Play.Program, events: List<Int>, rows: List<Row>, seen: List<Seen>, at: Int, memory: Play.World, event: Int) -> Bool
-    ? "One event takes a checked situation where it takes the memory, or the row does not know the event."
-    match Bool.and(good(program, events, rows, seen, seen), Bool.and(at >= 0, at == place(seen, memory)))
+    ? "One event takes a checked situation where it takes the memory."
+    match Bool.and(Bool.and(good(program, events, rows, seen, seen), Forget.has(events, event)), Bool.and(at >= 0, at == place(seen, memory)))
         false -> true
-        true -> match go(row(rows, at).ways, event) == -1
-            true -> true
-            false -> go(row(rows, at).ways, event) == place(seen, Play.step(program, memory, event))
+        true -> Bool.and(go(row(rows, at).ways, event) >= 0, go(row(rows, at).ways, event) == place(seen, Play.step(program, memory, event)))
 
 verify moved law always
     given program: Play.Program = [switch()]
@@ -263,12 +274,10 @@ verify trail law always
     trail(program, events, rows, seen, start, past) holds
 
 fn kept(program: Play.Program, events: List<Int>, rows: List<Row>, seen: List<Seen>, start: Int, past: List<Int>) -> Bool
-    ? "When the check passed, the situation is either unknown or the one this memory belongs to."
-    match checked(program, events, rows, seen, start)
+    ? "When the check passed, the situation is known and it is the one this memory belongs to."
+    match Bool.and(checked(program, events, rows, seen, start), inside(events, past))
         false -> true
-        true -> match walk(rows, start, past) < 0
-            true -> true
-            false -> walk(rows, start, past) == place(seen, Play.run(program, past))
+        true -> Bool.and(walk(rows, start, past) >= 0, walk(rows, start, past) == place(seen, Play.run(program, past)))
 
 fn followed(program: Play.Program, events: List<Int>, rows: List<Row>, seen: List<Seen>, start: Int, past: List<Int>) -> Bool
     ? "When every event moved us right, we are in the right place."
@@ -325,7 +334,7 @@ verify checked law nothingIsLost
     given start: Int = [0]
     given past: List<Int> = [[], [0], [1, 0], [0, 2]]
     when checked(program, events, rows, seen, start)
-    when walk(rows, start, past) >= 0
+    when inside(events, past)
     because kept(program, events, rows, seen, start, past)
     because answered(program, events, rows, seen, walk(rows, start, past), Play.run(program, past))
     using [kept.always, answered.always, Play.run.showsLikeHistory]

@@ -253,14 +253,14 @@ Other pieces are just as old. Reading facts off events goes back to the [event c
 
 Pomny is an alpha. The engine is written in Python because the meaning still changes. It is moving to [Aver](https://github.com/jasisz/aver), a language with laws the compiler can prove. The part in [`aver/`](aver) already has proofs:
 
-- For programs with only yes/no words, including `if`, Aver finds the situations itself. A small check then accepts or rejects them. The proof covers the check: when it accepts, the answers and the allowed events are the same as with the full history.
+- For programs with only yes/no words, including `if`, Aver finds the situations itself. A small check then accepts or rejects them. The proof covers the check: when it accepts, the answers and the allowed events are the same as with the full history, after any sequence of the program's events. Questions that end with `until` are not supported there yet.
 - Last values and sums read from memory are the same as those read from the full history. This part is not connected to the rest yet.
-- Two people living `apart` may each forget what they overwrote themselves. When they meet, the result is the same for every order in which their events could have happened.
+- In a model of two people living `apart`, each may forget what they overwrote themselves. Take any order in which their events could have happened: the values after they meet are the same as if nobody had forgotten anything. This is not connected to the rest yet either.
 
-Nothing is proved about the Python engine, which is only tested. Whole programs with `apart`, things made with `new`, and `surely` and `maybe` are not in Aver yet, and Python still reads the `.pomny` files. There is no proof that the memory is the smallest possible.
+Nothing is proved about the Python engine or about the translation from `.pomny` files, which are only tested. Whole programs with `apart`, things made with `new`, and `surely` and `maybe` are not in Aver yet, and Python still reads the `.pomny` files. There is no proof that the memory is the smallest possible.
 
-The number of possible situations can blow up. The limit is 200,000. Texts can be carried and shown, but their contents cannot be inspected. Only one kind of thing can be made with `new`, and an event can be about one of them at a time. Sums and counts can be shown, or compared in an event condition. A program that needs more is refused with a reason.
+The number of possible situations can blow up. The Python engine stops at 200,000. Texts can be carried and shown, but their contents cannot be inspected. Only one kind of thing can be made with `new`, and an event can be about one of them at a time. Sums and counts can be shown, or compared in an event condition. A program that needs more is refused with a reason.
 
-There is no saving to disk and no network. Pomny simulates both sides of a missing link in one process. Memory is small, but it is not promised to be minimal.
+There is no saving to disk and no network. Pomny simulates both sides of a missing link in one process. Memory is not promised to be minimal, and it can grow with the number of live things and the length of their texts.
 
 Pomny today, aver-ever after.

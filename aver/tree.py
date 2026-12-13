@@ -38,6 +38,8 @@ def load(source):
     p = Program(source)
     if p.thing or p.apart or p.sums or p.open or p.minimum:
         raise PomnyError("Aver cannot run things, numbers or apart yet")
+    if p.closes:
+        raise PomnyError("Aver cannot run questions that end with 'until' yet")
     return p
 
 
@@ -94,5 +96,5 @@ fn start(small: Find.Small) -> Unit
 fn main() -> Unit
     ? "Find the situations, then run the events."
     ! [Console.print]
-    begin(Find.derive(source(), {list(range(len(p.events)))}))
+    begin(Find.derive(source()))
 '''

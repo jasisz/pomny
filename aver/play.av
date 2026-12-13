@@ -2,7 +2,7 @@ module Play
     intent =
         "Runs a Pomny program of yes/no words on the proved core."
         "A program is data: when each event is allowed, and what is asked. Events are numbered from 0."
-    exposes [Program, World, begin, step, answers, may, shows, lived, asks, tells, run]
+    exposes [Program, World, events, begin, step, answers, may, shows, lived, asks, tells, run]
     depends [Forget]
     effects []
 
@@ -13,6 +13,22 @@ record Program
 record World
     allowed: List<Forget.Memory>
     asked: List<Forget.Memory>
+
+fn events(program: Program) -> List<Int>
+    ? "The number of every event of the program."
+    numbers(program.allowed, 0)
+
+verify events
+    events(Program(allowed = [Forget.Word.Since([0], [1]), Forget.Word.Since([1], [0])], asked = [])) => [0, 1]
+
+fn numbers(conditions: List<Forget.Word>, from: Int) -> List<Int>
+    ? "One number for every condition."
+    match conditions
+        [] -> []
+        [_, ..rest] -> List.prepend(from, numbers(rest, from + 1))
+
+verify numbers
+    numbers([Forget.Word.Since([0], [1])], 3) => [3]
 
 fn begin(program: Program) -> World
     ? "Nothing has happened yet."
@@ -142,9 +158,30 @@ fn lived(program: Program, attempts: List<Int>) -> List<Int>
 verify lived
     lived(gate(), [1, 1, 0, 1]) => [1, 0]
 
+fn permits(conditions: List<Forget.Word>, past: List<Int>, event: Int) -> Bool
+    ? "Is this event allowed by the history? Its condition is found here on its own, not the way the memory does it."
+    match conditions
+        [] -> false
+        [first, ..rest] -> match event == 0
+            true -> Forget.ask(first, past)
+            false -> permits(rest, past, event - 1)
+
+verify permits
+    permits(gate().allowed, [], 0) => true
+    permits(gate().allowed, [], 1) => false
+    permits(gate().allowed, [0], 1) => true
+    permits(gate().allowed, [0], 2) => false
+
+verify nth law sameAsHistory
+    given words: List<Forget.Word> = [[], [Forget.Word.Since([0], [1]), Forget.Word.Since([1], [0])]]
+    given past: List<Int> = [[], [0], [1, 0]]
+    given event: Int = [-1, 0, 1, 2]
+    using []
+    nth(asks(words, past), event) => permits(words, past, event)
+
 fn admitted(program: Program, event: Int, past: List<Int>) -> List<Int>
     ? "Add the event when the history allows it."
-    match nth(asks(program.allowed, past), event)
+    match permits(program.allowed, past, event)
         true -> List.prepend(event, past)
         false -> past
 
@@ -162,8 +199,8 @@ verify may law sameFromHistory
     given program: Program = [gate()]
     given past: List<Int> = [[], [0], [1, 0]]
     given event: Int = [0, 1]
-    using [recalls.readsRight]
-    may(program, recalled(program, past), event) => nth(asks(program.allowed, past), event)
+    using [recalls.readsRight, nth.sameAsHistory]
+    may(program, recalled(program, past), event) => permits(program.allowed, past, event)
 
 verify step law oneAttempt
     given program: Program = [gate()]
