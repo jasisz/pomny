@@ -1,0 +1,104 @@
+module Beside
+    intent =
+        "Parts of a program that run next to each other, each with its own table. Nobody puts the tables together."
+        "When every table passed its check and no question or condition is left out, all of them together say what the whole history says."
+    exposes [Table, checked]
+    depends [Forget, Glue, Lives, Mix, Rows, Split, Whole]
+    effects []
+
+record Table
+    places: List<Int>
+    found: List<Whole.Found>
+    rows: List<Rows.Row>
+    ids: Map<Int, Glue.Seen>
+    seen: List<Glue.Seen>
+
+fn lamp() -> Table
+    ? "For the examples: one switch."
+    Table(places = [0], found = [], rows = Glue.toggle(), ids = Glue.all(), seen = [Glue.second(), Glue.second()])
+
+verify lamp
+    lamp().places => [0]
+
+fn places(tables: List<Table>) -> List<List<Int>>
+    ? "What each of them looks at."
+    match tables
+        [] -> []
+        [first, ..rest] -> List.prepend(first.places, places(rest))
+
+verify places
+    places([lamp()]) => [[0]]
+
+fn right(table: Table, program: Lives.Program) -> Bool
+    ? "Is this table right for its part?"
+    Whole.checked(Split.piece(table.places, program), Lives.events(program), table.found, table.rows, table.ids, table.seen)
+
+verify right
+    right(lamp(), Glue.switch().program) => true
+
+fn allRight(tables: List<Table>, program: Lives.Program) -> Bool
+    ? "And every table?"
+    match tables
+        [] -> true
+        [first, ..rest] -> match right(first, program)
+            true -> allRight(rest, program)
+            false -> false
+
+verify allRight
+    allRight([lamp()], Glue.switch().program) => true
+
+fn checked(program: Lives.Program, tables: List<Table>) -> Bool
+    ? "The whole check."
+    Bool.and(Split.fits(places(tables), program), allRight(tables, program))
+
+verify checked
+    checked(Glue.switch().program, [lamp()]) => true
+    checked(Glue.switch().program, []) => false
+
+fn shown(table: Table, past: List<Int>) -> List<Bool>
+    ? "What the table says after this history. Only a number is remembered on the way."
+    Rows.row(table.rows, Rows.walk(table.rows, Glue.get(table.ids, 0).place, past)).shows
+
+verify shown
+    shown(lamp(), []) => Lives.tells(Glue.switch().program, [])
+
+verify shown law ofPart
+    given table: Table = [lamp()]
+    given program: Lives.Program = [Glue.switch().program]
+    given attempts: List<Int> = [[], [0], [1, 0], [2]]
+    when right(table, program)
+    when Rows.inside(Lives.events(program), Lives.happened(program, attempts))
+    because Whole.lastWord(table.found, Split.piece(table.places, program), Lives.events(program), Lives.happened(program, attempts), table.rows, table.ids, table.seen, [])
+    because Whole.partTells(table.places, program, attempts)
+    using [Whole.lastWord.always, Whole.partTells.always]
+    shown(table, Lives.happened(program, attempts)) => Split.noticed(Split.piece(table.places, program), Lives.happened(program, attempts))
+
+fn together(tables: List<Table>, program: Lives.Program, past: List<Int>) -> List<Bool>
+    ? "What they say together: yes when nobody says no."
+    match tables
+        [] -> Split.yes(program.asked, program.acts)
+        [first, ..rest] -> Split.both(shown(first, past), together(rest, program, past))
+
+verify together
+    together([lamp()], Glue.switch().program, [0]) => Lives.tells(Glue.switch().program, [0])
+
+verify together law allParts
+    given tables: List<Table> = [[], [lamp()]]
+    given program: Lives.Program = [Glue.switch().program]
+    given attempts: List<Int> = [[], [0], [1, 0], [2]]
+    when allRight(tables, program)
+    when Rows.inside(Lives.events(program), Lives.happened(program, attempts))
+    induction tables
+    using [shown.ofPart]
+    together(tables, program, Lives.happened(program, attempts)) => Split.agreed(places(tables), program, Lives.happened(program, attempts))
+
+verify checked law nothingIsLost
+    given tables: List<Table> = [[lamp()], []]
+    given program: Lives.Program = [Glue.switch().program]
+    given attempts: List<Int> = [[], [0], [1, 0], [2]]
+    when checked(program, tables)
+    when Rows.inside(Lives.events(program), attempts)
+    because Whole.onlyThese(program, Lives.events(program), attempts)
+    because together(tables, program, Lives.happened(program, attempts)) == Split.agreed(places(tables), program, Lives.happened(program, attempts))
+    using [together.allParts, Whole.onlyThese.always, Split.agreed.theWhole]
+    together(tables, program, Lives.happened(program, attempts)) => Lives.tells(program, attempts)

@@ -3,7 +3,7 @@ module Pomny
         "Runs .pomny programs in a terminal."
         "demo letter  |  run program.pomny [--events history.txt]  |  check program.pomny  |  situations program.pomny"
     exposes [main, story]
-    depends [Talk, Web]
+    depends [Board, Talk, Web]
     effects [Args.get, Console.print, Console.readLine, Disk.exists, Disk.listDir, Disk.readText]
 
 fn main() -> Result<Unit, String>
@@ -119,13 +119,26 @@ verify named
     named("n1") => "   (this is n1)"
 
 fn without(line: String) -> String
-    ? "No comments."
-    match String.split(line, "--")
-        [] -> ""
-        [first, .._] -> String.trim(first)
+    ? "No comments. A comment starts with two dashes that stand alone, so a text may still have dashes inside."
+    String.trim(before(before(" {String.trim(line)} ", " -- "), "\t-- "))
 
 verify without
     without("a 1 -- well") => "a 1"
+    without("-- well") => ""
+    without("a 1 --") => "a 1"
+    without("a 1\t-- well") => "a 1"
+    without("say well--formed") => "say well--formed"
+    without("say git diff --stat") => "say git diff --stat"
+
+fn before(text: String, mark: String) -> String
+    ? "Everything in front of the mark, or all of it."
+    match String.split(text, mark)
+        [first, .._] -> first
+        [] -> text
+
+verify before
+    before("a-b-c", "-") => "a"
+    before("a", "-") => "a"
 
 fn typed(now: Talk.Story) -> Result<Unit, String>
     ? "Events typed by somebody, until there are no more."
@@ -167,8 +180,50 @@ fn print(lines: List<String>) -> Unit
 fn checked(game: Web.Game) -> Result<Unit, String>
     ? "Only whether it is all right."
     ! [Console.print]
-    Console.print("ok: {Vector.len(game.machine.world.spots)} situations worth telling apart")
+    Console.print("ok: {counted(Board.sizes(game.board))}")
     Result.Ok(Unit)
+
+fn counted(sizes: List<Int>) -> String
+    ? "How many situations there are, part by part."
+    match Board.telling(sizes)
+        [] -> "only one situation"
+        [size] -> "{size} situations worth telling apart"
+        [size, ..rest] -> "{List.len(rest) + 1} parts that have nothing to do with each other, with {shared(size, rest, sizes)}"
+
+verify counted
+    counted([1]) => "only one situation"
+    counted([1, 3]) => "3 situations worth telling apart"
+    counted([3, 2, 4]) => "3 parts that have nothing to do with each other, with 3, 2 and 4 situations"
+    counted([2, 2, 1]) => "2 parts that have nothing to do with each other, with 2 situations each"
+
+fn shared(size: Int, rest: List<Int>, sizes: List<Int>) -> String
+    ? "Said once when they are all the same."
+    match same(size, rest)
+        true -> "{size} situations each"
+        false -> "{said(Board.telling(sizes))} situations"
+
+verify shared
+    shared(2, [2], [2, 2]) => "2 situations each"
+
+fn same(size: Int, rest: List<Int>) -> Bool
+    ? "Is it always this many?"
+    match rest
+        [] -> true
+        [first, ..others] -> Bool.and(first == size, same(size, others))
+
+verify same
+    same(2, [2, 3]) => false
+
+fn said(sizes: List<Int>) -> String
+    ? "3, 2 and 4"
+    match sizes
+        [] -> ""
+        [size] -> "{size}"
+        [size, last] -> "{size} and {last}"
+        [size, ..rest] -> "{size}, {said(rest)}"
+
+verify said
+    said([3, 2, 4]) => "3, 2 and 4"
 
 fn listed(game: Web.Game) -> Result<Unit, String>
     ? "Every situation there is."

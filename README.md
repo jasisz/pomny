@@ -296,7 +296,7 @@ Running `./pomny demo grammar` prints:
 > leave Ola
     anyone: love(Ola)-ing = no
 
-still remembered: situation 21 of 21
+still remembered: situation 2 of 2 in part 1, situation 10 of 12 in part 2, situation 2 of 2 in part 3
 ```
 
 `love(Ola)-ed` stays true after Ola leaves, `love-ing(Ola)` does not. `propose-er` is whoever proposed last. `propose-able` looks ahead: after the first proposal it is `no` for good, and knowing that takes no extra memory. Endings are read from the left, each one working on everything before it, so `love(Jan)-ed-un` means that Jan has never loved.

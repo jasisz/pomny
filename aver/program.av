@@ -2,7 +2,7 @@ module Program
     intent =
         "Turns what was read into a program for the engine, which knows only yes and no."
         "Every other answer, every number to add and every limit becomes a few questions more. The tables here say how to read them back."
-    exposes [quoted, Thing, Part, Said, Button, Asked, Gain, Move, Flag, Page, make, empty]
+    exposes [quoted, Thing, Part, Said, Button, Asked, Gain, Move, Flag, Page, Places, make, page, pageWith, empty]
     depends [Text, Grammar, Worth, Reader, Apart, Lives]
     effects []
 
@@ -69,6 +69,8 @@ record Page
     sums: Int
     flags: List<Flag>
     book: Grammar.Book
+    places: Places
+    added: List<Grammar.Expr>
 
 record Sight
     draft: Reader.Draft
@@ -99,7 +101,7 @@ record Acts
 
 fn empty() -> Page
     ? "Nothing happens and nobody asks."
-    Page(program = Lives.Program(people = 0, places = 0, acts = [], asked = []), buttons = [], asked = [], moves = [], people = [], aheads = [], apart = false, own = [], sums = 0, flags = [], book = Reader.nothing().book)
+    Page(program = Lives.Program(people = 0, places = 0, acts = [], asked = []), buttons = [], asked = [], moves = [], people = [], aheads = [], apart = false, own = [], sums = 0, flags = [], book = Reader.nothing().book, places = Places(at = [], names = []), added = [])
 
 verify empty
     empty().sums => 0
@@ -112,17 +114,24 @@ verify make
     make("happen a") => Result.Err("nobody asks anything, so there is nothing to remember; add an 'ask'")
 
 fn page(found: Reader.Found) -> Result<Page, String>
-    ? "Find what is added up and what lies ahead, then ask about all of it."
-    sums = atoms(Reader.walk(List.concat(meanings(found.queries), limitsOf(found.needs)), []), true, [])
-    aheads = atoms(Reader.walk(meanings(found.queries), []), false, [])
-    all = efforts(found.draft, found.happenings, found.needs, sums)?
-    _sure = watched(found.draft, all, all)?
-    written(found, sums, aheads, all)
+    ? "A program that stands alone."
+    pageWith(found, Places(at = [], names = []))
 
 verify page
     page(Reader.Found(draft = Reader.nothing(), happenings = [], needs = [], queries = [])) => Result.Ok(empty())
 
-fn written(found: Reader.Found, sums: List<Grammar.Expr>, aheads: List<Grammar.Expr>, all: List<Effort>) -> Result<Page, String>
+fn pageWith(found: Reader.Found, places: Places) -> Result<Page, String>
+    ? "Find what is added up and what lies ahead, then ask about all of it. Facts that already have a place keep it."
+    sums = atoms(Reader.walk(List.concat(meanings(found.queries), limitsOf(found.needs)), []), true, [])
+    aheads = atoms(Reader.walk(meanings(found.queries), []), false, [])
+    all = efforts(found.draft, found.happenings, found.needs, sums)?
+    _sure = watched(found.draft, all, all)?
+    written(found, sums, aheads, all, places)
+
+verify pageWith
+    pageWith(Reader.Found(draft = Reader.nothing(), happenings = [], needs = [], queries = []), Places(at = [], names = [])) => Result.Ok(empty())
+
+fn written(found: Reader.Found, sums: List<Grammar.Expr>, aheads: List<Grammar.Expr>, all: List<Effort>, known: Places) -> Result<Page, String>
     ? "Give every fact a place and write the program down."
     draft = found.draft
     sight = Sight(draft = draft, sums = sums, args = [], carried = carriedIn(draft.book, Reader.walk(meanings(found.queries), []), []), side = 0)
@@ -130,13 +139,13 @@ fn written(found: Reader.Found, sums: List<Grammar.Expr>, aheads: List<Grammar.E
     flags = flagged(sums, 0, people)
     tasks = prepared(found.queries, sight, aheads)
     extra = List.concat(tasks, List.concat(counting(flags, sums, draft.book), efforted(draft, all, sums)))
-    words = built(wordsOf(extra), Places(at = [], names = []), [])?
+    words = built(wordsOf(extra), known, [])?
     conditions = built(plains(found.needs), words.places, [])?
     done = acts(draft, found.happenings, conditions.words, conditions.places.at, conditions.places.names, [])
-    Result.Ok(Page(program = Lives.Program(people = people, places = List.len(conditions.places.at), acts = done.acts, asked = posing(extra, words.words)), buttons = buttons(draft, found.happenings, found.needs), asked = labels(draft, tasks), moves = moves(all, sight), people = shown(draft, found.queries), aheads = eventsOf(aheads, found.happenings), apart = draft.apart != "", own = ownSums(sums, 0), sums = List.len(sums), flags = flags, book = draft.book))
+    Result.Ok(Page(program = Lives.Program(people = people, places = List.len(conditions.places.at), acts = done.acts, asked = posing(extra, words.words)), buttons = buttons(draft, found.happenings, found.needs), asked = labels(draft, tasks), moves = moves(all, sight), people = shown(draft, found.queries), aheads = eventsOf(aheads, found.happenings), apart = draft.apart != "", own = ownSums(sums, 0), sums = List.len(sums), flags = flags, book = draft.book, places = conditions.places, added = sums))
 
 verify written
-    written(Reader.Found(draft = Reader.nothing(), happenings = [], needs = [], queries = []), [], [], []) => page(Reader.Found(draft = Reader.nothing(), happenings = [], needs = [], queries = []))
+    written(Reader.Found(draft = Reader.nothing(), happenings = [], needs = [], queries = []), [], [], [], Places(at = [], names = [])) => page(Reader.Found(draft = Reader.nothing(), happenings = [], needs = [], queries = []))
 
 fn carriedIn(book: Grammar.Book, all: List<Grammar.Expr>, done: List<Grammar.Expr>) -> List<Grammar.Expr>
     ? "Every last text that somebody asks for."

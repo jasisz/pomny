@@ -3,12 +3,12 @@ module Web
         "What the page talks to: open a program, let things happen, look at what everyone sees."
         "The page holds the program and the memory, and never looks inside."
     exposes [Game, main, open, openUpTo, start, happen, may, names, view]
-    depends [Machine, Parts, Program]
+    depends [Board, Machine, Program]
     effects [Console.print, Disk.readText]
 
 record Game
     why: String
-    machine: Machine.Machine
+    board: Board.Board
 
 fn main() -> Unit
     ? "Not used by the page. It says what is in program.pomny."
@@ -23,44 +23,36 @@ verify open
     open("happen a").why => "nobody asks anything, so there is nothing to remember; add an 'ask'"
 
 fn openUpTo(text: String, most: Int) -> Game
-    ? "The same, giving up when there are too many situations to look through."
-    match ready(Program.make(text), most)
-        Result.Err(why) -> Game(why = why, machine = Machine.none())
-        Result.Ok(machine) -> Game(why = "", machine = machine)
+    ? "The same, giving up when a part has too many situations to look through."
+    match Board.open(text, most)
+        Result.Err(why) -> Game(why = why, board = Board.none())
+        Result.Ok(board) -> Game(why = "", board = board)
 
 verify openUpTo
     openUpTo("happen a\nask you : a ever", 1).why => "this program has more than 1 different situations; that is too many for this version"
     openUpTo("happen a\nask you : a ever", 2).why => ""
 
-fn ready(made: Result<Program.Page, String>, most: Int) -> Result<Machine.Machine, String>
-    ? "Find the situations."
-    page = made?
-    Machine.build(page, Parts.derive(page.program, most)?)
-
-verify ready
-    ready(Result.Err("no"), 5) => Result.Err("no")
-
-fn start(game: Game) -> Machine.Memory
+fn start(game: Game) -> List<Machine.Memory>
     ? "Before anything happened."
-    Machine.begin(game.machine)
+    Board.begin(game.board)
 
 verify start
-    start(open("")).at => 0
+    Board.places(start(open(""))) => [0]
 
-fn happen(game: Game, memory: Machine.Memory, event: String) -> Machine.Memory
+fn happen(game: Game, memory: List<Machine.Memory>, event: String) -> List<Machine.Memory>
     ? "The number of the event, then the name of the thing it happens to, then what comes with it. Tabs in between."
     match String.split(event, "\t")
         [] -> memory
-        [first, ..rest] -> Machine.happen(game.machine, memory, number(first), rest)
+        [first, ..rest] -> Board.happen(game.board, memory, number(first), rest)
 
 verify happen
     happen(open(""), start(open("")), "0") => start(open(""))
 
-fn may(game: Game, memory: Machine.Memory, event: String) -> Bool
+fn may(game: Game, memory: List<Machine.Memory>, event: String) -> Bool
     ? "Written the same way."
     match String.split(event, "\t")
         [] -> false
-        [first, ..rest] -> Machine.may(game.machine, memory, number(first), rest)
+        [first, ..rest] -> Board.may(game.board, memory, number(first), rest)
 
 verify may
     may(open(""), start(open("")), "0") => false
@@ -75,7 +67,7 @@ verify number
 fn names(game: Game) -> String
     ? "Everything that stays the same: people, questions and buttons, one on a line."
     match game.why
-        "" -> String.join(List.concat(people(game.machine.world.page.people), List.concat(asks(game.machine.world.page.asked), List.concat(buttons(game.machine.world.page.buttons), ["situations {Vector.len(game.machine.world.spots)}"]))), "\n")
+        "" -> String.join(List.concat(people(game.board.page.people), List.concat(asks(game.board.page.asked), List.concat(buttons(game.board.page.buttons), ["situations {spaced(Board.sizes(game.board))}"]))), "\n")
         why -> "error " + why
 
 verify names
@@ -134,18 +126,18 @@ fn texts(all: List<Int>) -> List<String>
 verify texts
     texts([1]) => ["1"]
 
-fn view(game: Game, memory: Machine.Memory) -> String
+fn view(game: Game, memory: List<Machine.Memory>) -> String
     ? "Which situation it is, the numbers and the texts kept, what may happen, every thing on a line of its own, and the answers. Tabs in between."
-    String.join(List.concat([String.fromInt(memory.at), spaced(Machine.numbersKept(memory)), String.join(Machine.textsKept(memory), "\t"), Machine.states(game.machine, memory), String.fromInt(List.len(memory.things))], List.concat(things(game, memory, memory.things), told(Machine.answers(game.machine, memory)))), "\n")
+    String.join(List.concat([spaced(Board.places(memory)), spaced(Board.numbersKept(memory)), String.join(Board.textsKept(memory), "\t"), Board.states(game.board, memory), String.fromInt(List.len(Board.things(memory)))], List.concat(things(game, memory, Board.things(memory)), told(Board.answers(game.board, memory)))), "\n")
 
 verify view
     view(open(""), start(open(""))) => "0\n\n\n\n0"
 
-fn things(game: Game, memory: Machine.Memory, left: List<Machine.One>) -> List<String>
+fn things(game: Game, memory: List<Machine.Memory>, left: List<Machine.One>) -> List<String>
     ? "Its name, its situation and what may happen to it."
     match left
         [] -> []
-        [first, ..rest] -> List.prepend("{first.name}\t{first.at}\t{Machine.thingStates(game.machine, memory, first)}", things(game, memory, rest))
+        [first, ..rest] -> List.prepend("{first.name}\t{first.at}\t{Board.thingStates(game.board, memory, first)}", things(game, memory, rest))
 
 verify things
     things(open(""), start(open("")), []) => []

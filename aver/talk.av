@@ -3,12 +3,12 @@ module Talk
         "Pomny in a terminal: a line typed by somebody goes in, lines to print come out."
         "Nothing here touches a file or a screen."
     exposes [Story, Told, begin, tell, kept, listed]
-    depends [Grammar, Program, Machine, Web]
+    depends [Board, Grammar, Program, Machine, Web]
     effects []
 
 record Story
     game: Web.Game
-    memory: Machine.Memory
+    memory: List<Machine.Memory>
     known: List<Machine.Seen>
 
 record Told
@@ -30,7 +30,7 @@ record Visit
 
 fn begin(game: Web.Game) -> Story
     ? "Before anything happened."
-    Story(game = game, memory = Web.start(game), known = Machine.answers(game.machine, Web.start(game)))
+    Story(game = game, memory = Web.start(game), known = Board.answers(game.board, Web.start(game)))
 
 verify begin
     begin(none()).known => []
@@ -51,9 +51,9 @@ verify pots
 
 fn tell(story: Story, line: String) -> Told
     ? "One event, and what is new to whom."
-    match understood(story.game.machine.world.page, line)
+    match understood(story.game.board.page, line)
         Result.Err(why) -> Told(story = story, name = "", lines = ["    " + why])
-        Result.Ok(call) -> settled(story, call, Machine.whyNot(story.game.machine, story.memory, call.event, call.args))
+        Result.Ok(call) -> settled(story, call, Board.whyNot(story.game.board, story.memory, call.event, call.args))
 
 verify tell
     tell(pots(), "put 5").lines => ["    you: pot = 5"]
@@ -67,16 +67,16 @@ verify tell
 fn settled(story: Story, call: Call, why: String) -> Told
     ? "It happens, or it is refused."
     match why
-        "" -> told(story, Machine.happen(story.game.machine, story.memory, call.event, call.args))
+        "" -> told(story, Board.happen(story.game.board, story.memory, call.event, call.args))
         _ -> Told(story = story, name = "", lines = ["    refused: " + why])
 
 verify settled
     settled(pots(), Call(event = 0, args = []), "no").lines => ["    refused: no"]
 
-fn told(story: Story, memory: Machine.Memory) -> Told
+fn told(story: Story, memory: List<Machine.Memory>) -> Told
     ? "Look again and say what changed."
-    now = Machine.answers(story.game.machine, memory)
-    Told(story = Story.update(story, memory = memory, known = now), name = newName(story.memory.made, memory.made), lines = changes(story.known, now))
+    now = Board.answers(story.game.board, memory)
+    Told(story = Story.update(story, memory = memory, known = now), name = newName(Board.made(story.memory), Board.made(memory)), lines = changes(story.known, now))
 
 verify told
     told(pots(), pots().memory).lines => []
@@ -100,7 +100,7 @@ fn understood(page: Program.Page, line: String) -> Result<Call, String>
             Option.Some(event) -> matched(page, event, wanted(event.args, page.book, name), args)
 
 verify understood
-    understood(pots().game.machine.world.page, "put  5") => Result.Ok(Call(event = 0, args = ["5"]))
+    understood(pots().game.board.page, "put  5") => Result.Ok(Call(event = 0, args = ["5"]))
 
 fn wordsOf(parts: List<String>) -> List<String>
     ? "Without the empty ones."
@@ -131,7 +131,7 @@ fn matched(page: Program.Page, event: Grammar.Event, args: List<Grammar.Arg>, gi
         true -> found(page, List.prepend(event.name, names(page.book, args, words)?), about(page.book, args, words), opens(page.book, args, words))
 
 verify matched
-    matched(pots().game.machine.world.page, Grammar.Event(name = "open", args = [], needs = "", phase = "", line = 1), [], []) => Result.Ok(Call(event = 2, args = []))
+    matched(pots().game.board.page, Grammar.Event(name = "open", args = [], needs = "", phase = "", line = 1), [], []) => Result.Ok(Call(event = 2, args = []))
 
 fn takes(name: String, args: List<Grammar.Arg>) -> String
     ? "What should have been there."
@@ -374,7 +374,7 @@ verify written
 fn kept(story: Story) -> String
     ? "How much is remembered at the end."
     memory = story.memory
-    all = List.concat(where(story.game.machine, memory.at), List.concat(some(List.len(memory.things), "thing"), List.concat(some(List.len(Machine.textsKept(memory)), "text"), some(List.len(Machine.numbersKept(memory)), "number"))))
+    all = List.concat(wheres(story.game.board.parts, memory, List.len(Board.telling(Board.sizes(story.game.board))) > 1), List.concat(some(List.len(Board.things(memory)), "thing"), List.concat(some(List.len(Board.textsKept(memory)), "text"), some(List.len(Board.numbersKept(memory)), "number"))))
     match all
         [] -> "still remembered: nothing, it is all as at the start"
         _ -> "still remembered: " + String.join(all, ", ")
@@ -383,6 +383,47 @@ verify kept
     kept(pots()) => "still remembered: nothing, it is all as at the start"
     kept(tell(pots(), "put 5").story) => "still remembered: 1 number"
     kept(tell(pots(), "open").story) => "still remembered: situation 2 of 2, which is final"
+    kept(tell(shops(), "buy bread").story) => "still remembered: situation 2 of 2 in part 2"
+
+fn shops() -> Story
+    ? "Two things to buy that have nothing to do with each other."
+    begin(Web.open("kind S = milk, bread\nhappen\n    buy S\n    eat S\nask you : each S: buy S since last eat S"))
+
+verify shops
+    shops().game.why => ""
+
+fn wheres(parts: List<Board.Part>, memory: List<Machine.Memory>, many: Bool) -> List<String>
+    ? "Which situation it is. When more than one part has situations to tell apart, the number of the part as well."
+    match many
+        true -> inParts(parts, memory, 1)
+        false -> inOne(parts, memory)
+
+verify wheres
+    wheres([], [], true) => []
+
+fn inOne(parts: List<Board.Part>, memory: List<Machine.Memory>) -> List<String>
+    ? "The others always stay as at the start."
+    match parts
+        [] -> []
+        [part, ..others] -> match memory
+            [] -> []
+            [mine, ..rest] -> List.concat(where(part.machine, mine.at), inOne(others, rest))
+
+verify inOne
+    inOne([], []) => []
+
+fn inParts(parts: List<Board.Part>, memory: List<Machine.Memory>, number: Int) -> List<String>
+    ? "Only those that are not as at the start."
+    match parts
+        [] -> []
+        [part, ..others] -> match memory
+            [] -> []
+            [mine, ..rest] -> match mine.at == part.machine.start
+                true -> inParts(others, rest, number + 1)
+                false -> List.prepend("situation {numberOf(visits(part.machine), mine.at, 1)} of {List.len(visits(part.machine))} in part {number}", inParts(others, rest, number + 1))
+
+verify inParts
+    inParts([], [], 1) => []
 
 fn some(count: Int, what: String) -> List<String>
     ? "1 text, 2 texts"
@@ -483,32 +524,63 @@ fn called(machine: Machine.Machine, event: Int) -> String
         [first, .._] -> String.replace(first.name, "#", "")
 
 verify called
-    called(pots().game.machine, 0) => "put N"
+    called(Machine.none(), 0) => ""
 
 fn listed(game: Web.Game) -> List<String>
     ? "Every situation: how to get there, what is answered there, where one can go."
-    all = visits(game.machine)
-    List.concat(entries(game.machine, all, all, 1), theThings(game.machine))
+    match game.board.parts
+        [part] -> allOf(part)
+        parts -> partByPart(parts, 1)
 
 verify listed
     listed(pots().game) => ["1. at the start", "    you: pot = a number", "    open -> 2", "    stays here: put N", "2. open", "    you: pot = a number", "    stays here: put N, take N, open"]
+    List.take(listed(shops().game), 4) => ["Part 1", "1. at the start", "    buy milk -> 2", "    stays here: eat milk"]
 
-fn entries(machine: Machine.Machine, left: List<Visit>, all: List<Visit>, number: Int) -> List<String>
+fn partByPart(parts: List<Board.Part>, number: Int) -> List<String>
+    ? "Each with its own list. An event that changes nothing there is left out."
+    match parts
+        [] -> []
+        [part, ..rest] -> List.prepend("Part {number}", List.concat(allOf(part), partByPart(rest, number + 1)))
+
+verify partByPart
+    partByPart([], 1) => []
+
+fn allOf(part: Board.Part) -> List<String>
+    ? "Every situation of one part."
+    all = visits(part.machine)
+    List.concat(entries(part, all, all, 1), theThings(part.machine))
+
+verify allOf
+    allOf(Board.Part(machine = Machine.none(), needs = [], busy = [])) => ["1. at the start"]
+
+fn entries(part: Board.Part, left: List<Visit>, all: List<Visit>, number: Int) -> List<String>
     ? "One after another."
     match left
         [] -> []
-        [first, ..rest] -> List.concat(entry(machine, first, all, number), entries(machine, rest, all, number + 1))
+        [first, ..rest] -> List.concat(entry(part, first, all, number), entries(part, rest, all, number + 1))
 
 verify entries
-    entries(Machine.none(), [], [], 1) => []
+    entries(Board.Part(machine = Machine.none(), needs = [], busy = []), [], [], 1) => []
 
-fn entry(machine: Machine.Machine, one: Visit, all: List<Visit>, number: Int) -> List<String>
+fn entry(part: Board.Part, one: Visit, all: List<Visit>, number: Int) -> List<String>
     ? "One situation."
-    steps = around(machine, one.at)
+    machine = part.machine
+    steps = busy(around(machine, one.at), part.busy)
     List.prepend("{number}. {way(one.way)}", List.concat(lines(shows(machine, one.at), []), List.concat(leading(machine, steps, one.at, all), staying(machine, steps, one.at, []))))
 
 verify entry
-    entry(Machine.none(), Visit(at = 0, way = []), [], 1) => ["1. at the start"]
+    entry(Board.Part(machine = Machine.none(), needs = [], busy = []), Visit(at = 0, way = []), [], 1) => ["1. at the start"]
+
+fn busy(steps: List<Machine.Step>, events: List<Int>) -> List<Machine.Step>
+    ? "Without the events that mean nothing in this part."
+    match steps
+        [] -> []
+        [first, ..rest] -> match List.contains(events, first.event)
+            true -> List.prepend(first, busy(rest, events))
+            false -> busy(rest, events)
+
+verify busy
+    busy([], [1]) => []
 
 fn way(events: List<String>) -> String
     ? "What to do to get there."

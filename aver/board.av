@@ -1,0 +1,363 @@
+module Board
+    intent =
+        "A whole program running: one machine, or a few next to each other that have nothing to do with each other."
+        "Every event goes to all of them. Whether it may happen is decided by the one that has its condition."
+    exposes [Board, Part, open, none, begin, may, happen, whyNot, answers, states, thingStates, numbersKept, textsKept, things, made, sizes, telling, places]
+    depends [Alone, Machine, Parts, Program, Rows]
+    effects []
+
+record Part
+    machine: Machine.Machine
+    needs: List<Int>
+    busy: List<Int>
+
+record Board
+    page: Program.Page
+    parts: List<Part>
+
+fn none() -> Board
+    ? "Nothing happens here."
+    alone(Machine.none())
+
+verify none
+    sizes(none()) => [0]
+
+fn alone(machine: Machine.Machine) -> Board
+    ? "Only one machine."
+    Board(page = machine.world.page, parts = [Part(machine = machine, needs = [], busy = [])])
+
+verify alone
+    List.len(alone(Machine.none()).parts) => 1
+
+fn two() -> Board
+    ? "Two switches and a reset, for the examples below."
+    Result.withDefault(open("happen\n    a if not a since last c\n    b\n    c\nask you : b since last c, a since last c", 10), none())
+
+verify two
+    sizes(two()) => [2, 2]
+
+fn open(source: String, most: Int) -> Result<Board, String>
+    ? "A program ready to run, or what is wrong with it. Every part can have that many situations."
+    split = Alone.split(source)?
+    match split.sides
+        [one] -> Result.Ok(Board(page = split.page, parts = [ready(one, Parts.derive(one.page.program, most)?)?]))
+        sides -> Result.Ok(Board(page = split.page, parts = built(split.page, sides, Parts.deriveAll(split.page.program, placesOf(sides), most)?)?))
+
+verify open
+    open("happen a", 5) => Result.Err("nobody asks anything, so there is nothing to remember; add an 'ask'")
+
+fn placesOf(sides: List<Alone.Side>) -> List<List<Int>>
+    ? "What each side looks at."
+    match sides
+        [] -> []
+        [first, ..rest] -> List.prepend(first.places, placesOf(rest))
+
+verify placesOf
+    placesOf([]) => []
+
+fn ready(side: Alone.Side, small: Parts.Small) -> Result<Part, String>
+    ? "Ready to run."
+    Result.Ok(Part(machine = Machine.build(side.page, small)?, needs = side.needs, busy = side.busy))
+
+verify ready
+    ready(Alone.Side(page = Program.empty(), needs = [], busy = [], places = [], picks = []), Parts.Small(rows = [], start = 0)) => Result.Ok(Part(machine = Result.withDefault(Machine.build(Program.empty(), Parts.Small(rows = [], start = 0)), Machine.none()), needs = [], busy = []))
+
+fn built(page: Program.Page, sides: List<Alone.Side>, tables: List<Parts.Small>) -> Result<List<Part>, String>
+    ? "Each side with its own table."
+    match sides
+        [] -> Result.Ok([])
+        [side, ..rest] -> match tables
+            [] -> Result.Ok([])
+            [table, ..others] -> match List.contains(side.picks, -1)
+                true -> Result.Err("a part asks what the program does not")
+                false -> Result.Ok(List.prepend(ready(side, onlyOwn(table, side.picks, List.len(page.program.asked)))?, built(page, rest, others)?))
+
+verify built
+    built(Program.empty(), [], []) => Result.Ok([])
+
+fn onlyOwn(table: Parts.Small, picks: List<Int>, asked: Int) -> Parts.Small
+    ? "The table answers every question of the program, and yes where it has nothing to say. Only its own questions are read."
+    Parts.Small.update(table, rows = ownRows(table.rows, picks, asked, []))
+
+verify onlyOwn
+    onlyOwn(Parts.Small(rows = [Rows.Row(shows = [true, true, false, true, true], ways = [])], start = 0), [1], 2).rows => [Rows.Row(shows = [false, true, true], ways = [])]
+
+fn ownRows(rows: List<Rows.Row>, picks: List<Int>, asked: Int, done: List<Rows.Row>) -> List<Rows.Row>
+    ? "Row by row."
+    match rows
+        [] -> List.reverse(done)
+        [first, ..rest] -> ownRows(rest, picks, asked, List.prepend(Rows.Row.update(first, shows = List.concat(marks(first.shows, picks), List.drop(first.shows, asked * 2))), done))
+
+verify ownRows
+    ownRows([], [], 0, []) => []
+
+fn marks(all: List<Bool>, picks: List<Int>) -> List<Bool>
+    ? "Two for each question."
+    match picks
+        [] -> []
+        [first, ..rest] -> List.concat(List.take(List.drop(all, first * 2), 2), marks(all, rest))
+
+verify marks
+    marks([true, false, false, true], [1]) => [false, true]
+
+fn sizes(board: Board) -> List<Int>
+    ? "How many situations each part has."
+    sizesOf(board.parts)
+
+verify sizes
+    sizes(two()) => [2, 2]
+
+fn sizesOf(parts: List<Part>) -> List<Int>
+    ? "Part by part."
+    match parts
+        [] -> []
+        [first, ..rest] -> List.prepend(Vector.len(first.machine.world.spots), sizesOf(rest))
+
+verify sizesOf
+    sizesOf([]) => []
+
+fn telling(all: List<Int>) -> List<Int>
+    ? "Only the parts where there is something to tell apart. A part that just counts has one situation."
+    match all
+        [] -> []
+        [1, ..rest] -> telling(rest)
+        [first, ..rest] -> List.prepend(first, telling(rest))
+
+verify telling
+    telling([1, 3, 1, 2]) => [3, 2]
+
+fn places(memory: List<Machine.Memory>) -> List<Int>
+    ? "Which situation each part is in."
+    match memory
+        [] -> []
+        [first, ..rest] -> List.prepend(first.at, places(rest))
+
+verify places
+    places(begin(none())) => [0]
+
+fn begin(board: Board) -> List<Machine.Memory>
+    ? "Before anything happened."
+    beginAll(board.parts)
+
+verify begin
+    List.len(begin(two())) => 2
+
+fn beginAll(parts: List<Part>) -> List<Machine.Memory>
+    ? "Part by part."
+    match parts
+        [] -> []
+        [first, ..rest] -> List.prepend(Machine.begin(first.machine), beginAll(rest))
+
+verify beginAll
+    beginAll([]) => []
+
+fn may(board: Board, memory: List<Machine.Memory>, event: Int, args: List<String>) -> Bool
+    ? "Can this happen now? Everybody has to agree, and only the part with its condition can say no."
+    allMay(board.parts, memory, event, args)
+
+verify may
+    may(two(), begin(two()), 0, []) => true
+    may(two(), happen(two(), begin(two()), 0, []), 0, []) => false
+    may(two(), happen(two(), begin(two()), 0, []), 1, []) => true
+
+fn allMay(parts: List<Part>, memory: List<Machine.Memory>, event: Int, args: List<String>) -> Bool
+    ? "Part by part."
+    match parts
+        [] -> true
+        [part, ..others] -> match memory
+            [] -> true
+            [mine, ..rest] -> match Machine.may(part.machine, mine, event, args)
+                true -> allMay(others, rest, event, args)
+                false -> false
+
+verify allMay
+    allMay([], [], 0, []) => true
+
+fn happen(board: Board, memory: List<Machine.Memory>, event: Int, args: List<String>) -> List<Machine.Memory>
+    ? "It happens in every part, or nowhere."
+    match may(board, memory, event, args)
+        true -> happenAll(board.parts, memory, event, args)
+        false -> memory
+
+verify happen
+    happen(two(), begin(two()), 2, []) => begin(two())
+    places(happen(two(), begin(two()), 5, [])) => places(begin(two()))
+
+fn happenAll(parts: List<Part>, memory: List<Machine.Memory>, event: Int, args: List<String>) -> List<Machine.Memory>
+    ? "Part by part."
+    match parts
+        [] -> []
+        [part, ..others] -> match memory
+            [] -> []
+            [mine, ..rest] -> List.prepend(Machine.happen(part.machine, mine, event, args), happenAll(others, rest, event, args))
+
+verify happenAll
+    happenAll([], [], 0, []) => []
+
+fn whyNot(board: Board, memory: List<Machine.Memory>, event: Int, args: List<String>) -> String
+    ? "What is missing, in the words of the program. Nothing when it may happen."
+    match board.parts
+        [one] -> refusedHere(one, memory, event, args)
+        all -> refused(all, memory, event, args, "")
+
+verify whyNot
+    whyNot(two(), happen(two(), begin(two()), 0, []), 0, []) => "needs not a since last c"
+    whyNot(two(), begin(two()), 0, []) => ""
+
+fn refusedHere(part: Part, memory: List<Machine.Memory>, event: Int, args: List<String>) -> String
+    ? "This part alone."
+    match memory
+        [] -> ""
+        [mine, .._] -> Machine.whyNot(part.machine, mine, event, args)
+
+verify refusedHere
+    refusedHere(Part(machine = Machine.none(), needs = [], busy = []), [], 0, []) => ""
+
+fn refused(parts: List<Part>, memory: List<Machine.Memory>, event: Int, args: List<String>, other: String) -> String
+    ? "The part with the condition knows best. The others only say that something is wrong."
+    match parts
+        [] -> other
+        [part, ..others] -> match List.contains(part.needs, event)
+            true -> refusedHere(part, memory, event, args)
+            false -> refused(others, List.drop(memory, 1), event, args, refusedHere(part, memory, event, args))
+
+verify refused
+    refused([], [], 0, [], "not now") => "not now"
+
+fn answers(board: Board, memory: List<Machine.Memory>) -> List<Machine.Seen>
+    ? "Every question with everything the answer can be, in the order of the program."
+    match answered(board.parts, memory)
+        [one] -> one
+        all -> inOrder(board.page.asked, all, [])
+
+verify answers
+    answers(two(), happen(two(), begin(two()), 0, [])) => [Machine.Seen(who = "you", label = "b since last c", answers = ["no"]), Machine.Seen(who = "you", label = "a since last c", answers = ["yes"])]
+
+fn answered(parts: List<Part>, memory: List<Machine.Memory>) -> List<List<Machine.Seen>>
+    ? "What each part says."
+    match parts
+        [] -> []
+        [part, ..others] -> match memory
+            [] -> []
+            [mine, ..rest] -> List.prepend(Machine.answers(part.machine, mine), answered(others, rest))
+
+verify answered
+    answered([], []) => []
+
+fn inOrder(asked: List<Program.Asked>, all: List<List<Machine.Seen>>, done: List<Machine.Seen>) -> List<Machine.Seen>
+    ? "Each part keeps the order, so its next answer is always in front."
+    match asked
+        [] -> List.reverse(done)
+        [first, ..rest] -> match inFront(all, first)
+            Option.None -> inOrder(rest, all, done)
+            Option.Some(seen) -> inOrder(rest, without(all, seen), List.prepend(seen, done))
+
+verify inOrder
+    inOrder([], [], []) => []
+
+fn inFront(all: List<List<Machine.Seen>>, asked: Program.Asked) -> Option<Machine.Seen>
+    ? "The answer to this question, if anyone has it. A question that is over has none."
+    match all
+        [] -> Option.None
+        [[], ..rest] -> inFront(rest, asked)
+        [[first, .._], ..rest] -> match Bool.and(first.who == asked.who, first.label == asked.text)
+            true -> Option.Some(first)
+            false -> inFront(rest, asked)
+
+verify inFront
+    inFront([[]], Program.Asked(who = "", text = "", side = 0, answers = [], ahead = [], closes = false, about = false, hides = false)) => Option.None
+
+fn without(all: List<List<Machine.Seen>>, seen: Machine.Seen) -> List<List<Machine.Seen>>
+    ? "This one was said."
+    match all
+        [] -> []
+        [[], ..rest] -> without(rest, seen)
+        [[first, ..more], ..rest] -> match first == seen
+            true -> List.prepend(more, rest)
+            false -> List.prepend(List.prepend(first, more), without(rest, seen))
+
+verify without
+    without([[Machine.Seen(who = "a", label = "b", answers = [])]], Machine.Seen(who = "a", label = "b", answers = [])) => [[]]
+
+fn states(board: Board, memory: List<Machine.Memory>) -> String
+    ? "One letter for every event, from the part that has its condition. See Machine.states."
+    match board.parts
+        [] -> ""
+        [first, ..others] -> match memory
+            [] -> ""
+            [mine, ..rest] -> String.join(laid(others, rest, String.chars(Machine.states(first.machine, mine))), "")
+
+verify states
+    states(two(), begin(two())) => "111"
+    states(two(), happen(two(), begin(two()), 0, [])) => "011"
+
+fn laid(parts: List<Part>, memory: List<Machine.Memory>, letters: List<String>) -> List<String>
+    ? "The other parts put their letters over the first one's."
+    match parts
+        [] -> letters
+        [part, ..others] -> match memory
+            [] -> letters
+            [mine, ..rest] -> laid(others, rest, over(letters, String.chars(Machine.states(part.machine, mine)), part.needs, 0))
+
+verify laid
+    laid([], [], ["1"]) => ["1"]
+
+fn over(letters: List<String>, mine: List<String>, needs: List<Int>, at: Int) -> List<String>
+    ? "Only where it decides."
+    match letters
+        [] -> []
+        [letter, ..rest] -> match mine
+            [] -> letters
+            [own, ..others] -> match List.contains(needs, at)
+                true -> List.prepend(own, over(rest, others, needs, at + 1))
+                false -> List.prepend(letter, over(rest, others, needs, at + 1))
+
+verify over
+    over(["1", "1"], ["0", "0"], [1], 0) => ["1", "0"]
+
+fn things(memory: List<Machine.Memory>) -> List<Machine.One>
+    ? "A program with things is always one part."
+    match memory
+        [] -> []
+        [first, .._] -> first.things
+
+verify things
+    things(begin(two())) => []
+
+fn made(memory: List<Machine.Memory>) -> Int
+    ? "How many things there have been."
+    match memory
+        [] -> 0
+        [first, .._] -> first.made
+
+verify made
+    made(begin(two())) => 0
+
+fn thingStates(board: Board, memory: List<Machine.Memory>, one: Machine.One) -> String
+    ? "One letter for every event, for this thing."
+    match board.parts
+        [] -> ""
+        [part, .._] -> match memory
+            [] -> ""
+            [mine, .._] -> Machine.thingStates(part.machine, mine, one)
+
+verify thingStates
+    thingStates(none(), [], Machine.One(name = "n1", at = 0, numbers = [], texts = [])) => ""
+
+fn numbersKept(memory: List<Machine.Memory>) -> List<Int>
+    ? "From all the parts."
+    match memory
+        [] -> []
+        [first, ..rest] -> List.concat(Machine.numbersKept(first), numbersKept(rest))
+
+verify numbersKept
+    numbersKept(begin(two())) => []
+
+fn textsKept(memory: List<Machine.Memory>) -> List<String>
+    ? "From all the parts."
+    match memory
+        [] -> []
+        [first, ..rest] -> List.concat(Machine.textsKept(first), textsKept(rest))
+
+verify textsKept
+    textsKept(begin(two())) => []
