@@ -4,6 +4,8 @@ Pomny (POM-nih) is Polish for "mindful, remembering".
 
 Pomny is an experimental programming language. You write down what can happen and what may be asked, whether it is about a robot, a pair of servers or two people in love. You never declare any state. The runtime works out what it has to remember, and forgets as much of the rest as it can. The words you ask with are yours too, and so is the grammar that bends them.
 
+[Try it in the browser](https://jasisz.github.io/pomny/). The page runs the engine written in Aver, so it cannot do everything yet.
+
 ## In plain words
 
 Usually you decide what to store: a variable, a table, a flag. Then you keep it up to date and hope you did not miss anything.
