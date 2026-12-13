@@ -238,13 +238,57 @@ Running `python3 -m pomny demo love` ends with:
 still remembered: which of 48 situations it is in, 3 numbers
 ```
 
+## Your own grammar
+
+A word names something that follows from events. An ending makes new words out of the ones you have, the way grammar does. You define what it means once, and it goes on anything it fits.
+
+In an ending, `W` stands for any word and `E` for any event:
+
+```pomny
+-- Aspect. None of these endings is built in, the program defines them.
+
+kind U = Ola, Jan
+
+happen
+    love U
+    propose U     if love-ing(U) and not propose-ed
+    leave U       if love-ing(U)
+
+ending
+    E-ed      = E ever                      -- it happened, whatever came later
+    E-ing(U)  = E U since last leave U      -- it happened and it still lasts
+    E-er      = U of last E                 -- who did it last
+    W-un      = not W
+
+ask
+    anyone : love(Ola)-ed, love-ing(Ola), love(Jan)-ed-un, propose-er
+```
+
+Running `python3 -m pomny demo grammar` prints:
+
+```text
+> love Ola
+    anyone: love(Ola)-ed = yes, love-ing(Ola) = yes
+> love Jan
+    anyone: love(Jan)-ed-un = no
+> propose Jan
+    anyone: propose-er = Jan
+> leave Jan
+> leave Ola
+    anyone: love-ing(Ola) = no
+
+still remembered: which of 21 situations it is in
+```
+
+`love(Ola)-ed` stays true after Ola leaves, `love-ing(Ola)` does not. Nobody had to define a proposer either: `-er` on `propose` is whoever proposed last. Endings are read from the left, each one working on everything before it, so `love(Jan)-ed-un` means that Jan has never loved.
+
 ## Reading the language
 
 | Form | Meaning |
 | --- | --- |
 | `happen` | Declares events and the conditions that allow them. |
 | `word` | Defines answers from events. |
-| `ending` | Defines reusable word endings, such as `-to(U)`. |
+| `ending` | Defines reusable endings for words (`W-to(U)`) and for events (`E-ed`). |
 | `ask` | Says what may be asked, and by whom or what. |
 | `until` / `always` | An `until` block ends at the named event. An `always` block stays active. |
 | `apart` | Devices, servers or people each see only their own events until the named event brings them together. |

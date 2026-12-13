@@ -159,7 +159,7 @@ class Program:
                 self.words[shape] = ([a for _, a in name if a], right.strip(), self.line)
             else:
                 if len(name) < 2 or name[0][1]:
-                    raise PomnyError("an ending looks like W-ending or W-of(K)-ending(K)")
+                    raise PomnyError("an ending looks like W-ending, W-of(K)-ending(K) or, for events, E-ending")
                 if shape[-1] in self.endings:
                     raise PomnyError(f"the ending '-{name[-1][0]}' is defined twice")
                 self.endings[shape[-1]] = (name, right.strip(), self.line)
@@ -648,10 +648,12 @@ class Parser:
                     raise PomnyError(f"'{e}' has no argument {arg}")
                 out.append((e, binds, p.arg_names[e].index(arg)))
             return ("last", tuple(out))
-        if t in p.arg_names and self.peek(1) != "(":
+        if self.event(t) and not re.match(r"\(|-\w", self.peek(1) or ""):
             a = self.patterns()
             if self.skip("ever"):
                 return ("since", a, ())
+            if self.peek() in (None, ")", ",", "and", "or", "is"):
+                raise PomnyError(f"'{self.event(t)}' is an event, not a word; say what you ask about it, like: {self.event(t)} ever")
             self.take("since"); self.skip("last")
             return ("since", a, self.patterns())
         if t in self.env:
@@ -660,7 +662,7 @@ class Parser:
         if t is None or t in RESERVED or not re.match(r"\w", t):
             raise PomnyError(f"expected a word{f', found {t!r}' if t else ''} in: {self.text.strip()}")
         if self.peek(1) in ("ever", "since"):
-            raise PomnyError(f"'{t}' is not an event, in: {self.text.strip()}")
+            self.not_event(t)
         return self.resolve(self.name())
 
     def sum(self):
@@ -680,18 +682,32 @@ class Parser:
         env = tuple(sorted((k, v) for k, v in self.env.items() if k in weight and k not in self.p.arg_names[pattern[0]]))
         return ("sum", " ".join(weight).replace("( ", "(").replace(" )", ")").replace(" (", "("), pattern, resets, env)
 
+    def event(self, t):
+        """The event this stands for: its name, or the E of an ending put on an event."""
+        if self.sub and t == self.sub[0]:
+            return self.sub[2][0][0] if self.p.is_event(self.sub[2]) else None
+        return t if t in self.p.arg_names else None
+
+    def not_event(self, t):
+        if self.sub and t == self.sub[0]:
+            raise PomnyError(f"'{show(self.sub[2])}' is not an event, so this ending does not go on it")
+        raise PomnyError(f"'{t}' is not an event, in: {self.text.strip()}")
+
     def patterns(self, one=False):
         """post M or edit M, also written: post or edit M"""
         out, waiting = [], []
         while True:
-            e = self.take()
-            if e not in self.p.arg_names:
-                raise PomnyError(f"'{e}' is not an event, in: {self.text.strip()}")
+            t = self.take()
+            e = self.event(t) or self.not_event(t)
             names, binds = self.p.arg_names[e], []
+            if self.sub and t == self.sub[0]:
+                binds += self.sub[2][0][1] or ()
             while True:
                 role = self.peek()
                 if role not in names or self.peek(1) == "of":
                     break
+                if role in dict(binds):
+                    raise PomnyError(f"{role} of '{e}' is given twice")
                 self.take()
                 var = self.take() if self.skip(":") else role
                 waiting_names = [self.p.arg_names[w] for w in waiting]
@@ -703,14 +719,14 @@ class Parser:
                 if isinstance(v, tuple):
                     raise PomnyError(f"'{var}' has no list of values, so events can't be matched by it")
                 binds.append((role, v))
-            if not binds and not one and self.peek() == "or" and self.peek(1) in self.p.arg_names:
+            if not binds and not one and self.peek() == "or" and self.event(self.peek(1)):
                 waiting.append(e)
                 self.take()
                 continue
             for w in waiting + [e]:
                 out.append((w, tuple((self.p.arg_names[w].index(r), v) for r, v in binds)))
             waiting = []
-            if one or self.peek() != "or" or self.peek(1) not in self.p.arg_names:
+            if one or self.peek() != "or" or not self.event(self.peek(1)):
                 return tuple(out)
             self.take()
 
@@ -722,7 +738,9 @@ class Parser:
             parts = t.lstrip("-").split("-")
             out += [(s, None) for s in parts[:-1]]
             arg = None
-            if self.skip("("):
+            if not definition and not out and t in self.p.arg_names and self.skip("("):
+                arg = self.event_args(t)
+            elif self.skip("("):
                 arg = self.take()
                 if definition:
                     kind = self.take() if self.skip(":") else arg
@@ -734,6 +752,32 @@ class Parser:
             if not re.match(r"-\w", self.peek() or ""):
                 return tuple(out)
             t = self.take()
+
+    def event_args(self, e):
+        """love(U), love(Ola) or pay(from:U, to:Ola) before an ending. What is left out means any."""
+        kinds, binds = dict(zip(self.p.arg_names[e], self.p.arg_kinds[e])), []
+        while True:
+            role = var = self.take()
+            if self.skip(":"):
+                var = self.take()
+            v = self.env.get(var, var)
+            if isinstance(v, tuple):
+                raise PomnyError(f"'{var}' has no list of values, so events can't be matched by it")
+            if role not in kinds:                                 # a bare value: there must be one place for it
+                places = [r for r, k in kinds.items() if v in self.p.kinds[k]] if role == var else []
+                if len(places) != 1:
+                    raise PomnyError(f"'{e}' has no argument {role}" if not places else f"say which argument of '{e}' is {var}, like {places[0]}:{var}")
+                role = places[0]
+            elif var not in self.env and v not in self.p.kinds[kinds[role]]:
+                raise PomnyError(f"'{var}' is not known here; leave it out to mean any {var}")
+            if v not in self.p.kinds[kinds[role]]:
+                raise PomnyError(f"'{v}' is not a {kinds[role]}, in: {self.text.strip()}")
+            if role in dict(binds):
+                raise PomnyError(f"{role} of '{e}' is given twice")
+            binds.append((role, v))
+            if not self.skip(","):
+                self.take(")")
+                return tuple(binds)
 
     def resolve(self, name):
         """A word, or a word with endings on it. Endings apply left to right."""
@@ -749,7 +793,12 @@ class Parser:
 
 
 def show(name):
-    return "-".join(s + (f"({a})" if a else "") for s, a in name)
+    return "-".join(s + (f"({', '.join(v for _, v in a) if isinstance(a, tuple) else a})" if a else "") for s, a in name)
+
+
+def is_event(self, name):
+    """Is this a bare event, like love or love(U), with no ending on it?"""
+    return len(name) == 1 and name[0][0] in self.arg_names
 
 
 def meaning(self, name):
@@ -777,6 +826,8 @@ def meaning(self, name):
         marked = [(p, have[s]) for s, p in pattern[1:-1]] + [(pattern[-1][1], name[-1][1])] * bool(pattern[-1][1])
         bind([p for p, _ in marked], [v for _, v in marked])
         sub = (pattern[0][0], tuple((s, True) for s, _ in pattern[1:-1]), base)
+    elif self.is_event(name):
+        raise PomnyError(f"'{show(name)}' is an event, not a word; say what you ask about it, like: {name[0][0]} ever")
     else:
         raise PomnyError(f"I don't know the word '{show(name)}'")
     self.inside.append(name)
@@ -789,3 +840,4 @@ def meaning(self, name):
 
 
 Program.meaning = meaning
+Program.is_event = is_event

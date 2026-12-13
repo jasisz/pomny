@@ -20,6 +20,16 @@ def world(source, *events):
     return w
 
 
+def normal(questions):
+    """The same meaning, whatever order the arguments of an event were given in."""
+    if isinstance(questions, dict):
+        return {k: normal(v) for k, v in questions.items()}
+    if isinstance(questions, tuple):
+        out = tuple(map(normal, questions))
+        return tuple(sorted(out)) if out and all(isinstance(x, tuple) and len(x) == 2 and isinstance(x[0], int) for x in out) else out
+    return questions
+
+
 class Examples(unittest.TestCase):
     def test_answers_match_the_full_history(self):
         for f in sorted((ROOT / "examples").glob("*.pomny")):
@@ -38,7 +48,7 @@ class Examples(unittest.TestCase):
 class Readme(unittest.TestCase):
     def test_programs_and_outputs_are_real(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        for name in ("marriage", "robot", "servers", "love"):
+        for name in ("marriage", "robot", "servers", "love", "grammar"):
             with self.subTest(name):
                 self.assertIn((ROOT / f"examples/{name}.pomny").read_text(encoding="utf-8").strip(), readme)
                 out = subprocess.run([sys.executable, "-m", "pomny", "run", f"examples/{name}.pomny", "--events", f"examples/{name}.events"], cwd=ROOT, capture_output=True, text=True)
@@ -153,6 +163,25 @@ ask
         self.assertEqual(world(source, "a", "stop", "finish").answers(), {})
         compare(source, SECONDS)
 
+    def test_an_ending_on_an_event_means_what_it_says(self):
+        base = "kind U = Ola, Jan\nkind N = 1, 2\nhappen\n    love U\n    leave U\n    pay from:U to:U N\n    tick\n"
+        endings = "ending\n    E-ed = E ever\n    E-ing(U) = E U since last leave U\n    E-er = U of last E\n    E-held = E or tick since last leave\n    E-what = N of last E\n    W-un = not W\n    E-never = E-ed-un\n"
+        same = {
+            "love-ed": "love ever", "love(Ola)-ed": "love U:x ever", "love-er": "U of last love", "love-ed-un": "not love ever",
+            "love(Ola)-never": "not love U:x ever", "love-ing(Jan)": "love U:y since last leave U:y", "love(Ola)-held": "love U:x or tick since last leave",
+            "pay(from:Ola)-ed": "pay from:x ever", "pay(from:Ola, to:Jan)-what": "N of last pay from:x to:y", "pay(2, to:Jan)-ed": "pay N:n to:y ever",
+        }
+        for short, long in same.items():
+            with self.subTest(short):
+                a = Program(base + endings + f"ask user : {short}").questions["user"]
+                b = Program(base + f"word q(x:U)-and(y:U)-and-also(n:N) = {long}\nask user : q(Ola)-and(Jan)-and-also(2)").questions["user"]
+                self.assertEqual(*[sorted(map(str, normal(x).values())) for x in (a, b)])
+        compare(base + endings + "ask user : love(Ola)-ed, love-ing(Jan), love-er, pay(from:Ola)-what", SECONDS)
+
+    def test_an_event_in_a_parameterised_ending_may_vary(self):
+        source = "kind U = Ola, Jan\nhappen love U if not been(U)\nword been(U) = love(U)-ed\nending E-ed = E ever\nask user : been(Ola), been(Jan)"
+        self.assertEqual(world(source, "love Ola").answers(), {("user", "been(Ola)"): ("yes",), ("user", "been(Jan)"): ("no",)})
+
     def test_typos_are_errors(self):
         base = "kind U = Ola, Jan\nkind N = 1, 2\nhappen score U N\nword points(U) = N of last score U\n"
         with self.assertRaises(PomnyError):
@@ -181,6 +210,11 @@ class Refused(unittest.TestCase):
         "ranked, and something": "kind U = Ola, Jan\nkind C = red, blue\nhappen a U C\nask user : U of highest (C of last a U)",
         "needs a kind after it": "happen make new\nask user : make ever",
         "x-loop' is defined through itself": "happen a\nword x = a ever\nending W-loop = W-loop\nask user : x-loop",
+        "an event, not a word": "happen a\nending W-un = not W\nask user : a-un",
+        "is not an event, so this ending": "happen a\nword x = a ever\nending E-ed = E ever\nask user : x-ed",
+        "given twice": "kind U = Ola, Jan\nhappen a U\nending E-ing(U) = E U ever\nask user : a(Ola)-ing(Jan)",
+        "say which argument": "kind U = Ola, Jan\nhappen pay from:U to:U\nending E-ed = E ever\nask user : pay(Ola)-ed",
+        "has no argument Ewa": "kind U = Ola, Jan\nhappen a U\nending E-ed = E ever\nask user : a(Ewa)-ed",
         "more than 50 words deep": "happen a\n" + "\n".join(f"word x{i} = x{i + 1}" for i in range(61)) + "\nword x61 = a ever\nask user : x0",
         "compare it with 'is' first": "kind T\nhappen say T\nhappen act if not (T of last say)\nask user : act ever",
         "a hidden value can't be added": "happen add\nask user : sum of (1, visible while add ever) over add",
