@@ -173,7 +173,7 @@ def story(p, m, asks, play):
                 w.happen(event)
         told = w.answers()
         seen.append(([{str(v) for v in told[k]} for k in asks if k in told], [state(p, w, e) for e in all], w.remembers()["numbers"]))
-    return play, seen, [" ".join(e) for e in all], asks
+    return play, seen, [" ".join(e) for e in all], asks, m.situations
 
 
 def state(p, w, e):
@@ -214,7 +214,7 @@ def view(text):
 
 def same_story(want, got):
     """Every step shows the same."""
-    play, seen, names, asks = want
+    play, seen, names, asks, _ = want
     rows, views, buttons, mine = got
     if names != buttons or asks != mine or len(seen) != len(views):
         return False
@@ -277,7 +277,7 @@ def main():
         for n, s in zip(names, kept):
             Path(n).write_text(s)
         for n, w in zip(names, wants):
-            if isinstance(w, tuple) and len(w) == 4:
+            if isinstance(w, tuple) and len(w) == 5:
                 Path(n + ".play").write_text("\n".join(w[0]))
         got = []
         for i in range(0, len(names), 100):
@@ -301,10 +301,12 @@ def main():
         else:
             n["the same"] += 1
             n["situations" if len(want) == 2 else "steps with numbers"] += len(want[1])
-            if len(want) == 4:
-                mine, theirs = (max(x[2] for x in xs) for xs in (want[1], aver(g)[1]))
-                n["kept more numbers than Python"] += theirs > mine
-                n["kept fewer"] += theirs < mine
+            if len(want) == 5:
+                rows, views, *_ = aver(g)
+                n["steps where Aver kept more numbers"] += sum(y[2] > x[2] for x, y in zip(want[1], views))
+                n["steps where it kept fewer"] += sum(y[2] < x[2] for x, y in zip(want[1], views))
+                n["programs with more situations in Aver"] += len(rows) > want[4]
+                n["programs with fewer"] += len(rows) < want[4]
     print(f"{len(kept)} texts, {len(sources) - len(kept)} more were too big: " + ", ".join(f"{v} {k}" for k, v in n.items()))
     sys.exit(n["DIFFERENT"] > 0)
 
