@@ -140,9 +140,14 @@ class History:
 
     def may(self, e):
         p = self.p
-        kinds = p.arg_kinds[e[0]]
-        if any(int(a) < p.minimum[k] for k, a in zip(kinds, e[1:]) if k in p.minimum):
+        kinds = p.arg_kinds.get(e[0])
+        if kinds is None or len(kinds) != len(e) - 1:
             return False
+        for k, a in zip(kinds, e[1:]):
+            if k in p.minimum and (not a or set(a) - set("0123456789") or int(a) < p.minimum[k]):
+                return False
+            if k != p.thing and k not in p.open and a not in p.kinds[k]:
+                return False
         plain = (e[0],) + tuple("@" if k == p.thing else "#" if k in p.open else a for k, a in zip(kinds, e[1:]))
         thing = e[1 + kinds.index(p.thing)] if p.thing in kinds else None
         if e[0] != p.maker and thing is not None and thing not in self.made():

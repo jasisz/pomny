@@ -1,4 +1,4 @@
-"""Pomny: a small language where the program says what can happen and who may ask what, and memory follows from that."""
+"""Pomny: a small language where the program says what can happen and what may be asked, and memory follows from that."""
 from .syntax import Program, PomnyError
 from .derive import Memory
 from .runtime import World

@@ -46,6 +46,10 @@ def matches(event, pattern):
     return event[0] == pattern[0] and all(event[1 + i] == v for i, v in pattern[1])
 
 
+def is_number(text):
+    return text.isascii() and text.isdigit()
+
+
 def is_numeric(x):
     return any(y[0] in ("count", "sum") for y in walk(x))
 
@@ -142,11 +146,15 @@ class Program:
             if not eq or not right.strip():
                 raise PomnyError(f"a {key} needs '=' and a meaning")
             name = self._parse_all(left, lambda p: p.name(definition=True))
+            params = [a[0] for _, a in name if a]
+            if len(set(params)) < len(params):
+                raise PomnyError(f"'{left.strip()}' uses the same name twice; call them apart, like (a:{params[-1]}) and (b:{params[-1]})")
+            self._free_names(params, "argument")
             shape = tuple((s, a is not None) for s, a in name)
             if key == "word":
                 if shape in self.words:
                     raise PomnyError(f"the word '{left.strip()}' is defined twice")
-                if (len(name) == 1 or name[0][1]) and (name[0][0] in self.arg_names or name[0][0] in RESERVED):
+                if (len(name) == 1 or name[0][1]) and (name[0][0] in self.taken or name[0][0] in RESERVED or is_number(name[0][0])):
                     raise PomnyError(f"'{name[0][0]}' already means something else")
                 self.words[shape] = ([a for _, a in name if a], right.strip(), self.line)
             else:
@@ -184,7 +192,19 @@ class Program:
         self.arg_names[name], self.arg_kinds[name] = names, kinds
         self.guard_text[name] = (self.line, guard.strip(), phase)
 
+    def _free_names(self, names, what, used=None):
+        for n in names:
+            if n in (self.arg_names if used is None else used) or n in RESERVED or is_number(n):
+                raise PomnyError(f"'{n}' can't be the name of an {what}, it already means something else")
+
+    @property
+    def taken(self):
+        return {*self.arg_names, *self.kinds, *(n for names in self.arg_names.values() for n in names)}
+
     def _finish_kinds(self):
+        for n, names in self.arg_names.items():
+            self._free_names([n], "event", self.kinds)
+            self._free_names(names, "argument")
         if self.thing:
             for n, ks in self.arg_kinds.items():
                 if ks.count(self.thing) > 1:
@@ -219,6 +239,10 @@ class Program:
             raise PomnyError(f"until {phase}: there is no such event")
         return ("since", ((phase, ()),), ())
 
+    def known(self):
+        """While people are apart, you can't count or touch a thing you have not heard of."""
+        return ("mode", "surely", ("since", ((self.maker, ((self.arg_kinds[self.maker].index(self.thing), THING),)),), ()))
+
     def event_env(self, event):
         ks = self.arg_kinds[event[0]]
         return {n: ("open", n) if k in self.open else v for n, k, v in zip(self.arg_names[event[0]], ks, event[1:])}
@@ -232,6 +256,8 @@ class Program:
                 parts = self._conjuncts(self.parse(text, self.event_env(e))) if text else []
                 if phase:
                     parts.append(("not", self.ended(phase)))
+                if self.apart and self.about_thing(e) and e[0] != self.maker:
+                    parts.append(self.known())
             except PomnyError as err:
                 raise self._at(err)
             needs_number = lambda c: is_numeric(c) or any(y[0] == "arg" for y in walk(c))
@@ -270,9 +296,13 @@ class Program:
                                 raise PomnyError(f"each {m[1]}: the question does not mention {m[1]}")
                             mine = self.questions.setdefault(person, {})
                             new = label not in mine
-                            mine[label] = self.parse(q, full)
+                            x = self.parse(q, full)
+                            if mine.setdefault(label, x) != x:
+                                raise PomnyError(f"'{label}' is asked twice with two meanings")
                             if phase and new:
                                 self.closes[person, label] = self.ended(phase)
+                            elif phase and (person, label) in self.closes:      # asked in two phases: gone when both are over
+                                self.closes[person, label] = ("and", self.closes[person, label], self.ended(phase))
                             elif not phase:
                                 self.closes.pop((person, label), None)
             except PomnyError as err:
@@ -367,6 +397,8 @@ class Program:
                     raise PomnyError(f"sum of {w[1]}: it must be a number; write its kind like this: kind N = 1..")
             elif any(y[0] == "arg" for y in walk(w)):
                 raise PomnyError(f"sum of {s[1]}: use the argument alone")
+            elif any(y[0] == "visible" for y in walk(w)):
+                raise PomnyError(f"sum of {s[1]}: a hidden value can't be added")
             elif any(y[0] in ("plus", "minus") for y in walk(w)):
                 raise PomnyError(f"sum of {s[1]}: split it into separate sums")
             elif self.apart and any(y[0] in ("last", "since") for y in walk(w)):
@@ -375,6 +407,10 @@ class Program:
                 raise PomnyError(f"sum of {s[1]}: a sum of sums is not supported")
         for x in self.roots():
             self._numbers_only(x)
+            self._conditions_only(x)
+        for e, g in self.guards.items():
+            if not self._yes_or_no(g):
+                raise PomnyError(f"the condition of '{e[0]}' must be yes or no; compare it with 'is' first")
         for (s, e), w in self.weights.items():
             if not self._number(w, e):
                 raise PomnyError(f"sum of {s[1]}: that is not a number")
@@ -392,14 +428,23 @@ class Program:
         if k in ("count", "sum", "gap", "plus", "minus"):
             return True
         if k == "const":
-            return x[1].isdigit()
+            return is_number(x[1])
         if k == "arg":
             return event is None or self.arg_kinds[event[0]][self.arg_names[event[0]].index(x[1])] in self.minimum
         if k == "last":
-            return all((kind := self.arg_kinds[q[0]][q[2]]) in self.minimum or all(v.isdigit() for v in self.kinds[kind]) for q in x[1])
-        if k == "highest":
-            return all(v.isdigit() for v, _ in x[1])
+            return all((kind := self.arg_kinds[q[0]][q[2]]) in self.minimum or all(is_number(v) for v in self.kinds[kind]) for q in x[1])
         return k in ("if", "visible") and self._number(x[1], event)
+
+    def _yes_or_no(self, x):
+        k = x[0]
+        return k in ("since", "is", "and", "or", "not", "mode", "cmp") or x == ("const", YES) or k in ("if", "visible") and self._yes_or_no(x[1])
+
+    def _conditions_only(self, x):
+        for y in walk(x):
+            k = y[0]
+            used = y[1:3] if k in ("and", "or") else y[1:2] if k in ("not", "count") else y[2:3] if k in ("if", "visible", "mode") else ()
+            if not all(self._yes_or_no(z) for z in used):
+                raise PomnyError("only something that is yes or no can be a condition, or be used with and, or, not, surely, maybe; compare it with 'is' first")
 
     def _numbers_only(self, x, event=None):
         for y in walk(x):
@@ -565,7 +610,7 @@ class Parser:
             outer, self.env, self.counting = (self.env, self.counting), {**self.env, k: THING}, True
             x = self.either()                                     # "number of M with a(M) >= 3" compares the number
             self.env, self.counting = outer
-            return ("count", x)
+            return ("count", ("and", p.known(), x) if p.apart else x)
         if t == "sum":
             return self.sum()
         if t == "gap":
@@ -573,7 +618,7 @@ class Parser:
             a = self.add(); self.take(",")
             b = self.add(); self.take(")")
             return ("gap", a, b)
-        if t is not None and t.isdigit():
+        if t is not None and is_number(t):
             return ("const", self.take())
         if self.peek(1) == "of" and self.peek(2) == "highest":
             k = self.take(); self.take(); self.take()

@@ -39,12 +39,15 @@ def play(world, lines, live=False):
             print("> " + line + (f"   (this is {name})" if name else ""))
         if out:
             print("\n".join(out))
-    kept = ", ".join(f"{n} {what if n != 1 else what[:-1]}" for what, n in world.remembers().items() if n)
-    print(f"\nstill remembered: {kept or 'nothing'}")
+    kept = [f"{n} {what if n != 1 else what[:-1]}" for what, n in world.remembers().items() if n]
+    memory = world.memory
+    if world.shared != memory.start:
+        kept.insert(0, f"which of {memory.made.count(False)} situations it is in")
+    print(f"\nstill remembered: {', '.join(kept) or 'nothing'}")
 
 
 def main():
-    parser = argparse.ArgumentParser(prog="pomny", description="Say what can happen and who may ask what. Memory follows.")
+    parser = argparse.ArgumentParser(prog="pomny", description="Say what can happen and what may be asked. Memory follows.")
     sub = parser.add_subparsers(dest="command", required=True)
     demo = sub.add_parser("demo", help="run a ready example")
     demo.add_argument("name", nargs="?", help="example name; leave out to list them")

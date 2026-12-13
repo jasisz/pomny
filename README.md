@@ -2,95 +2,112 @@
 
 Pomny (POM-nih) is Polish for "mindful, remembering".
 
-Pomny is an experimental programming language. You write down what can happen and who may ask what. You never declare any state. The runtime works out what it has to remember, and forgets the rest.
+Pomny is an experimental programming language. You write down what can happen and what may be asked, whether it is about a robot, a pair of servers or two people in love. You never declare any state. The runtime works out what it has to remember, and forgets the rest.
 
-## A letter
+## A robot with a battery
 
-Opening a letter shows its text. Burning it removes that answer.
+The robot moves along a track. It may go only as far as the battery allows, and it can charge at 0. No variable holds the position or the distance. Both are read from what happened.
 
 ```pomny
-kind U = Ola, Jan
-kind L                      -- letters, as many as you like
-kind T                      -- what they say
+kind X = 0..9                  -- places along a track
 
 happen
-    write U new L T
-    open U L        if whole(L) and not author-of(L) is U
-    burn U L        if whole(L)
+    start X     if not started
+    move X      if started and used + gap(here, X) <= 12
+    charge      if here is 0
 
 word
-    whole(L)        = write L since last burn L
-    author-of(L)    = U of last write L
-    text-of(L)      = T of last write L
-
-ending
-    W-of(L)-to(U)   = W-of(L), visible while whole(L) and open U L ever
+    started  = start ever
+    here     = X of last start or move
+    used     = sum of gap(here, X) over move since last charge
 
 ask
-    U : each L: text-of(L)-to(U)
+    robot : here, used
 ```
 
-Running `python3 -m pomny run examples/letter.pomny --events examples/letter.events`:
+Running `python3 -m pomny demo robot` ends with:
 
 ```text
-> write Ola I miss you   (this is n1)
-> open Jan n1
-    Jan: text-of(n1)-to(Jan) = I miss you
-> burn Ola n1
-    Jan: text-of(n1)-to(Jan) is gone
+> start 0
+    robot: here = 0
+> move 7
+    robot: here = 7, used = 7
+> move 3
+    robot: here = 3, used = 11
+> move 9
+    refused: not now
+> move 0
+    refused: not now
+> move 2
+    robot: here = 2, used = 12
 
-still remembered: nothing
+still remembered: which of 11 situations it is in, 1 number
 ```
 
-## A shared purse
+Asking a different question changes what is kept. Remove `used` from the program and no number is remembered at all.
 
-A shared purse has a problem when its users are apart. Without `so far`, Pomny refuses the spending condition. Checking the program gives:
+## Two servers without a link
+
+Both servers sell the same stock. While the link is down, each one knows only what it did itself. Without `so far`, Pomny refuses the program:
 
 ```text
-purse.pomny: line 8: 'spend' checks a number that Jan (spend) can change before you sync, and nobody will notice; add 'so far' to accept that
+servers.pomny: line 9: 'sell' checks a number that tokyo (sell) can change before you sync, and nobody will notice; add 'so far' to accept that
 ```
 
-Adding `so far` accepts a check against the local view. Both users can spend before they sync.
+Adding `so far` accepts a check against the local view. Both servers can then sell the same items. A price set on both sides has two possible values until somebody sets it again.
 
 ```pomny
-kind U = Ola, Jan
+kind S = paris, tokyo
+kind P                         -- a price, any text
 kind N = 1..
 
-apart U until sync
+apart S until sync             -- the link is down until they sync
 
 happen
-    put U N
-    spend U N    if pot >= N so far
+    stock S N
+    sell S N    if left >= N so far
+    price S P
     sync
 
 word
-    pot = sum of N over put - sum of N over spend
+    left  = sum of N over stock - sum of N over sell
+    now   = P of last price
 
 ask
-    U : pot
+    S : left, now
 ```
 
-Running `python3 -m pomny run examples/purse.pomny --events examples/purse.events`:
+Running `python3 -m pomny demo servers` ends with:
 
 ```text
-> put Ola 100
-    Ola: pot = 100
+> stock paris 10
+    paris: left = 10
+> price paris 5 euro
+    paris: now = 5 euro
 > sync
-    Jan: pot = 100
-> spend Ola 80
-    Ola: pot = 20
-> spend Jan 80
-    Jan: pot = 20
+    tokyo: left = 10, now = 5 euro
+> sell paris 8
+    paris: left = 2
+> sell tokyo 8
+    tokyo: left = 2
+> price paris 6 euro
+    paris: now = 6 euro
+> price tokyo 7 euro
+    tokyo: now = 7 euro
 > sync
-    Ola: pot = -60
-    Jan: pot = -60
+    paris: left = -6, now = 6 euro or 7 euro
+    tokyo: left = -6, now = 6 euro or 7 euro
+> price tokyo 6 euro
+    tokyo: now = 6 euro
+> sync
+    paris: now = 6 euro
 
-still remembered: 3 numbers
+still remembered: which of 12 situations it is in, 1 text, 3 numbers
 ```
 
 ## A love story
 
-The larger example is a long-distance love story. Meeting combines the separate views. Leaving ends the relationship part of the program. The purse remains.
+The last example is bigger. Meeting combines the separate views. Leaving ends the relationship part of the program. The purse remains.
 
 ```pomny
 -- A long-distance love story.
@@ -151,7 +168,7 @@ ending
     W-of(L)-to(U)    = W-of(L), visible while read-of(L)-by(U)
 ```
 
-Running `python3 -m pomny run examples/love.pomny --events examples/love.events`:
+Running `python3 -m pomny demo love` ends with:
 
 ```text
 > save Ola 40
@@ -183,7 +200,7 @@ Running `python3 -m pomny run examples/love.pomny --events examples/love.events`
 > meet
     Ola: ended = yes, match is gone, proposer is gone, married is gone, waiting(Ola) is gone, text-of(n2)-to(Ola) is gone
 
-still remembered: 3 numbers
+still remembered: which of 48 situations it is in, 3 numbers
 ```
 
 ## Reading the language
@@ -193,9 +210,9 @@ still remembered: 3 numbers
 | `happen` | Declares events and the conditions that allow them. |
 | `word` | Defines answers from events. |
 | `ending` | Defines reusable word endings, such as `-to(U)`. |
-| `ask` | Selects the answers shown to each participant. |
+| `ask` | Says what may be asked, and by whom or what. |
 | `until` / `always` | An `until` block ends at the named event. An `always` block stays active. |
-| `apart` | Participants have separate views until the named event synchronizes them. |
+| `apart` | Devices, servers or people each see only their own events until the named event brings them together. |
 | `surely` / `maybe` | A condition holds in every possible situation / at least one possible situation. |
 | `so far` | Accepts a numeric check against the local view before synchronization. |
 | `visible while` | Shows an answer only while its visibility condition holds. |
@@ -206,7 +223,7 @@ still remembered: 3 numbers
 Run it with Python 3.9 or later. There are no dependencies.
 
 ```text
-python3 -m pomny demo letter
+python3 -m pomny demo robot
 python3 -m pomny run program.pomny --events history.txt
 python3 -m pomny check program.pomny
 python3 -m unittest
@@ -220,6 +237,6 @@ Pomny is an alpha. The engine is written in Python because the meaning still cha
 
 The number of possible situations can blow up. The limit is 200,000. Texts can be carried and shown, but their contents cannot be inspected. Only one kind of thing can be made with `new`, and an event can be about one of them at a time. A sum can go over all things, but there is no sum per thing yet. Sums and counts can be shown, or compared in an event condition. A program that needs more is refused with a reason.
 
-There is no saving to disk and no network. Pomny simulates people who are apart. Memory is small, but it is not promised to be minimal.
+There is no saving to disk and no network. Pomny simulates both sides of a missing link in one process. Memory is small, but it is not promised to be minimal.
 
 Pomny today, aver-ever after.

@@ -38,7 +38,7 @@ class Examples(unittest.TestCase):
 class Readme(unittest.TestCase):
     def test_programs_and_outputs_are_real(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        for name in ("letter", "purse", "love"):
+        for name in ("robot", "servers", "love"):
             with self.subTest(name):
                 self.assertIn((ROOT / f"examples/{name}.pomny").read_text(encoding="utf-8").strip(), readme)
                 out = subprocess.run([sys.executable, "-m", "pomny", "run", f"examples/{name}.pomny", "--events", f"examples/{name}.events"], cwd=ROOT, capture_output=True, text=True)
@@ -126,6 +126,33 @@ ask
 """
         self.assertEqual(world(source, "rename old new").answers(), {("user", "from of last rename"): ("old",), ("user", "to of last rename"): ("new",)})
 
+    def test_nobody_counts_what_they_have_not_heard_of(self):
+        source = """
+kind U = Ola, Jan
+kind M
+apart U until sync
+happen
+    make U new M
+    act U if number of M with (1 > 0) >= 1 so far
+    touch U M
+    sync
+ask
+    U : number of M with (1 > 0)
+"""
+        w = world(source, "make Ola")
+        self.assertEqual(sorted(w.answers().values()), [("0",), ("1",)])
+        self.assertFalse(w.may(("act", "Jan")))
+        self.assertFalse(w.may(("touch", "Jan", "n1")))
+        w.happen("sync")
+        self.assertTrue(w.may(("act", "Jan")) and w.may(("touch", "Jan", "n1")))
+        compare(source, SECONDS)
+
+    def test_a_question_in_two_phases_lasts_as_long_as_either(self):
+        source = "happen a\nhappen stop\nhappen finish\nuntil stop\n    ask user : a ever\nuntil finish\n    ask user : a ever\n"
+        self.assertEqual(world(source, "a", "stop").answers(), {("user", "a ever"): ("yes",)})
+        self.assertEqual(world(source, "a", "stop", "finish").answers(), {})
+        compare(source, SECONDS)
+
     def test_typos_are_errors(self):
         base = "kind U = Ola, Jan\nkind N = 1, 2\nhappen score U N\nword points(U) = N of last score U\n"
         with self.assertRaises(PomnyError):
@@ -155,6 +182,13 @@ class Refused(unittest.TestCase):
         "needs a kind after it": "happen make new\nask user : make ever",
         "x-loop' is defined through itself": "happen a\nword x = a ever\nending W-loop = W-loop\nask user : x-loop",
         "more than 50 words deep": "happen a\n" + "\n".join(f"word x{i} = x{i + 1}" for i in range(61)) + "\nword x61 = a ever\nask user : x0",
+        "compare it with 'is' first": "kind T\nhappen say T\nhappen act if not (T of last say)\nask user : act ever",
+        "a hidden value can't be added": "happen add\nask user : sum of (1, visible while add ever) over add",
+        "added or subtracted": "kind N = 1, 2\nhappen add\nask user : (N of highest 1) + 1",
+        "I don't know the word '²'": "happen add\nask user : ² + 1",
+        "the same name twice": "kind U = Ola, Jan\nhappen a U\nword voted(x:U)-with(x:U) = a U:x ever\nask user : voted(Ola)-with(Jan)",
+        "'1' already means": "happen a\nword 1 = a ever\nask user : 1",
+        "name of an argument": "kind U = Ola, Jan\nhappen a U\nword x(a:U) = a U:a ever\nask user : x(Ola)",
         "does not mention": "kind U = Ola, Jan\nhappen a U\nask user : each U: a ever",
     }
 
