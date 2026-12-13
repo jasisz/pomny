@@ -15,6 +15,7 @@ type Answer
     No
     Count(List<Term>, Int)
     Check(String, List<Term>, Int)
+    Carried(Grammar.Expr, String)
 
 record Term
     what: Grammar.Expr
@@ -78,6 +79,7 @@ fn cases(book: Grammar.Book, x: Grammar.Expr) -> List<Case>
         Grammar.Expr.Highest(all) -> best(scores(book, all, []))
         Grammar.Expr.Sum(_, _, _, _) -> unknown(x)
         Grammar.Expr.Given(_) -> unknown(x)
+        Grammar.Expr.Number(_) -> unknown(x)
         Grammar.Expr.Plus(one, two) -> paired("+", cases(book, one), cases(book, two), [])
         Grammar.Expr.Minus(one, two) -> paired("-", cases(book, one), cases(book, two), [])
         Grammar.Expr.Gap(one, two) -> paired("gap", cases(book, one), cases(book, two), [])
@@ -244,10 +246,20 @@ fn lasts(x: Grammar.Expr, values: List<String>, done: List<Case>) -> List<Case>
     ? "The last value is one of these, or there was none."
     match values
         [] -> List.reverse(List.prepend(Case(answer = Answer.Nothing, when = Grammar.Expr.Is(x, "none")), done))
-        [first, ..rest] -> lasts(x, rest, List.prepend(Case(answer = Answer.Text(first), when = Grammar.Expr.Is(x, first)), done))
+        [first, ..rest] -> lasts(x, rest, List.prepend(Case(answer = leftBehind(x, first), when = Grammar.Expr.Is(x, first)), done))
 
 verify lasts
     List.len(lasts(Grammar.Expr.Last([]), ["a"], [])) => 2
+
+fn leftBehind(x: Grammar.Expr, name: String) -> Answer
+    ? "A value from a list, or a text that is only carried."
+    match String.startsWith(name, "#")
+        true -> Answer.Carried(x, String.slice(name, 1, String.len(name)))
+        false -> Answer.Text(name)
+
+verify leftBehind
+    leftBehind(fact(), "a") => Answer.Text("a")
+    leftBehind(fact(), "#Ola") => Answer.Carried(fact(), "Ola")
 
 fn alsoHidden(good: Grammar.Expr, hidden: Option<Grammar.Expr>) -> List<Case>
     ? "Yes, no, and hidden when that can be."
@@ -450,6 +462,7 @@ fn shown(answer: Answer) -> String
         Answer.No -> "no"
         Answer.Count(_, known) -> String.fromInt(known)
         Answer.Check(sign, _, known) -> "{sign} {known}"
+        Answer.Carried(_, _) -> ""
 
 verify shown
     shown(Answer.Tie) => "tie"

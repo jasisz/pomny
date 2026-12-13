@@ -1,9 +1,9 @@
 module Machine
     intent =
-        "A program ready to run: its situations, and for each of them the numbers worth keeping there."
+        "A program ready to run: its situations, and for each of them the numbers and texts worth keeping there."
         "The engine answers yes or no. Here the marks are read back as answers, limits and amounts."
-        "A number is kept for what is asked, not for what is added: a purse is one number, not money in and money out."
-    exposes [Machine, Memory, Spot, Step, Add, build, none, begin, may, happen, answers, states]
+        "What all things share is one situation. Every thing made with 'new' has a small one of its own."
+    exposes [Machine, Memory, One, Spot, Step, Add, build, none, begin, may, happen, answers, states, thingStates, Seen, textsKept, numbersKept]
     depends [Find, Glue, Program, Worth]
     effects []
 
@@ -18,24 +18,51 @@ record Step
     adds: List<Add>
 
 record Spot
+    made: Bool
     answers: List<List<Program.Said>>
     steps: List<Step>
+    flags: List<Bool>
 
 record Cell
     sum: Int
     part: Int
     times: Int
 
-record Machine
+record Keep
+    slot: Int
+    fresh: Bool
+
+record World
     page: Program.Page
+    moves: Vector<Program.Move>
     spots: Vector<Spot>
+    gone: Vector<List<Int>>
+    dead: Vector<Bool>
+
+record Machine
+    world: World
     lines: Vector<List<List<Cell>>>
+    keeps: Vector<List<Keep>>
     futures: Vector<List<Bool>>
     start: Int
+
+record One
+    name: String
+    at: Int
+    numbers: List<Int>
+    texts: List<String>
 
 record Memory
     at: Int
     numbers: List<Int>
+    texts: List<String>
+    things: List<One>
+    made: Int
+
+record Seen
+    who: String
+    label: String
+    answers: List<String>
 
 record Marks
     said: List<List<Program.Said>>
@@ -51,14 +78,14 @@ record Merged
 
 fn none() -> Machine
     ? "Nothing happens here."
-    finished(Program.Page(program = Find.empty(), buttons = [], asked = [], moves = [], people = [], aheads = [], apart = false), Merged(spots = [], places = []), 0)
+    finished(Program.empty(), [], 0)
 
 verify none
     none().start => 0
 
 fn purse() -> Program.Page
     ? "Put some money in, and ask how much there is. Only for the examples below."
-    Program.Page(program = Find.empty(), buttons = [Program.Button(name = "put #N", who = "", needs = "", least = [1])], asked = [Program.Asked(who = "all", text = "pot", side = 0, answers = [Program.Said.Count([Program.Part(what = Program.Thing.Sum(0), times = 1)], 0)], ahead = [])], moves = [Program.Move(side = 0, limits = [[Program.Said.Check("<", [Program.Part(what = Program.Thing.Sum(0), times = 1)], -10)]], gains = [Program.Gain(sum = 0, weight = "N", amounts = [Program.Said.Count([Program.Part(what = Program.Thing.Given(0), times = 1)], 0)])], resets = [])], people = [], aheads = [], apart = false)
+    Program.Page.update(Program.empty(), sums = 1, buttons = [Program.Button(name = "put #N", who = "", needs = "", least = [Option.Some(1)])], asked = [Program.Asked(who = "all", text = "pot", side = 0, answers = [Program.Said.Count([Program.Part(what = Program.Thing.Sum(0), times = 1)], 0)], ahead = [], closes = false, about = false, hides = false)], moves = [Program.Move(side = 0, limits = [[Program.Said.Check("<", [Program.Part(what = Program.Thing.Sum(0), times = 1)], -10)]], gains = [Program.Gain(sum = 0, weight = "N", amounts = [Program.Said.Count([Program.Part(what = Program.Thing.Given(0), times = 1)], 0)])], resets = [], makes = false, about = false, carries = [])])
 
 verify purse
     List.len(purse().moves) => 1
@@ -75,22 +102,36 @@ fn working() -> Machine
     Result.withDefault(build(purse(), onePurse()), none())
 
 verify working
-    working().page => purse()
+    working().world.page => purse()
 
 fn build(page: Program.Page, small: Find.Small) -> Result<Machine, String>
-    ? "Read every situation back, find what lies ahead, make one of those that are the same, and see which numbers they need."
-    steps = stepped(small.rows, page, [])?
-    _safe = settled(page, steps)?
-    spots = answered(small.rows, steps, futures(steps, List.len(page.moves), false), page, [])
+    ? "Read every situation back, find what lies ahead, make one of those that are the same, and see what they need to keep."
+    rows = Vector.fromList(small.rows)
+    moves = Vector.fromList(page.moves)
+    keys = List.reverse(reached([small.start * 2], rows, moves, {}, []))
+    ids = numbered(keys, 0, {})
+    steps = stepped(keys, rows, page, ids, [])?
+    _safe = settled(page, moves, keys, steps)?
+    spots = answered(keys, rows, steps, futures(steps, keys, moves, false), page, [])?
     found = settle(spots, zeros(spots))
-    Result.Ok(finished(page, found, Option.withDefault(Vector.get(Vector.fromList(found.places), small.start), 0)))
+    Result.Ok(finished(page, found.spots, Option.withDefault(Vector.get(Vector.fromList(found.places), 0), 0)))
 
 verify build
-    build(purse(), Find.Small(rows = [], start = 0)) => Result.Ok(finished(purse(), Merged(spots = [], places = []), 0))
+    build(purse(), Find.Small(rows = [], start = 0)) => Result.Ok(finished(purse(), [Spot(made = false, answers = [[]], steps = [], flags = [])], 0))
 
-fn finished(page: Program.Page, found: Merged, start: Int) -> Machine
+fn finished(page: Program.Page, spots: List<Spot>, start: Int) -> Machine
     ? "Everything that can be worked out before the first event."
-    Machine(page = page, spots = Vector.fromList(found.spots), lines = Vector.fromList(needed(found.spots, page, own(found.spots, page))), futures = Vector.fromList(futures(stepsOf(found.spots), List.len(page.moves), false)), start = start)
+    moves = Vector.fromList(page.moves)
+    at = Vector.fromList(spots)
+    size = List.len(spots)
+    pairs = paired(firstPairs(spots, moves, size, 0, []), at, moves, size, {})
+    dead = allDead(spots, startDead(spots, moves))
+    lost = Vector.fromList(dead)
+    world = World(page = page, moves = moves, spots = at, dead = lost, gone = Vector.fromList(goneAt(pairs, lost, size, 0)))
+    Machine(world = world, lines = Vector.fromList(needed(spots, world, own(spots, world, pairs, 0))), keeps = Vector.fromList(kept(spots, world, shownTexts(spots))), futures = Vector.fromList(futures(stepsOf(spots), madeOnes(spots), moves, false)), start = start)
+
+verify finished
+    finished(Program.empty(), [], 3).start => 3
 
 fn stepsOf(spots: List<Spot>) -> List<List<Step>>
     ? "Only where they lead."
@@ -99,27 +140,117 @@ fn stepsOf(spots: List<Spot>) -> List<List<Step>>
         [first, ..rest] -> List.prepend(first.steps, stepsOf(rest))
 
 verify stepsOf
-    stepsOf([Spot(answers = [], steps = [])]) => [[]]
+    stepsOf([Spot(made = false, answers = [], steps = [], flags = [])]) => [[]]
 
-fn stepped(rows: List<Glue.Row>, page: Program.Page, done: List<List<Step>>) -> Result<List<List<Step>>, String>
+fn madeOnes(spots: List<Spot>) -> List<Int>
+    ? "1 for a thing, 0 for what is shared."
+    match spots
+        [] -> []
+        [first, ..rest] -> match first.made
+            true -> List.prepend(1, madeOnes(rest))
+            false -> List.prepend(0, madeOnes(rest))
+
+verify madeOnes
+    madeOnes([Spot(made = true, answers = [], steps = [], flags = [])]) => [1]
+
+fn moveAt(moves: Vector<Program.Move>, event: Int) -> Program.Move
+    ? "The event with this number."
+    Option.withDefault(Vector.get(moves, event), Program.Move(side = 0, limits = [], gains = [], resets = [], makes = false, about = false, carries = []))
+
+verify moveAt
+    moveAt(Vector.fromList([]), 0).side => 0
+
+fn reached(todo: List<Int>, rows: Vector<Glue.Row>, moves: Vector<Program.Move>, seen: Map<Int, Bool>, done: List<Int>) -> List<Int>
+    ? "Every row twice: before the thing is made and after. Only those that can be reached."
+    match todo
+        [] -> done
+        [key, ..rest] -> match Map.has(seen, key)
+            true -> reached(rest, rows, moves, seen, done)
+            false -> reached(List.concat(rest, onward(rowOf(rows, key), key, moves)), rows, moves, Map.set(seen, key, true), List.prepend(key, done))
+
+verify reached
+    reached([0], Vector.fromList([]), Vector.fromList([]), {}, []) => [0]
+
+fn rowOf(rows: Vector<Glue.Row>, key: Int) -> Glue.Row
+    ? "The row this came from."
+    Option.withDefault(Vector.get(rows, Int.div(key, 2)), Glue.Row(shows = [], ways = []))
+
+verify rowOf
+    rowOf(Vector.fromList([]), 0).ways => []
+
+fn odd(key: Int) -> Bool
+    ? "Is the thing made already?"
+    Int.mod(key, 2) == 1
+
+verify odd
+    odd(3) => true
+
+fn onward(row: Glue.Row, key: Int, moves: Vector<Program.Move>) -> List<Int>
+    ? "One event further."
+    match Vector.len(moves)
+        0 -> []
+        size -> waysOn(row.ways, List.drop(row.shows, List.len(row.shows) - size), 0, odd(key), moves)
+
+verify onward
+    onward(Glue.Row(shows = [], ways = []), 0, Vector.fromList([])) => []
+
+fn waysOn(ways: List<Glue.Way>, allowed: List<Bool>, event: Int, made: Bool, moves: Vector<Program.Move>) -> List<Int>
+    ? "What is allowed and makes sense."
+    match allowed
+        [] -> []
+        [first, ..rest] -> match Bool.and(first, fitting(moveAt(moves, event), made))
+            true -> List.prepend(targetKey(Glue.go(ways, event), moveAt(moves, event), made), waysOn(ways, rest, event + 1, made, moves))
+            false -> waysOn(ways, rest, event + 1, made, moves)
+
+verify waysOn
+    waysOn([Glue.Way(event = 0, target = 2)], [true], 0, false, Vector.fromList(purse().moves)) => [4]
+
+fn fitting(move: Program.Move, made: Bool) -> Bool
+    ? "A thing is made once, and nothing happens to it before."
+    match made
+        true -> Bool.not(move.makes)
+        false -> Bool.or(move.makes, Bool.not(move.about))
+
+verify fitting
+    fitting(moveAt(Vector.fromList([]), 0), true) => true
+
+fn targetKey(target: Int, move: Program.Move, made: Bool) -> Int
+    ? "Once made, it stays made."
+    match Bool.or(made, move.makes)
+        true -> target * 2 + 1
+        false -> target * 2
+
+verify targetKey
+    targetKey(2, moveAt(Vector.fromList([]), 0), true) => 5
+
+fn numbered(keys: List<Int>, at: Int, done: Map<Int, Int>) -> Map<Int, Int>
+    ? "In the order they were found."
+    match keys
+        [] -> done
+        [first, ..rest] -> numbered(rest, at + 1, Map.set(done, first, at))
+
+verify numbered
+    Map.get(numbered([7], 0, {}), 7) => Option.Some(0)
+
+fn stepped(keys: List<Int>, rows: Vector<Glue.Row>, page: Program.Page, ids: Map<Int, Int>, done: List<List<Step>>) -> Result<List<List<Step>>, String>
     ? "What can happen in every situation, under which limits, and what it adds."
-    match rows
+    match keys
         [] -> Result.Ok(List.reverse(done))
-        [first, ..rest] -> stepped(rest, page, List.prepend(stepsHere(first, page)?, done))
+        [first, ..rest] -> stepped(rest, rows, page, ids, List.prepend(stepsHere(rowOf(rows, first), odd(first), page, ids)?, done))
 
 verify stepped
-    stepped([], Program.Page(program = Find.empty(), buttons = [], asked = [], moves = [], people = [], aheads = [], apart = false), []) => Result.Ok([])
+    stepped([], Vector.fromList([]), Program.empty(), {}, []) => Result.Ok([])
 
-fn stepsHere(row: Glue.Row, page: Program.Page) -> Result<List<Step>, String>
+fn stepsHere(row: Glue.Row, made: Bool, page: Program.Page, ids: Map<Int, Int>) -> Result<List<Step>, String>
     ? "The marks for events come after those for questions, and what is allowed comes last."
     allowed = List.drop(row.shows, List.len(row.shows) - List.len(page.moves))
-    read = moved(page, page.moves, List.drop(row.shows, total(page.asked)), allowed, row.ways, 0, [])
+    read = moved(page, made, ids, page.moves, List.drop(row.shows, total(page.asked) + 2 * List.len(page.flags)), allowed, row.ways, 0, [])
     match read.trouble
         "" -> Result.Ok(read.steps)
         why -> Result.Err(why)
 
 verify stepsHere
-    stepsHere(Glue.Row(shows = [true, true, true, true, true, true, false], ways = []), purse()) => Result.Ok([])
+    stepsHere(Glue.Row(shows = [true, true, true, true, true, true, false], ways = []), false, purse(), {}) => Result.Ok([])
 
 fn nameAt(buttons: List<Program.Button>, number: String) -> String
     ? "The event with this number."
@@ -134,17 +265,19 @@ fn total(asked: List<Program.Asked>) -> Int
     ? "How many marks the questions have."
     match asked
         [] -> 0
-        [first, ..rest] -> size(first) + total(rest)
+        [first, ..rest] -> marksFor(first) + total(rest)
 
 verify total
     total([]) => 0
 
-fn size(asked: Program.Asked) -> Int
-    ? "Two for each answer, and all of them twice for each thing that may lie ahead."
-    doubled(2 * List.len(asked.answers), asked.ahead)
+fn marksFor(asked: Program.Asked) -> Int
+    ? "Two for each answer, all of them twice for each thing that may lie ahead, and two more when the question can be over."
+    match asked.closes
+        true -> doubled(2 * List.len(asked.answers), asked.ahead) + 2
+        false -> doubled(2 * List.len(asked.answers), asked.ahead)
 
-verify size
-    size(Program.Asked(who = "", text = "", side = 0, answers = [Program.Said.Word("yes"), Program.Said.Word("no")], ahead = [0])) => 8
+verify marksFor
+    marksFor(Program.Asked(who = "", text = "", side = 0, answers = [Program.Said.Word("yes"), Program.Said.Word("no")], ahead = [0], closes = false, about = false, hides = false)) => 8
 
 fn doubled(marks: Int, ahead: List<Int>) -> Int
     ? "Twice as many for each of them."
@@ -155,26 +288,35 @@ fn doubled(marks: Int, ahead: List<Int>) -> Int
 verify doubled
     doubled(2, [0]) => 4
 
-fn moved(page: Program.Page, moves: List<Program.Move>, marks: List<Bool>, allowed: List<Bool>, ways: List<Glue.Way>, event: Int, done: List<Step>) -> Read
+fn moved(page: Program.Page, made: Bool, ids: Map<Int, Int>, moves: List<Program.Move>, marks: List<Bool>, allowed: List<Bool>, ways: List<Glue.Way>, event: Int, done: List<Step>) -> Read
     ? "Event by event. What is not allowed is left out."
     match moves
         [] -> Read(steps = List.reverse(done), trouble = "")
-        [first, ..rest] -> moveOne(page, first, rest, limitsNow(first.limits, marks, []), allowed, ways, event, done)
+        [first, ..rest] -> moveOne(page, made, ids, first, rest, limitsNow(first.limits, marks, []), allowed, ways, event, done)
 
 verify moved
-    moved(purse(), [], [], [], [], 0, []) => Read(steps = [], trouble = "")
+    moved(purse(), false, {}, [], [], [], [], 0, []) => Read(steps = [], trouble = "")
 
-fn moveOne(page: Program.Page, one: Program.Move, rest: List<Program.Move>, found: Marks, allowed: List<Bool>, ways: List<Glue.Way>, event: Int, done: List<Step>) -> Read
-    ? "Limits first, then amounts."
+fn moveOne(page: Program.Page, made: Bool, ids: Map<Int, Int>, one: Program.Move, rest: List<Program.Move>, found: Marks, allowed: List<Bool>, ways: List<Glue.Way>, event: Int, done: List<Step>) -> Read
+    ? "Limits first, then amounts. What is shared adds nothing to a single thing."
     amounts = limitsNow(amountsOf(one.gains), found.rest, [])
-    match yes(allowed)
-        false -> moved(page, rest, amounts.rest, List.drop(allowed, 1), ways, event + 1, done)
-        true -> match adds(one.gains, amounts.said, [])
-            Option.None -> Read(steps = [], trouble = "sum of {without(one.gains, amounts.said)}: there is nothing to add yet when '{word(nameAt(page.buttons, String.fromInt(event)))}' happens")
-            Option.Some(all) -> moved(page, rest, amounts.rest, List.drop(allowed, 1), ways, event + 1, List.prepend(Step(event = event, target = Glue.go(ways, event), limits = open(found.said), adds = all), done))
+    match Bool.and(yes(allowed), fitting(one, made))
+        false -> moved(page, made, ids, rest, amounts.rest, List.drop(allowed, 1), ways, event + 1, done)
+        true -> match Bool.and(made, Bool.not(one.about))
+            true -> moved(page, made, ids, rest, amounts.rest, List.drop(allowed, 1), ways, event + 1, List.prepend(Step(event = event, target = leads(ids, ways, event, one, made), limits = [], adds = []), done))
+            false -> match adds(one.gains, amounts.said, [])
+                Option.None -> Read(steps = [], trouble = "sum of {without(one.gains, amounts.said)}: there is nothing to add yet when '{word(nameAt(page.buttons, String.fromInt(event)))}' happens")
+                Option.Some(all) -> moved(page, made, ids, rest, amounts.rest, List.drop(allowed, 1), ways, event + 1, List.prepend(Step(event = event, target = leads(ids, ways, event, one, made), limits = open(found.said), adds = all), done))
 
 verify moveOne
-    moveOne(purse(), Program.Move(side = 0, limits = [], gains = [], resets = []), [], Marks(said = [], rest = []), [true], [Glue.Way(event = 0, target = 3)], 0, []) => Read(steps = [Step(event = 0, target = 3, limits = [], adds = [])], trouble = "")
+    moveOne(purse(), false, {}, Program.Move(side = 0, limits = [], gains = [], resets = [], makes = false, about = false, carries = []), [], Marks(said = [], rest = []), [true], [Glue.Way(event = 0, target = 3)], 0, []) => Read(steps = [Step(event = 0, target = 0, limits = [], adds = [])], trouble = "")
+
+fn leads(ids: Map<Int, Int>, ways: List<Glue.Way>, event: Int, move: Program.Move, made: Bool) -> Int
+    ? "The number of the next situation."
+    Option.withDefault(Map.get(ids, targetKey(Glue.go(ways, event), move, made)), 0)
+
+verify leads
+    leads({}, [], 0, moveAt(Vector.fromList([]), 0), false) => 0
 
 fn without(gains: List<Program.Gain>, amounts: List<List<Program.Said>>) -> String
     ? "The one with nothing to add."
@@ -250,26 +392,26 @@ verify adds
     adds([Program.Gain(sum = 0, weight = "N", amounts = [])], [[Program.Said.Word("none")]], []) => Option.None
     adds([Program.Gain(sum = 0, weight = "N", amounts = [])], [[Program.Said.Word("3")]], []) => Option.Some([Add(sum = 0, amount = Program.Said.Word("3"))])
 
-fn settled(page: Program.Page, steps: List<List<Step>>) -> Result<Bool, String>
+fn settled(page: Program.Page, moves: Vector<Program.Move>, keys: List<Int>, steps: List<List<Step>>) -> Result<Bool, String>
     ? "What lies ahead must not hang on a number."
     match page.aheads
         [] -> Result.Ok(true)
-        sets -> compareAhead(page, sets, futures(steps, List.len(page.moves), false), futures(steps, List.len(page.moves), true))
+        sets -> compareAhead(page, sets, keys, futures(steps, keys, moves, false), futures(steps, keys, moves, true))
 
 verify settled
-    settled(purse(), []) => Result.Ok(true)
+    settled(purse(), Vector.fromList([]), [], []) => Result.Ok(true)
 
-fn compareAhead(page: Program.Page, sets: List<List<Int>>, hoped: List<List<Bool>>, sure: List<List<Bool>>) -> Result<Bool, String>
+fn compareAhead(page: Program.Page, sets: List<List<Int>>, keys: List<Int>, hoped: List<List<Bool>>, sure: List<List<Bool>>) -> Result<Bool, String>
     ? "The same with the limits and without."
     match sets
         [] -> Result.Ok(true)
-        [first, ..rest] -> match sameFacts(first, hoped, sure)
-            true -> compareAhead(page, rest, hoped, sure)
+        [first, ..rest] -> match sameFacts(first, keys, hoped, sure)
+            true -> compareAhead(page, rest, keys, hoped, sure)
             false -> Result.Err("'{word(nameAt(page.buttons, numberOf(first)))} still possible' depends on a number, and that can't be answered yet")
 
 verify compareAhead
-    compareAhead(purse(), [[0]], [[true]], [[false]]) => Result.Err("'put still possible' depends on a number, and that can't be answered yet")
-    compareAhead(purse(), [[0]], [[true]], [[true]]) => Result.Ok(true)
+    compareAhead(purse(), [[0]], [0], [[true]], [[false]]) => Result.Err("'put still possible' depends on a number, and that can't be answered yet")
+    compareAhead(purse(), [[0]], [0], [[true]], [[true]]) => Result.Ok(true)
 
 fn word(name: String) -> String
     ? "Without the arguments."
@@ -289,27 +431,58 @@ fn numberOf(events: List<Int>) -> String
 verify numberOf
     numberOf([3, 4]) => "3"
 
-fn sameFacts(set: List<Int>, hoped: List<List<Bool>>, sure: List<List<Bool>>) -> Bool
-    ? "In every situation."
-    match hoped
+fn sameFacts(set: List<Int>, keys: List<Int>, hoped: List<List<Bool>>, sure: List<List<Bool>>) -> Bool
+    ? "In every situation that is shared."
+    match keys
         [] -> true
-        [first, ..rest] -> match sure
-            [] -> true
-            [other, ..others] -> Bool.and(some(set, first) == some(set, other), sameFacts(set, rest, others))
+        [key, ..others] -> match Bool.or(odd(key), some(set, flagsFirst(hoped)) == some(set, flagsFirst(sure)))
+            true -> sameFacts(set, others, List.drop(hoped, 1), List.drop(sure, 1))
+            false -> false
 
 verify sameFacts
-    sameFacts([0], [[true]], [[false]]) => false
-    sameFacts([0], [[true, false]], [[true, true]]) => true
+    sameFacts([0], [0], [[true]], [[false]]) => false
+    sameFacts([0], [1], [[true]], [[false]]) => true
 
-fn futures(all: List<List<Step>>, events: Int, sure: Bool) -> List<List<Bool>>
-    ? "For every situation and every event: can it happen here, or anywhere this leads? Sure: without leaning on a number."
+fn flagsFirst(all: List<List<Bool>>) -> List<Bool>
+    ? "The first one."
+    match all
+        [] -> []
+        [first, .._] -> first
+
+verify flagsFirst
+    flagsFirst([]) => []
+
+fn futures(all: List<List<Step>>, keys: List<Int>, moves: Vector<Program.Move>, sure: Bool) -> List<List<Bool>>
+    ? "For every situation and every event: can it happen here, or anywhere this leads? Sure: without leaning on a number. What happens to one thing changes nothing for the others."
     ways = chosen(all, sure)
-    walked(ways, now(ways, events))
+    walked(roads(ways, keys, moves), now(ways, Vector.len(moves)))
 
 verify futures
-    futures([[Step(event = 0, target = 1, limits = [], adds = [])], []], 1, true) => [[true], [false]]
-    futures([[Step(event = 1, target = 1, limits = [], adds = [])], [Step(event = 0, target = 1, limits = [Program.Said.Word("x")], adds = [])]], 2, false) => [[true, true], [true, false]]
-    futures([[Step(event = 1, target = 1, limits = [], adds = [])], [Step(event = 0, target = 1, limits = [Program.Said.Word("x")], adds = [])]], 2, true) => [[false, true], [false, false]]
+    futures([[Step(event = 0, target = 1, limits = [], adds = [])], []], [0, 0], Vector.fromList(purse().moves), true) => [[true], [false]]
+
+fn roads(ways: List<List<Step>>, keys: List<Int>, moves: Vector<Program.Move>) -> List<List<Step>>
+    ? "Where what is shared can go."
+    match ways
+        [] -> []
+        [first, ..rest] -> match keys
+            [] -> []
+            [key, ..others] -> match odd(key)
+                true -> List.prepend(first, roads(rest, others, moves))
+                false -> List.prepend(withoutThings(first, moves), roads(rest, others, moves))
+
+verify roads
+    roads([[]], [0], Vector.fromList([])) => [[]]
+
+fn withoutThings(steps: List<Step>, moves: Vector<Program.Move>) -> List<Step>
+    ? "Without what happens to things."
+    match steps
+        [] -> []
+        [first, ..rest] -> match moveAt(moves, first.event).about
+            true -> withoutThings(rest, moves)
+            false -> List.prepend(first, withoutThings(rest, moves))
+
+verify withoutThings
+    withoutThings([], Vector.fromList([])) => []
 
 fn chosen(all: List<List<Step>>, sure: Bool) -> List<List<Step>>
     ? "All of the steps, or only those without limits."
@@ -406,16 +579,66 @@ verify some
     some([1], [false, true]) => true
     some([], [true]) => false
 
-fn answered(rows: List<Glue.Row>, steps: List<List<Step>>, ahead: List<List<Bool>>, page: Program.Page, done: List<Spot>) -> List<Spot>
+fn answered(keys: List<Int>, rows: Vector<Glue.Row>, steps: List<List<Step>>, ahead: List<List<Bool>>, page: Program.Page, done: List<Spot>) -> Result<List<Spot>, String>
     ? "Every question that looks ahead was asked as if it could and as if it could not. Pick the right one."
-    match rows
-        [] -> List.reverse(done)
-        [first, ..rest] -> match steps
-            [] -> List.reverse(done)
-            [mine, ..others] -> answered(rest, others, List.drop(ahead, 1), page, List.prepend(Spot(answers = picked(page.asked, first.shows, facts(page.aheads, ahead)), steps = mine), done))
+    match keys
+        [] -> Result.Ok(List.reverse(done))
+        [key, ..others] -> match steps
+            [] -> Result.Ok(List.reverse(done))
+            [mine, ..rest] -> answered(others, rows, rest, List.drop(ahead, 1), page, List.prepend(spotOf(odd(key), rowOf(rows, key).shows, mine, facts(page.aheads, ahead), page)?, done))
 
 verify answered
-    answered([], [], [], Program.Page(program = Find.empty(), buttons = [], asked = [], moves = [], people = [], aheads = [], apart = false), []) => []
+    answered([], Vector.fromList([]), [], [], Program.empty(), []) => Result.Ok([])
+
+fn spotOf(made: Bool, marks: List<Bool>, steps: List<Step>, known: List<Bool>, page: Program.Page) -> Result<Spot, String>
+    ? "What is shared answers what is shared, a thing answers for itself."
+    all = picked(page.asked, marks, known)
+    match made
+        true -> Result.Ok(Spot(made = true, answers = onlyAbout(all, page.asked, true), steps = steps, flags = sureOnes(List.drop(marks, total(page.asked)), List.len(page.flags))))
+        false -> match speaksEarly(all, page.asked)
+            "" -> Result.Ok(Spot(made = false, answers = onlyAbout(all, page.asked, false), steps = steps, flags = []))
+            label -> Result.Err("'{String.replace(label, "@", page.thing)}' has an answer even for a {page.thing} that was never made; add 'while' to say when it makes sense")
+
+verify spotOf
+    spotOf(false, [], [], [], Program.empty()) => Result.Ok(Spot(made = false, answers = [], steps = [], flags = []))
+
+fn onlyAbout(all: List<List<Program.Said>>, asked: List<Program.Asked>, about: Bool) -> List<List<Program.Said>>
+    ? "The other questions are not asked here."
+    unasked: List<Program.Said> = []
+    match all
+        [] -> []
+        [first, ..rest] -> match asked
+            [] -> []
+            [one, ..others] -> match one.about == about
+                true -> List.prepend(first, onlyAbout(rest, others, about))
+                false -> List.prepend(unasked, onlyAbout(rest, others, about))
+
+verify onlyAbout
+    onlyAbout([], [], true) => []
+
+fn speaksEarly(all: List<List<Program.Said>>, asked: List<Program.Asked>) -> String
+    ? "A question about a thing that says something before there is one."
+    match all
+        [] -> ""
+        [first, ..rest] -> match asked
+            [] -> ""
+            [one, ..others] -> match Bool.and(one.about, first != [])
+                true -> one.text
+                false -> speaksEarly(rest, others)
+
+verify speaksEarly
+    speaksEarly([], []) => ""
+
+fn sureOnes(marks: List<Bool>, left: Int) -> List<Bool>
+    ? "The first mark of two says: it is surely so."
+    match left
+        0 -> []
+        _ -> match marks
+            [first, _, ..rest] -> List.prepend(first, sureOnes(rest, left - 1))
+            _ -> []
+
+verify sureOnes
+    sureOnes([true, true, false, true, true], 2) => [true, false]
 
 fn facts(sets: List<List<Int>>, ahead: List<List<Bool>>) -> List<Bool>
     ? "Can one of these events still happen?"
@@ -436,13 +659,33 @@ verify factsOf
     factsOf([], []) => []
 
 fn picked(asked: List<Program.Asked>, marks: List<Bool>, known: List<Bool>) -> List<List<Program.Said>>
-    ? "What the answer to each question can be."
+    ? "What the answer to each question can be. Nothing when it is over."
     match asked
         [] -> []
-        [first, ..rest] -> List.prepend(can(first.answers, half(List.take(marks, size(first)), known, first.ahead)), picked(rest, List.drop(marks, size(first)), known))
+        [first, ..rest] -> List.prepend(quiet(first, can(first.answers, half(List.take(marks, doubled(2 * List.len(first.answers), first.ahead)), known, first.ahead)), List.drop(marks, marksFor(first) - 2)), picked(rest, List.drop(marks, marksFor(first)), known))
 
 verify picked
     picked([], [], []) => []
+
+fn quiet(asked: Program.Asked, all: List<Program.Said>, closed: List<Bool>) -> List<Program.Said>
+    ? "A question that is over has no answer. About a thing, nothing to say is the same as no thing."
+    match Bool.and(asked.closes, yes(closed))
+        true -> []
+        false -> match Bool.and(asked.about, List.contains(silences(asked.hides), all))
+            true -> []
+            false -> all
+
+verify quiet
+    quiet(Program.Asked(who = "", text = "", side = 0, answers = [], ahead = [], closes = false, about = true, hides = false), [Program.Said.Word("no")], []) => []
+
+fn silences(hides: Bool) -> List<List<Program.Said>>
+    ? "What you would hear about a thing that was never made."
+    match hides
+        true -> [[Program.Said.Word("hidden")]]
+        false -> [[Program.Said.Word("hidden")], [Program.Said.Word("none")], [Program.Said.Word("no")]]
+
+verify silences
+    silences(true) => [[Program.Said.Word("hidden")]]
 
 fn half(marks: List<Bool>, known: List<Bool>, ahead: List<Int>) -> List<Bool>
     ? "The first half is for yes, the second for no."
@@ -465,7 +708,7 @@ fn zeros(spots: List<Spot>) -> List<Int>
         [_, ..rest] -> List.prepend(0, zeros(rest))
 
 verify zeros
-    zeros([Spot(answers = [], steps = [])]) => [0]
+    zeros([Spot(made = false, answers = [], steps = [], flags = [])]) => [0]
 
 fn settle(spots: List<Spot>, places: List<Int>) -> Merged
     ? "Split them again and again, starting from one, until nothing changes."
@@ -475,8 +718,8 @@ fn settle(spots: List<Spot>, places: List<Int>) -> Merged
         false -> settle(spots, next.places)
 
 verify settle
-    List.len(settle([Spot(answers = [], steps = [Step(event = 0, target = 1, limits = [], adds = [])]), Spot(answers = [], steps = [Step(event = 0, target = 0, limits = [], adds = [])])], [0, 0]).spots) => 1
-    List.len(settle([Spot(answers = [], steps = [Step(event = 0, target = 1, limits = [], adds = [])]), Spot(answers = [], steps = [])], [0, 0]).spots) => 2
+    List.len(settle([Spot(made = false, answers = [], steps = [Step(event = 0, target = 1, limits = [], adds = [])], flags = []), Spot(made = false, answers = [], steps = [Step(event = 0, target = 0, limits = [], adds = [])], flags = [])], [0, 0]).spots) => 1
+    List.len(settle([Spot(made = false, answers = [], steps = [Step(event = 0, target = 1, limits = [], adds = [])], flags = []), Spot(made = false, answers = [], steps = [], flags = [])], [0, 0]).spots) => 2
 
 fn split(todo: List<Spot>, at: Vector<Int>, spots: List<Spot>, places: List<Int>, count: Int) -> Merged
     ? "Equal ones stay together, the others part."
@@ -495,7 +738,7 @@ fn put(spot: Spot, rest: List<Spot>, at: Vector<Int>, spots: List<Spot>, places:
         false -> split(rest, at, spots, List.prepend(place, places), count)
 
 verify put
-    put(Spot(answers = [], steps = []), [], Vector.fromList([]), [], [], 0) => Merged(spots = [Spot(answers = [], steps = [])], places = [0])
+    put(Spot(made = false, answers = [], steps = [], flags = []), [], Vector.fromList([]), [], [], 0) => Merged(spots = [Spot(made = false, answers = [], steps = [], flags = [])], places = [0])
 
 fn position(spots: List<Spot>, spot: Spot, at: Int) -> Int
     ? "Where this one is, or where it would be added."
@@ -506,7 +749,7 @@ fn position(spots: List<Spot>, spot: Spot, at: Int) -> Int
             false -> position(rest, spot, at + 1)
 
 verify position
-    position([], Spot(answers = [], steps = []), 0) => 0
+    position([], Spot(made = false, answers = [], steps = [], flags = []), 0) => 0
 
 fn led(steps: List<Step>, at: Vector<Int>) -> List<Step>
     ? "The same steps, to the new places."
@@ -517,19 +760,219 @@ fn led(steps: List<Step>, at: Vector<Int>) -> List<Step>
 verify led
     led([Step(event = 0, target = 1, limits = [], adds = [])], Vector.fromList([5, 6])) => [Step(event = 0, target = 6, limits = [], adds = [])]
 
-fn cells(parts: List<Program.Part>, side: Int) -> List<Cell>
-    ? "Everyone knows what was shared at the last meeting and what they did on their own since."
+fn firstPairs(spots: List<Spot>, moves: Vector<Program.Move>, size: Int, at: Int, done: List<Int>) -> List<Int>
+    ? "A thing begins in what is shared."
+    match spots
+        [] -> done
+        [first, ..rest] -> firstPairs(rest, moves, size, at + 1, makers(first.steps, moves, size, at, done))
+
+verify firstPairs
+    firstPairs([], Vector.fromList([]), 0, 0, []) => []
+
+fn makers(steps: List<Step>, moves: Vector<Program.Move>, size: Int, at: Int, done: List<Int>) -> List<Int>
+    ? "Both in one number."
+    match steps
+        [] -> done
+        [first, ..rest] -> match moveAt(moves, first.event).makes
+            true -> makers(rest, moves, size, at, List.prepend(at * size + first.target, done))
+            false -> makers(rest, moves, size, at, done)
+
+verify makers
+    makers([], Vector.fromList([]), 0, 0, []) => []
+
+fn paired(todo: List<Int>, spots: Vector<Spot>, moves: Vector<Program.Move>, size: Int, seen: Map<Int, Bool>) -> List<Int>
+    ? "Which things can be there in which shared situation."
+    match todo
+        [] -> Map.keys(seen)
+        [key, ..rest] -> match Map.has(seen, key)
+            true -> paired(rest, spots, moves, size, seen)
+            false -> paired(List.concat(beyond(stepsAt(spots, wholePart(key, size)), stepsAt(spots, restPart(key, size)), moves, size, wholePart(key, size)), rest), spots, moves, size, Map.set(seen, key, true))
+
+verify paired
+    paired([], Vector.fromList([]), Vector.fromList([]), 1, {}) => []
+
+fn wholePart(key: Int, size: Int) -> Int
+    ? "What is shared."
+    Result.withDefault(Int.div(key, size), 0)
+
+verify wholePart
+    wholePart(7, 3) => 2
+
+fn restPart(key: Int, size: Int) -> Int
+    ? "The thing."
+    Result.withDefault(Int.mod(key, size), 0)
+
+verify restPart
+    restPart(7, 3) => 1
+
+fn stepsAt(spots: Vector<Spot>, at: Int) -> List<Step>
+    ? "What can happen there."
+    spotIn(spots, at).steps
+
+verify stepsAt
+    stepsAt(Vector.fromList([]), 0) => []
+
+fn spotIn(spots: Vector<Spot>, at: Int) -> Spot
+    ? "This situation."
+    Option.withDefault(Vector.get(spots, at), Spot(made = false, answers = [], steps = [], flags = []))
+
+verify spotIn
+    spotIn(Vector.fromList([]), 0).made => false
+
+fn beyond(sharedSteps: List<Step>, steps: List<Step>, moves: Vector<Program.Move>, size: Int, at: Int) -> List<Int>
+    ? "What happens to a thing leaves the rest where it is. What is shared moves both."
+    match steps
+        [] -> []
+        [first, ..rest] -> match moveAt(moves, first.event).about
+            true -> List.prepend(at * size + first.target, beyond(sharedSteps, rest, moves, size, at))
+            false -> match stepAt(sharedSteps, first.event)
+                Option.None -> beyond(sharedSteps, rest, moves, size, at)
+                Option.Some(step) -> List.prepend(step.target * size + first.target, beyond(sharedSteps, rest, moves, size, at))
+
+verify beyond
+    beyond([], [], Vector.fromList([]), 0, 0) => []
+
+fn startDead(spots: List<Spot>, moves: Vector<Program.Move>) -> List<Bool>
+    ? "A thing with nothing to say, to which nothing can happen."
+    match spots
+        [] -> []
+        [first, ..rest] -> List.prepend(Bool.and(first.made, Bool.and(silent(first.answers), withoutThings(first.steps, moves) == first.steps)), startDead(rest, moves))
+
+verify startDead
+    startDead([Spot(made = true, answers = [[]], steps = [], flags = [])], Vector.fromList([])) => [true]
+
+fn silent(all: List<List<Program.Said>>) -> Bool
+    ? "Not a single answer."
+    match all
+        [] -> true
+        [[], ..rest] -> silent(rest)
+        _ -> false
+
+verify silent
+    silent([[]]) => true
+
+fn allDead(spots: List<Spot>, dead: List<Bool>) -> List<Bool>
+    ? "And it stays like that."
+    next = stillDead(spots, dead, Vector.fromList(dead))
+    match next == dead
+        true -> dead
+        false -> allDead(spots, next)
+
+verify allDead
+    allDead([], []) => []
+
+fn stillDead(spots: List<Spot>, dead: List<Bool>, at: Vector<Bool>) -> List<Bool>
+    ? "Every way leads to another one like this."
+    match spots
+        [] -> []
+        [first, ..rest] -> match dead
+            [] -> []
+            [one, ..others] -> List.prepend(Bool.and(one, leadsToDead(first.steps, at)), stillDead(rest, others, at))
+
+verify stillDead
+    stillDead([], [], Vector.fromList([])) => []
+
+fn leadsToDead(steps: List<Step>, at: Vector<Bool>) -> Bool
+    ? "All of them."
+    match steps
+        [] -> true
+        [first, ..rest] -> Bool.and(isDead(at, first.target), leadsToDead(rest, at))
+
+verify leadsToDead
+    leadsToDead([Step(event = 0, target = 0, limits = [], adds = [])], Vector.fromList([false])) => false
+
+fn isDead(at: Vector<Bool>, spot: Int) -> Bool
+    ? "Is it one of those?"
+    Option.withDefault(Vector.get(at, spot), false)
+
+verify isDead
+    isDead(Vector.fromList([true]), 0) => true
+
+fn goneAt(pairs: List<Int>, dead: Vector<Bool>, size: Int, at: Int) -> List<List<Int>>
+    ? "Which forgotten things there can be behind each shared situation."
+    match at >= size
+        true -> []
+        false -> List.prepend(goneHere(pairs, dead, size, at), goneAt(pairs, dead, size, at + 1))
+
+verify goneAt
+    goneAt([], Vector.fromList([]), 1, 0) => [[]]
+
+fn goneHere(pairs: List<Int>, dead: Vector<Bool>, size: Int, at: Int) -> List<Int>
+    ? "Only those that are gone."
+    match pairs
+        [] -> []
+        [first, ..rest] -> match Bool.and(wholePart(first, size) == at, isDead(dead, restPart(first, size)))
+            true -> List.prepend(restPart(first, size), goneHere(rest, dead, size, at))
+            false -> goneHere(rest, dead, size, at)
+
+verify goneHere
+    goneHere([1], Vector.fromList([false, true]), 2, 0) => [1]
+
+fn cells(parts: List<Program.Part>, side: Int, world: World, at: Int) -> List<Cell>
+    ? "What is shared. Everyone knows what was there at the last meeting and what they did on their own since. Forgotten things still count."
     match parts
         [] -> []
         [first, ..rest] -> match first.what
-            Program.Thing.Given(_) -> cells(rest, side)
-            Program.Thing.Sum(sum) -> match side
-                0 -> insert(cells(rest, side), sum, 0, first.times)
-                _ -> insert(insert(cells(rest, side), sum, 0, first.times), sum, side, first.times)
+            Program.Thing.Given(_) -> cells(rest, side, world, at)
+            Program.Thing.Number(sum) -> counting(goneIn(world, at), flagPlace(world.page.flags, sum, side, 0), first.times, world, cells(rest, side, world, at))
+            Program.Thing.Sum(sum) -> match List.contains(world.page.own, sum)
+                true -> cells(rest, side, world, at)
+                false -> twice(cells(rest, side, world, at), sum, side, first.times)
 
 verify cells
-    cells([Program.Part(what = Program.Thing.Sum(1), times = 2)], 2) => [Cell(sum = 1, part = 0, times = 2), Cell(sum = 1, part = 2, times = 2)]
-    cells([Program.Part(what = Program.Thing.Given(0), times = 2)], 0) => []
+    cells([Program.Part(what = Program.Thing.Sum(1), times = 2)], 2, none().world, 0) => [Cell(sum = 1, part = 0, times = 2), Cell(sum = 1, part = 2, times = 2)]
+    cells([Program.Part(what = Program.Thing.Given(0), times = 2)], 0, none().world, 0) => []
+
+fn twice(line: List<Cell>, sum: Int, side: Int, many: Int) -> List<Cell>
+    ? "Once for what was shared, once for my own."
+    match side
+        0 -> insert(line, sum, 0, many)
+        _ -> insert(insert(line, sum, 0, many), sum, side, many)
+
+verify twice
+    twice([], 0, 0, 1) => [Cell(sum = 0, part = 0, times = 1)]
+
+fn ownCells(parts: List<Program.Part>, side: Int, world: World) -> List<Cell>
+    ? "What the thing carries itself."
+    match parts
+        [] -> []
+        [first, ..rest] -> match first.what
+            Program.Thing.Sum(sum) -> match List.contains(world.page.own, sum)
+                true -> twice(ownCells(rest, side, world), sum, side, first.times)
+                false -> ownCells(rest, side, world)
+            _ -> ownCells(rest, side, world)
+
+verify ownCells
+    ownCells([Program.Part(what = Program.Thing.Sum(1), times = 2)], 2, none().world) => []
+
+fn goneIn(world: World, at: Int) -> List<Int>
+    ? "The forgotten things behind this situation."
+    Option.withDefault(Vector.get(world.gone, at), [])
+
+verify goneIn
+    goneIn(none().world, 0) => []
+
+fn flagPlace(all: List<Program.Flag>, sum: Int, side: Int, at: Int) -> Int
+    ? "Which of the marks says if a thing counts."
+    match all
+        [] -> at
+        [first, ..rest] -> match Bool.and(first.sum == sum, first.side == side)
+            true -> at
+            false -> flagPlace(rest, sum, side, at + 1)
+
+verify flagPlace
+    flagPlace([Program.Flag(sum = 0, side = 1), Program.Flag(sum = 0, side = 2)], 0, 2, 0) => 1
+
+fn counting(gone: List<Int>, flag: Int, many: Int, world: World, line: List<Cell>) -> List<Cell>
+    ? "Every kind of forgotten thing that counts. Their numbers go after the sums."
+    match gone
+        [] -> line
+        [first, ..rest] -> match yes(List.drop(spotIn(world.spots, first).flags, flag))
+            true -> counting(rest, flag, many, world, insert(line, world.page.sums + first, 0, many))
+            false -> counting(rest, flag, many, world, line)
+
+verify counting
+    counting([], 0, 1, none().world, []) => []
 
 fn insert(line: List<Cell>, sum: Int, part: Int, times: Int) -> List<Cell>
     ? "Always in the same order, so that equal lines look the same."
@@ -554,41 +997,70 @@ fn dropZero(cell: Cell, rest: List<Cell>) -> List<Cell>
 verify dropZero
     dropZero(Cell(sum = 0, part = 0, times = 0), []) => []
 
-fn own(spots: List<Spot>, page: Program.Page) -> List<List<List<Cell>>>
+fn own(spots: List<Spot>, world: World, pairs: List<Int>, at: Int) -> List<List<List<Cell>>>
     ? "The numbers each situation shows, or checks."
     match spots
         [] -> []
-        [first, ..rest] -> List.prepend(limited(first.steps, page, shown(first.answers, page.asked, [])), own(rest, page))
+        [first, ..rest] -> match first.made
+            true -> List.prepend(ownOfThing(first, world, []), own(rest, world, pairs, at + 1))
+            false -> List.prepend(withThings(pairs, world, at, ofShared(first, world, at, [])), own(rest, world, pairs, at + 1))
 
 verify own
-    own([], Program.Page(program = Find.empty(), buttons = [], asked = [], moves = [], people = [], aheads = [], apart = false)) => []
+    own([], none().world, [], 0) => []
 
-fn shown(all: List<List<Program.Said>>, asked: List<Program.Asked>, done: List<List<Cell>>) -> List<List<Cell>>
+fn ofShared(spot: Spot, world: World, at: Int, done: List<List<Cell>>) -> List<List<Cell>>
+    ? "In answers and in limits."
+    limited(spot.steps, world, at, false, shown(spot.answers, world.page.asked, world, at, false, done))
+
+verify ofShared
+    ofShared(Spot(made = false, answers = [], steps = [], flags = []), none().world, 0, []) => []
+
+fn ownOfThing(spot: Spot, world: World, done: List<List<Cell>>) -> List<List<Cell>>
+    ? "The same for what a thing carries."
+    limited(spot.steps, world, 0, true, shown(spot.answers, world.page.asked, world, 0, true, done))
+
+verify ownOfThing
+    ownOfThing(Spot(made = true, answers = [], steps = [], flags = []), none().world, []) => []
+
+fn withThings(pairs: List<Int>, world: World, at: Int, done: List<List<Cell>>) -> List<List<Cell>>
+    ? "A question about a thing can need what is shared."
+    match pairs
+        [] -> done
+        [first, ..rest] -> match wholePart(first, Vector.len(world.spots)) == at
+            true -> withThings(rest, world, at, ofShared(spotIn(world.spots, restPart(first, Vector.len(world.spots))), world, at, done))
+            false -> withThings(rest, world, at, done)
+
+verify withThings
+    withThings([], none().world, 0, []) => []
+
+fn shown(all: List<List<Program.Said>>, asked: List<Program.Asked>, world: World, at: Int, mine: Bool, done: List<List<Cell>>) -> List<List<Cell>>
     ? "In answers."
     match all
         [] -> done
         [first, ..rest] -> match asked
             [] -> done
-            [one, ..others] -> shown(rest, others, saidLines(first, one.side, done))
+            [one, ..others] -> shown(rest, others, world, at, mine, saidLines(first, one.side, world, at, mine, done))
 
 verify shown
-    shown([], [], []) => []
+    shown([], [], none().world, 0, false, []) => []
 
-fn saidLines(all: List<Program.Said>, side: Int, done: List<List<Cell>>) -> List<List<Cell>>
+fn saidLines(all: List<Program.Said>, side: Int, world: World, at: Int, mine: Bool, done: List<List<Cell>>) -> List<List<Cell>>
     ? "One line for each number, seen from this side."
     match all
         [] -> done
-        [first, ..rest] -> saidLines(rest, side, once(cells(partsOf(first), side), done))
+        [first, ..rest] -> match mine
+            true -> saidLines(rest, side, world, at, mine, once(ownCells(partsOf(first), side, world), done))
+            false -> saidLines(rest, side, world, at, mine, once(cells(partsOf(first), side, world, at), done))
 
 verify saidLines
-    saidLines([Program.Said.Word("a")], 0, []) => []
+    saidLines([Program.Said.Word("a")], 0, none().world, 0, false, []) => []
 
 fn partsOf(said: Program.Said) -> List<Program.Part>
     ? "What it is added up from."
     match said
-        Program.Said.Word(_) -> []
         Program.Said.Count(parts, _) -> parts
         Program.Said.Check(_, parts, _) -> parts
+        _ -> []
 
 verify partsOf
     partsOf(Program.Said.Word("a")) => []
@@ -719,85 +1191,205 @@ fn startsBefore(line: List<Cell>, lead: Cell) -> Bool
 verify startsBefore
     startsBefore([Cell(sum = 0, part = 0, times = 1)], Cell(sum = 1, part = 0, times = 1)) => true
 
-fn limited(steps: List<Step>, page: Program.Page, done: List<List<Cell>>) -> List<List<Cell>>
+fn limited(steps: List<Step>, world: World, at: Int, mine: Bool, done: List<List<Cell>>) -> List<List<Cell>>
     ? "In limits."
     match steps
         [] -> done
-        [first, ..rest] -> limited(rest, page, saidLines(first.limits, moveAt(page, first.event).side, done))
+        [first, ..rest] -> limited(rest, world, at, mine, saidLines(first.limits, moveAt(world.moves, first.event).side, world, at, mine, done))
 
 verify limited
-    limited([], Program.Page(program = Find.empty(), buttons = [], asked = [], moves = [], people = [], aheads = [], apart = false), []) => []
+    limited([], none().world, 0, false, []) => []
 
-fn moveAt(page: Program.Page, event: Int) -> Program.Move
-    ? "The event with this number."
-    match List.drop(page.moves, event)
-        [] -> Program.Move(side = 0, limits = [], gains = [], resets = [])
-        [first, .._] -> first
-
-verify moveAt
-    moveAt(Program.Page(program = Find.empty(), buttons = [], asked = [], moves = [], people = [], aheads = [], apart = false), 0).side => 0
-
-fn needed(spots: List<Spot>, page: Program.Page, known: List<List<List<Cell>>>) -> List<List<List<Cell>>>
+fn needed(spots: List<Spot>, world: World, known: List<List<List<Cell>>>) -> List<List<List<Cell>>>
     ? "A number is kept here if it is asked for here, or if a later one is counted from it."
-    next = earlier(spots, page, known, Vector.fromList(known), [])
+    next = earlier(spots, world, known, Vector.fromList(known), 0, [])
     match next == known
         true -> known
-        false -> needed(spots, page, next)
+        false -> needed(spots, world, next)
 
 verify needed
-    needed([], Program.Page(program = Find.empty(), buttons = [], asked = [], moves = [], people = [], aheads = [], apart = false), []) => []
+    needed([], none().world, []) => []
 
-fn earlier(spots: List<Spot>, page: Program.Page, known: List<List<List<Cell>>>, at: Vector<List<List<Cell>>>, done: List<List<List<Cell>>>) -> List<List<List<Cell>>>
+fn earlier(spots: List<Spot>, world: World, known: List<List<List<Cell>>>, lines: Vector<List<List<Cell>>>, at: Int, done: List<List<List<Cell>>>) -> List<List<List<Cell>>>
     ? "One step back, everywhere."
     match spots
         [] -> List.reverse(done)
         [first, ..rest] -> match known
             [] -> List.reverse(done)
-            [mine, ..others] -> earlier(rest, page, others, at, List.prepend(fromSteps(first.steps, page, at, mine), done))
+            [mine, ..others] -> earlier(rest, world, others, lines, at + 1, List.prepend(fromSteps(first.steps, first.made, world, lines, at, mine), done))
 
 verify earlier
-    earlier([], Program.Page(program = Find.empty(), buttons = [], asked = [], moves = [], people = [], aheads = [], apart = false), [], Vector.fromList([]), []) => []
+    earlier([], none().world, [], Vector.fromList([]), 0, []) => []
 
-fn fromSteps(steps: List<Step>, page: Program.Page, at: Vector<List<List<Cell>>>, mine: List<List<Cell>>) -> List<List<Cell>>
-    ? "What every next situation needs."
+fn fromSteps(steps: List<Step>, made: Bool, world: World, lines: Vector<List<List<Cell>>>, at: Int, mine: List<List<Cell>>) -> List<List<Cell>>
+    ? "What every next situation needs. What happens to a thing leaves the shared situation where it is."
     match steps
         [] -> mine
-        [first, ..rest] -> fromSteps(rest, page, at, pulledAll(Option.withDefault(Vector.get(at, first.target), []), moveAt(page, first.event), page.apart, mine))
+        [first, ..rest] -> match Bool.and(Bool.not(made), moveAt(world.moves, first.event).about)
+            true -> fromSteps(rest, made, world, lines, at, mine)
+            false -> fromSteps(rest, made, world, lines, at, pulledAll(Option.withDefault(Vector.get(lines, first.target), []), first.event, world, at, mine))
 
 verify fromSteps
-    fromSteps([], Program.Page(program = Find.empty(), buttons = [], asked = [], moves = [], people = [], aheads = [], apart = false), Vector.fromList([]), []) => []
+    fromSteps([], false, none().world, Vector.fromList([]), 0, []) => []
 
-fn pulledAll(lines: List<List<Cell>>, move: Program.Move, apart: Bool, done: List<List<Cell>>) -> List<List<Cell>>
+fn pulledAll(lines: List<List<Cell>>, event: Int, world: World, at: Int, done: List<List<Cell>>) -> List<List<Cell>>
     ? "Line by line."
     match lines
         [] -> done
-        [first, ..rest] -> pulledAll(rest, move, apart, once(pulled(first, move, apart), done))
+        [first, ..rest] -> pulledAll(rest, event, world, at, once(pulled(first, event, world, at), done))
 
 verify pulledAll
-    pulledAll([], Program.Move(side = 0, limits = [], gains = [], resets = []), false, []) => []
+    pulledAll([], 0, none().world, 0, []) => []
 
-fn pulled(line: List<Cell>, move: Program.Move, apart: Bool) -> List<Cell>
-    ? "The same number, written with the sums from just before the event. After a meeting everything is shared."
+fn pulled(line: List<Cell>, event: Int, world: World, at: Int) -> List<Cell>
+    ? "The same number, written with what there was just before the event. After a meeting everything is shared."
+    move = moveAt(world.moves, event)
     match line
         [] -> []
-        [first, ..rest] -> match List.contains(move.resets, first.sum)
-            true -> pulled(rest, move, apart)
-            false -> match Bool.and(apart, move.side == 0)
-                false -> insert(pulled(rest, move, apart), first.sum, first.part, first.times)
-                true -> match first.part
-                    0 -> insert(insert(insert(pulled(rest, move, apart), first.sum, 0, first.times), first.sum, 1, first.times), first.sum, 2, first.times)
-                    _ -> pulled(rest, move, apart)
+        [first, ..rest] -> match first.sum >= world.page.sums
+            true -> cameFrom(goneIn(world, at), first, event, world, pulled(rest, event, world, at))
+            false -> match List.contains(move.resets, first.sum)
+                true -> pulled(rest, event, world, at)
+                false -> match Bool.and(world.page.apart, move.side == 0)
+                    false -> insert(pulled(rest, event, world, at), first.sum, first.part, first.times)
+                    true -> match first.part
+                        0 -> insert(insert(insert(pulled(rest, event, world, at), first.sum, 0, first.times), first.sum, 1, first.times), first.sum, 2, first.times)
+                        _ -> pulled(rest, event, world, at)
 
 verify pulled
-    pulled([Cell(sum = 0, part = 0, times = 1)], Program.Move(side = 0, limits = [], gains = [], resets = [0]), false) => []
-    pulled([Cell(sum = 0, part = 0, times = 1), Cell(sum = 0, part = 1, times = 1)], Program.Move(side = 0, limits = [], gains = [], resets = []), true) => [Cell(sum = 0, part = 0, times = 1), Cell(sum = 0, part = 1, times = 1), Cell(sum = 0, part = 2, times = 1)]
+    pulled([Cell(sum = 0, part = 0, times = 1)], 0, working().world, 0) => [Cell(sum = 0, part = 0, times = 1)]
+
+fn cameFrom(gone: List<Int>, cell: Cell, event: Int, world: World, line: List<Cell>) -> List<Cell>
+    ? "Forgotten things move too when something shared happens."
+    match gone
+        [] -> line
+        [first, ..rest] -> match stepAt(stepsAt(world.spots, first), event)
+            Option.None -> cameFrom(rest, cell, event, world, line)
+            Option.Some(step) -> match world.page.sums + step.target == cell.sum
+                true -> cameFrom(rest, cell, event, world, insert(line, world.page.sums + first, 0, cell.times))
+                false -> cameFrom(rest, cell, event, world, line)
+
+verify cameFrom
+    cameFrom([], Cell(sum = 1, part = 0, times = 1), 0, none().world, []) => []
+
+fn shownTexts(spots: List<Spot>) -> List<List<Keep>>
+    ? "The texts each situation shows."
+    match spots
+        [] -> []
+        [first, ..rest] -> List.prepend(textsIn(first.answers, []), shownTexts(rest))
+
+verify shownTexts
+    shownTexts([]) => []
+
+fn textsIn(all: List<List<Program.Said>>, done: List<Keep>) -> List<Keep>
+    ? "Question by question."
+    match all
+        [] -> done
+        [first, ..rest] -> textsIn(rest, carriedIn(first, done))
+
+verify textsIn
+    textsIn([[Program.Said.Carried(1, true)]], []) => [Keep(slot = 1, fresh = true)]
+
+fn carriedIn(all: List<Program.Said>, done: List<Keep>) -> List<Keep>
+    ? "Answer by answer."
+    match all
+        [] -> done
+        [first, ..rest] -> match first
+            Program.Said.Carried(slot, fresh) -> carriedIn(rest, keepOnce(Keep(slot = slot, fresh = fresh), done))
+            _ -> carriedIn(rest, done)
+
+verify carriedIn
+    carriedIn([Program.Said.Word("a")], []) => []
+
+fn keepOnce(one: Keep, done: List<Keep>) -> List<Keep>
+    ? "In order, and nothing twice."
+    match done
+        [] -> [one]
+        [first, ..rest] -> match first == one
+            true -> done
+            false -> match keepNumber(one) < keepNumber(first)
+                true -> List.prepend(one, done)
+                false -> List.prepend(first, keepOnce(one, rest))
+
+verify keepOnce
+    keepOnce(Keep(slot = 0, fresh = true), [Keep(slot = 0, fresh = true)]) => [Keep(slot = 0, fresh = true)]
+
+fn keepNumber(one: Keep) -> Int
+    ? "For the order."
+    match one.fresh
+        true -> one.slot * 2
+        false -> one.slot * 2 + 1
+
+verify keepNumber
+    keepNumber(Keep(slot = 2, fresh = false)) => 5
+
+fn kept(spots: List<Spot>, world: World, known: List<List<Keep>>) -> List<List<Keep>>
+    ? "A text is kept only while somebody can still be shown it."
+    next = earlierTexts(spots, world, known, Vector.fromList(known))
+    match next == known
+        true -> known
+        false -> kept(spots, world, next)
+
+verify kept
+    kept([], none().world, []) => []
+
+fn earlierTexts(spots: List<Spot>, world: World, known: List<List<Keep>>, at: Vector<List<Keep>>) -> List<List<Keep>>
+    ? "One step back, everywhere."
+    match spots
+        [] -> []
+        [first, ..rest] -> match known
+            [] -> []
+            [mine, ..others] -> List.prepend(textsBefore(first.steps, world, at, mine), earlierTexts(rest, world, others, at))
+
+verify earlierTexts
+    earlierTexts([], none().world, [], Vector.fromList([])) => []
+
+fn textsBefore(steps: List<Step>, world: World, at: Vector<List<Keep>>, mine: List<Keep>) -> List<Keep>
+    ? "What every next situation still shows."
+    match steps
+        [] -> mine
+        [first, ..rest] -> textsBefore(rest, world, at, allBefore(Option.withDefault(Vector.get(at, first.target), []), moveAt(world.moves, first.event), world.page.apart, mine))
+
+verify textsBefore
+    textsBefore([], none().world, Vector.fromList([]), []) => []
+
+fn allBefore(all: List<Keep>, move: Program.Move, apart: Bool, mine: List<Keep>) -> List<Keep>
+    ? "Unless the event brings it."
+    match all
+        [] -> mine
+        [first, ..rest] -> match Bool.and(first.fresh, broughtPlace(move.carries, first.slot) >= 0)
+            true -> allBefore(rest, move, apart, mine)
+            false -> allBefore(rest, move, apart, keepOnce(before(first, move, apart), mine))
+
+verify allBefore
+    allBefore([], moveAt(Vector.fromList([]), 0), true, []) => []
+
+fn before(one: Keep, move: Program.Move, apart: Bool) -> Keep
+    ? "At a meeting everyone learns what the others wrote last."
+    match Bool.and(apart, move.side == 0)
+        true -> Keep.update(one, fresh = true)
+        false -> one
+
+verify before
+    before(Keep(slot = 0, fresh = false), moveAt(Vector.fromList([]), 0), true) => Keep(slot = 0, fresh = true)
+
+fn broughtPlace(carries: List<Tuple<Int, Int>>, slot: Int) -> Int
+    ? "Which of the things given is this text, -1 when none is."
+    match carries
+        [] -> -1
+        [(first, place), ..rest] -> match first == slot
+            true -> place
+            false -> broughtPlace(rest, slot)
+
+verify broughtPlace
+    broughtPlace([(2, 0)], 2) => 0
 
 fn begin(machine: Machine) -> Memory
-    ? "Nothing has happened, so every number is zero."
-    Memory(at = machine.start, numbers = nothing(linesAt(machine, machine.start)))
+    ? "Nothing has happened, so every number is zero and there are no things."
+    Memory(at = machine.start, numbers = nothing(linesAt(machine, machine.start)), texts = [], things = [], made = 0)
 
 verify begin
-    begin(working()) => Memory(at = 0, numbers = [0])
+    begin(working()) => Memory(at = 0, numbers = [0], texts = [], things = [], made = 0)
 
 fn nothing(lines: List<List<Cell>>) -> List<Int>
     ? "A zero for each."
@@ -812,9 +1404,15 @@ fn linesAt(machine: Machine, at: Int) -> List<List<Cell>>
     ? "The numbers kept in this situation."
     Option.withDefault(Vector.get(machine.lines, at), [])
 
-fn spotAt(machine: Machine, at: Int) -> Spot
-    ? "This situation."
-    Option.withDefault(Vector.get(machine.spots, at), Spot(answers = [], steps = []))
+verify linesAt
+    linesAt(none(), 0) => []
+
+fn keepsAt(machine: Machine, at: Int) -> List<Keep>
+    ? "The texts kept in this situation."
+    Option.withDefault(Vector.get(machine.keeps, at), [])
+
+verify keepsAt
+    keepsAt(none(), 0) => []
 
 fn stepAt(steps: List<Step>, event: Int) -> Option<Step>
     ? "What this event does here, nothing when it can't happen."
@@ -846,16 +1444,32 @@ fn valueFrom(line: List<Cell>, lines: List<List<Cell>>, numbers: List<Int>, top:
 verify valueFrom
     valueFrom([], [], [], 6, 2) => 3
 
-fn brought(parts: List<Program.Part>, args: List<Int>) -> Int
+fn brought(parts: List<Program.Part>, args: List<String>) -> Int
     ? "What came with the event."
     match parts
         [] -> 0
         [first, ..rest] -> match first.what
-            Program.Thing.Given(at) -> first.times * nth(args, at) + brought(rest, args)
-            Program.Thing.Sum(_) -> brought(rest, args)
+            Program.Thing.Given(at) -> first.times * whole(argAt(args, at)) + brought(rest, args)
+            _ -> brought(rest, args)
 
 verify brought
-    brought([Program.Part(what = Program.Thing.Given(0), times = -1)], [5]) => -5
+    brought([Program.Part(what = Program.Thing.Given(0), times = -1)], ["5"]) => -5
+
+fn whole(text: String) -> Int
+    ? "What is not a number is too small for anything."
+    Result.withDefault(Int.fromString(text), -1)
+
+verify whole
+    whole("x") => -1
+
+fn argAt(args: List<String>, at: Int) -> String
+    ? "The thing given with this number."
+    match List.drop(args, at)
+        [] -> ""
+        [first, .._] -> first
+
+verify argAt
+    argAt(["a"], 0) => "a"
 
 fn nth(args: List<Int>, at: Int) -> Int
     ? "The number with this number."
@@ -866,73 +1480,279 @@ fn nth(args: List<Int>, at: Int) -> Int
 verify nth
     nth([5, 6], 1) => 6
 
-fn met(limits: List<Program.Said>, side: Int, lines: List<List<Cell>>, numbers: List<Int>, args: List<Int>) -> Bool
+fn counted(parts: List<Program.Part>, side: Int, machine: Machine, memory: Memory, thing: Option<One>, args: List<String>) -> Int
+    ? "What came with the event, what is shared, what the thing carries, and the things that count."
+    brought(parts, args) + value(cells(parts, side, machine.world, memory.at), linesAt(machine, memory.at), memory.numbers) + ofThing(parts, side, machine, thing) + living(parts, side, machine.world, memory.things)
+
+verify counted
+    counted([Program.Part(what = Program.Thing.Sum(0), times = 2)], 0, working(), Memory.update(begin(working()), numbers = [4]), Option.None, []) => 8
+
+fn ofThing(parts: List<Program.Part>, side: Int, machine: Machine, thing: Option<One>) -> Int
+    ? "Nothing when it is not about one."
+    match thing
+        Option.None -> 0
+        Option.Some(one) -> value(ownCells(parts, side, machine.world), linesAt(machine, one.at), one.numbers)
+
+verify ofThing
+    ofThing([], 0, none(), Option.None) => 0
+
+fn living(parts: List<Program.Part>, side: Int, world: World, things: List<One>) -> Int
+    ? "Look at each of them."
+    match parts
+        [] -> 0
+        [first, ..rest] -> match first.what
+            Program.Thing.Number(sum) -> first.times * howMany(things, flagPlace(world.page.flags, sum, side, 0), world) + living(rest, side, world, things)
+            _ -> living(rest, side, world, things)
+
+verify living
+    living([], 0, none().world, []) => 0
+
+fn howMany(things: List<One>, flag: Int, world: World) -> Int
+    ? "Those that count."
+    match things
+        [] -> 0
+        [first, ..rest] -> match yes(List.drop(spotIn(world.spots, first.at).flags, flag))
+            true -> 1 + howMany(rest, flag, world)
+            false -> howMany(rest, flag, world)
+
+verify howMany
+    howMany([], 0, none().world) => 0
+
+fn met(limits: List<Program.Said>, side: Int, machine: Machine, memory: Memory, thing: Option<One>, args: List<String>) -> Bool
     ? "Is there enough?"
     match limits
         [] -> true
         [first, ..rest] -> match first
-            Program.Said.Check(sign, parts, known) -> Bool.and(Worth.met(sign, known + brought(parts, args) + value(cells(parts, side), lines, numbers)), met(rest, side, lines, numbers, args))
-            _ -> met(rest, side, lines, numbers, args)
+            Program.Said.Check(sign, parts, known) -> Bool.and(Worth.met(sign, known + counted(parts, side, machine, memory, thing, args)), met(rest, side, machine, memory, thing, args))
+            _ -> met(rest, side, machine, memory, thing, args)
 
 verify met
-    met([Program.Said.Check(">=", [Program.Part(what = Program.Thing.Given(0), times = -1)], 3)], 0, [], [], [3]) => true
-    met([Program.Said.Check(">=", [Program.Part(what = Program.Thing.Given(0), times = -1)], 3)], 0, [], [], [4]) => false
+    met([Program.Said.Check(">=", [Program.Part(what = Program.Thing.Given(0), times = -1)], 3)], 0, none(), begin(none()), Option.None, ["3"]) => true
+    met([Program.Said.Check(">=", [Program.Part(what = Program.Thing.Given(0), times = -1)], 3)], 0, none(), begin(none()), Option.None, ["4"]) => false
 
-fn may(machine: Machine, memory: Memory, event: Int, args: List<Int>) -> Bool
-    ? "Can this happen now?"
-    match stepAt(spotAt(machine, memory.at).steps, event)
-        Option.None -> false
-        Option.Some(step) -> Bool.and(enough(args, leastAt(machine.page.buttons, event)), met(step.limits, moveAt(machine.page, event).side, linesAt(machine, memory.at), memory.numbers, args))
+fn named(things: List<One>, name: String) -> Option<One>
+    ? "The thing with this name."
+    match things
+        [] -> Option.None
+        [first, ..rest] -> match first.name == name
+            true -> Option.Some(first)
+            false -> named(rest, name)
+
+verify named
+    named([], "n1") => Option.None
+
+fn may(machine: Machine, memory: Memory, event: Int, args: List<String>) -> Bool
+    ? "Can this happen now? When it happens to a thing, its name comes first."
+    move = moveAt(machine.world.moves, event)
+    match Bool.and(move.about, Bool.not(move.makes))
+        false -> permitted(machine, memory, event, memory.at, Option.None, args)
+        true -> match args
+            [] -> false
+            [name, ..rest] -> match named(memory.things, name)
+                Option.None -> false
+                Option.Some(one) -> permitted(machine, memory, event, one.at, Option.Some(one), rest)
 
 verify may
-    may(working(), begin(working()), 0, [5]) => true
-    may(working(), begin(working()), 0, [0]) => false
+    may(working(), begin(working()), 0, ["5"]) => true
+    may(working(), begin(working()), 0, ["0"]) => false
     may(working(), begin(working()), 0, []) => false
     may(working(), begin(working()), 1, []) => false
 
-fn leastAt(buttons: List<Program.Button>, event: Int) -> List<Int>
+fn permitted(machine: Machine, memory: Memory, event: Int, at: Int, thing: Option<One>, args: List<String>) -> Bool
+    ? "The situation allows it, and so do the numbers."
+    match stepAt(stepsAt(machine.world.spots, at), event)
+        Option.None -> false
+        Option.Some(step) -> Bool.and(enough(args, leastAt(machine.world.page.buttons, event)), met(step.limits, moveAt(machine.world.moves, event).side, machine, memory, thing, args))
+
+verify permitted
+    permitted(none(), begin(none()), 0, 0, Option.None, []) => false
+
+fn leastAt(buttons: List<Program.Button>, event: Int) -> List<Option<Int>>
     ? "How small the numbers can be."
     match List.drop(buttons, event)
         [] -> []
         [first, .._] -> first.least
 
 verify leastAt
-    leastAt(purse().buttons, 0) => [1]
+    leastAt(purse().buttons, 0) => [Option.Some(1)]
 
-fn enough(args: List<Int>, least: List<Int>) -> Bool
-    ? "As many as it takes, and none too small."
+fn enough(args: List<String>, least: List<Option<Int>>) -> Bool
+    ? "As many as it takes, and none too small. A text can be anything."
     match args
         [] -> least == []
         [first, ..rest] -> match least
             [] -> false
-            [lowest, ..others] -> Bool.and(first >= lowest, enough(rest, others))
+            [Option.None, ..others] -> enough(rest, others)
+            [Option.Some(lowest), ..others] -> Bool.and(whole(first) >= lowest, enough(rest, others))
 
 verify enough
-    enough([1], [1]) => true
-    enough([1, 2], [1]) => false
+    enough(["1"], [Option.Some(1)]) => true
+    enough(["1", "2"], [Option.Some(1)]) => false
+    enough(["hello"], [Option.None]) => true
 
-fn happen(machine: Machine, memory: Memory, event: Int, args: List<Int>) -> Memory
-    ? "The situation after it and its numbers. The event itself is forgotten. What can't happen changes nothing."
+fn happen(machine: Machine, memory: Memory, event: Int, args: List<String>) -> Memory
+    ? "The situation after it, with its numbers, texts and things. The event itself is forgotten. What can't happen changes nothing."
+    move = moveAt(machine.world.moves, event)
     match may(machine, memory, event, args)
         false -> memory
-        true -> match stepAt(spotAt(machine, memory.at).steps, event)
-            Option.None -> memory
-            Option.Some(step) -> Memory(at = step.target, numbers = counted(linesAt(machine, step.target), step.adds, moveAt(machine.page, event), machine.page.apart, linesAt(machine, memory.at), memory.numbers, args))
+        true -> match move.makes
+            true -> making(machine, memory, move, stepFrom(machine, memory.at, event), args)
+            false -> match move.about
+                true -> touching(machine, memory, move, event, args)
+                false -> sharing(machine, memory, move, stepFrom(machine, memory.at, event), args)
 
 verify happen
-    answers(working(), happen(working(), happen(working(), begin(working()), 0, [5]), 0, [2])) => [["7"]]
-    happen(working(), begin(working()), 0, [0]) => begin(working())
+    answers(working(), happen(working(), happen(working(), begin(working()), 0, ["5"]), 0, ["2"])) => [Seen(who = "all", label = "pot", answers = ["7"])]
+    happen(working(), begin(working()), 0, ["0"]) => begin(working())
 
-fn counted(new: List<List<Cell>>, all: List<Add>, move: Program.Move, apart: Bool, old: List<List<Cell>>, numbers: List<Int>, args: List<Int>) -> List<Int>
+fn stepFrom(machine: Machine, at: Int, event: Int) -> Step
+    ? "It is allowed, so it is there."
+    Option.withDefault(stepAt(stepsAt(machine.world.spots, at), event), Step(event = event, target = at, limits = [], adds = []))
+
+verify stepFrom
+    stepFrom(none(), 3, 0).target => 3
+
+fn making(machine: Machine, memory: Memory, move: Program.Move, step: Step, args: List<String>) -> Memory
+    ? "A new thing with the next name. What is shared stays where it is."
+    name = "n{memory.made + 1}"
+    new = One(name = name, at = step.target, numbers = grown(linesAt(machine, step.target), zeroFor(linesAt(machine, step.target)), step.adds, move.side, args), texts = textsAfter(keepsAt(machine, step.target), move, machine.world.page.apart, keepsAt(machine, memory.at), memory.texts, args))
+    placed(machine, Memory.update(memory, made = memory.made + 1, numbers = grown(linesAt(machine, memory.at), memory.numbers, step.adds, move.side, args)), memory.things, new, [])
+
+verify making
+    making(none(), begin(none()), moveAt(Vector.fromList([]), 0), Step(event = 0, target = 0, limits = [], adds = []), []).made => 1
+
+fn zeroFor(lines: List<List<Cell>>) -> List<Int>
+    ? "Nothing has happened to it yet."
+    nothing(lines)
+
+verify zeroFor
+    zeroFor([]) => []
+
+fn touching(machine: Machine, memory: Memory, move: Program.Move, event: Int, args: List<String>) -> Memory
+    ? "Something happens to one thing."
+    match args
+        [] -> memory
+        [name, ..rest] -> touched(machine, memory, move, event, name, rest, memory.things, [])
+
+verify touching
+    touching(none(), begin(none()), moveAt(Vector.fromList([]), 0), 0, []) => begin(none())
+
+fn touched(machine: Machine, memory: Memory, move: Program.Move, event: Int, name: String, args: List<String>, left: List<One>, done: List<One>) -> Memory
+    ? "Find it, and leave the others alone."
+    match left
+        [] -> memory
+        [first, ..rest] -> match first.name == name
+            false -> touched(machine, memory, move, event, name, args, rest, List.prepend(first, done))
+            true -> touchedOne(machine, memory, move, stepFrom(machine, first.at, event), first, args, List.reverse(done), rest)
+
+verify touched
+    touched(none(), begin(none()), moveAt(Vector.fromList([]), 0), 0, "n1", [], [], []) => begin(none())
+
+fn touchedOne(machine: Machine, memory: Memory, move: Program.Move, step: Step, one: One, args: List<String>, older: List<One>, younger: List<One>) -> Memory
+    ? "Its own numbers and texts change, and what it adds to the shared ones."
+    new = One(name = one.name, at = step.target, numbers = after(machine, step, one.at, one.numbers, move, args), texts = textsAfter(keepsAt(machine, step.target), move, machine.world.page.apart, keepsAt(machine, one.at), one.texts, args))
+    placed(machine, Memory.update(memory, numbers = grown(linesAt(machine, memory.at), memory.numbers, step.adds, move.side, args)), older, new, younger)
+
+verify touchedOne
+    touchedOne(none(), begin(none()), moveAt(Vector.fromList([]), 0), Step(event = 0, target = 0, limits = [], adds = []), One(name = "n1", at = 0, numbers = [], texts = []), [], [], []).made => 0
+
+fn placed(machine: Machine, memory: Memory, older: List<One>, one: One, younger: List<One>) -> Memory
+    ? "A thing nobody can see or touch again is forgotten. Only a number stays, if somebody still counts it."
+    match isDead(machine.world.dead, one.at)
+        false -> Memory.update(memory, things = List.concat(older, List.prepend(one, younger)))
+        true -> Memory.update(memory, things = List.concat(older, younger), numbers = buried(linesAt(machine, memory.at), memory.numbers, machine.world.page.sums + one.at))
+
+verify placed
+    placed(none(), begin(none()), [], One(name = "n1", at = 0, numbers = [], texts = []), []).things => [One(name = "n1", at = 0, numbers = [], texts = [])]
+
+fn buried(lines: List<List<Cell>>, numbers: List<Int>, sum: Int) -> List<Int>
+    ? "One more forgotten thing of this kind."
+    match lines
+        [] -> []
+        [first, ..rest] -> List.prepend(nth(numbers, 0) + timesOf(first, sum, 0), buried(rest, List.drop(numbers, 1), sum))
+
+verify buried
+    buried([[Cell(sum = 3, part = 0, times = 2)]], [5], 3) => [7]
+
+fn grown(lines: List<List<Cell>>, numbers: List<Int>, all: List<Add>, side: Int, args: List<String>) -> List<Int>
+    ? "The same numbers and what the event adds to them."
+    match lines
+        [] -> []
+        [first, ..rest] -> List.prepend(nth(numbers, 0) + gained(first, all, side, args), grown(rest, List.drop(numbers, 1), all, side, args))
+
+verify grown
+    grown([[Cell(sum = 0, part = 0, times = 1)]], [5], [Add(sum = 0, amount = Program.Said.Word("3"))], 0, []) => [8]
+
+fn after(machine: Machine, step: Step, at: Int, numbers: List<Int>, move: Program.Move, args: List<String>) -> List<Int>
     ? "What each was before, and what the event adds."
+    afterEach(linesAt(machine, step.target), step, machine.world, at, linesAt(machine, at), numbers, move, args)
+
+verify after
+    after(none(), Step(event = 0, target = 0, limits = [], adds = []), 0, [], moveAt(Vector.fromList([]), 0), []) => []
+
+fn afterEach(new: List<List<Cell>>, step: Step, world: World, at: Int, old: List<List<Cell>>, numbers: List<Int>, move: Program.Move, args: List<String>) -> List<Int>
+    ? "Line by line."
     match new
         [] -> []
-        [first, ..rest] -> List.prepend(value(pulled(first, move, apart), old, numbers) + gained(first, all, move.side, args), counted(rest, all, move, apart, old, numbers, args))
+        [first, ..rest] -> List.prepend(value(pulled(first, step.event, world, at), old, numbers) + gained(first, step.adds, move.side, args), afterEach(rest, step, world, at, old, numbers, move, args))
 
-verify counted
-    counted([], [], Program.Move(side = 0, limits = [], gains = [], resets = []), false, [], [], []) => []
+verify afterEach
+    afterEach([], Step(event = 0, target = 0, limits = [], adds = []), none().world, 0, [], [], moveAt(Vector.fromList([]), 0), []) => []
 
-fn gained(line: List<Cell>, all: List<Add>, side: Int, args: List<Int>) -> Int
+fn sharing(machine: Machine, memory: Memory, move: Program.Move, step: Step, args: List<String>) -> Memory
+    ? "Something happens to all of them."
+    next = Memory.update(memory, at = step.target, numbers = after(machine, step, memory.at, memory.numbers, move, args), texts = textsAfter(keepsAt(machine, step.target), move, machine.world.page.apart, keepsAt(machine, memory.at), memory.texts, args), things = [])
+    allMoved(machine, next, move, step.event, args, memory.things)
+
+verify sharing
+    sharing(none(), begin(none()), moveAt(Vector.fromList([]), 0), Step(event = 0, target = 0, limits = [], adds = []), []) => begin(none())
+
+fn allMoved(machine: Machine, memory: Memory, move: Program.Move, event: Int, args: List<String>, left: List<One>) -> Memory
+    ? "Thing by thing."
+    match left
+        [] -> memory
+        [first, ..rest] -> allMoved(machine, movedOne(machine, memory, move, stepFrom(machine, first.at, event), args, first), move, event, args, rest)
+
+verify allMoved
+    allMoved(none(), begin(none()), moveAt(Vector.fromList([]), 0), 0, [], []) => begin(none())
+
+fn movedOne(machine: Machine, memory: Memory, move: Program.Move, step: Step, args: List<String>, one: One) -> Memory
+    ? "It goes after the ones already moved."
+    placed(machine, memory, memory.things, One(name = one.name, at = step.target, numbers = after(machine, step, one.at, one.numbers, move, args), texts = textsAfter(keepsAt(machine, step.target), move, machine.world.page.apart, keepsAt(machine, one.at), one.texts, args)), [])
+
+verify movedOne
+    movedOne(none(), begin(none()), moveAt(Vector.fromList([]), 0), Step(event = 0, target = 0, limits = [], adds = []), [], One(name = "n1", at = 0, numbers = [], texts = [])).made => 0
+
+fn textsAfter(new: List<Keep>, move: Program.Move, apart: Bool, old: List<Keep>, oldTexts: List<String>, args: List<String>) -> List<String>
+    ? "Brought by the event, or kept from before."
+    match new
+        [] -> []
+        [first, ..rest] -> List.prepend(oneText(first, broughtPlace(move.carries, first.slot), before(first, move, apart), old, oldTexts, args), textsAfter(rest, move, apart, old, oldTexts, args))
+
+verify textsAfter
+    textsAfter([], moveAt(Vector.fromList([]), 0), false, [], [], []) => []
+
+fn oneText(one: Keep, place: Int, was: Keep, old: List<Keep>, oldTexts: List<String>, args: List<String>) -> String
+    ? "Only your own is new right away."
+    match Bool.and(one.fresh, place >= 0)
+        true -> argAt(args, place)
+        false -> textOf(was, old, oldTexts)
+
+verify oneText
+    oneText(Keep(slot = 0, fresh = true), 0, Keep(slot = 0, fresh = true), [], [], ["hi"]) => "hi"
+
+fn textOf(one: Keep, old: List<Keep>, oldTexts: List<String>) -> String
+    ? "Look it up."
+    match old
+        [] -> ""
+        [first, ..rest] -> match first == one
+            true -> argAt(oldTexts, 0)
+            false -> textOf(one, rest, List.drop(oldTexts, 1))
+
+verify textOf
+    textOf(Keep(slot = 0, fresh = true), [Keep(slot = 0, fresh = true)], ["hi"]) => "hi"
+
+fn gained(line: List<Cell>, all: List<Add>, side: Int, args: List<String>) -> Int
     ? "Only what belongs to this number."
     match all
         [] -> 0
@@ -952,39 +1772,62 @@ fn timesOf(line: List<Cell>, sum: Int, part: Int) -> Int
 verify timesOf
     timesOf([Cell(sum = 1, part = 0, times = 2)], 1, 0) => 2
 
-fn amount(said: Program.Said, args: List<Int>) -> Int
+fn amount(said: Program.Said, args: List<String>) -> Int
     ? "How much it adds."
     match said
         Program.Said.Word(text) -> Result.withDefault(Int.fromString(text), 0)
         Program.Said.Count(parts, known) -> known + brought(parts, args)
-        Program.Said.Check(_, _, _) -> 0
+        _ -> 0
 
 verify amount
-    amount(Program.Said.Count([Program.Part(what = Program.Thing.Given(0), times = 1)], 0), [5]) => 5
+    amount(Program.Said.Count([Program.Part(what = Program.Thing.Given(0), times = 1)], 0), ["5"]) => 5
 
-fn answers(machine: Machine, memory: Memory) -> List<List<String>>
-    ? "Every question, with everything the answer can be."
-    told(spotAt(machine, memory.at).answers, machine.page.asked, linesAt(machine, memory.at), memory.numbers)
+fn answers(machine: Machine, memory: Memory) -> List<Seen>
+    ? "Every question, with everything the answer can be. Questions that are over, and things with nothing to say, are left out."
+    List.concat(told(spotIn(machine.world.spots, memory.at).answers, machine.world.page.asked, machine, memory, Option.None), ofThings(memory.things, machine, memory))
 
-fn told(all: List<List<Program.Said>>, asked: List<Program.Asked>, lines: List<List<Cell>>, numbers: List<Int>) -> List<List<String>>
+verify answers
+    answers(none(), begin(none())) => []
+
+fn ofThings(left: List<One>, machine: Machine, memory: Memory) -> List<Seen>
+    ? "Each of them in turn."
+    match left
+        [] -> []
+        [first, ..rest] -> List.concat(told(spotIn(machine.world.spots, first.at).answers, machine.world.page.asked, machine, memory, Option.Some(first)), ofThings(rest, machine, memory))
+
+verify ofThings
+    ofThings([], none(), begin(none())) => []
+
+fn told(all: List<List<Program.Said>>, asked: List<Program.Asked>, machine: Machine, memory: Memory, thing: Option<One>) -> List<Seen>
     ? "One after another."
     match all
         [] -> []
         [first, ..rest] -> match asked
             [] -> []
-            [one, ..others] -> List.prepend(texts(first, one.side, lines, numbers, []), told(rest, others, lines, numbers))
+            [one, ..others] -> match first
+                [] -> told(rest, others, machine, memory, thing)
+                _ -> List.prepend(Seen(who = one.who, label = String.replace(one.text, "@", nameOf(thing)), answers = spokenAll(first, one.side, machine, memory, thing, [])), told(rest, others, machine, memory, thing))
 
 verify told
-    told([], [], [], []) => []
+    told([], [], none(), begin(none()), Option.None) => []
 
-fn texts(all: List<Program.Said>, side: Int, lines: List<List<Cell>>, numbers: List<Int>, done: List<String>) -> List<String>
+fn nameOf(thing: Option<One>) -> String
+    ? "n1, n2, n3"
+    match thing
+        Option.Some(one) -> one.name
+        Option.None -> "@"
+
+verify nameOf
+    nameOf(Option.None) => "@"
+
+fn spokenAll(all: List<Program.Said>, side: Int, machine: Machine, memory: Memory, thing: Option<One>, done: List<String>) -> List<String>
     ? "The same text twice is one answer."
     match all
         [] -> List.reverse(done)
-        [first, ..rest] -> texts(rest, side, lines, numbers, textOnce(spoken(first, side, lines, numbers), done))
+        [first, ..rest] -> spokenAll(rest, side, machine, memory, thing, textOnce(spoken(first, side, machine, memory, thing), done))
 
-verify texts
-    texts([Program.Said.Word("a"), Program.Said.Word("a")], 0, [], [], []) => ["a"]
+verify spokenAll
+    spokenAll([Program.Said.Word("a"), Program.Said.Word("a")], 0, none(), begin(none()), Option.None, []) => ["a"]
 
 fn textOnce(one: String, done: List<String>) -> List<String>
     ? "Nothing twice."
@@ -995,16 +1838,26 @@ fn textOnce(one: String, done: List<String>) -> List<String>
 verify textOnce
     textOnce("a", ["a"]) => ["a"]
 
-fn spoken(said: Program.Said, side: Int, lines: List<List<Cell>>, numbers: List<Int>) -> String
-    ? "With the numbers filled in."
+fn spoken(said: Program.Said, side: Int, machine: Machine, memory: Memory, thing: Option<One>) -> String
+    ? "With the numbers and texts filled in."
     match said
         Program.Said.Word(plain) -> plain
-        Program.Said.Count(parts, known) -> String.fromInt(known + value(cells(parts, side), lines, numbers))
-        Program.Said.Check(_, _, _) -> yesNo(met([said], side, lines, numbers, []))
+        Program.Said.Count(parts, known) -> String.fromInt(known + counted(parts, side, machine, memory, thing, []))
+        Program.Said.Check(_, _, _) -> yesNo(met([said], side, machine, memory, thing, []))
+        Program.Said.Carried(slot, fresh) -> written(Keep(slot = slot, fresh = fresh), machine, memory, thing)
 
 verify spoken
-    spoken(Program.Said.Count([], 3), 0, [], []) => "3"
-    spoken(Program.Said.Check(">", [], 0), 0, [], []) => "no"
+    spoken(Program.Said.Count([], 3), 0, none(), begin(none()), Option.None) => "3"
+    spoken(Program.Said.Check(">", [], 0), 0, none(), begin(none()), Option.None) => "no"
+
+fn written(one: Keep, machine: Machine, memory: Memory, thing: Option<One>) -> String
+    ? "From the thing, or from what is shared."
+    match thing
+        Option.None -> textOf(one, keepsAt(machine, memory.at), memory.texts)
+        Option.Some(found) -> textOf(one, keepsAt(machine, found.at), found.texts)
+
+verify written
+    written(Keep(slot = 0, fresh = true), none(), begin(none()), Option.None) => ""
 
 fn yesNo(so: Bool) -> String
     ? "In words."
@@ -1016,19 +1869,38 @@ verify yesNo
     yesNo(true) => "yes"
 
 fn states(machine: Machine, memory: Memory) -> String
-    ? "One letter for every event: 1 it can happen, 0 not now, x not any more, ? it depends on the number given."
-    lettered(spotAt(machine, memory.at).steps, machine, memory, Option.withDefault(Vector.get(machine.futures, memory.at), []), 0)
+    ? "One letter for every event: 1 it can happen, 0 not now, x not any more, ? it depends on the number given, - it happens to a thing."
+    lettered(machine.world.page.moves, machine, memory, memory.at, Option.None, futureAt(machine, memory.at), 0)
 
-fn lettered(steps: List<Step>, machine: Machine, memory: Memory, future: List<Bool>, at: Int) -> String
+verify states
+    states(working(), begin(working())) => "1"
+
+fn thingStates(machine: Machine, memory: Memory, one: One) -> String
+    ? "The same for one thing."
+    lettered(machine.world.page.moves, machine, memory, one.at, Option.Some(one), futureAt(machine, one.at), 0)
+
+verify thingStates
+    thingStates(working(), begin(working()), One(name = "n1", at = 0, numbers = [], texts = [])) => "-"
+
+fn futureAt(machine: Machine, at: Int) -> List<Bool>
+    ? "What can still happen from here."
+    Option.withDefault(Vector.get(machine.futures, at), [])
+
+verify futureAt
+    futureAt(none(), 0) => []
+
+fn lettered(moves: List<Program.Move>, machine: Machine, memory: Memory, at: Int, thing: Option<One>, future: List<Bool>, event: Int) -> String
     ? "Event by event."
-    match future
+    match moves
         [] -> ""
-        [first, ..rest] -> letter(stepAt(steps, at), machine, memory, first) + lettered(steps, machine, memory, rest, at + 1)
+        [first, ..rest] -> match Bool.and(first.about, Bool.not(first.makes)) == (thing != Option.None)
+            false -> "-" + lettered(rest, machine, memory, at, thing, List.drop(future, 1), event + 1)
+            true -> letter(stepAt(stepsAt(machine.world.spots, at), event), machine, memory, thing, yes(future)) + lettered(rest, machine, memory, at, thing, List.drop(future, 1), event + 1)
 
 verify lettered
-    lettered([], working(), begin(working()), [true, false], 0) => "0x"
+    lettered([], working(), begin(working()), 0, Option.None, [true, false], 0) => ""
 
-fn letter(step: Option<Step>, machine: Machine, memory: Memory, later: Bool) -> String
+fn letter(step: Option<Step>, machine: Machine, memory: Memory, thing: Option<One>, later: Bool) -> String
     ? "One event."
     match step
         Option.None -> match later
@@ -1036,13 +1908,13 @@ fn letter(step: Option<Step>, machine: Machine, memory: Memory, later: Bool) -> 
             false -> "x"
         Option.Some(found) -> match asksForNumber(found.limits)
             true -> "?"
-            false -> match met(found.limits, moveAt(machine.page, found.event).side, linesAt(machine, memory.at), memory.numbers, [])
+            false -> match met(found.limits, moveAt(machine.world.moves, found.event).side, machine, memory, thing, [])
                 true -> "1"
                 false -> "0"
 
 verify letter
-    letter(Option.None, working(), begin(working()), false) => "x"
-    letter(Option.Some(Step(event = 0, target = 0, limits = [], adds = [])), working(), begin(working()), true) => "1"
+    letter(Option.None, working(), begin(working()), Option.None, false) => "x"
+    letter(Option.Some(Step(event = 0, target = 0, limits = [], adds = [])), working(), begin(working()), Option.None, true) => "1"
 
 fn asksForNumber(limits: List<Program.Said>) -> Bool
     ? "Does it matter how much?"
@@ -1059,7 +1931,59 @@ fn hasGiven(parts: List<Program.Part>) -> Bool
         [] -> false
         [first, ..rest] -> match first.what
             Program.Thing.Given(_) -> true
-            Program.Thing.Sum(_) -> hasGiven(rest)
+            _ -> hasGiven(rest)
 
 verify hasGiven
     hasGiven([Program.Part(what = Program.Thing.Given(0), times = 1)]) => true
+
+fn numbersKept(memory: Memory) -> List<Int>
+    ? "A number that is zero need not be kept."
+    List.concat(notZero(memory.numbers), theirNumbers(memory.things))
+
+verify numbersKept
+    numbersKept(Memory(at = 0, numbers = [0, 3], texts = [], things = [], made = 0)) => [3]
+
+fn notZero(all: List<Int>) -> List<Int>
+    ? "The others."
+    match all
+        [] -> []
+        [0, ..rest] -> notZero(rest)
+        [first, ..rest] -> List.prepend(first, notZero(rest))
+
+verify notZero
+    notZero([0, 1]) => [1]
+
+fn theirNumbers(things: List<One>) -> List<Int>
+    ? "What the things carry."
+    match things
+        [] -> []
+        [first, ..rest] -> List.concat(notZero(first.numbers), theirNumbers(rest))
+
+verify theirNumbers
+    theirNumbers([]) => []
+
+fn textsKept(memory: Memory) -> List<String>
+    ? "Every text once in each place."
+    List.concat(textsOnce(memory.texts, []), theirTexts(memory.things))
+
+verify textsKept
+    textsKept(begin(none())) => []
+
+fn textsOnce(all: List<String>, done: List<String>) -> List<String>
+    ? "Nothing twice."
+    match all
+        [] -> List.reverse(done)
+        ["", ..rest] -> textsOnce(rest, done)
+        [first, ..rest] -> textsOnce(rest, textOnce(first, done))
+
+verify textsOnce
+    textsOnce(["a", "a", ""], []) => ["a"]
+
+fn theirTexts(things: List<One>) -> List<String>
+    ? "What the things carry."
+    match things
+        [] -> []
+        [first, ..rest] -> List.concat(textsOnce(first.texts, []), theirTexts(rest))
+
+verify theirTexts
+    theirTexts([]) => []

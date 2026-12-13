@@ -22,7 +22,7 @@ nav{display:flex;flex-wrap:wrap;gap:4px;border-bottom:1px solid var(--line)}nav 
 dl{margin:0;display:grid;gap:8px}dl div{display:flex;justify-content:space-between;align-items:baseline;gap:12px}dt{overflow-wrap:anywhere}dd{margin:0;font-weight:650;border-radius:7px;padding:1px 9px}.yes{background:var(--yes);color:#1b2540}.no{box-shadow:inset 0 0 0 1px var(--line);color:var(--soft)}.both{background:linear-gradient(100deg,var(--yes) 46%,var(--line) 54%);color:#1b2540}
 .acts{display:flex;flex-wrap:wrap;gap:8px}.phone .acts{margin-top:auto}.acts button{background:light-dark(#e8eefc,#26324d);display:flex;flex-direction:column;justify-content:center;align-items:flex-start;line-height:1.25;text-align:start}.acts small{font-size:13px;color:var(--soft)}.acts button:disabled{background:none;box-shadow:inset 0 0 0 1px var(--line);color:var(--soft);cursor:not-allowed}
 .acts form{display:flex;flex-wrap:wrap;gap:4px 6px;align-items:stretch;flex-basis:100%}.acts input{font:inherit;width:6.5em;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:6px 10px}.acts output{flex-basis:100%;font-size:13px;color:var(--soft)}.acts output:empty{display:none}
-#all output{color:inherit}#all button{background:#fff;color:#1b2540}#all button:disabled{background:none;box-shadow:inset 0 0 0 1px #ffffff80;color:#fff}#all small{color:inherit}
+.acts .word{flex:1 1 9em;width:9em}.thing{border-top:1px solid var(--line);padding-top:12px;display:grid;gap:10px}h3{margin:0;font-size:15px}#all .thing{border-color:#ffffff55;flex-basis:100%}.thing dl:empty{display:none}.thing+.acts{border-top:1px solid var(--line);padding-top:12px}#all output{color:inherit}#all button{background:#fff;color:#1b2540}#all button:disabled{background:none;box-shadow:inset 0 0 0 1px #ffffff80;color:#fff}#all small{color:inherit}
 #kept h2,#past h2{font-size:16px;margin-bottom:6px}#dots{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}#dots i{width:11px;height:11px;border-radius:50%;background:#ffffff4d}#dots i.on{background:var(--yes);scale:1.35}
 #past p{overflow-wrap:anywhere}#past div{display:flex;gap:8px;margin-top:10px}#past button{background:none;box-shadow:inset 0 0 0 1px #ffffff99}#past button:disabled{opacity:.5;cursor:default}
 @media(max-width:760px){body{display:block}}
@@ -57,10 +57,10 @@ onmessage=async ({data})=>{try{
   if(text!==data.text){text=data.text;game=x.open(put(text))}
   const names=get(x.names(game)),buttons=names.split("\\n").filter(l=>l.startsWith("button ")).map(l=>l.split("|")[1]),past=[]
   let m=x.start(game)
-  for(const [name,numbers] of data.past){const i=buttons.indexOf(name),e=[i,...numbers].join(" ");if(i<0||!x.may(game,m,put(e)))break;m=x.happen(game,m,put(e));past.push([name,numbers])}
+  for(const [name,thing,given] of data.past){const i=buttons.indexOf(name),e=[i,...thing?[thing]:[],...given].join("\\t");if(i<0||!x.may(game,m,put(e)))break;m=x.happen(game,m,put(e));past.push([name,thing,given])}
   postMessage({id:data.id,names,first:get(x.view(game,x.start(game))),view:get(x.view(game,m)),past})
 }catch(e){postMessage({id:data.id,broken:String(e)})}}`],{type:"text/javascript"}))
-let worker,clock,id=0,now=null,past=[],asked="",focus=-1
+let worker,clock,id=0,now=null,past=[],asked="",focus=""
 // A changed program gets the same events again, as far as they can still happen.
 function run(text,story){
   id++;asked=text;clearTimeout(clock);if(worker?.busy){worker.terminate();worker=null}
@@ -69,49 +69,58 @@ function run(text,story){
 }
 function answer(m){
   if(m.id!=id)return
-  if(m.ready){clock=setTimeout(()=>{worker.terminate();worker=null;wrong("This program has too many situations to find them all in a few seconds.")},5000);return}
+  if(m.ready){setTimeout(()=>{if(m.id==id&&worker?.busy){$("why").className="soft";$("why").textContent="Looking for all the situations…"}},600);clock=setTimeout(()=>{worker.terminate();worker=null;wrong("This program has too many situations to find them all in half a minute.")},30000);return}
   clearTimeout(clock);worker.busy=false
   if(m.broken)return wrong(/CompileError|type form|invalid/i.test(m.broken)?"This browser is too old for the engine. It needs Chrome 119, Firefox 120, Safari 18.2 or newer.":"The engine stopped: "+m.broken)
   if(m.names.startsWith("error "))return wrong(m.names.slice(6))
-  const p={people:[],asks:[],buttons:[],count:0},[at,numbers,states,...told]=m.view.split("\n")
+  const p={people:[],asks:[],buttons:[],count:0},[at,numbers,texts,states,count,...rest]=m.view.split("\n")
   for(const l of m.names.split("\n")){const i=l.indexOf(" "),k=l.slice(0,i),v=l.slice(i+1),[a,b,c,...d]=v.split("|")
-    if(k=="person")p.people.push(v);if(k=="ask")p.asks.push({who:a,text:v.slice(a.length+1)});if(k=="button")p.buttons.push({who:a,name:b,least:c?c.split(" "):[],needs:d.join("|")});if(k=="situations")p.count=+v}
-  now={...p,never:m.first.split("\n")[2],at:+at,numbers:numbers?numbers.split(" "):[],states,told:told.map(x=>x.split("|"))}
-  past=m.past;$("why").textContent="";$("stage").className="";mark(0);draw()
+    if(k=="person")p.people.push(v);if(k=="ask")p.asks.push({who:a,text:v.slice(a.length+1)});if(k=="button")p.buttons.push({who:a||p.people.find(w=>w==b.split(" ")[1])||"",name:b,least:c?c.split(" "):[],needs:d.join("|")});if(k=="situations")p.count=+v}
+  now={...p,never:m.first.split("\n")[3],at:+at,numbers:numbers?numbers.split(" "):[],texts:texts?texts.split("\t"):[],states,
+    things:rest.slice(0,+count).map(x=>{const [name,,states]=x.split("\t");return{name,states}}),told:new Map(rest.slice(+count).map(x=>{const [who,text,...can]=x.split("\t");return[who+"\t"+text,can]}))}
+  past=m.past;$("why").textContent="";$("why").className="";$("stage").className="";mark(0);draw()
 }
-function wrong(why){$("why").textContent=why[0].toUpperCase()+why.slice(1);$("stage").className=now?"old":"";mark(+(/^line (\d+)/.exec(why)?.[1]??0))}
+function wrong(why){$("why").className="";$("why").textContent=why[0].toUpperCase()+why.slice(1);$("stage").className=now?"old":"";mark(+(/^line (\d+)/.exec(why)?.[1]??0))}
 const replay=story=>run(asked,story)
-const short=b=>(b.who?b.name.split(" ").filter((w,j)=>!j||w!=b.who):b.name.split(" ")).filter(w=>w[0]!="#").join(" ")
-const told=([name,numbers])=>{const n=[...numbers];return name.split(" ").map(w=>w[0]=="#"?n.shift():w).join(" ")}
+const short=b=>(b.who?b.name.split(" ").filter((w,j)=>!j||w!=b.who):b.name.split(" ")).filter(w=>w[0]!="#"&&w!="@").join(" ")
+const told=([name,thing,given])=>{const n=[...given];return name.split(" ").map(w=>w=="@"?thing:w.startsWith("##")?`“${n.shift()}”`:w[0]=="#"?n.shift():w).join(" ")}
 const typed={}
-function button(b,i){
-  const e=el("button",short(b)),state=now.states[i];e.disabled=state=="0"||state=="x";e.dataset.i=i
-  if(e.disabled)e.append(el("small",state=="x"?"not possible any more":b.needs?"needs "+b.needs:"not now"))
-  if(e.disabled)return e
-  if(!b.least.length){e.onclick=()=>{focus=i;replay([...past,[b.name,[]]])};return e}
-  const form=el("form"),fields=b.least.map((least,j)=>{const f=el("input");f.type="number";f.inputMode="numeric";f.min=least;f.step=1;f.required=true;f.value=typed[b.name+j]??Math.max(least,5);f.setAttribute("aria-label",`${short(b)}: how much`);f.oninput=()=>{typed[b.name+j]=f.value;form.querySelector("output").textContent=""};return f})
-  form.append(e,...fields,el("output"));
-  form.onsubmit=s=>{s.preventDefault();focus=i;tried={i,needs:b.needs,length:past.length};replay([...past,[b.name,fields.map(f=>String(BigInt(f.value)))]])}
-  if(tried?.i==i&&tried.length==past.length)form.querySelector("output").textContent=tried.needs?"needs "+tried.needs:"not now"
+// thing: what it happens to, if it happens to one thing.
+function button(b,i,thing){
+  const e=el("button",short(b)),state=(thing?thing.states:now.states)[i],key=b.name+(thing?.name??"");e.disabled=state=="0"||state=="x";e.dataset.i=key
+  if(e.disabled){e.append(el("small",state=="x"?"not possible any more":b.needs?"needs "+b.needs:"not now"));return e}
+  if(!b.least.length){e.onclick=()=>{focus=key;replay([...past,[b.name,thing?.name,[]]])};return e}
+  const form=el("form"),fields=b.least.map((least,j)=>{const f=el("input"),word=least=="text";if(word){f.type="text";f.maxLength=80;f.className="word";f.autocomplete="off";f.placeholder="…"}else{f.type="number";f.inputMode="numeric";f.min=least;f.step=1}f.required=true;f.value=typed[key+j]??(word?"":Math.max(least,5));f.setAttribute("aria-label",`${short(b)} ${thing?.name??""}: ${word?"what":"how much"}`);f.oninput=()=>{typed[key+j]=f.value;form.querySelector("output").textContent=""};return f})
+  form.append(e,...fields,el("output"))
+  form.onsubmit=s=>{s.preventDefault();focus=key;tried={key,needs:b.needs,length:past.length};const given=fields.map((f,j)=>b.least[j]=="text"?f.value.replace(/\s+/g," "):String(BigInt(f.value)));fields.forEach((f,j)=>{if(b.least[j]=="text")delete typed[key+j]});replay([...past,[b.name,thing?.name,given]])}
+  if(tried?.key==key&&tried.length==past.length)form.querySelector("output").textContent=tried.needs?"needs "+tried.needs:"not now"
   return form}
 let tried=null
 function draw(){
-  const own=w=>now.buttons.flatMap((b,i)=>b.who==w&&now.never[i]!="x"?[button(b,i)]:[])
+  const own=w=>now.buttons.flatMap((b,i)=>b.who==w&&!b.name.split(" ").includes("@")&&now.never[i]!="x"?[button(b,i)]:[])
+  // More than one answer: nobody there knows which. No answer: the question is over, or there is nothing to say.
+  const answer=(who,text,short=text)=>{const can=now.told.get(who+"\t"+text);if(!can)return[];const r=el("div");r.append(el("dt",short),el("dd",can.join(" or "),can.length>1?"both":/^(no|none|hidden)$/.test(can[0])?"no":"yes"));return[r]}
+  // A thing is shown to those who know something about it or can do something with it.
+  const cards=w=>now.things.flatMap(t=>{const d=el("dl"),a=el("div",null,"acts"),f=el("section",null,"thing")
+    if(w)d.append(...now.asks.flatMap(q=>q.who==w&&q.text.includes("@")?answer(w,q.text.replaceAll("@",t.name)):[]))
+    const can=now.buttons.flatMap((b,i)=>b.who==w&&b.name.split(" ").includes("@")&&t.states[i]!="-"&&t.states[i]!="x"?[[b,i]]:[])
+    if(!d.children.length&&!can.some(([,i])=>t.states[i]!="0"))return[]
+    a.append(...can.map(([b,i])=>button(b,i,t)));f.append(el("h3",t.name),d,a);return[f]})
   $("people").replaceChildren(...now.people.map(w=>{const f=el("article",null,"phone"),d=el("dl"),a=el("div",null,"acts")
-    // More than one answer: nobody there knows which.
-    now.asks.forEach((q,j)=>{if(q.who!=w)return;const can=now.told[j],r=el("div");r.append(el("dt",q.text),el("dd",can.join(" or "),can.length>1?"both":/^(no|none|hidden)$/.test(can[0])?"no":"yes"));d.append(r)})
-    a.append(...own(w));f.append(el("h2",w),d);if(a.children.length)f.append(a);return f}))
-  $("all").replaceChildren(...own(""))
-  const n=now.count,kept=now.numbers.filter(x=>x!="0"),one=n==1
-  $("where").textContent=[!past.length?"Nothing, it is all as at the start.":one?"":`Which of the ${n} situations this is.`,kept.length?`${kept.length==1?"One number":kept.length+" numbers"}: ${kept.join(", ")}.`:"",past.length?kept.length||!one?"Nothing else.":"Nothing.":""].filter(Boolean).join(" ")
+    d.append(...now.asks.flatMap(q=>q.who==w&&!q.text.includes("@")?answer(w,q.text):[]))
+    a.append(...own(w));f.append(el("h2",w),d,...cards(w));if(a.children.length)f.append(a);return f}))
+  $("all").replaceChildren(...own(""),...cards(""))
+  const n=now.count,one=n==1,count=(k,what)=>k==1?"one "+what:k+" "+what+"s",list=[]
+  if(past.length){if(!one)list.push(`which of the ${n} situations this is`);if(now.things.length)list.push(count(now.things.length,"thing"));if(now.numbers.length)list.push(`${count(now.numbers.length,"number")} (${now.numbers.join(", ")})`);if(now.texts.length)list.push(`${count(now.texts.length,"text")} (${now.texts.map(t=>`“${t}”`).join(", ")})`)}
+  const said=list.join(", ");$("where").textContent=!past.length?"Nothing, it is all as at the start.":said?said[0].toUpperCase()+said.slice(1)+". Nothing else.":"Nothing."
   $("dots").replaceChildren(...(n>400||one?[]:Array.from({length:n},(_,i)=>el("i",null,i==now.at?"on":""))))
   $("log").textContent=past.map(told).join(", ")||"Nothing yet.";$("back").disabled=$("again").disabled=!past.length
-  if(focus>=0)document.querySelector(`[data-i="${focus}"]`)?.focus();focus=-1;tried=null
+  if(focus)[...document.querySelectorAll("[data-i]")].find(e=>e.dataset.i==focus)?.focus();focus="";tried=null
 }
 let bad=0
 function mark(line){bad=line;const t=$("text").value
   $("ink").replaceChildren(...t.split("\n").flatMap((l,i)=>{const row=el(i+1==bad?"mark":"span"),c=l.search(/(^|\s)--/),code=c<0?l:l.slice(0,c)
-    for(const w of code.split(/(\w+)/))row.append(/^(kind|apart|until|always|happen|word|ending|ask|if|not|and|or|is|since|last|ever|surely|maybe|each|of|still|possible|sum|over|gap|highest|while|visible|so|far)$/.test(w)?el("b",w):w)
+    for(const w of code.split(/(\w+)/))row.append(/^(kind|apart|until|always|happen|word|ending|ask|if|not|and|or|is|since|last|ever|surely|maybe|each|of|still|possible|sum|number|over|gap|new|highest|while|visible|so|far)$/.test(w)?el("b",w):w)
     if(c>=0)row.append(el("i",l.slice(c)));return[row,"\n"]}));follow()}
 const follow=()=>{$("ink").scrollTop=$("text").scrollTop;$("ink").scrollLeft=$("text").scrollLeft}
 const pack=t=>btoa(String.fromCharCode(...new TextEncoder().encode(t))).replaceAll("+","-").replaceAll("/","_").replace(/=+$/,"")

@@ -73,92 +73,172 @@ fn on() -> Lives.World
 verify on
     Lives.shows(switch(), on()) => [true, true, true, true]
 
-fn after(program: Lives.Program, memory: Lives.World, events: List<Int>) -> List<Lives.World>
-    ? "The memories one event away."
-    match events
-        [] -> []
-        [event, ..rest] -> List.prepend(Lives.step(program, memory, event), after(program, memory, rest))
+record Met
+    all: List<Lives.World>
+    leads: List<List<Glue.Way>>
 
-verify after
-    after(switch(), off(), [0, 1]) => [on(), off()]
+record Trip
+    program: Lives.Program
+    events: List<Int>
 
-fn explore(program: Lives.Program, events: List<Int>, waiting: List<Lives.World>, met: List<Lives.World>) -> List<Lives.World>
-    ? "Every memory that can ever come up."
-    match waiting
-        [] -> List.reverse(met)
-        [memory, ..rest] -> match List.contains(met, memory)
-            true -> explore(program, events, rest, met)
-            false -> explore(program, events, List.concat(rest, after(program, memory, events)), List.prepend(memory, met))
+fn explore(trip: Trip, wave: List<Lives.World>, next: List<Lives.World>, ids: Map<Lives.World, Int>, count: Int, done: Met) -> Met
+    ? "Every memory that can ever come up, one event further each time. The numbers go in the order we meet them."
+    match wave
+        [] -> match next
+            [] -> Met(all = List.reverse(done.all), leads = List.reverse(done.leads))
+            more -> explore(trip, List.reverse(more), [], ids, count, done)
+        [memory, ..rest] -> after(trip, memory, trip.events, [], rest, next, ids, count, done)
 
 verify explore
-    explore(switch(), [0, 1], [off()], []) => [off(), on()]
+    explore(Trip(program = switch(), events = [0, 1]), [off()], [], {off() => 0}, 1, Met(all = [], leads = [])) => Met(all = [off(), on()], leads = [[Glue.Way(event = 0, target = 1), Glue.Way(event = 1, target = 0)], [Glue.Way(event = 0, target = 1), Glue.Way(event = 1, target = 0)]])
 
-fn together(memories: List<Lives.World>) -> List<Glue.Seen>
-    ? "At first everything is one situation."
-    match memories
-        [] -> []
-        [memory, ..rest] -> List.prepend(Glue.Seen(memory = memory, place = 0), together(rest))
+fn after(trip: Trip, memory: Lives.World, left: List<Int>, leads: List<Glue.Way>, wave: List<Lives.World>, next: List<Lives.World>, ids: Map<Lives.World, Int>, count: Int, done: Met) -> Met
+    ? "The memories one event away."
+    match left
+        [] -> explore(trip, wave, next, ids, count, Met(all = List.prepend(memory, done.all), leads = List.prepend(List.reverse(leads), done.leads)))
+        [event, ..rest] -> greet(trip, memory, event, Lives.step(trip.program, memory, event), rest, leads, wave, next, ids, count, done)
 
-verify together
-    together([on()]) => [Glue.Seen(memory = on(), place = 0)]
+verify after
+    after(Trip(program = switch(), events = []), off(), [0], [], [], [], {on() => 5}, 6, Met(all = [], leads = [])).leads => [[Glue.Way(event = 0, target = 5)]]
 
-fn look(program: Lives.Program, events: List<Int>, seen: List<Glue.Seen>, memory: Lives.World) -> Glue.Row
-    ? "What can be told about a memory, as far as the situations are split now."
-    Glue.Row(shows = Lives.shows(program, memory), ways = Glue.truth(program, seen, memory, events))
+fn greet(trip: Trip, memory: Lives.World, event: Int, new: Lives.World, left: List<Int>, leads: List<Glue.Way>, wave: List<Lives.World>, next: List<Lives.World>, ids: Map<Lives.World, Int>, count: Int, done: Met) -> Met
+    ? "Everyone gets a number when we meet for the first time."
+    match Map.get(ids, new)
+        Option.Some(at) -> after(trip, memory, left, List.prepend(Glue.Way(event = event, target = at), leads), wave, next, ids, count, done)
+        Option.None -> after(trip, memory, left, List.prepend(Glue.Way(event = event, target = count), leads), wave, List.prepend(new, next), Map.set(ids, new, count), count + 1, done)
 
-verify look
-    look(switch(), [], [], on()) => Glue.Row(shows = [true, true, true, true], ways = [])
+verify greet
+    greet(Trip(program = switch(), events = []), off(), 0, on(), [], [], [], [], {on() => 5}, 6, Met(all = [], leads = [])).leads => [[Glue.Way(event = 0, target = 5)]]
 
-fn position(rows: List<Glue.Row>, row: Glue.Row, at: Int) -> Int
-    ? "Where this row is, or where it would be added."
-    match rows
-        [] -> at
-        [first, ..rest] -> match first == row
-            true -> at
-            false -> position(rest, row, at + 1)
+record Look
+    shows: List<Bool>
+    leads: List<Glue.Way>
 
-verify position
-    position([], Glue.Row(shows = [true], ways = []), 0) => 0
+fn looks(program: Lives.Program, met: Met, done: List<Look>) -> List<Look>
+    ? "What can be told about every memory, and which memories come next."
+    match met.all
+        [] -> List.reverse(done)
+        [first, ..rest] -> match met.leads
+            [] -> List.reverse(done)
+            [leads, ..others] -> looks(program, Met(all = rest, leads = others), List.prepend(Look(shows = Lives.shows(program, first), leads = leads), done))
 
-record Split
-    rows: List<Glue.Row>
-    seen: List<Glue.Seen>
+verify looks
+    looks(switch(), Met(all = [on()], leads = [[]]), []) => [Look(shows = [true, true, true, true], leads = [])]
 
-fn split(program: Lives.Program, events: List<Int>, before: List<Glue.Seen>, todo: List<Glue.Seen>, so: Split) -> Split
-    ? "Memories with equal rows stay together, the others part."
-    match todo
-        [] -> Split(rows = so.rows, seen = List.reverse(so.seen))
-        [first, ..rest] -> split(program, events, before, rest, put(so, first.memory, look(program, events, before, first.memory)))
+record Key
+    was: Int
+    ways: List<Int>
 
-verify split
-    split(switch(), [], [], [], Split(rows = [], seen = [])) => Split(rows = [], seen = [])
+record Sorted
+    places: List<Int>
+    names: Map<Key, Int>
+    count: Int
 
-fn put(so: Split, memory: Lives.World, row: Glue.Row) -> Split
-    ? "Put a memory where its row is."
-    match List.contains(so.rows, row)
-        true -> Split.update(so, seen = List.prepend(Glue.Seen(memory = memory, place = position(so.rows, row, 0)), so.seen))
-        false -> Split(rows = List.concat(so.rows, [row]), seen = List.prepend(Glue.Seen(memory = memory, place = List.len(so.rows)), so.seen))
+fn firstSort(all: List<Look>, names: Map<List<Bool>, Int>, count: Int, done: List<Int>) -> Sorted
+    ? "Memories that look the same now stay together."
+    match all
+        [] -> Sorted(places = List.reverse(done), names = {}, count = count)
+        [first, ..rest] -> match Map.get(names, first.shows)
+            Option.Some(at) -> firstSort(rest, names, count, List.prepend(at, done))
+            Option.None -> firstSort(rest, Map.set(names, first.shows, count), count + 1, List.prepend(count, done))
 
-verify put
-    put(Split(rows = [], seen = []), on(), Glue.Row(shows = [true], ways = [])) => Split(rows = [Glue.Row(shows = [true], ways = [])], seen = [Glue.Seen(memory = on(), place = 0)])
+verify firstSort
+    firstSort([Look(shows = [true], leads = []), Look(shows = [false], leads = [])], {}, 0, []).places => [0, 1]
 
-fn settle(program: Lives.Program, events: List<Int>, seen: List<Glue.Seen>) -> Split
-    ? "Split again and again until nothing changes."
-    next = split(program, events, seen, seen, Split(rows = [], seen = []))
-    match next.seen == seen
-        true -> next
-        false -> settle(program, events, next.seen)
+fn settle(all: List<Look>, now: Sorted) -> List<Int>
+    ? "Those that lead to different places part, again and again until nothing changes."
+    next = split(all, now.places, Vector.fromList(now.places), Sorted(places = [], names = {}, count = 0))
+    match next.count == now.count
+        true -> next.places
+        false -> settle(all, next)
 
 verify settle
-    List.len(settle(switch(), [0, 1], together([off(), on()])).rows) => 2
+    settle([Look(shows = [], leads = [Glue.Way(event = 0, target = 1)]), Look(shows = [], leads = [Glue.Way(event = 0, target = 0)])], Sorted(places = [0, 0], names = {}, count = 1)) => [0, 0]
+    settle([Look(shows = [], leads = [Glue.Way(event = 0, target = 1)]), Look(shows = [], leads = [Glue.Way(event = 0, target = 2)]), Look(shows = [], leads = [Glue.Way(event = 0, target = 2)])], Sorted(places = [0, 0, 1], names = {}, count = 2)) => [0, 1, 2]
+
+fn split(all: List<Look>, before: List<Int>, at: Vector<Int>, so: Sorted) -> Sorted
+    ? "Memories with equal rows stay together, the others part."
+    match all
+        [] -> Sorted.update(so, places = List.reverse(so.places))
+        [first, ..rest] -> match before
+            [] -> Sorted.update(so, places = List.reverse(so.places))
+            [was, ..others] -> split(rest, others, at, put(so, Key(was = was, ways = placesOf(first.leads, at))))
+
+verify split
+    split([], [], Vector.fromList([]), Sorted(places = [], names = {}, count = 0)).places => []
+
+fn placesOf(leading: List<Glue.Way>, at: Vector<Int>) -> List<Int>
+    ? "The situations they are in."
+    match leading
+        [] -> []
+        [first, ..rest] -> List.prepend(Option.withDefault(Vector.get(at, first.target), -1), placesOf(rest, at))
+
+verify placesOf
+    placesOf([Glue.Way(event = 0, target = 1), Glue.Way(event = 1, target = 5)], Vector.fromList([7, 8])) => [8, -1]
+
+fn put(so: Sorted, key: Key) -> Sorted
+    ? "Put a memory where its row is."
+    match Map.get(so.names, key)
+        Option.Some(at) -> Sorted.update(so, places = List.prepend(at, so.places))
+        Option.None -> Sorted(places = List.prepend(so.count, so.places), names = Map.set(so.names, key, so.count), count = so.count + 1)
+
+verify put
+    put(Sorted(places = [], names = {}, count = 0), Key(was = 0, ways = [])).places => [0]
+
+fn rows(all: List<Look>, left: List<Int>, at: Vector<Int>, count: Int, done: List<Glue.Row>) -> List<Glue.Row>
+    ? "One row for each situation, read off the first memory in it."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> match left
+            [] -> List.reverse(done)
+            [one, ..others] -> match one == count
+                true -> rows(rest, others, at, count + 1, List.prepend(Glue.Row(shows = first.shows, ways = ways(first.leads, at)), done))
+                false -> rows(rest, others, at, count, done)
+
+verify rows
+    rows([Look(shows = [true], leads = [Glue.Way(event = 0, target = 0)])], [0], Vector.fromList([0]), 0, []) => [Glue.Row(shows = [true], ways = [Glue.Way(event = 0, target = 0)])]
+
+fn ways(leading: List<Glue.Way>, at: Vector<Int>) -> List<Glue.Way>
+    ? "The same, to situations."
+    match leading
+        [] -> []
+        [first, ..rest] -> List.prepend(Glue.Way(event = first.event, target = Option.withDefault(Vector.get(at, first.target), -1)), ways(rest, at))
+
+verify ways
+    ways([Glue.Way(event = 3, target = 0)], Vector.fromList([7])) => [Glue.Way(event = 3, target = 7)]
+
+fn paired(met: Met, places: List<Int>, done: List<Glue.Seen>) -> List<Glue.Seen>
+    ? "Every memory with its situation."
+    match met.all
+        [] -> List.reverse(done)
+        [first, ..rest] -> match met.leads
+            [] -> List.reverse(done)
+            [leads, ..others] -> match places
+                [] -> List.reverse(done)
+                [one, ..more] -> paired(Met(all = rest, leads = others), more, List.prepend(Glue.Seen(memory = first, place = one, leads = leads), done))
+
+verify paired
+    paired(Met(all = [on()], leads = [[]]), [0], []) => [Glue.Seen(memory = on(), place = 0, leads = [])]
+
+fn index(seen: List<Glue.Seen>, at: Int, ids: Map<Int, Glue.Seen>) -> Map<Int, Glue.Seen>
+    ? "To find them by number."
+    match seen
+        [] -> ids
+        [first, ..rest] -> index(rest, at + 1, Map.set(ids, at, first))
+
+verify index
+    index([], 0, {}) => {}
 
 fn derive(program: Lives.Program) -> Result<Small, String>
     ? "The situations of a program. Given out only when the proved check accepts them."
     events = Lives.events(program)
-    found = settle(program, events, together(explore(program, events, [Lives.begin(program)], [])))
-    start = Glue.place(found.seen, Lives.begin(program))
-    match Glue.checked(program, events, found.rows, found.seen, start)
-        true -> Result.Ok(Small(rows = found.rows, start = start))
+    met = explore(Trip(program = program, events = events), [Lives.begin(program)], [], Map.set({}, Lives.begin(program), 0), 1, Met(all = [], leads = []))
+    all = looks(program, met, [])
+    places = settle(all, firstSort(all, {}, 0, []))
+    found = rows(all, places, Vector.fromList(places), 0, [])
+    seen = paired(met, places, [])
+    match Glue.checked(program, events, found, index(seen, 0, {}), seen)
+        true -> Result.Ok(Small(rows = found, start = 0))
         false -> Result.Err("the situations do not pass the check")
 
 fn size(found: Result<Small, String>) -> Int

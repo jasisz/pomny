@@ -40,36 +40,34 @@ verify start
     start(open("")).at => 0
 
 fn happen(game: Game, memory: Machine.Memory, event: String) -> Machine.Memory
-    ? "The number of the event, then the numbers that come with it."
-    match numbers(String.split(event, " "))
+    ? "The number of the event, then the name of the thing it happens to, then what comes with it. Tabs in between."
+    match String.split(event, "\t")
         [] -> memory
-        [first, ..rest] -> Machine.happen(game.machine, memory, first, rest)
+        [first, ..rest] -> Machine.happen(game.machine, memory, number(first), rest)
 
 verify happen
     happen(open(""), start(open("")), "0") => start(open(""))
 
 fn may(game: Game, memory: Machine.Memory, event: String) -> Bool
     ? "Written the same way."
-    match numbers(String.split(event, " "))
+    match String.split(event, "\t")
         [] -> false
-        [first, ..rest] -> Machine.may(game.machine, memory, first, rest)
+        [first, ..rest] -> Machine.may(game.machine, memory, number(first), rest)
 
 verify may
     may(open(""), start(open("")), "0") => false
 
-fn numbers(words: List<String>) -> List<Int>
-    ? "What is not a number is too small for anything."
-    match words
-        [] -> []
-        [first, ..rest] -> List.prepend(Result.withDefault(Int.fromString(first), -1), numbers(rest))
+fn number(word: String) -> Int
+    ? "There is no event -1."
+    Result.withDefault(Int.fromString(word), -1)
 
-verify numbers
-    numbers(["1", "x"]) => [1, -1]
+verify number
+    number("x") => -1
 
 fn names(game: Game) -> String
     ? "Everything that stays the same: people, questions and buttons, one on a line."
     match game.why
-        "" -> String.join(List.concat(people(game.machine.page.people), List.concat(asks(game.machine.page.asked), List.concat(buttons(game.machine.page.buttons), ["situations {Vector.len(game.machine.spots)}"]))), "\n")
+        "" -> String.join(List.concat(people(game.machine.world.page.people), List.concat(asks(game.machine.world.page.asked), List.concat(buttons(game.machine.world.page.buttons), ["situations {Vector.len(game.machine.world.spots)}"]))), "\n")
         why -> "error " + why
 
 verify names
@@ -91,16 +89,26 @@ fn asks(all: List<Program.Asked>) -> List<String>
         [first, ..rest] -> List.prepend("ask {first.who}|{first.text}", asks(rest))
 
 verify asks
-    asks([Program.Asked(who = "Ola", text = "a", side = 0, answers = [], ahead = [])]) => ["ask Ola|a"]
+    asks([Program.Asked(who = "Ola", text = "a", side = 0, answers = [], ahead = [], closes = false, about = false, hides = false)]) => ["ask Ola|a"]
 
 fn buttons(all: List<Program.Button>) -> List<String>
-    ? "What can be done, by whom, the smallest numbers it takes, and the condition."
+    ? "What can be done, by whom, what it takes (the smallest number, or a text), and the condition."
     match all
         [] -> []
-        [first, ..rest] -> List.prepend("button {first.who}|{first.name}|{spaced(first.least)}|{first.needs}", buttons(rest))
+        [first, ..rest] -> List.prepend("button {first.who}|{first.name}|{String.join(taken(first.least), " ")}|{first.needs}", buttons(rest))
 
 verify buttons
-    buttons([Program.Button(name = "put #N", who = "", needs = "a", least = [1])]) => ["button |put #N|1|a"]
+    buttons([Program.Button(name = "put #N", who = "", needs = "a", least = [Option.Some(1), Option.None])]) => ["button |put #N|1 text|a"]
+
+fn taken(all: List<Option<Int>>) -> List<String>
+    ? "As written."
+    match all
+        [] -> []
+        [Option.Some(least), ..rest] -> List.prepend(String.fromInt(least), taken(rest))
+        [Option.None, ..rest] -> List.prepend("text", taken(rest))
+
+verify taken
+    taken([Option.Some(0), Option.None]) => ["0", "text"]
 
 fn spaced(all: List<Int>) -> String
     ? "One after another."
@@ -119,17 +127,26 @@ verify texts
     texts([1]) => ["1"]
 
 fn view(game: Game, memory: Machine.Memory) -> String
-    ? "Which situation it is, the numbers kept, what may happen, and the answer to every question."
-    String.join(List.concat([String.fromInt(memory.at), spaced(memory.numbers), Machine.states(game.machine, memory)], joined(Machine.answers(game.machine, memory))), "\n")
+    ? "Which situation it is, the numbers and the texts kept, what may happen, every thing on a line of its own, and the answers. Tabs in between."
+    String.join(List.concat([String.fromInt(memory.at), spaced(Machine.numbersKept(memory)), String.join(Machine.textsKept(memory), "\t"), Machine.states(game.machine, memory), String.fromInt(List.len(memory.things))], List.concat(things(game, memory, memory.things), told(Machine.answers(game.machine, memory)))), "\n")
 
 verify view
-    view(open(""), start(open(""))) => "0\n\n"
+    view(open(""), start(open(""))) => "0\n\n\n\n0"
 
-fn joined(all: List<List<String>>) -> List<String>
-    ? "Everything an answer can be, on one line."
+fn things(game: Game, memory: Machine.Memory, left: List<Machine.One>) -> List<String>
+    ? "Its name, its situation and what may happen to it."
+    match left
+        [] -> []
+        [first, ..rest] -> List.prepend("{first.name}\t{first.at}\t{Machine.thingStates(game.machine, memory, first)}", things(game, memory, rest))
+
+verify things
+    things(open(""), start(open("")), []) => []
+
+fn told(all: List<Machine.Seen>) -> List<String>
+    ? "Who asks, what, and everything the answer can be."
     match all
         [] -> []
-        [first, ..rest] -> List.prepend(String.join(first, "|"), joined(rest))
+        [first, ..rest] -> List.prepend(String.join(List.prepend(first.who, List.prepend(first.label, first.answers)), "\t"), told(rest))
 
-verify joined
-    joined([["a", "b"]]) => ["a|b"]
+verify told
+    told([Machine.Seen(who = "Ola", label = "a", answers = ["yes", "no"])]) => ["Ola\ta\tyes\tno"]

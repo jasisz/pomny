@@ -2,13 +2,14 @@ module Glue
     intent =
         "Memories that no question can tell apart become one situation."
         "Whoever finds the situations may be wrong. This module checks them, and the laws are about the check."
-    exposes [Seen, Way, Row, place, row, go, walk, truth, good, checked]
+    exposes [Seen, Way, Row, row, go, get, walk, checked]
     depends [Forget, Apart, Lives]
     effects []
 
 record Seen
     memory: Lives.World
     place: Int
+    leads: List<Way>
 
 record Way
     event: Int
@@ -17,18 +18,6 @@ record Way
 record Row
     shows: List<Bool>
     ways: List<Way>
-
-fn place(seen: List<Seen>, memory: Lives.World) -> Int
-    ? "The situation this memory belongs to, -1 when nobody has seen it."
-    match seen
-        [] -> -1
-        [first, ..rest] -> match first.memory == memory
-            true -> first.place
-            false -> place(rest, memory)
-
-verify place
-    place([Seen(memory = sample(true), place = 3)], sample(true)) => 3
-    place([], sample(true)) => -1
 
 fn row(rows: List<Row>, at: Int) -> Row
     ? "What is known about one situation. Nothing is known about -1."
@@ -73,24 +62,6 @@ verify walk
     walk([Row(shows = [false, false, true, true], ways = [Way(event = 7, target = 1)]), Row(shows = [true, true, true, true], ways = [Way(event = 7, target = 1)])], 0, [7, 7]) => 1
     walk([], 0, [7]) => -1
 
-fn truth(program: Lives.Program, seen: List<Seen>, memory: Lives.World, events: List<Int>) -> List<Way>
-    ? "Where every event really takes this memory."
-    match events
-        [] -> []
-        [event, ..rest] -> List.prepend(Way(event = event, target = place(seen, Lives.step(program, memory, event))), truth(program, seen, memory, rest))
-
-verify truth
-    truth(switch(), [], sample(true), [1]) => [Way(event = 1, target = -1)]
-
-fn total(ways: List<Way>) -> Bool
-    ? "Every event leads to a known situation."
-    match ways
-        [] -> true
-        [first, ..rest] -> Bool.and(first.target >= 0, total(rest))
-
-verify total
-    total([Way(event = 1, target = -1)]) => false
-
 fn inside(events: List<Int>, past: List<Int>) -> Bool
     ? "Only events of the program were tried."
     match past
@@ -100,29 +71,6 @@ fn inside(events: List<Int>, past: List<Int>) -> Bool
 verify inside
     inside([0, 1], [1, 0]) => true
     inside([0, 1], [2]) => false
-
-fn told(program: Lives.Program, seen: List<Seen>, memory: Lives.World, events: List<Int>, event: Int) -> Bool
-    ? "A total true row says where every event leads, and it is a known situation."
-    match Bool.and(Forget.has(events, event), total(truth(program, seen, memory, events)))
-        false -> true
-        true -> Bool.and(go(truth(program, seen, memory, events), event) >= 0, go(truth(program, seen, memory, events), event) == place(seen, Lives.step(program, memory, event)))
-
-verify told law always
-    given program: Lives.Program = [switch()]
-    given seen: List<Seen> = [both()]
-    given memory: Lives.World = [sample(false), sample(true)]
-    given events: List<Int> = [[0, 1]]
-    given event: Int = [0, 1, 2]
-    induction events
-    using []
-    told(program, seen, memory, events, event) holds
-
-fn honest(program: Lives.Program, events: List<Int>, seen: List<Seen>, memory: Lives.World) -> Row
-    ? "The row this memory deserves."
-    Row(shows = Lives.shows(program, memory), ways = truth(program, seen, memory, events))
-
-verify honest
-    honest(switch(), [], [], sample(true)) => Row(shows = [true, true, true, true], ways = [])
 
 fn always() -> Lives.Word
     ? "A condition that is always met."
@@ -168,183 +116,536 @@ fn toggle() -> List<Row>
 verify toggle
     List.len(toggle()) => 2
 
-fn both() -> List<Seen>
-    ? "The two worlds of one switch."
-    [Seen(memory = sample(false), place = 0), Seen(memory = sample(true), place = 1)]
+fn all() -> Map<Int, Seen>
+    ? "The same, ready to look things up."
+    {0 => Seen(memory = sample(false), place = 0, leads = second().leads), 1 => second()}
 
-verify both
-    List.len(both()) => 2
+verify all
+    get(all(), 1) => second()
 
-fn good(program: Lives.Program, events: List<Int>, rows: List<Row>, seen: List<Seen>, todo: List<Seen>) -> Bool
-    ? "Every memory on the list has the row it deserves, and no event leads out of the table."
+fn second() -> Seen
+    ? "The switch that is on."
+    Seen(memory = sample(true), place = 1, leads = [Way(event = 0, target = 1), Way(event = 1, target = 0)])
+
+verify second
+    second().place => 1
+
+fn nobody() -> Seen
+    ? "Nothing like this was seen."
+    Seen(memory = Lives.World(common = [], mine = [], yours = []), place = -1, leads = [])
+
+verify nobody
+    nobody().place => -1
+
+fn get(ids: Map<Int, Seen>, at: Int) -> Seen
+    ? "The memory with this number."
+    Option.withDefault(Map.get(ids, at), nobody())
+
+verify get
+    get({}, 3) => nobody()
+
+fn targets(ids: Map<Int, Seen>, leads: List<Way>) -> List<Way>
+    ? "In which situations are the memories this one leads to?"
+    match leads
+        [] -> []
+        [first, ..rest] -> List.prepend(Way(event = first.event, target = get(ids, first.target).place), targets(ids, rest))
+
+verify targets
+    targets(all(), second().leads) => [Way(event = 0, target = 1), Way(event = 1, target = 0)]
+
+fn tried(leads: List<Way>) -> List<Int>
+    ? "Which events are there."
+    match leads
+        [] -> []
+        [first, ..rest] -> List.prepend(first.event, tried(rest))
+
+verify tried
+    tried(second().leads) => [0, 1]
+
+fn same(one: Lives.World, two: Lives.World, calm: List<Int>) -> Bool
+    ? "Are they equal? calm is always empty when this runs. With an unknown calm the proofs can talk about two memories without opening them."
+    match calm
+        [] -> one == two
+        [_, ..rest] -> same(one, two, rest)
+
+verify same
+    same(sample(true), sample(true), []) => true
+    same(sample(true), sample(false), []) => false
+
+fn equal(one: Lives.World, two: Lives.World, calm: List<Int>) -> Bool
+    ? "It means what it says."
+    match same(one, two, calm)
+        false -> true
+        true -> one == two
+
+verify equal law always
+    given one: Lives.World = [sample(true)]
+    given two: Lives.World = [sample(true), sample(false)]
+    given calm: List<Int> = [[], [1]]
+    induction calm
+    using []
+    equal(one, two, calm) holds
+
+fn right(program: Lives.Program, ids: Map<Int, Seen>, size: Int, memory: Lives.World, event: Int, at: Int, calm: List<Int>) -> Bool
+    ? "Is the memory after this event there, under this number?"
+    Bool.and(Bool.and(at >= 0, at < size), same(get(ids, at).memory, Lives.step(program, memory, event), calm))
+
+verify right
+    right(switch(), all(), 2, sample(false), 0, 1, []) => true
+    right(switch(), all(), 2, sample(false), 1, 1, []) => false
+    right(switch(), all(), 1, sample(false), 0, 1, []) => false
+
+fn reaches(program: Lives.Program, ids: Map<Int, Seen>, size: Int, memory: Lives.World, leads: List<Way>, calm: List<Int>) -> Bool
+    ? "Every event leads where it says."
+    match leads
+        [] -> true
+        [first, ..rest] -> match right(program, ids, size, memory, first.event, first.target, calm)
+            true -> reaches(program, ids, size, memory, rest, calm)
+            false -> false
+
+verify reaches
+    reaches(switch(), all(), 2, sample(true), second().leads, []) => true
+    reaches(switch(), all(), 2, sample(true), [Way(event = 0, target = 0)], []) => false
+
+fn told(program: Lives.Program, ids: Map<Int, Seen>, size: Int, memory: Lives.World, leads: List<Way>, event: Int, calm: List<Int>) -> Bool
+    ? "When all of them lead right, so does this one."
+    match Bool.and(reaches(program, ids, size, memory, leads, calm), Forget.has(tried(leads), event))
+        false -> true
+        true -> Bool.and(right(program, ids, size, memory, event, go(leads, event), calm), go(targets(ids, leads), event) == get(ids, go(leads, event)).place)
+
+verify told law always
+    given program: Lives.Program = [switch()]
+    given ids: Map<Int, Seen> = [all()]
+    given size: Int = [2]
+    given memory: Lives.World = [sample(true), sample(false)]
+    given leads: List<Way> = [second().leads, []]
+    given event: Int = [0, 1, 2]
+    given calm: List<Int> = [[]]
+    induction leads
+    using []
+    told(program, ids, size, memory, leads, event, calm) holds
+
+fn between(at: Int, from: Int, to: Int, otherwise: Bool) -> Bool
+    ? "Yes for the numbers in between."
+    match at < from
+        true -> otherwise
+        false -> match at < to
+            true -> true
+            false -> otherwise
+
+verify between
+    between(3, 3, 4, false) => true
+    between(4, 3, 4, false) => false
+
+fn oneCloser(at: Int, from: Int, more: Int, otherwise: Bool) -> Bool
+    ? "One number taken out of the range and looked at on its own."
+    match more < 0
+        true -> true
+        false -> between(at, from + 1, from + 1 + more, Bool.or(from == at, otherwise)) == between(at, from, from + (more + 1), otherwise)
+
+verify oneCloser law always
+    given at: Int = [2, 3, 4, 5]
+    given from: Int = [3]
+    given more: Int = [-1, 0, 1]
+    given otherwise: Bool = [true, false]
+    using []
+    oneCloser(at, from, more, otherwise) holds
+
+fn numbers(seen: List<Seen>, from: Int, done: List<Int>) -> List<Int>
+    ? "One number for every memory."
+    match seen
+        [] -> done
+        [_, ..rest] -> numbers(rest, from + 1, List.prepend(from, done))
+
+verify numbers
+    numbers([second(), second()], 3, []) => [4, 3]
+
+verify numbers law allOfThem
+    given seen: List<Seen> = [[], [second(), nobody()]]
+    given from: Int = [0, 3]
+    given done: List<Int> = [[], [7]]
+    given at: Int = [-1, 0, 1, 2, 4]
+    because oneCloser(at, from, List.len(seen) - 1, Forget.has(done, at))
+    using [oneCloser.always, List.len.nonneg]
+    Forget.has(numbers(seen, from, done), at) => between(at, from, from + List.len(seen), Forget.has(done, at))
+
+fn deserved(program: Lives.Program, events: List<Int>, known: Row, ids: Map<Int, Seen>, size: Int, one: Seen, calm: List<Int>) -> Bool
+    ? "The row says exactly what this memory shows and where every event takes it."
+    match known == Row(shows = Lives.shows(program, one.memory), ways = targets(ids, one.leads))
+        false -> false
+        true -> Bool.and(tried(one.leads) == events, reaches(program, ids, size, one.memory, one.leads, calm))
+
+verify deserved
+    deserved(switch(), [0, 1], Row(shows = [true, true, true, true], ways = second().leads), all(), 2, second(), []) => true
+    deserved(switch(), [0, 1], Row(shows = [], ways = []), all(), 2, second(), []) => false
+
+fn good(program: Lives.Program, events: List<Int>, rows: List<Row>, ids: Map<Int, Seen>, size: Int, todo: List<Int>, calm: List<Int>) -> Bool
+    ? "Every memory has the row it deserves."
     match todo
         [] -> true
-        [first, ..rest] -> Bool.and(Bool.and(row(rows, first.place) == honest(program, events, seen, first.memory), total(truth(program, seen, first.memory, events))), good(program, events, rows, seen, rest))
+        [at, ..rest] -> match deserved(program, events, row(rows, get(ids, at).place), ids, size, get(ids, at), calm)
+            true -> good(program, events, rows, ids, size, rest, calm)
+            false -> false
 
 verify good
-    good(switch(), [0, 1], toggle(), both(), both()) => true
+    good(switch(), [0, 1], toggle(), all(), 2, [0, 1], []) => true
+    good(switch(), [0, 1], toggle(), all(), 2, [0, 1, 2], []) => false
 
-fn settled(program: Lives.Program, events: List<Int>, rows: List<Row>, seen: List<Seen>, todo: List<Seen>, memory: Lives.World) -> Bool
-    ? "A checked list either does not know this memory or has its row."
-    match good(program, events, rows, seen, todo)
+fn each(program: Lives.Program, events: List<Int>, rows: List<Row>, ids: Map<Int, Seen>, size: Int, todo: List<Int>, at: Int, calm: List<Int>) -> Bool
+    ? "So this one has it too."
+    match Bool.and(good(program, events, rows, ids, size, todo, calm), Forget.has(todo, at))
         false -> true
-        true -> match place(todo, memory) == -1
-            true -> true
-            false -> Bool.and(row(rows, place(todo, memory)) == honest(program, events, seen, memory), total(truth(program, seen, memory, events)))
+        true -> deserved(program, events, row(rows, get(ids, at).place), ids, size, get(ids, at), calm)
 
-verify settled law always
+verify each law always
     given program: Lives.Program = [switch()]
     given events: List<Int> = [[0, 1]]
     given rows: List<Row> = [toggle()]
-    given seen: List<Seen> = [both()]
-    given todo: List<Seen> = [both()]
-    given memory: Lives.World = [sample(false), sample(true)]
+    given ids: Map<Int, Seen> = [all()]
+    given size: Int = [2]
+    given todo: List<Int> = [[0, 1], []]
+    given at: Int = [0, 1, 2]
+    given calm: List<Int> = [[]]
     induction todo
     using []
-    settled(program, events, rows, seen, todo, memory) holds
+    each(program, events, rows, ids, size, todo, at, calm) holds
 
-fn checked(program: Lives.Program, events: List<Int>, rows: List<Row>, seen: List<Seen>, start: Int) -> Bool
-    ? "The check: every event is here, the start is right and known, and everything seen has the row it deserves."
-    Bool.and(Bool.and(events == Lives.events(program), Bool.and(start >= 0, place(seen, Lives.begin(program)) == start)), good(program, events, rows, seen, seen))
-
-verify checked
-    checked(switch(), [0, 1], toggle(), both(), 0) => true
-    checked(switch(), [0, 1], toggle(), both(), 1) => false
-    checked(stuck(), [0, 1], toggle(), both(), 0) => false
-    checked(switch(), [0], toggle(), both(), 0) => false
-    checked(switch(), [0, 1], [], [], -1) => false
-    checked(switch(), [0, 1], [Row(shows = [false, false, true, true], ways = [Way(event = 0, target = -1), Way(event = 1, target = 0)])], [Seen(memory = sample(false), place = 0)], 0) => false
-
-fn same(left: Row, right: Row, event: Int) -> Bool
+fn alike(left: Row, other: Row, event: Int) -> Bool
     ? "Equal rows answer alike and lead to the same place."
-    match left == right
+    match left == other
         false -> true
-        true -> Bool.and(left.shows == right.shows, go(left.ways, event) == go(right.ways, event))
+        true -> Bool.and(left.shows == other.shows, go(left.ways, event) == go(other.ways, event))
 
-verify same law always
+verify alike law always
     given left: Row = [Row(shows = [true, true, true, true], ways = [])]
-    given right: Row = [Row(shows = [true, true, true, true], ways = []), Row(shows = [false, false, true, true], ways = [])]
+    given other: Row = [Row(shows = [true, true, true, true], ways = []), Row(shows = [false, false, true, true], ways = [])]
     given event: Int = [1]
     using []
-    same(left, right, event) holds
+    alike(left, other, event) holds
 
-fn guided(program: Lives.Program, events: List<Int>, seen: List<Seen>, memory: Lives.World, known: Row, event: Int) -> Bool
-    ? "A deserved row leads where the memory goes."
-    match Bool.and(known == honest(program, events, seen, memory), Bool.and(Forget.has(events, event), total(truth(program, seen, memory, events))))
+fn speaks(program: Lives.Program, events: List<Int>, known: Row, ids: Map<Int, Seen>, size: Int, one: Seen, event: Int, calm: List<Int>) -> Bool
+    ? "The right row answers like the memory."
+    match deserved(program, events, known, ids, size, one, calm)
         false -> true
-        true -> Bool.and(go(known.ways, event) >= 0, go(known.ways, event) == place(seen, Lives.step(program, memory, event)))
+        true -> known.shows == Lives.shows(program, one.memory)
 
-verify guided law always
+verify speaks law always
     given program: Lives.Program = [switch()]
     given events: List<Int> = [[0, 1]]
-    given seen: List<Seen> = [both()]
-    given memory: Lives.World = [sample(false), sample(true)]
-    given known: Row = [Row(shows = [true, true, true, true], ways = [Way(event = 0, target = 1), Way(event = 1, target = 0)])]
+    given known: Row = [Row(shows = [true, true, true, true], ways = second().leads)]
+    given ids: Map<Int, Seen> = [all()]
+    given size: Int = [2]
+    given one: Seen = [second()]
     given event: Int = [0, 1, 2]
-    because told(program, seen, memory, events, event)
-    because same(known, honest(program, events, seen, memory), event)
-    using [told.always, same.always]
-    guided(program, events, seen, memory, known, event) holds
+    given calm: List<Int> = [[]]
+    because alike(known, Row(shows = Lives.shows(program, one.memory), ways = targets(ids, one.leads)), event)
+    using [alike.always]
+    speaks(program, events, known, ids, size, one, event, calm) holds
 
-fn moved(program: Lives.Program, events: List<Int>, rows: List<Row>, seen: List<Seen>, at: Int, memory: Lives.World, event: Int) -> Bool
-    ? "One event takes a checked situation where it takes the memory."
-    match Bool.and(Bool.and(good(program, events, rows, seen, seen), Forget.has(events, event)), Bool.and(at >= 0, at == place(seen, memory)))
+fn guides(program: Lives.Program, events: List<Int>, known: Row, ids: Map<Int, Seen>, size: Int, one: Seen, event: Int, calm: List<Int>) -> Bool
+    ? "The right row leads where the memory goes."
+    match Bool.and(deserved(program, events, known, ids, size, one, calm), Forget.has(events, event))
         false -> true
-        true -> Bool.and(go(row(rows, at).ways, event) >= 0, go(row(rows, at).ways, event) == place(seen, Lives.step(program, memory, event)))
+        true -> Bool.and(right(program, ids, size, one.memory, event, go(one.leads, event), calm), go(known.ways, event) == get(ids, go(one.leads, event)).place)
 
-verify moved law always
+verify guides law always
     given program: Lives.Program = [switch()]
     given events: List<Int> = [[0, 1]]
-    given rows: List<Row> = [toggle()]
-    given seen: List<Seen> = [both()]
-    given at: Int = [0, 1]
-    given memory: Lives.World = [sample(false), sample(true)]
+    given known: Row = [Row(shows = [true, true, true, true], ways = second().leads)]
+    given ids: Map<Int, Seen> = [all()]
+    given size: Int = [2]
+    given one: Seen = [second()]
     given event: Int = [0, 1, 2]
-    because settled(program, events, rows, seen, seen, memory)
-    because guided(program, events, seen, memory, row(rows, at), event)
-    using [settled.always, guided.always]
-    moved(program, events, rows, seen, at, memory, event) holds
+    given calm: List<Int> = [[]]
+    because told(program, ids, size, one.memory, one.leads, event, calm)
+    because alike(known, Row(shows = Lives.shows(program, one.memory), ways = targets(ids, one.leads)), event)
+    using [told.always, alike.always]
+    guides(program, events, known, ids, size, one, event, calm) holds
 
-fn trail(program: Lives.Program, events: List<Int>, rows: List<Row>, seen: List<Seen>, start: Int, past: List<Int>) -> Bool
-    ? "Every event of the history moved us right."
-    match past
-        [] -> true
-        [event, ..older] -> Bool.and(moved(program, events, rows, seen, walk(rows, start, older), Lives.run(program, older), event), trail(program, events, rows, seen, start, older))
-
-verify trail law always
-    given program: Lives.Program = [switch()]
-    given events: List<Int> = [[0, 1]]
-    given rows: List<Row> = [toggle()]
-    given seen: List<Seen> = [both()]
-    given start: Int = [0]
-    given past: List<Int> = [[], [0], [1, 0], [0, 2]]
-    using [moved.always]
-    induction past
-    trail(program, events, rows, seen, start, past) holds
-
-fn kept(program: Lives.Program, events: List<Int>, rows: List<Row>, seen: List<Seen>, start: Int, past: List<Int>) -> Bool
-    ? "When the check passed, the situation is known and it is the one this memory belongs to."
-    match Bool.and(checked(program, events, rows, seen, start), inside(events, past))
+fn counted(seen: List<Seen>, at: Int) -> Bool
+    ? "A number that is not too big is on the list."
+    match Bool.and(at >= 0, at < List.len(seen))
         false -> true
-        true -> Bool.and(walk(rows, start, past) >= 0, walk(rows, start, past) == place(seen, Lives.run(program, past)))
+        true -> Forget.has(numbers(seen, 0, []), at)
 
-fn followed(program: Lives.Program, events: List<Int>, rows: List<Row>, seen: List<Seen>, start: Int, past: List<Int>) -> Bool
-    ? "When every event moved us right, we are in the right place."
-    match trail(program, events, rows, seen, start, past)
-        false -> true
-        true -> kept(program, events, rows, seen, start, past)
+verify counted law always
+    given seen: List<Seen> = [[second(), second()], []]
+    given at: Int = [0, 1, 2]
+    using [numbers.allOfThem]
+    counted(seen, at) holds
 
-verify followed law always
-    given program: Lives.Program = [switch()]
-    given events: List<Int> = [[0, 1]]
-    given rows: List<Row> = [toggle()]
-    given seen: List<Seen> = [both()]
-    given start: Int = [0]
-    given past: List<Int> = [[], [0], [1, 0], [0, 2]]
-    using []
-    induction past
-    followed(program, events, rows, seen, start, past) holds
-
-verify kept law always
-    given program: Lives.Program = [switch()]
-    given events: List<Int> = [[0, 1]]
-    given rows: List<Row> = [toggle()]
-    given seen: List<Seen> = [both()]
-    given start: Int = [0]
-    given past: List<Int> = [[], [0], [1, 0], [0, 2]]
-    because trail(program, events, rows, seen, start, past)
-    because followed(program, events, rows, seen, start, past)
-    using [trail.always, followed.always]
-    kept(program, events, rows, seen, start, past) holds
-
-fn answered(program: Lives.Program, events: List<Int>, rows: List<Row>, seen: List<Seen>, at: Int, memory: Lives.World) -> Bool
+fn answered(program: Lives.Program, events: List<Int>, rows: List<Row>, ids: Map<Int, Seen>, size: Int, todo: List<Int>, at: Int, event: Int, calm: List<Int>) -> Bool
     ? "A checked situation answers like the memory it stands for."
-    match Bool.and(good(program, events, rows, seen, seen), Bool.and(at >= 0, at == place(seen, memory)))
+    match Bool.and(good(program, events, rows, ids, size, todo, calm), Forget.has(todo, at))
         false -> true
-        true -> row(rows, at).shows == Lives.shows(program, memory)
+        true -> row(rows, get(ids, at).place).shows == Lives.shows(program, get(ids, at).memory)
 
 verify answered law always
     given program: Lives.Program = [switch()]
     given events: List<Int> = [[0, 1]]
     given rows: List<Row> = [toggle()]
-    given seen: List<Seen> = [both()]
+    given ids: Map<Int, Seen> = [all()]
+    given size: Int = [2]
+    given todo: List<Int> = [[0, 1]]
     given at: Int = [0, 1]
-    given memory: Lives.World = [sample(false), sample(true)]
-    because settled(program, events, rows, seen, seen, memory)
-    because same(row(rows, at), honest(program, events, seen, memory), 0)
-    using [settled.always, same.always]
-    answered(program, events, rows, seen, at, memory) holds
+    given event: Int = [0, 1, 2]
+    given calm: List<Int> = [[]]
+    because each(program, events, rows, ids, size, todo, at, calm)
+    because speaks(program, events, row(rows, get(ids, at).place), ids, size, get(ids, at), event, calm)
+    using [each.always, speaks.always]
+    answered(program, events, rows, ids, size, todo, at, event, calm) holds
+
+fn moved(program: Lives.Program, events: List<Int>, rows: List<Row>, ids: Map<Int, Seen>, size: Int, todo: List<Int>, at: Int, event: Int, calm: List<Int>) -> Bool
+    ? "One event takes a checked situation where it takes the memory."
+    match Bool.and(Bool.and(good(program, events, rows, ids, size, todo, calm), Forget.has(todo, at)), Forget.has(events, event))
+        false -> true
+        true -> Bool.and(right(program, ids, size, get(ids, at).memory, event, go(get(ids, at).leads, event), calm), go(row(rows, get(ids, at).place).ways, event) == get(ids, go(get(ids, at).leads, event)).place)
+
+verify moved law always
+    given program: Lives.Program = [switch()]
+    given events: List<Int> = [[0, 1]]
+    given rows: List<Row> = [toggle()]
+    given ids: Map<Int, Seen> = [all()]
+    given size: Int = [2]
+    given todo: List<Int> = [[0, 1]]
+    given at: Int = [0, 1]
+    given event: Int = [0, 1, 2]
+    given calm: List<Int> = [[]]
+    because each(program, events, rows, ids, size, todo, at, calm)
+    because guides(program, events, row(rows, get(ids, at).place), ids, size, get(ids, at), event, calm)
+    using [each.always, guides.always]
+    moved(program, events, rows, ids, size, todo, at, event, calm) holds
+
+fn trace(ids: Map<Int, Seen>, past: List<Int>) -> Int
+    ? "Which memory this history leads to, by number. Nothing has happened in the first one."
+    match past
+        [] -> 0
+        [event, ..older] -> go(get(ids, trace(ids, older)).leads, event)
+
+verify trace
+    trace(all(), [0]) => 1
+
+
+fn listed(long: List<Int>, at: Int) -> Bool
+    ? "Forget.has that stops when it finds it, for long lists."
+    match long
+        [] -> false
+        [first, ..rest] -> match first == at
+            true -> true
+            false -> listed(rest, at)
+
+verify listed law theSame
+    given long: List<Int> = [[], [1, 2]]
+    given at: Int = [1, 2, 3]
+    induction long
+    using []
+    listed(long, at) => Forget.has(long, at)
+
+fn stands(ids: Map<Int, Seen>, seen: List<Seen>, at: Int, memory: Lives.World, situation: Int, calm: List<Int>) -> Bool
+    ? "We know this memory, and this is its situation."
+    Bool.and(listed(numbers(seen, 0, []), at), Bool.and(same(get(ids, at).memory, memory, calm), get(ids, at).place == situation))
+
+verify stands
+    stands(all(), [second(), second()], 1, sample(true), 1, []) => true
+
+fn onward(program: Lives.Program, events: List<Int>, rows: List<Row>, ids: Map<Int, Seen>, seen: List<Seen>, at: Int, memory: Lives.World, situation: Int, event: Int, calm: List<Int>) -> Bool
+    ? "One event later we still know where we are."
+    match Bool.and(Bool.and(good(program, events, rows, ids, List.len(seen), numbers(seen, 0, []), calm), Forget.has(events, event)), stands(ids, seen, at, memory, situation, calm))
+        false -> true
+        true -> stands(ids, seen, go(get(ids, at).leads, event), Lives.step(program, memory, event), go(row(rows, situation).ways, event), calm)
+
+verify onward law always
+    given program: Lives.Program = [switch()]
+    given events: List<Int> = [[0, 1]]
+    given rows: List<Row> = [toggle()]
+    given ids: Map<Int, Seen> = [all()]
+    given seen: List<Seen> = [[second(), second()]]
+    given at: Int = [0, 1]
+    given memory: Lives.World = [sample(true), sample(false)]
+    given situation: Int = [0, 1]
+    given event: Int = [0, 1, 2]
+    given calm: List<Int> = [[]]
+    because moved(program, events, rows, ids, List.len(seen), numbers(seen, 0, []), at, event, calm)
+    because equal(get(ids, at).memory, memory, calm)
+    because counted(seen, go(get(ids, at).leads, event))
+    using [moved.always, equal.always, counted.always, listed.theSame]
+    onward(program, events, rows, ids, seen, at, memory, situation, event, calm) holds
+
+fn here(program: Lives.Program, rows: List<Row>, ids: Map<Int, Seen>, seen: List<Seen>, past: List<Int>, calm: List<Int>, still: List<Int>) -> Bool
+    ? "After this history we know where we are. still is empty when this runs, like calm."
+    match still
+        [] -> stands(ids, seen, trace(ids, past), Lives.run(program, past), walk(rows, get(ids, 0).place, past), calm)
+        [_, ..rest] -> here(program, rows, ids, seen, past, calm, rest)
+
+verify here
+    here(switch(), toggle(), all(), [second(), second()], [0], [], []) => true
+
+fn opened(program: Lives.Program, rows: List<Row>, ids: Map<Int, Seen>, seen: List<Seen>, past: List<Int>, calm: List<Int>, still: List<Int>) -> Bool
+    ? "here means what it says."
+    here(program, rows, ids, seen, past, calm, still) == stands(ids, seen, trace(ids, past), Lives.run(program, past), walk(rows, get(ids, 0).place, past), calm)
+
+verify opened law always
+    given program: Lives.Program = [switch()]
+    given rows: List<Row> = [toggle()]
+    given ids: Map<Int, Seen> = [all()]
+    given seen: List<Seen> = [[second(), second()]]
+    given past: List<Int> = [[], [0]]
+    given calm: List<Int> = [[]]
+    given still: List<Int> = [[]]
+    induction still
+    using []
+    opened(program, rows, ids, seen, past, calm, still) holds
+
+fn oneMore(program: Lives.Program, events: List<Int>, rows: List<Row>, ids: Map<Int, Seen>, seen: List<Seen>, event: Int, older: List<Int>, calm: List<Int>, still: List<Int>) -> Bool
+    ? "And after one more event."
+    match Bool.and(Bool.and(good(program, events, rows, ids, List.len(seen), numbers(seen, 0, []), calm), Forget.has(events, event)), here(program, rows, ids, seen, older, calm, still))
+        false -> true
+        true -> here(program, rows, ids, seen, List.prepend(event, older), calm, still)
+
+verify oneMore law always
+    given program: Lives.Program = [switch()]
+    given events: List<Int> = [[0, 1]]
+    given rows: List<Row> = [toggle()]
+    given ids: Map<Int, Seen> = [all()]
+    given seen: List<Seen> = [[second(), second()]]
+    given event: Int = [0, 1, 2]
+    given older: List<Int> = [[], [0], [1, 0], [0, 2]]
+    given calm: List<Int> = [[]]
+    given still: List<Int> = [[]]
+    because onward(program, events, rows, ids, seen, trace(ids, older), Lives.run(program, older), walk(rows, get(ids, 0).place, older), event, calm)
+    because opened(program, rows, ids, seen, older, calm, still)
+    because opened(program, rows, ids, seen, List.prepend(event, older), calm, still)
+    using [onward.always, opened.always]
+    oneMore(program, events, rows, ids, seen, event, older, calm, still) holds
+
+fn trail(program: Lives.Program, events: List<Int>, rows: List<Row>, ids: Map<Int, Seen>, seen: List<Seen>, past: List<Int>, calm: List<Int>, still: List<Int>) -> Bool
+    ? "Every event of the history moved us right."
+    match past
+        [] -> true
+        [event, ..older] -> Bool.and(oneMore(program, events, rows, ids, seen, event, older, calm, still), trail(program, events, rows, ids, seen, older, calm, still))
+
+verify trail law always
+    given program: Lives.Program = [switch()]
+    given events: List<Int> = [[0, 1]]
+    given rows: List<Row> = [toggle()]
+    given ids: Map<Int, Seen> = [all()]
+    given seen: List<Seen> = [[second(), second()]]
+    given past: List<Int> = [[], [0], [1, 0], [0, 2]]
+    given calm: List<Int> = [[]]
+    given still: List<Int> = [[]]
+    using [oneMore.always]
+    induction past
+    trail(program, events, rows, ids, seen, past, calm, still) holds
+
+fn safe(program: Lives.Program, events: List<Int>, rows: List<Row>, ids: Map<Int, Seen>, seen: List<Seen>, calm: List<Int>, still: List<Int>) -> Bool
+    ? "The first memory is the one where nothing has happened, and everything seen has the row it deserves."
+    Bool.and(here(program, rows, ids, seen, [], calm, still), good(program, events, rows, ids, List.len(seen), numbers(seen, 0, []), calm))
+
+verify safe
+    safe(switch(), [0, 1], toggle(), all(), [second(), second()], [], []) => true
+
+fn kept(program: Lives.Program, events: List<Int>, rows: List<Row>, ids: Map<Int, Seen>, seen: List<Seen>, past: List<Int>, calm: List<Int>, still: List<Int>) -> Bool
+    ? "When the check passed, we know the memory, and the situation is the one it belongs to."
+    match Bool.and(safe(program, events, rows, ids, seen, calm, still), inside(events, past))
+        false -> true
+        true -> here(program, rows, ids, seen, past, calm, still)
+
+fn followed(program: Lives.Program, events: List<Int>, rows: List<Row>, ids: Map<Int, Seen>, seen: List<Seen>, past: List<Int>, calm: List<Int>, still: List<Int>) -> Bool
+    ? "When every event moved us right, we are in the right place."
+    match trail(program, events, rows, ids, seen, past, calm, still)
+        false -> true
+        true -> kept(program, events, rows, ids, seen, past, calm, still)
+
+verify followed law always
+    given program: Lives.Program = [switch()]
+    given events: List<Int> = [[0, 1]]
+    given rows: List<Row> = [toggle()]
+    given ids: Map<Int, Seen> = [all()]
+    given seen: List<Seen> = [[second(), second()]]
+    given past: List<Int> = [[], [0], [1, 0], [0, 2]]
+    given calm: List<Int> = [[]]
+    given still: List<Int> = [[]]
+    using []
+    induction past
+    followed(program, events, rows, ids, seen, past, calm, still) holds
+
+verify kept law always
+    given program: Lives.Program = [switch()]
+    given events: List<Int> = [[0, 1]]
+    given rows: List<Row> = [toggle()]
+    given ids: Map<Int, Seen> = [all()]
+    given seen: List<Seen> = [[second(), second()]]
+    given past: List<Int> = [[], [0], [1, 0], [0, 2]]
+    given calm: List<Int> = [[]]
+    given still: List<Int> = [[]]
+    because trail(program, events, rows, ids, seen, past, calm, still)
+    because followed(program, events, rows, ids, seen, past, calm, still)
+    using [trail.always, followed.always]
+    kept(program, events, rows, ids, seen, past, calm, still) holds
+
+fn checked(program: Lives.Program, events: List<Int>, rows: List<Row>, ids: Map<Int, Seen>, seen: List<Seen>) -> Bool
+    ? "The check: every event is here, the first memory is the one where nothing has happened, and everything seen has the row it deserves. ids finds a memory by its number, seen says how many there are."
+    Bool.and(events == Lives.events(program), safe(program, events, rows, ids, seen, [], []))
+
+verify checked
+    checked(switch(), [0, 1], toggle(), all(), [second(), second()]) => true
+    checked(stuck(), [0, 1], toggle(), all(), [second(), second()]) => false
+    checked(switch(), [0], toggle(), all(), [second(), second()]) => false
+    checked(switch(), [0, 1], toggle(), {}, []) => false
+    checked(switch(), [0, 1], toggle(), {0 => second(), 1 => second()}, [second(), second()]) => false
+    checked(switch(), [0, 1], [Row(shows = [false, false, true, true], ways = [Way(event = 0, target = -1), Way(event = 1, target = 0)])], all(), [second()]) => false
+
+fn spoken(program: Lives.Program, events: List<Int>, rows: List<Row>, ids: Map<Int, Seen>, seen: List<Seen>, at: Int, memory: Lives.World, situation: Int, calm: List<Int>) -> Bool
+    ? "Where we know the memory and the situation, they answer alike."
+    match Bool.and(good(program, events, rows, ids, List.len(seen), numbers(seen, 0, []), calm), stands(ids, seen, at, memory, situation, calm))
+        false -> true
+        true -> row(rows, situation).shows == Lives.shows(program, memory)
+
+verify spoken law always
+    given program: Lives.Program = [switch()]
+    given events: List<Int> = [[0, 1]]
+    given rows: List<Row> = [toggle()]
+    given ids: Map<Int, Seen> = [all()]
+    given seen: List<Seen> = [[second(), second()]]
+    given at: Int = [0, 1]
+    given memory: Lives.World = [sample(true), sample(false)]
+    given situation: Int = [0, 1]
+    given calm: List<Int> = [[]]
+    because answered(program, events, rows, ids, List.len(seen), numbers(seen, 0, []), at, 0, calm)
+    because equal(get(ids, at).memory, memory, calm)
+    using [answered.always, equal.always, listed.theSame]
+    spoken(program, events, rows, ids, seen, at, memory, situation, calm) holds
+
+fn truthful(program: Lives.Program, events: List<Int>, rows: List<Row>, ids: Map<Int, Seen>, seen: List<Seen>, past: List<Int>, calm: List<Int>, still: List<Int>) -> Bool
+    ? "The situation after a history answers like the memory after it."
+    match Bool.and(safe(program, events, rows, ids, seen, calm, still), inside(events, past))
+        false -> true
+        true -> row(rows, walk(rows, get(ids, 0).place, past)).shows == Lives.shows(program, Lives.run(program, past))
+
+verify truthful law always
+    given program: Lives.Program = [switch()]
+    given events: List<Int> = [[0, 1]]
+    given rows: List<Row> = [toggle()]
+    given ids: Map<Int, Seen> = [all()]
+    given seen: List<Seen> = [[second(), second()]]
+    given past: List<Int> = [[], [0], [1, 0], [0, 2]]
+    given calm: List<Int> = [[]]
+    given still: List<Int> = [[]]
+    because kept(program, events, rows, ids, seen, past, calm, still)
+    because opened(program, rows, ids, seen, past, calm, still)
+    because spoken(program, events, rows, ids, seen, trace(ids, past), Lives.run(program, past), walk(rows, get(ids, 0).place, past), calm)
+    using [kept.always, opened.always, spoken.always]
+    truthful(program, events, rows, ids, seen, past, calm, still) holds
 
 verify checked law nothingIsLost
     given program: Lives.Program = [switch()]
     given events: List<Int> = [[0, 1]]
     given rows: List<Row> = [toggle()]
-    given seen: List<Seen> = [both()]
-    given start: Int = [0]
+    given ids: Map<Int, Seen> = [all()]
+    given seen: List<Seen> = [[second(), second()]]
     given past: List<Int> = [[], [0], [1, 0], [0, 2]]
-    when checked(program, events, rows, seen, start)
+    when checked(program, events, rows, ids, seen)
     when inside(events, past)
-    because kept(program, events, rows, seen, start, past)
-    because answered(program, events, rows, seen, walk(rows, start, past), Lives.run(program, past))
-    using [kept.always, answered.always, Lives.run.showsLikeHistory]
-    row(rows, walk(rows, start, past)).shows => Lives.tells(program, past)
+    because truthful(program, events, rows, ids, seen, past, [], [])
+    using [truthful.always, Lives.run.showsLikeHistory]
+    row(rows, walk(rows, get(ids, 0).place, past)).shows => Lives.tells(program, past)
