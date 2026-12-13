@@ -1,0 +1,499 @@
+module Parts
+    intent =
+        "Many programs are a few small ones side by side: milk has nothing to do with bread."
+        "Each part finds its own situations, checked as always. Then the parts are put together."
+        "Only the checking of a part is proved. That the parts say the same as the whole is tested."
+    exposes [derive]
+    depends [Apart, Find, Glue, Lives]
+    effects []
+
+record Part
+    rows: Vector<Glue.Row>
+    start: Int
+
+record Piece
+    program: Lives.Program
+    places: List<Int>
+
+fn derive(program: Lives.Program, most: Int) -> Result<Find.Small, String>
+    ? "The situations of a program."
+    match groups(program)
+        [] -> Find.derive(program, most)
+        [_] -> Find.derive(program, most)
+        many -> together(program, owners(program.asked, many), solved(pieces(program, many, many), most, [])?, most)
+
+verify derive
+    size(derive(lamps(), 100)) => 4
+    size(derive(lamps(), 3)) => -1
+    derive(lamps(), 100) == Find.derive(lamps(), 100) => true
+
+fn size(all: Result<Find.Small, String>) -> Int
+    ? "How many situations there are, -1 for none."
+    match all
+        Result.Ok(small) -> List.len(small.rows)
+        Result.Err(_) -> -1
+
+verify size
+    size(Result.Err("no")) => -1
+
+fn on(place: Int) -> Lives.Word
+    ? "Is this lamp on?"
+    Lives.Word.Is(place, 1)
+
+verify on
+    on(0) => Lives.Word.Is(0, 1)
+
+fn lit(place: Int, value: Int, needs: Lives.Word) -> Lives.Act
+    ? "Turn a lamp on or off."
+    Lives.Act(who = Lives.Who.Together, needs = needs, writes = [Apart.Write(place = place, value = value)])
+
+verify lit
+    lit(0, 1, on(0)).needs => on(0)
+
+fn lamps() -> Lives.Program
+    ? "Two lamps that know nothing about each other."
+    Lives.Program(people = 0, places = 2, acts = [lit(0, 1, Lives.Word.Not(on(0))), lit(1, 1, Lives.Word.Not(on(1))), lit(0, 0, on(0))], asked = [Lives.Question(who = Lives.Who.Together, word = on(1)), Lives.Question(who = Lives.Who.Together, word = on(0))])
+
+verify lamps
+    List.len(lamps().acts) => 3
+
+fn groups(program: Lives.Program) -> List<List<Int>>
+    ? "Places that meet in one question or in one condition belong together."
+    byActs(program.acts, byQuestions(program.asked, []))
+
+verify groups
+    List.len(groups(lamps())) => 2
+
+fn byQuestions(asked: List<Lives.Question>, so: List<List<Int>>) -> List<List<Int>>
+    ? "Question by question."
+    match asked
+        [] -> so
+        [first, ..rest] -> byQuestions(rest, joined(so, placesOf(first.word, [])))
+
+verify byQuestions
+    byQuestions([], [[1]]) => [[1]]
+
+fn byActs(acts: List<Lives.Act>, so: List<List<Int>>) -> List<List<Int>>
+    ? "Condition by condition. Both sides of an and can be looked at apart."
+    match acts
+        [] -> so
+        [first, ..rest] -> byActs(rest, byWords(sides(first.needs, []), so))
+
+verify byActs
+    byActs([], [[1]]) => [[1]]
+
+fn byWords(words: List<Lives.Word>, so: List<List<Int>>) -> List<List<Int>>
+    ? "One after another."
+    match words
+        [] -> so
+        [first, ..rest] -> byWords(rest, joined(so, placesOf(first, [])))
+
+verify byWords
+    byWords([on(1), on(2)], [[1, 2]]) => [[1, 2]]
+
+fn sides(word: Lives.Word, done: List<Lives.Word>) -> List<Lives.Word>
+    ? "What all has to hold."
+    match word
+        Lives.Word.And(one, two) -> sides(one, sides(two, done))
+        _ -> List.prepend(word, done)
+
+verify sides
+    sides(Lives.Word.And(on(0), on(1)), []) => [on(0), on(1)]
+
+fn placesOf(word: Lives.Word, done: List<Int>) -> List<Int>
+    ? "The places it looks at, each once."
+    match word
+        Lives.Word.Is(place, _) -> added(place, done)
+        Lives.Word.Not(inner) -> placesOf(inner, done)
+        Lives.Word.And(one, two) -> placesOf(one, placesOf(two, done))
+        Lives.Word.Or(one, two) -> placesOf(one, placesOf(two, done))
+        Lives.Word.Surely(inner) -> placesOf(inner, done)
+        Lives.Word.Maybe(inner) -> placesOf(inner, done)
+        Lives.Word.Known(_) -> done
+
+verify placesOf
+    placesOf(Lives.Word.Or(on(0), Lives.Word.Not(on(0))), []) => [0]
+
+fn added(place: Int, done: List<Int>) -> List<Int>
+    ? "Below 0 there is nothing."
+    match Bool.or(place < 0, List.contains(done, place))
+        true -> done
+        false -> List.prepend(place, done)
+
+verify added
+    added(-1, []) => []
+
+fn joined(all: List<List<Int>>, places: List<Int>) -> List<List<Int>>
+    ? "Every group it touches becomes one."
+    match places
+        [] -> all
+        _ -> absorb(all, places, places, [])
+
+verify joined
+    joined([[0], [1], [2]], [0, 2]) => [[0, 2], [1]]
+
+fn absorb(all: List<List<Int>>, touched: List<Int>, grown: List<Int>, apart: List<List<Int>>) -> List<List<Int>>
+    ? "The touched ones in front."
+    match all
+        [] -> List.prepend(grown, List.reverse(apart))
+        [first, ..rest] -> match meets(first, touched)
+            true -> absorb(rest, touched, allOf(first, grown), apart)
+            false -> absorb(rest, touched, grown, List.prepend(first, apart))
+
+verify absorb
+    absorb([], [], [1], [[2]]) => [[1], [2]]
+
+fn allOf(some: List<Int>, done: List<Int>) -> List<Int>
+    ? "Each once."
+    match some
+        [] -> done
+        [first, ..rest] -> allOf(rest, added(first, done))
+
+verify allOf
+    allOf([1, 2], [2]) => [1, 2]
+
+fn meets(one: List<Int>, two: List<Int>) -> Bool
+    ? "Do they share a place?"
+    match one
+        [] -> false
+        [first, ..rest] -> Bool.or(List.contains(two, first), meets(rest, two))
+
+verify meets
+    meets([1, 2], [2]) => true
+    meets([1], [2]) => false
+
+fn owner(word: Lives.Word, all: List<List<Int>>) -> Int
+    ? "Which part it belongs to. One that looks at nothing goes to the first."
+    match placesOf(word, [])
+        [] -> 0
+        [place, .._] -> whereIs(place, all, 0)
+
+verify owner
+    owner(on(5), [[1], [5]]) => 1
+
+fn whereIs(place: Int, all: List<List<Int>>, at: Int) -> Int
+    ? "The number of its group."
+    match all
+        [] -> 0
+        [first, ..rest] -> match List.contains(first, place)
+            true -> at
+            false -> whereIs(place, rest, at + 1)
+
+verify whereIs
+    whereIs(2, [[1], [2]], 0) => 1
+
+fn owners(asked: List<Lives.Question>, all: List<List<Int>>) -> List<Int>
+    ? "The part of every question."
+    match asked
+        [] -> []
+        [first, ..rest] -> List.prepend(owner(first.word, all), owners(rest, all))
+
+verify owners
+    owners(lamps().asked, [[0], [1]]) => [1, 0]
+
+fn pieces(program: Lives.Program, left: List<List<Int>>, all: List<List<Int>>) -> List<Piece>
+    ? "One small program for every group."
+    match left
+        [] -> []
+        [first, ..rest] -> List.prepend(Piece(program = piece(program, List.len(all) - List.len(left), all, first), places = first), pieces(program, rest, all))
+
+verify pieces
+    List.len(pieces(lamps(), [[0], [1]], [[0], [1]])) => 2
+
+fn piece(program: Lives.Program, at: Int, all: List<List<Int>>, places: List<Int>) -> Lives.Program
+    ? "All the events are still there, but here they change only these places."
+    Lives.Program(people = program.people, places = List.len(places), acts = actsIn(program.acts, at, all, places), asked = askedIn(program.asked, at, all, places))
+
+verify piece
+    piece(lamps(), 1, [[0], [1]], [1]).places => 1
+
+fn askedIn(asked: List<Lives.Question>, at: Int, all: List<List<Int>>, places: List<Int>) -> List<Lives.Question>
+    ? "Only its own questions."
+    match asked
+        [] -> []
+        [first, ..rest] -> match owner(first.word, all) == at
+            true -> List.prepend(Lives.Question(who = first.who, word = renamed(first.word, places)), askedIn(rest, at, all, places))
+            false -> askedIn(rest, at, all, places)
+
+verify askedIn
+    askedIn(lamps().asked, 1, [[0], [1]], [1]) => [Lives.Question(who = Lives.Who.Together, word = on(0))]
+
+fn actsIn(acts: List<Lives.Act>, at: Int, all: List<List<Int>>, places: List<Int>) -> List<Lives.Act>
+    ? "Only its own conditions and places."
+    match acts
+        [] -> []
+        [first, ..rest] -> List.prepend(Lives.Act(who = first.who, needs = needsIn(sides(first.needs, []), at, all, places), writes = writesIn(first.writes, places)), actsIn(rest, at, all, places))
+
+verify actsIn
+    actsIn([lit(0, 1, on(1))], 0, [[0], [1]], [0]) => [lit(0, 1, anyway())]
+
+fn anyway() -> Lives.Word
+    ? "A condition that is always met."
+    Lives.Word.Not(Lives.Word.Is(-1, 1))
+
+verify anyway
+    anyway() => Lives.Word.Not(Lives.Word.Is(-1, 1))
+
+fn needsIn(words: List<Lives.Word>, at: Int, all: List<List<Int>>, places: List<Int>) -> Lives.Word
+    ? "The conditions of this part, all of them."
+    match words
+        [] -> anyway()
+        [first, ..rest] -> match owner(first, all) == at
+            true -> both(renamed(first, places), needsIn(rest, at, all, places))
+            false -> needsIn(rest, at, all, places)
+
+verify needsIn
+    needsIn([on(0), on(1)], 0, [[0], [1]], [0]) => on(0)
+
+fn both(one: Lives.Word, two: Lives.Word) -> Lives.Word
+    ? "And, unless there is nothing more to ask."
+    match two == anyway()
+        true -> one
+        false -> Lives.Word.And(one, two)
+
+verify both
+    both(on(0), anyway()) => on(0)
+
+fn writesIn(writes: List<Apart.Write>, places: List<Int>) -> List<Apart.Write>
+    ? "Only what is written here."
+    match writes
+        [] -> []
+        [first, ..rest] -> match List.contains(places, first.place)
+            true -> List.prepend(Apart.Write(place = placeIn(first.place, places, 0), value = first.value), writesIn(rest, places))
+            false -> writesIn(rest, places)
+
+verify writesIn
+    writesIn([Apart.Write(place = 7, value = 1), Apart.Write(place = 3, value = 2)], [5, 3]) => [Apart.Write(place = 1, value = 2)]
+
+fn placeIn(place: Int, places: List<Int>, at: Int) -> Int
+    ? "Its number here."
+    match places
+        [] -> -1
+        [first, ..rest] -> match first == place
+            true -> at
+            false -> placeIn(place, rest, at + 1)
+
+verify placeIn
+    placeIn(3, [5, 3], 0) => 1
+    placeIn(4, [5, 3], 0) => -1
+
+fn renamed(word: Lives.Word, places: List<Int>) -> Lives.Word
+    ? "The same word with the numbers used here."
+    match word
+        Lives.Word.Is(place, value) -> Lives.Word.Is(placeIn(place, places, 0), value)
+        Lives.Word.Not(inner) -> Lives.Word.Not(renamed(inner, places))
+        Lives.Word.And(one, two) -> Lives.Word.And(renamed(one, places), renamed(two, places))
+        Lives.Word.Or(one, two) -> Lives.Word.Or(renamed(one, places), renamed(two, places))
+        Lives.Word.Surely(inner) -> Lives.Word.Surely(renamed(inner, places))
+        Lives.Word.Maybe(inner) -> Lives.Word.Maybe(renamed(inner, places))
+        Lives.Word.Known(answer) -> Lives.Word.Known(answer)
+
+verify renamed
+    renamed(on(3), [5, 3]) => on(1)
+
+fn solved(left: List<Piece>, most: Int, done: List<Part>) -> Result<List<Part>, String>
+    ? "Each part by itself."
+    match left
+        [] -> Result.Ok(List.reverse(done))
+        [first, ..rest] -> solved(rest, most, List.prepend(part(Find.derive(first.program, most)?), done))
+
+verify solved
+    solved([], 5, []) => Result.Ok([])
+
+fn part(small: Find.Small) -> Part
+    ? "To find the rows by number."
+    Part(rows = Vector.fromList(small.rows), start = small.start)
+
+verify part
+    part(Find.Small(rows = [], start = 0)).start => 0
+
+record Tour
+    parts: List<Part>
+    owners: List<Int>
+    most: Int
+
+record Found
+    ids: Map<List<Int>, Int>
+    count: Int
+    next: List<List<Int>>
+
+fn together(program: Lives.Program, owned: List<Int>, all: List<Part>, most: Int) -> Result<Find.Small, String>
+    ? "Where every part is, taken as one situation."
+    start = starts(all)
+    looks = walked(Tour(parts = all, owners = owned, most = most), [start], Found(ids = Map.set({}, start, 0), count = 1, next = []), [])
+    match looks
+        [] -> Result.Err("this program has more than {most} different situations; that is too many for this version")
+        _ -> Result.Ok(Find.glue(looks))
+
+verify together
+    size(together(lamps(), [], [], 5)) => 1
+
+fn starts(all: List<Part>) -> List<Int>
+    ? "Nothing has happened in any of them."
+    match all
+        [] -> []
+        [first, ..rest] -> List.prepend(first.start, starts(rest))
+
+verify starts
+    starts([]) => []
+
+fn walked(tour: Tour, wave: List<List<Int>>, so: Found, done: List<Find.Look>) -> List<Find.Look>
+    ? "Every mix that can come up, one event further each time. Nothing when there are too many."
+    match wave
+        [] -> match so.next
+            [] -> List.reverse(done)
+            more -> walked(tour, List.reverse(more), Found.update(so, next = []), done)
+        [first, ..rest] -> match so.count > tour.most
+            true -> []
+            false -> looked(tour, first, here(tour.parts, first), rest, so, done)
+
+verify walked
+    walked(Tour(parts = [], owners = [], most = 5), [], Found(ids = {}, count = 0, next = []), []) => []
+
+fn here(all: List<Part>, places: List<Int>) -> List<Glue.Row>
+    ? "What each part says now."
+    match all
+        [] -> []
+        [first, ..rest] -> match places
+            [] -> []
+            [at, ..others] -> List.prepend(Option.withDefault(Vector.get(first.rows, at), Glue.Row(shows = [], ways = [])), here(rest, others))
+
+verify here
+    here([], [1]) => []
+
+fn looked(tour: Tour, at: List<Int>, rows: List<Glue.Row>, wave: List<List<Int>>, so: Found, done: List<Find.Look>) -> List<Find.Look>
+    ? "What can be noticed here, and where every event leads."
+    asked = told(tour.owners, showsOf(rows), [])
+    went(tour, at, allowed(asked.left, []), waysOf(rows), 0, asked.said, [], wave, so, done)
+
+record Told
+    said: List<Bool>
+    left: List<List<Bool>>
+
+fn showsOf(rows: List<Glue.Row>) -> List<List<Bool>>
+    ? "The marks of every part."
+    match rows
+        [] -> []
+        [first, ..rest] -> List.prepend(first.shows, showsOf(rest))
+
+verify showsOf
+    showsOf([]) => []
+
+fn waysOf(rows: List<Glue.Row>) -> List<List<Glue.Way>>
+    ? "The ways of every part."
+    match rows
+        [] -> []
+        [first, ..rest] -> List.prepend(first.ways, waysOf(rest))
+
+verify waysOf
+    waysOf([]) => []
+
+fn told(owned: List<Int>, left: List<List<Bool>>, said: List<Bool>) -> Told
+    ? "Two marks for every question, from the part it belongs to. Said from the last."
+    match owned
+        [] -> Told(said = said, left = left)
+        [first, ..rest] -> told(rest, without(left, first), List.concat(List.reverse(twoOf(left, first)), said))
+
+verify told
+    told([1, 0], [[true, false], [false, false]], []) => Told(said = [false, true, false, false], left = [[], []])
+
+fn twoOf(left: List<List<Bool>>, at: Int) -> List<Bool>
+    ? "Its next two."
+    match List.drop(left, at)
+        [] -> []
+        [first, .._] -> List.take(first, 2)
+
+verify twoOf
+    twoOf([[true, false, true]], 0) => [true, false]
+
+fn without(left: List<List<Bool>>, at: Int) -> List<List<Bool>>
+    ? "Those two are used."
+    match left
+        [] -> []
+        [first, ..rest] -> match at == 0
+            true -> List.prepend(List.drop(first, 2), rest)
+            false -> List.prepend(first, without(rest, at - 1))
+
+verify without
+    without([[true, false, true]], 0) => [[true]]
+
+fn allowed(left: List<List<Bool>>, done: List<Bool>) -> List<Bool>
+    ? "An event may happen when every part allows it."
+    match left
+        [] -> []
+        [first, ..rest] -> match first
+            [] -> List.reverse(done)
+            [_, .._] -> allowed(tails(left, []), List.prepend(agree(left), done))
+
+verify allowed
+    allowed([[true, true], [false, true]], []) => [false, true]
+
+fn agree(left: List<List<Bool>>) -> Bool
+    ? "The next mark of every part."
+    match left
+        [] -> true
+        [first, ..rest] -> match first
+            [] -> false
+            [mark, .._] -> Bool.and(mark, agree(rest))
+
+verify agree
+    agree([[true], [false]]) => false
+
+fn tails(left: List<List<Bool>>, done: List<List<Bool>>) -> List<List<Bool>>
+    ? "Without the next mark."
+    match left
+        [] -> List.reverse(done)
+        [first, ..rest] -> tails(rest, List.prepend(List.drop(first, 1), done))
+
+verify tails
+    tails([[true, false]], []) => [[false]]
+
+fn went(tour: Tour, at: List<Int>, may: List<Bool>, ways: List<List<Glue.Way>>, event: Int, said: List<Bool>, leads: List<Glue.Way>, wave: List<List<Int>>, so: Found, done: List<Find.Look>) -> List<Find.Look>
+    ? "Event by event. One that can't happen leaves everything as it is."
+    match may
+        [] -> walked(tour, wave, so, List.prepend(Find.Look(shows = List.reverse(said), leads = List.reverse(leads)), done))
+        [first, ..rest] -> met(tour, at, target(first, at, ways), rest, ways, event, List.prepend(first, said), leads, wave, so, done)
+
+fn met(tour: Tour, at: List<Int>, new: List<Int>, may: List<Bool>, ways: List<List<Glue.Way>>, event: Int, said: List<Bool>, leads: List<Glue.Way>, wave: List<List<Int>>, so: Found, done: List<Find.Look>) -> List<Find.Look>
+    ? "A new mix gets the next number."
+    match Map.get(so.ids, new)
+        Option.Some(old) -> went(tour, at, may, nextWays(ways, []), event + 1, said, List.prepend(Glue.Way(event = event, target = old), leads), wave, so, done)
+        Option.None -> went(tour, at, may, nextWays(ways, []), event + 1, said, List.prepend(Glue.Way(event = event, target = so.count), leads), wave, Found(ids = Map.set(so.ids, new, so.count), count = so.count + 1, next = List.prepend(new, so.next)), done)
+
+fn target(may: Bool, at: List<Int>, ways: List<List<Glue.Way>>) -> List<Int>
+    ? "Where every part goes."
+    match may
+        false -> at
+        true -> firsts(ways)
+
+verify target
+    target(false, [4], []) => [4]
+
+fn firsts(ways: List<List<Glue.Way>>) -> List<Int>
+    ? "The next way of every part."
+    match ways
+        [] -> []
+        [first, ..rest] -> match first
+            [] -> List.prepend(0, firsts(rest))
+            [way, .._] -> List.prepend(way.target, firsts(rest))
+
+verify firsts
+    firsts([[Glue.Way(event = 0, target = 3)], []]) => [3, 0]
+
+fn nextWays(ways: List<List<Glue.Way>>, done: List<List<Glue.Way>>) -> List<List<Glue.Way>>
+    ? "Without the next way."
+    match ways
+        [] -> List.reverse(done)
+        [first, ..rest] -> nextWays(rest, List.prepend(List.drop(first, 1), done))
+
+verify nextWays
+    nextWays([[Glue.Way(event = 0, target = 3)]], []) => [[]]
+
+verify looked
+    looked(Tour(parts = [], owners = [], most = 5), [], [], [], Found(ids = {}, count = 1, next = []), []) => [Find.Look(shows = [], leads = [])]
+
+verify went
+    went(Tour(parts = [], owners = [], most = 5), [], [], [], 0, [true], [], [], Found(ids = {}, count = 1, next = []), []) => [Find.Look(shows = [true], leads = [])]
+
+verify met
+    met(Tour(parts = [], owners = [], most = 5), [0], [0], [], [], 0, [true], [], [], Found(ids = {[0] => 0}, count = 1, next = []), []) => [Find.Look(shows = [true], leads = [Glue.Way(event = 0, target = 0)])]
