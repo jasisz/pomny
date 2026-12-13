@@ -1,0 +1,292 @@
+module Mix
+    intent =
+        "A program, run whole or as a few smaller ones side by side."
+        "A part is already a table. Where every part is, is all there is to remember."
+    exposes [Part, Game, Spot, begin, step, shows, run, events, right, rightAll, known, places, side]
+    depends [Lives, Rows, Split]
+    effects []
+
+record Part
+    places: List<Int>
+    rows: List<Rows.Row>
+    start: Int
+
+record Game
+    program: Lives.Program
+    parts: List<Part>
+
+type Spot
+    Alone(Lives.World)
+    Side(List<Int>)
+
+fn side(place: Int) -> Part
+    ? "For the examples: a part that says yes to everything."
+    Part(places = [place], rows = [Rows.Row(shows = Split.yes(Split.sample().asked, Split.sample().acts), ways = [Rows.Way(event = 0, target = 0), Rows.Way(event = 1, target = 0), Rows.Way(event = 2, target = 0)])], start = 0)
+
+verify side
+    side(1).places => [1]
+
+fn events(game: Game) -> List<Int>
+    ? "The number of every event."
+    Lives.events(game.program)
+
+verify events
+    events(Game(program = Split.sample(), parts = [])) => [0, 1, 2]
+
+fn starts(parts: List<Part>) -> List<Int>
+    ? "Nothing has happened in any of them."
+    match parts
+        [] -> []
+        [first, ..rest] -> List.prepend(first.start, starts(rest))
+
+verify starts
+    starts([side(0), side(1)]) => [0, 0]
+
+fn begin(game: Game) -> Spot
+    ? "Nothing has happened yet."
+    match game.parts
+        [] -> Spot.Alone(Lives.begin(game.program))
+        [_, .._] -> Spot.Side(starts(game.parts))
+
+verify begin
+    begin(Game(program = Split.sample(), parts = [side(0)])) => Spot.Side([0])
+
+fn shown(parts: List<Part>, at: List<Int>, program: Lives.Program) -> List<Bool>
+    ? "What all the parts say together."
+    match parts
+        [] -> Split.yes(program.asked, program.acts)
+        [first, ..rest] -> match at
+            [] -> []
+            [one, ..others] -> Split.both(Rows.row(first.rows, one).shows, shown(rest, others, program))
+
+verify shown
+    shown([], [], Split.sample()) => [true, true, true, true, true, true, true]
+
+fn moved(parts: List<Part>, at: List<Int>, event: Int) -> List<Int>
+    ? "Every part goes where its table says."
+    match parts
+        [] -> []
+        [first, ..rest] -> match at
+            [] -> []
+            [one, ..others] -> List.prepend(Rows.go(Rows.row(first.rows, one).ways, event), moved(rest, others, event))
+
+verify moved
+    moved([side(0), side(1)], [0, 0], 1) => [0, 0]
+
+fn stepSide(parts: List<Part>, program: Lives.Program, at: List<Int>, event: Int) -> List<Int>
+    ? "An event moves all the parts or none."
+    match Split.allows(program, shown(parts, at, program), event)
+        false -> at
+        true -> moved(parts, at, event)
+
+verify stepSide
+    stepSide([side(0)], Split.sample(), [0], 2) => [0]
+
+fn step(game: Game, memory: Spot, event: Int) -> Spot
+    ? "The memory after an attempt."
+    match memory
+        Spot.Alone(world) -> Spot.Alone(Lives.step(game.program, world, event))
+        Spot.Side(at) -> Spot.Side(stepSide(game.parts, game.program, at, event))
+
+verify step
+    step(Game(program = Split.sample(), parts = [side(0)]), Spot.Side([0]), 2) => Spot.Side([0])
+
+fn shows(game: Game, memory: Spot) -> List<Bool>
+    ? "Everything that can be noticed now."
+    match memory
+        Spot.Alone(world) -> Lives.shows(game.program, world)
+        Spot.Side(at) -> shown(game.parts, at, game.program)
+
+verify shows
+    List.len(shows(Game(program = Split.sample(), parts = []), begin(Game(program = Split.sample(), parts = [])))) => 7
+
+fn run(game: Game, attempts: List<Int>) -> Spot
+    ? "The memory after all attempts, one at a time."
+    match attempts
+        [] -> begin(game)
+        [event, ..older] -> step(game, run(game, older), event)
+
+verify run
+    run(Game(program = Split.sample(), parts = [side(0)]), [2, 1]) => Spot.Side([0])
+
+fn walks(parts: List<Part>, past: List<Int>) -> List<Int>
+    ? "Where every part is after a history that really happened."
+    match parts
+        [] -> []
+        [first, ..rest] -> List.prepend(Rows.walk(first.rows, first.start, past), walks(rest, past))
+
+verify walks
+    walks([side(0)], [1]) => [0]
+
+verify walks law fromTheStart
+    given parts: List<Part> = [[], [side(0), side(1)]]
+    induction parts
+    using []
+    starts(parts) => walks(parts, [])
+
+verify walks law oneMore
+    given parts: List<Part> = [[], [side(0), side(1)]]
+    given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    given event: Int = [0, 1, 2]
+    induction parts
+    using []
+    moved(parts, walks(parts, past), event) => walks(parts, List.prepend(event, past))
+
+fn places(parts: List<Part>) -> List<List<Int>>
+    ? "Which places the parts look at."
+    match parts
+        [] -> []
+        [first, ..rest] -> List.prepend(first.places, places(rest))
+
+verify places
+    places([side(0), side(1)]) => [[0], [1]]
+
+fn right(parts: List<Part>, program: Lives.Program, past: List<Int>) -> Bool
+    ? "After this history, does every table say what its part of the program says?"
+    match parts
+        [] -> true
+        [first, ..rest] -> Bool.and(Rows.row(first.rows, Rows.walk(first.rows, first.start, past)).shows == Split.noticed(Split.piece(first.places, program), past), right(rest, program, past))
+
+verify right
+    right([], Split.sample(), [0]) => true
+    right([side(0)], Split.sample(), [0]) => false
+
+fn rightAll(parts: List<Part>, program: Lives.Program, attempts: List<Int>) -> Bool
+    ? "After these attempts, and after every one of them on the way."
+    match attempts
+        [] -> right(parts, program, [])
+        [_, ..older] -> Bool.and(right(parts, program, Lives.happened(program, attempts)), rightAll(parts, program, older))
+
+verify rightAll
+    rightAll([], Split.sample(), [0]) => true
+
+fn known(program: Lives.Program, attempts: List<Int>) -> Bool
+    ? "Only events of the program were tried."
+    match attempts
+        [] -> true
+        [event, ..older] -> Bool.and(Split.there(program.acts, event), known(program, older))
+
+verify known
+    known(Split.sample(), [0, 2]) => true
+    known(Split.sample(), [3]) => false
+
+verify shown law likeTheParts
+    given parts: List<Part> = [[], [side(0), side(1)]]
+    given program: Lives.Program = [Split.sample()]
+    given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    when right(parts, program, past)
+    induction parts
+    using []
+    shown(parts, walks(parts, past), program) => Split.agreed(places(parts), program, past)
+
+verify shown law likeTheWhole
+    given parts: List<Part> = [[], [side(0), side(1)]]
+    given program: Lives.Program = [Split.sample()]
+    given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    when Bool.and(right(parts, program, past), Split.fits(places(parts), program))
+    using [shown.likeTheParts, Split.agreed.theWhole]
+    shown(parts, walks(parts, past), program) => Split.noticed(program, past)
+
+fn oneStep(parts: List<Part>, program: Lives.Program, past: List<Int>, event: Int) -> Bool
+    ? "One attempt: the parts move exactly when it really happens."
+    match Bool.and(Bool.and(right(parts, program, past), Split.fits(places(parts), program)), Split.there(program.acts, event))
+        false -> true
+        true -> stepSide(parts, program, walks(parts, past), event) == walks(parts, Lives.admitted(program, event, past))
+
+verify stepSide law asIfAsked
+    given parts: List<Part> = [[], [side(0), side(1)]]
+    given program: Lives.Program = [Split.sample()]
+    given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    given event: Int = [0, 1, 2]
+    when Bool.and(right(parts, program, past), Split.fits(places(parts), program))
+    using [shown.likeTheWhole]
+    Split.allows(program, shown(parts, walks(parts, past), program), event) => Split.allows(program, Split.noticed(program, past), event)
+
+verify oneStep law always
+    given parts: List<Part> = [[], [side(0), side(1)]]
+    given program: Lives.Program = [Split.sample()]
+    given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    given event: Int = [0, 1, 2]
+    because Split.rightMark(program, event, past)
+    using [Split.rightMark.always, stepSide.asIfAsked, walks.oneMore, Split.letInBy.thenItHappens, Split.letInBy.elseNothing]
+    oneStep(parts, program, past, event) holds
+
+fn follow(parts: List<Part>, program: Lives.Program, attempts: List<Int>) -> List<Int>
+    ? "Where the parts are after all attempts."
+    match attempts
+        [] -> starts(parts)
+        [event, ..older] -> stepSide(parts, program, follow(parts, program, older), event)
+
+verify follow
+    follow([side(0)], Split.sample(), [2, 1]) => [0]
+
+fn inStep(parts: List<Part>, program: Lives.Program, attempts: List<Int>) -> Bool
+    ? "The parts are where the history that really happened takes them."
+    follow(parts, program, attempts) == walks(parts, Lives.happened(program, attempts))
+
+verify inStep
+    inStep([], Split.sample(), [0]) => true
+
+fn sure(parts: List<Part>, program: Lives.Program, attempts: List<Int>) -> Bool
+    ? "Everything that has to be checked before."
+    Bool.and(Bool.and(rightAll(parts, program, attempts), Split.fits(places(parts), program)), known(program, attempts))
+
+verify sure
+    sure([], Split.sample(), []) => false
+
+fn now(parts: List<Part>, program: Lives.Program, attempts: List<Int>) -> Bool
+    ? "What is right all the way is right at the end."
+    match rightAll(parts, program, attempts)
+        false -> true
+        true -> right(parts, program, Lives.happened(program, attempts))
+
+verify now law always
+    given parts: List<Part> = [[], [side(0), side(1)]]
+    given program: Lives.Program = [Split.sample()]
+    given attempts: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    using []
+    now(parts, program, attempts) holds
+
+fn inStepMore(parts: List<Part>, program: Lives.Program, event: Int, older: List<Int>) -> Bool
+    ? "One more attempt."
+    match Bool.and(sure(parts, program, List.prepend(event, older)), inStep(parts, program, older))
+        false -> true
+        true -> inStep(parts, program, List.prepend(event, older))
+
+verify inStepMore law always
+    given parts: List<Part> = [[], [side(0), side(1)]]
+    given program: Lives.Program = [Split.sample()]
+    given event: Int = [0, 1, 2]
+    given older: List<Int> = [[], [1, 0]]
+    because oneStep(parts, program, Lives.happened(program, older), event)
+    because now(parts, program, older)
+    using [oneStep.always, now.always]
+    inStepMore(parts, program, event, older) holds
+
+fn inStepAll(parts: List<Part>, program: Lives.Program, attempts: List<Int>) -> Bool
+    ? "The reason, attempt by attempt."
+    match attempts
+        [] -> true
+        [event, ..older] -> Bool.and(inStepMore(parts, program, event, older), inStepAll(parts, program, older))
+
+verify inStepAll law always
+    given parts: List<Part> = [[], [side(0), side(1)]]
+    given program: Lives.Program = [Split.sample()]
+    given attempts: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    induction attempts
+    using [inStepMore.always]
+    inStepAll(parts, program, attempts) holds
+
+fn inStepEnds(parts: List<Part>, program: Lives.Program, attempts: List<Int>) -> Bool
+    ? "The reason is enough."
+    match Bool.and(inStepAll(parts, program, attempts), sure(parts, program, attempts))
+        false -> true
+        true -> inStep(parts, program, attempts)
+
+verify inStepEnds law always
+    given parts: List<Part> = [[], [side(0), side(1)]]
+    given program: Lives.Program = [Split.sample()]
+    given attempts: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    induction attempts
+    using [walks.fromTheStart]
+    inStepEnds(parts, program, attempts) holds
