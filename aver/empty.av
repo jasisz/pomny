@@ -1,0 +1,344 @@
+module Empty
+    intent =
+        "A day on which nothing is left may be dropped from a life, and no meeting can tell."
+        "Every order of the full lives has an order of the shorter ones that writes the same, and the other way round."
+    exposes [kept, skip, fill]
+    depends [Apart, Surely]
+    effects []
+
+fn keepDay(day: List<Apart.Write>, rest: List<List<Apart.Write>>) -> List<List<Apart.Write>>
+    ? "Keep the day unless it is empty."
+    match day
+        [] -> rest
+        [first, ..others] -> List.prepend(day, rest)
+
+verify keepDay
+    keepDay([], []) => []
+
+fn kept(days: List<List<Apart.Write>>) -> List<List<Apart.Write>>
+    ? "Days on which nothing is left are dropped."
+    match days
+        [] -> []
+        [day, ..older] -> keepDay(day, kept(older))
+
+verify kept
+    kept([[], [Apart.Write(place = 0, value = 1)], []]) => [[Apart.Write(place = 0, value = 1)]]
+
+fn turn(day: List<Apart.Write>, later: List<Bool>) -> List<Bool>
+    ? "A turn for this day unless it is empty."
+    match day
+        [] -> later
+        [first, ..others] -> List.prepend(true, later)
+
+verify turn
+    turn([], [false]) => [false]
+
+fn skip(order: List<Bool>, mine: List<List<Apart.Write>>) -> List<Bool>
+    ? "The same order without my turns on empty days."
+    match order
+        [] -> []
+        [me, ..later] -> match me
+            true -> turn(Apart.latest(mine), skip(later, Apart.before(mine)))
+            false -> List.prepend(false, skip(later, mine))
+
+verify skip
+    skip([true, false, true], [[], [Apart.Write(place = 0, value = 1)]]) => [false, true]
+
+fn lead(day: List<Apart.Write>, more: List<Bool>, order: List<Bool>) -> List<Bool>
+    ? "An empty day takes a turn at once, any other day waits."
+    match day
+        [] -> List.prepend(true, more)
+        [first, ..others] -> order
+
+verify lead
+    lead([], [], [false]) => [true]
+
+fn front(mine: List<List<Apart.Write>>, order: List<Bool>) -> List<Bool>
+    ? "A turn for every empty day that comes before the first one that is not empty."
+    match mine
+        [] -> order
+        [day, ..older] -> lead(day, front(older, order), order)
+
+verify front
+    front([[], [Apart.Write(place = 0, value = 1)], []], [false]) => [true, false]
+
+fn reach(day: List<Apart.Write>, more: List<List<Apart.Write>>, all: List<List<Apart.Write>>) -> List<List<Apart.Write>>
+    ? "Go past an empty day, stop at any other."
+    match day
+        [] -> more
+        [first, ..others] -> all
+
+verify reach
+    reach([], [], [[]]) => []
+
+fn past(mine: List<List<Apart.Write>>) -> List<List<Apart.Write>>
+    ? "My life from the first day that is not empty."
+    match mine
+        [] -> []
+        [day, ..older] -> reach(day, past(older), mine)
+
+verify past
+    past([[], [Apart.Write(place = 0, value = 1)], []]) => [[Apart.Write(place = 0, value = 1)], []]
+
+fn fill(order: List<Bool>, mine: List<List<Apart.Write>>) -> List<Bool>
+    ? "Put my empty days back, each as early in the list as it can be."
+    match order
+        [] -> front(mine, [])
+        [me, ..later] -> match me
+            true -> front(mine, List.prepend(true, fill(later, Apart.before(past(mine)))))
+            false -> List.prepend(false, fill(later, mine))
+
+verify fill
+    fill([false, true], [[], [Apart.Write(place = 0, value = 1)]]) => [false, true, true]
+
+fn busy() -> List<List<Apart.Write>>
+    ? "An empty day between two others."
+    [[Apart.Write(place = 1, value = 5)], [], [Apart.Write(place = 2, value = 6)]]
+
+verify busy
+    List.len(busy()) => 3
+
+verify keepDay law reads
+    given day: List<Apart.Write> = [[], [Apart.Write(place = 1, value = 4)]]
+    given rest: List<List<Apart.Write>> = [[], busy()]
+    given place: Int = [1, 2]
+    using []
+    Apart.read(keepDay(day, rest), place) => Apart.pick(Apart.find(day, place), Apart.read(rest, place))
+
+verify kept law readsTheSame
+    given days: List<List<Apart.Write>> = [[], busy()]
+    given place: Int = [1, 2]
+    induction days
+    using [keepDay.reads]
+    Apart.read(kept(days), place) => Apart.read(days, place)
+
+verify turn law writes
+    given day: List<Apart.Write> = [[], [Apart.Write(place = 1, value = 4)]]
+    given later: List<Bool> = [[], [false, true]]
+    given rest: List<List<Apart.Write>> = [[], [[Apart.Write(place = 2, value = 4)]]]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [Apart.Write(place = 2, value = 0)]]]
+    given place: Int = [1, 2]
+    using []
+    Apart.read(Apart.written(Apart.weave(turn(day, later), keepDay(day, rest), yours)), place) => Apart.pick(Apart.find(day, place), Apart.read(Apart.written(Apart.weave(later, rest, yours)), place))
+
+verify keepDay law putsBack
+    given mine: List<List<Apart.Write>> = [[], busy(), [[], [], [Apart.Write(place = 1, value = 4)]]]
+    using []
+    keepDay(Apart.latest(mine), kept(Apart.before(mine))) => kept(mine)
+
+verify turn law takesADay
+    given mine: List<List<Apart.Write>> = [[], busy(), [[], [], [Apart.Write(place = 1, value = 4)]]]
+    given later: List<Bool> = [[], [false, true]]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [Apart.Write(place = 2, value = 0)]]]
+    given place: Int = [1, 2]
+    because Apart.read(Apart.written(Apart.weave(turn(Apart.latest(mine), later), keepDay(Apart.latest(mine), kept(Apart.before(mine))), yours)), place) == Apart.pick(Apart.find(Apart.latest(mine), place), Apart.read(Apart.written(Apart.weave(later, kept(Apart.before(mine)), yours)), place))
+    because keepDay(Apart.latest(mine), kept(Apart.before(mine))) == kept(mine)
+    using [turn.writes, keepDay.putsBack]
+    Apart.read(Apart.written(Apart.weave(turn(Apart.latest(mine), later), kept(mine), yours)), place) => Apart.pick(Apart.find(Apart.latest(mine), place), Apart.read(Apart.written(Apart.weave(later, kept(Apart.before(mine)), yours)), place))
+
+verify skip law writesTheSame
+    given order: List<Bool> = [[], [true, false, true, true, false], [false, true, true]]
+    given mine: List<List<Apart.Write>> = [[], busy(), [[], [], [Apart.Write(place = 1, value = 4)]]]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [Apart.Write(place = 2, value = 0)]]]
+    given place: Int = [1, 2]
+    using [turn.takesADay]
+    Apart.read(Apart.written(Apart.weave(skip(order, mine), kept(mine), yours)), place) => Apart.read(Apart.written(Apart.weave(order, mine, yours)), place)
+
+verify front law writesNothing
+    given mine: List<List<Apart.Write>> = [[], busy(), [[], [], [Apart.Write(place = 1, value = 4)]]]
+    given order: List<Bool> = [[], [true, false, true, true, false], [false, true, true]]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [Apart.Write(place = 2, value = 0)]]]
+    given place: Int = [1, 2]
+    induction mine
+    using []
+    Apart.read(Apart.written(Apart.weave(front(mine, order), mine, yours)), place) => Apart.read(Apart.written(Apart.weave(order, past(mine), yours)), place)
+
+fn any(days: List<List<Apart.Write>>) -> Bool
+    ? "Is there any day?"
+    match days
+        [] -> false
+        [day, ..older] -> true
+
+verify any
+    any([]) => false
+
+verify kept law newestIsPast
+    given mine: List<List<Apart.Write>> = [[], busy(), [[], [], [Apart.Write(place = 1, value = 4)]]]
+    induction mine
+    using []
+    Apart.latest(kept(mine)) => Apart.latest(past(mine))
+
+verify kept law restIsPast
+    given mine: List<List<Apart.Write>> = [[], busy(), [[], [], [Apart.Write(place = 1, value = 4)]]]
+    induction mine
+    using []
+    Apart.before(kept(mine)) => kept(Apart.before(past(mine)))
+
+verify kept law anyIsPast
+    given mine: List<List<Apart.Write>> = [[], busy(), [[], [], [Apart.Write(place = 1, value = 4)]]]
+    induction mine
+    using []
+    any(kept(mine)) => any(past(mine))
+
+fn walked(order: List<Bool>, mine: List<List<Apart.Write>>, yours: List<List<Apart.Write>>, place: Int) -> Option<Int>
+    ? "What stands here when my empty days are walked past on the way."
+    match order
+        [] -> Option.None
+        [me, ..later] -> match me
+            true -> Apart.pick(Apart.find(Apart.latest(past(mine)), place), walked(later, Apart.before(past(mine)), yours, place))
+            false -> Apart.pick(Apart.find(Apart.latest(yours), place), walked(later, mine, Apart.before(yours), place))
+
+verify walked
+    walked([true], [[], [Apart.Write(place = 1, value = 4)]], [], 1) => Option.Some(4)
+
+verify walked law isShort
+    given order: List<Bool> = [[], [true, false, true, true, false], [false, true, true]]
+    given mine: List<List<Apart.Write>> = [[], busy(), [[], [], [Apart.Write(place = 1, value = 4)]]]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [Apart.Write(place = 2, value = 0)]]]
+    given place: Int = [1, 2]
+    using [kept.newestIsPast, kept.restIsPast]
+    walked(order, mine, yours, place) => Apart.read(Apart.written(Apart.weave(order, kept(mine), yours)), place)
+
+verify walked law isFilled
+    given order: List<Bool> = [[], [true, false, true, true, false], [false, true, true]]
+    given mine: List<List<Apart.Write>> = [[], busy(), [[], [], [Apart.Write(place = 1, value = 4)]]]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [Apart.Write(place = 2, value = 0)]]]
+    given place: Int = [1, 2]
+    using [front.writesNothing]
+    walked(order, mine, yours, place) => Apart.read(Apart.written(Apart.weave(fill(order, mine), mine, yours)), place)
+
+verify fill law writesTheSame
+    given order: List<Bool> = [[], [true, false, true, true, false], [false, true, true]]
+    given mine: List<List<Apart.Write>> = [[], busy(), [[], [], [Apart.Write(place = 1, value = 4)]]]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [Apart.Write(place = 2, value = 0)]]]
+    given place: Int = [1, 2]
+    because walked(order, mine, yours, place) == Apart.read(Apart.written(Apart.weave(order, kept(mine), yours)), place)
+    because walked(order, mine, yours, place) == Apart.read(Apart.written(Apart.weave(fill(order, mine), mine, yours)), place)
+    using [walked.isShort, walked.isFilled]
+    Apart.read(Apart.written(Apart.weave(fill(order, mine), mine, yours)), place) => Apart.read(Apart.written(Apart.weave(order, kept(mine), yours)), place)
+
+verify turn law yours
+    given day: List<Apart.Write> = [[], [Apart.Write(place = 1, value = 4)]]
+    given later: List<Bool> = [[], [false, true]]
+    using []
+    Surely.yourTurns(turn(day, later)) => Surely.yourTurns(later)
+
+verify skip law yourTurnsStay
+    given order: List<Bool> = [[], [true, false, true, true, false], [false, true, true]]
+    given mine: List<List<Apart.Write>> = [[], busy(), [[], [], [Apart.Write(place = 1, value = 4)]]]
+    using [turn.yours]
+    Surely.yourTurns(skip(order, mine)) => Surely.yourTurns(order)
+
+verify front law yours
+    given mine: List<List<Apart.Write>> = [[], busy(), [[], [], [Apart.Write(place = 1, value = 4)]]]
+    given order: List<Bool> = [[], [true, false, true, true, false], [false, true, true]]
+    induction mine
+    using []
+    Surely.yourTurns(front(mine, order)) => Surely.yourTurns(order)
+
+verify fill law yourTurnsStay
+    given order: List<Bool> = [[], [true, false, true]]
+    given mine: List<List<Apart.Write>> = [[], busy()]
+    using [front.yours]
+    Surely.yourTurns(fill(order, mine)) => Surely.yourTurns(order)
+
+fn exact(order: List<Bool>, mine: List<List<Apart.Write>>) -> Bool
+    ? "One turn of mine for every day of mine."
+    match order
+        [] -> Bool.not(any(mine))
+        [me, ..later] -> match me
+            true -> Bool.and(any(mine), exact(later, Apart.before(mine)))
+            false -> exact(later, mine)
+
+verify exact
+    exact([true, false], [[]]) => true
+    exact([false], [[]]) => false
+
+fn longer(days: List<List<Apart.Write>>, count: Int) -> Bool
+    ? "One day, and then this many."
+    match days
+        [] -> false
+        [day, ..older] -> List.len(older) == count
+
+verify exact law neverNegative
+    given order: List<Bool> = [[], [true], [false, true]]
+    induction order
+    using []
+    Surely.myTurns(order) >= 0 holds
+
+verify longer law counted
+    given mine: List<List<Apart.Write>> = [[], busy(), [[], [], [Apart.Write(place = 1, value = 4)]]]
+    given order: List<Bool> = [[], [true]]
+    because Surely.myTurns(order) >= 0
+    using [exact.neverNegative]
+    longer(mine, Surely.myTurns(order)) => Surely.myTurns(order) + 1 == List.len(mine)
+
+verify longer law putTogether
+    given mine: List<List<Apart.Write>> = [[], busy(), [[], [], [Apart.Write(place = 1, value = 4)]]]
+    given count: Int = [0, 1, 2]
+    using []
+    Bool.and(any(mine), count == List.len(Apart.before(mine))) => longer(mine, count)
+
+verify exact law counts
+    given order: List<Bool> = [[], [true, false, true, true, false], [false, true, true], [true, true]]
+    given mine: List<List<Apart.Write>> = [[], busy(), [[], [], [Apart.Write(place = 1, value = 4)]]]
+    using [longer.putTogether, longer.counted]
+    exact(order, mine) => Surely.myTurns(order) == List.len(mine)
+
+verify turn law fits
+    given mine: List<List<Apart.Write>> = [[], busy(), [[], [], [Apart.Write(place = 1, value = 4)]]]
+    given later: List<Bool> = [[], [true], [true, false, true]]
+    using []
+    exact(turn(Apart.latest(mine), later), kept(mine)) => exact(later, kept(Apart.before(mine)))
+
+verify skip law staysExact
+    given order: List<Bool> = [[], [true, false, true, true, false], [false, true, true], [true, true]]
+    given mine: List<List<Apart.Write>> = [[], busy(), [[], [], [Apart.Write(place = 1, value = 4)]]]
+    using [turn.fits]
+    Bool.and(exact(order, mine), exact(skip(order, mine), kept(mine))) => exact(order, mine)
+
+verify front law fits
+    given mine: List<List<Apart.Write>> = [[], busy(), [[], [], [Apart.Write(place = 1, value = 4)]]]
+    given order: List<Bool> = [[], [true, false, true, true, false], [false, true, true], [true, true]]
+    induction mine
+    using []
+    exact(front(mine, order), mine) => exact(order, past(mine))
+
+verify fill law staysExact
+    given order: List<Bool> = [[], [true, false, true, true, false], [false, true, true], [true, true]]
+    given mine: List<List<Apart.Write>> = [[], busy(), [[], [], [Apart.Write(place = 1, value = 4)]]]
+    using [front.fits, kept.restIsPast, kept.anyIsPast]
+    Bool.and(exact(order, kept(mine)), exact(fill(order, mine), mine)) => exact(order, kept(mine))
+
+fn flip(order: List<Bool>) -> List<Bool>
+    ? "The same order, told by the other one."
+    match order
+        [] -> []
+        [me, ..later] -> match me
+            true -> List.prepend(false, flip(later))
+            false -> List.prepend(true, flip(later))
+
+verify flip
+    flip([true, false, false]) => [false, true, true]
+
+verify flip law writesTheSame
+    given order: List<Bool> = [[], [true, false, true, true, false]]
+    given mine: List<List<Apart.Write>> = [[], busy()]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [Apart.Write(place = 2, value = 0)]]]
+    using []
+    Apart.written(Apart.weave(flip(order), yours, mine)) => Apart.written(Apart.weave(order, mine, yours))
+
+verify flip law twice
+    given order: List<Bool> = [[], [true, false, true, true, false]]
+    using []
+    flip(flip(order)) => order
+
+verify flip law myTurnsBecomeYours
+    given order: List<Bool> = [[], [true, false, true, true, false]]
+    using []
+    Surely.yourTurns(flip(order)) => Surely.myTurns(order)
+
+verify flip law yourTurnsBecomeMine
+    given order: List<Bool> = [[], [true, false, true, true, false]]
+    using []
+    Surely.myTurns(flip(order)) => Surely.yourTurns(order)
