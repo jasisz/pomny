@@ -72,7 +72,7 @@ def compare(aver, source, r):
     p, here = tree.load(source), Path(__file__).resolve().parent
     memory, events = Memory(p), [r.randrange(len(p.events)) for _ in range(300)]
     with tempfile.TemporaryDirectory() as d:
-        for n in ("forget.av", "apart.av", "surely.av", "meetings.av", "empty.av", "pasts.av", "lives.av", "glue.av", "find.av"):
+        for n in ("forget.av", "apart.av", "surely.av", "meetings.av", "empty.av", "pasts.av", "joins.av", "lives.av", "glue.av", "find.av"):
             shutil.copy(here / n, d)
         (Path(d) / "tree.av").write_text(tree.module(p, events))
         run = subprocess.run([aver, "run", "tree.av", "--module-root", "."], cwd=d, capture_output=True, text=True, timeout=60)

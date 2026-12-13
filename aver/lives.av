@@ -3,7 +3,7 @@ module Lives
         "Runs a whole Pomny program of yes/no words and last values, together or apart."
         "Someone who was apart sees the shared past and their own events. A meeting keeps every order that was pasts."
     exposes [Word, Who, Act, Question, Program, World, events, begin, step, shows, may, run, tells]
-    depends [Forget, Apart, Surely, Empty, Pasts]
+    depends [Forget, Apart, Surely, Empty, Pasts, Joins]
     effects []
 
 type Word
@@ -115,30 +115,12 @@ fn empty(places: Int) -> List<Int>
 verify empty
     empty(2) => [0, 0]
 
-fn over(days: List<List<Apart.Write>>, store: List<Int>, place: Int) -> List<Int>
-    ? "What is kept after these writes, newest day first."
-    match store
-        [] -> []
-        [old, ..rest] -> List.prepend(Option.withDefault(Apart.read(days, place), old), over(days, rest, place + 1))
-
-verify over
-    over([[Apart.Write(place = 1, value = 7)]], [4, 5], 0) => [4, 7]
-
-fn overAll(days: List<List<Apart.Write>>, pasts: List<List<Int>>) -> List<List<Int>>
-    ? "The same in every possible past."
-    match pasts
-        [] -> []
-        [store, ..rest] -> List.prepend(over(days, store, 0), overAll(days, rest))
-
-verify overAll
-    overAll([[Apart.Write(place = 1, value = 7)]], [[4, 5]]) => [[4, 7]]
-
 fn view(world: World, who: Who) -> List<List<Int>>
     ? "Every past this person cannot rule out. Before a meeting I am the one who is asked."
     match who
-        Who.Me -> overAll(world.mine, world.common)
-        Who.You -> overAll(world.yours, world.common)
-        Who.Together -> overAll(world.mine, world.common)
+        Who.Me -> Pasts.overAll(world.mine, world.common)
+        Who.You -> Pasts.overAll(world.yours, world.common)
+        Who.Together -> Pasts.overAll(world.mine, world.common)
 
 verify view
     view(World(common = [[0]], mine = [[Apart.Write(place = 0, value = 1)]], yours = []), Who.Me) => [[1]]
@@ -182,23 +164,6 @@ fn switch() -> Program
 verify switch
     List.len(switch().acts) => 2
 
-fn after(days: List<List<Apart.Write>>, writes: List<Apart.Write>) -> List<List<Apart.Write>>
-    ? "My life with one more event, without what I have overwritten myself."
-    Empty.kept(Apart.trim(List.prepend(writes, days), []))
-
-verify after
-    after([[Apart.Write(place = 0, value = 1)]], [Apart.Write(place = 0, value = 2)]) => [[Apart.Write(place = 0, value = 2)]]
-
-fn joined(orders: List<List<Bool>>, world: World, pasts: List<List<Int>>) -> List<List<Int>>
-    ? "What may be true once two lives are put together, one entry for every order and every past."
-    match orders
-        [] -> []
-        [order, ..rest] -> List.concat(overAll(Apart.written(Apart.weave(order, world.mine, world.yours)), pasts), joined(rest, world, pasts))
-
-verify joined
-    joined([], begin(switch()), [[0]]) => []
-    joined([[]], begin(switch()), [[0]]) => [[0]]
-
 fn act(acts: List<Act>, event: Int) -> Act
     ? "The event with this number. There is nothing to do when there is none."
     match acts
@@ -221,9 +186,9 @@ verify may
 fn happen(world: World, done: Act) -> World
     ? "The world after an event that was allowed."
     match done.who
-        Who.Me -> World(common = world.common, mine = after(world.mine, done.writes), yours = world.yours)
-        Who.You -> World(common = world.common, mine = world.mine, yours = after(world.yours, done.writes))
-        Who.Together -> World(common = Pasts.once(overAll([done.writes], joined(Surely.orders(world.mine, world.yours), world, world.common))), mine = [], yours = [])
+        Who.Me -> World(common = world.common, mine = Empty.after(world.mine, done.writes), yours = world.yours)
+        Who.You -> World(common = world.common, mine = world.mine, yours = Empty.after(world.yours, done.writes))
+        Who.Together -> World(common = Pasts.once(Pasts.overAll([done.writes], Joins.meeting(world.mine, world.yours, world.common))), mine = [], yours = [])
 
 verify happen
     happen(begin(switch()), act(switch().acts, 0)) => World(common = [[1]], mine = [], yours = [])
@@ -334,7 +299,7 @@ fn readings(places: Int, mine: List<List<Apart.Write>>, all: List<List<List<Apar
     ? "What every story says is written now, with my own days on top."
     match all
         [] -> []
-        [story, ..rest] -> List.prepend(over(List.concat(mine, story), empty(places), 0), readings(places, mine, rest))
+        [story, ..rest] -> List.prepend(Pasts.over(List.concat(mine, story), empty(places), 0), readings(places, mine, rest))
 
 verify readings
     readings(1, [], [[]]) => [[0]]
