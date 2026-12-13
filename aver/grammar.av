@@ -1,0 +1,1177 @@
+module Grammar
+    intent =
+        "What an expression means: words are replaced by what they stand for, endings too."
+        "What is left speaks of events only."
+    exposes [Kind, Arg, Event, Held, Piece, Meaning, Book, Match, Pick, Expr, Here, parse, whole, definition, eventNamed, kindNamed, position, sameShape, show, yesNo, isKind, marriage]
+    depends [Text]
+    effects []
+
+record Kind
+    name: String
+    values: List<String>
+
+record Arg
+    role: String
+    kind: String
+
+record Event
+    name: String
+    args: List<Arg>
+    needs: String
+    phase: String
+    line: Int
+
+type Held
+    Nothing
+    Of(String)
+    Binds(List<Tuple<String, String>>)
+    Param(String, String)
+
+record Piece
+    word: String
+    held: Held
+
+record Meaning
+    name: List<Piece>
+    text: String
+    line: Int
+
+record Book
+    kinds: List<Kind>
+    events: List<Event>
+    words: List<Meaning>
+    endings: List<Meaning>
+
+record Match
+    event: String
+    binds: List<Tuple<Int, String>>
+
+record Pick
+    event: String
+    binds: List<Tuple<Int, String>>
+    place: Int
+
+type Expr
+    Since(List<Match>, List<Match>)
+    Last(List<Pick>)
+    Is(Expr, String)
+    Not(Expr)
+    And(Expr, Expr)
+    Or(Expr, Expr)
+    Surely(Expr)
+    Maybe(Expr)
+    Const(String)
+    Known(Bool)
+
+record Sub
+    letter: String
+    middle: List<String>
+    base: List<Piece>
+
+record Here
+    book: Book
+    vars: List<Tuple<String, String>>
+    sub: Option<Sub>
+    inside: List<List<Piece>>
+    text: String
+
+record Got
+    found: Expr
+    rest: List<String>
+
+record Group
+    events: List<Event>
+    binds: List<Tuple<String, String>>
+    rest: List<String>
+
+record Matches
+    all: List<Match>
+    rest: List<String>
+
+record Named
+    pieces: List<Piece>
+    rest: List<String>
+
+record Marks
+    all: List<Tuple<String, String>>
+    rest: List<String>
+
+record Holding
+    held: Held
+    rest: List<String>
+
+fn marriage() -> Book
+    ? "A small book for the examples below."
+    Book(kinds = [Kind(name = "U", values = ["Ola", "Jan"])], events = [Event(name = "marry", args = [], needs = "", phase = "", line = 1), Event(name = "love", args = [Arg(role = "U", kind = "U")], needs = "", phase = "", line = 2)], words = [Meaning(name = [Piece(word = "loved", held = Held.Param("U", "U"))], text = "love U ever", line = 3)], endings = [Meaning(name = [Piece(word = "W", held = Held.Nothing), Piece(word = "un", held = Held.Nothing)], text = "not W", line = 4), Meaning(name = [Piece(word = "E", held = Held.Param("U", "U")), Piece(word = "ing", held = Held.Nothing)], text = "E U since last marry", line = 5)])
+
+verify marriage
+    List.len(marriage().events) => 2
+
+fn here(text: String) -> Here
+    ? "Reading this text with nothing around it."
+    Here(book = marriage(), vars = [], sub = Option.None, inside = [], text = text)
+
+verify here
+    here("a").text => "a"
+
+fn again(text: String) -> Result<Expr, String>
+    ? "Read one expression with the small book."
+    parse(text, marriage(), [])
+
+verify again
+    again("marry ever") => Result.Ok(Expr.Since([Match(event = "marry", binds = [])], []))
+    again("loved(Ola)") => Result.Ok(Expr.Since([Match(event = "love", binds = [(0, "Ola")])], []))
+    again("loved(Ola)-un") => Result.Ok(Expr.Not(Expr.Since([Match(event = "love", binds = [(0, "Ola")])], [])))
+    again("love(Jan)-ing") => Result.Ok(Expr.Since([Match(event = "love", binds = [(0, "Jan")])], [Match(event = "marry", binds = [])]))
+    again("U of last love is Ola") => Result.Ok(Expr.Is(Expr.Last([Pick(event = "love", binds = [], place = 0)]), "Ola"))
+    again("marry or love ever and not love ever") => Result.Ok(Expr.And(Expr.Since([Match(event = "marry", binds = []), Match(event = "love", binds = [])], []), Expr.Not(Expr.Since([Match(event = "love", binds = [])], []))))
+    again("marry") => Result.Err("'marry' is an event, not a word; say what you ask about it, like: marry ever")
+    again("loved(Ewa)") => Result.Err("'Ewa' is not a U, in: loved(Ewa)")
+    again("hated") => Result.Err("I don't know the word 'hated'")
+
+fn parse(text: String, book: Book, vars: List<Tuple<String, String>>) -> Result<Expr, String>
+    ? "One whole expression."
+    whole(Here(book = book, vars = vars, sub = Option.None, inside = [], text = String.trim(text)))
+
+verify parse
+    parse("marry ever ever", marriage(), []) => Result.Err("I don't understand 'ever' in: marry ever ever")
+
+fn whole(at: Here) -> Result<Expr, String>
+    ? "Read it all; nothing may be left."
+    tokens = Text.words(at.text)?
+    got = expression(at, tokens)?
+    match got.rest
+        [] -> Result.Ok(got.found)
+        [first, .._] -> Result.Err("I don't understand '{first}' in: {at.text}")
+
+verify whole
+    whole(here("marry ever")) => Result.Ok(Expr.Since([Match(event = "marry", binds = [])], []))
+
+fn notYet(what: String) -> Result<Got, String>
+    ? "Something Pomny has and this engine does not."
+    Result.Err("the Aver engine can't do '{what}' yet")
+
+verify notYet
+    notYet("sum") => Result.Err("the Aver engine can't do 'sum' yet")
+
+fn expression(at: Here, tokens: List<String>) -> Result<Got, String>
+    ? "Loosest first: or, and, not, is, one term."
+    got = either(at, tokens)?
+    match got.rest
+        [",", "while", .._] -> notYet("while")
+        [",", "visible", .._] -> notYet("visible while")
+        _ -> Result.Ok(got)
+
+verify expression
+    expression(here("a"), ["marry", "ever", ",", "while", "x"]) => Result.Err("the Aver engine can't do 'while' yet")
+
+fn either(at: Here, tokens: List<String>) -> Result<Got, String>
+    ? "X or Y"
+    orMore(at, both(at, tokens)?)
+
+verify either
+    either(here("a"), []) => Result.Err("expected more in: a")
+
+fn orMore(at: Here, got: Got) -> Result<Got, String>
+    ? "As many or as there are."
+    match got.rest
+        ["or", ..rest] -> orNext(at, condition(got.found)?, both(at, rest)?)
+        _ -> Result.Ok(got)
+
+verify orMore
+    orMore(here("a"), Got(found = Expr.Known(true), rest = [])) => Result.Ok(Got(found = Expr.Known(true), rest = []))
+
+fn orNext(at: Here, one: Expr, next: Got) -> Result<Got, String>
+    ? "Put the two sides together and go on."
+    orMore(at, Got(found = Expr.Or(one, condition(next.found)?), rest = next.rest))
+
+verify orNext
+    orNext(here("a"), Expr.Known(true), Got(found = Expr.Known(false), rest = [])) => Result.Ok(Got(found = Expr.Or(Expr.Known(true), Expr.Known(false)), rest = []))
+
+fn both(at: Here, tokens: List<String>) -> Result<Got, String>
+    ? "X and Y"
+    andMore(at, compare(at, tokens)?)
+
+verify both
+    both(here("a"), []) => Result.Err("expected more in: a")
+
+fn andMore(at: Here, got: Got) -> Result<Got, String>
+    ? "As many and as there are."
+    match got.rest
+        ["and", ..rest] -> andNext(at, condition(got.found)?, compare(at, rest)?)
+        _ -> Result.Ok(got)
+
+verify andMore
+    andMore(here("a"), Got(found = Expr.Known(true), rest = [])) => Result.Ok(Got(found = Expr.Known(true), rest = []))
+
+fn andNext(at: Here, one: Expr, next: Got) -> Result<Got, String>
+    ? "Put the two sides together and go on."
+    andMore(at, Got(found = Expr.And(one, condition(next.found)?), rest = next.rest))
+
+verify andNext
+    andNext(here("a"), Expr.Known(true), Got(found = Expr.Known(false), rest = [])) => Result.Ok(Got(found = Expr.And(Expr.Known(true), Expr.Known(false)), rest = []))
+
+fn yesNo(x: Expr) -> Bool
+    ? "Is the answer always yes or no?"
+    match x
+        Expr.Last(_) -> false
+        Expr.Const(_) -> false
+        _ -> true
+
+verify yesNo
+    yesNo(Expr.Const("Ola")) => false
+    yesNo(Expr.Known(true)) => true
+
+fn condition(x: Expr) -> Result<Expr, String>
+    ? "Only a yes or no can be a condition."
+    match yesNo(x)
+        true -> Result.Ok(x)
+        false -> Result.Err("only something that is yes or no can be a condition, or be used with and, or, not, surely, maybe; compare it with 'is' first")
+
+verify condition
+    condition(Expr.Known(true)) => Result.Ok(Expr.Known(true))
+
+fn compare(at: Here, tokens: List<String>) -> Result<Got, String>
+    ? "not X, or a term that may be compared with a value"
+    match tokens
+        ["not", ..rest] -> negated(compare(at, rest)?)
+        _ -> compared(at, term(at, tokens)?)
+
+verify compare
+    compare(here("a"), ["not", "marry", "ever"]) => Result.Ok(Got(found = Expr.Not(Expr.Since([Match(event = "marry", binds = [])], [])), rest = []))
+
+fn negated(got: Got) -> Result<Got, String>
+    ? "The opposite."
+    Result.Ok(Got(found = Expr.Not(condition(got.found)?), rest = got.rest))
+
+verify negated
+    negated(Got(found = Expr.Known(true), rest = [])) => Result.Ok(Got(found = Expr.Not(Expr.Known(true)), rest = []))
+
+fn compared(at: Here, got: Got) -> Result<Got, String>
+    ? "X is value, X is not value"
+    match got.rest
+        ["is", "not", value, ..rest] -> negated(Got(found = same(at, got.found, value)?, rest = rest))
+        ["is", value, ..rest] -> Result.Ok(Got(found = same(at, got.found, value)?, rest = rest))
+        [sign, .._] -> match List.contains([">=", "<=", ">", "<", "+", "-"], sign)
+            true -> notYet(sign)
+            false -> Result.Ok(got)
+        [] -> Result.Ok(got)
+
+verify compared
+    compared(here("a"), Got(found = Expr.Const("Ola"), rest = ["is", "not", "Jan"])) => Result.Ok(Got(found = Expr.Not(Expr.Known(false)), rest = []))
+
+fn same(at: Here, x: Expr, name: String) -> Result<Expr, String>
+    ? "Compare it with a value of some kind."
+    value = Text.stands(name, at.vars)
+    match Bool.and(isValue(at.book.kinds, value), Bool.not(yesNo(x)))
+        true -> Result.Ok(settled(x, value))
+        false -> match yesNo(x)
+            true -> Result.Err("'is' compares a value, and this is already yes or no; write it on its own, or with 'not'")
+            false -> Result.Err("'{name}' is not a value of any kind")
+
+verify same
+    same(here("a"), Expr.Const("Ola"), "Ewa") => Result.Err("'Ewa' is not a value of any kind")
+
+fn settled(x: Expr, value: String) -> Expr
+    ? "Two values can be compared right away."
+    match x
+        Expr.Const(other) -> Expr.Known(other == value)
+        _ -> Expr.Is(x, value)
+
+verify settled
+    settled(Expr.Const("a"), "a") => Expr.Known(true)
+
+fn isValue(kinds: List<Kind>, value: String) -> Bool
+    ? "Is it on the list of any kind?"
+    match kinds
+        [] -> false
+        [first, ..rest] -> Bool.or(List.contains(first.values, value), isValue(rest, value))
+
+verify isValue
+    isValue(marriage().kinds, "Jan") => true
+    isValue([], "Jan") => false
+
+fn term(at: Here, tokens: List<String>) -> Result<Got, String>
+    ? "One thing that can be asked about."
+    match tokens
+        [] -> Result.Err("expected more in: {at.text}")
+        ["(", ..rest] -> closed(at, expression(at, rest)?)
+        ["surely", ..rest] -> sure(compare(at, rest)?)
+        ["maybe", ..rest] -> maybe(compare(at, rest)?)
+        ["number", .._] -> notYet("number of")
+        ["sum", .._] -> notYet("sum of")
+        ["gap", .._] -> notYet("gap")
+        [first, "of", "highest", .._] -> notYet("{first} of highest")
+        [first, "of", "last", ..rest] -> lastOf(at, first, patterns(at, rest, [])?)
+        [_, "of", ..rest] -> Result.Err(missing(at, "last", rest))
+        [first, ..rest] -> simple(at, first, rest)
+
+verify term
+    term(here("a"), ["(", "marry", "ever"]) => Result.Err("expected ')' in: a")
+
+fn closed(at: Here, got: Got) -> Result<Got, String>
+    ? "The bracket has to end."
+    match got.rest
+        [")", ..rest] -> Result.Ok(Got(found = got.found, rest = rest))
+        _ -> Result.Err(missing(at, ")", got.rest))
+
+verify closed
+    closed(here("a"), Got(found = Expr.Known(true), rest = [")"])) => Result.Ok(Got(found = Expr.Known(true), rest = []))
+
+fn missing(at: Here, wanted: String, rest: List<String>) -> String
+    ? "Something else stands where this had to be."
+    match rest
+        [] -> "expected '{wanted}' in: {at.text}"
+        [first, .._] -> "expected '{wanted}', found '{first}' in: {at.text}"
+
+verify missing
+    missing(here("a b"), ")", ["b"]) => "expected ')', found 'b' in: a b"
+    missing(here("a"), ")", []) => "expected ')' in: a"
+
+fn sure(got: Got) -> Result<Got, String>
+    ? "Yes in every possible past."
+    Result.Ok(Got(found = Expr.Surely(condition(got.found)?), rest = got.rest))
+
+verify sure
+    sure(Got(found = Expr.Known(true), rest = [])) => Result.Ok(Got(found = Expr.Surely(Expr.Known(true)), rest = []))
+
+fn maybe(got: Got) -> Result<Got, String>
+    ? "Yes in at least one."
+    Result.Ok(Got(found = Expr.Maybe(condition(got.found)?), rest = got.rest))
+
+verify maybe
+    maybe(Got(found = Expr.Known(true), rest = [])) => Result.Ok(Got(found = Expr.Maybe(Expr.Known(true)), rest = []))
+
+fn simple(at: Here, first: String, rest: List<String>) -> Result<Got, String>
+    ? "A number, an event, a name, or a word."
+    match Text.isNumber(first)
+        true -> notYet("numbers")
+        false -> match Bool.and(isSome(eventOf(at, first)), Bool.not(goesOn(rest)))
+            true -> asked(at, first, patterns(at, List.prepend(first, rest), [])?)
+            false -> match known(at.vars, first)
+                true -> Result.Ok(Got(found = Expr.Const(Text.stands(first, at.vars)), rest = rest))
+                false -> word(at, first, rest)
+
+verify simple
+    simple(here("7"), "7", []) => Result.Err("the Aver engine can't do 'numbers' yet")
+
+fn isSome(event: Option<Event>) -> Bool
+    ? "Is there one?"
+    match event
+        Option.Some(_) -> true
+        Option.None -> false
+
+verify isSome
+    isSome(Option.None) => false
+
+fn goesOn(rest: List<String>) -> Bool
+    ? "Does the name go on, with ( or -ending?"
+    match rest
+        [] -> false
+        [next, .._] -> Bool.or(next == "(", ending(next))
+
+verify goesOn
+    goesOn(["-ed"]) => true
+    goesOn(["ever"]) => false
+    goesOn([]) => false
+
+fn ending(token: String) -> Bool
+    ? "-ed, but not a lone -"
+    Bool.and(String.startsWith(token, "-"), String.len(token) > 1)
+
+verify ending
+    ending("-") => false
+    ending("-ed") => true
+
+fn known(vars: List<Tuple<String, String>>, name: String) -> Bool
+    ? "Does this name stand for something here?"
+    match vars
+        [] -> false
+        [(first, _), ..rest] -> Bool.or(first == name, known(rest, name))
+
+verify known
+    known([("U", "Ola")], "U") => true
+    known([], "U") => false
+
+fn eventOf(at: Here, name: String) -> Option<Event>
+    ? "The event this stands for: its name, or the E of an ending put on an event."
+    match at.sub
+        Option.Some(sub) -> match sub.letter == name
+            true -> bare(at.book, sub.base)
+            false -> eventNamed(at.book.events, name)
+        Option.None -> eventNamed(at.book.events, name)
+
+verify eventOf
+    isSome(eventOf(here("a"), "marry")) => true
+
+fn bare(book: Book, name: List<Piece>) -> Option<Event>
+    ? "The event, when there is no ending on it."
+    match name
+        [piece] -> eventNamed(book.events, piece.word)
+        _ -> Option.None
+
+verify bare
+    bare(marriage(), []) => Option.None
+
+fn eventNamed(events: List<Event>, name: String) -> Option<Event>
+    ? "Find an event by its name."
+    match events
+        [] -> Option.None
+        [first, ..rest] -> match first.name == name
+            true -> Option.Some(first)
+            false -> eventNamed(rest, name)
+
+verify eventNamed
+    isSome(eventNamed(marriage().events, "love")) => true
+    eventNamed([], "love") => Option.None
+
+fn asked(at: Here, first: String, got: Matches) -> Result<Got, String>
+    ? "What is asked about an event."
+    match got.rest
+        ["ever", ..rest] -> Result.Ok(Got(found = Expr.Since(got.all, []), rest = rest))
+        ["still", "possible", .._] -> notYet("still possible")
+        ["since", "last", ..rest] -> since(got.all, patterns(at, rest, [])?)
+        ["since", ..rest] -> since(got.all, patterns(at, rest, [])?)
+        _ -> notWord(at, eventName(eventOf(at, first)), got.rest)
+
+verify asked
+    asked(here("a"), "marry", Matches(all = [], rest = ["ever"])) => Result.Ok(Got(found = Expr.Since([], []), rest = []))
+
+fn eventName(event: Option<Event>) -> String
+    ? "What it is called."
+    match event
+        Option.Some(found) -> found.name
+        Option.None -> ""
+
+verify eventName
+    eventName(eventNamed(marriage().events, "love")) => "love"
+    eventName(Option.None) => ""
+
+fn notWord(at: Here, first: String, rest: List<String>) -> Result<Got, String>
+    ? "An event alone says nothing."
+    match rest
+        [] -> Result.Err("'{first}' is an event, not a word; say what you ask about it, like: {first} ever")
+        [next, .._] -> match List.contains([")", ",", "and", "or", "is"], next)
+            true -> notWord(at, first, [])
+            false -> Result.Err(missing(at, "since", rest))
+
+verify notWord
+    notWord(here("a"), "a", ["b"]) => Result.Err("expected 'since', found 'b' in: a")
+
+fn since(all: List<Match>, resets: Matches) -> Result<Got, String>
+    ? "It happened, and none of these came after it."
+    Result.Ok(Got(found = Expr.Since(all, resets.all), rest = resets.rest))
+
+verify since
+    since([], Matches(all = [], rest = [])) => Result.Ok(Got(found = Expr.Since([], []), rest = []))
+
+fn lastOf(at: Here, arg: String, got: Matches) -> Result<Got, String>
+    ? "The argument of the latest event."
+    Result.Ok(Got(found = Expr.Last(picks(at, arg, got.all)?), rest = got.rest))
+
+verify lastOf
+    lastOf(here("a"), "U", Matches(all = [], rest = [])) => Result.Ok(Got(found = Expr.Last([]), rest = []))
+
+fn picks(at: Here, arg: String, all: List<Match>) -> Result<List<Pick>, String>
+    ? "Where this argument stands in every event."
+    match all
+        [] -> Result.Ok([])
+        [first, ..rest] -> Result.Ok(List.prepend(pick(at, arg, first)?, picks(at, arg, rest)?))
+
+verify picks
+    picks(here("a"), "U", []) => Result.Ok([])
+
+fn pick(at: Here, arg: String, one: Match) -> Result<Pick, String>
+    ? "Where this argument stands in this event."
+    place = position(argsOf(at.book.events, one.event), arg, 0)
+    match place < 0
+        true -> Result.Err("'{one.event}' has no argument {arg}")
+        false -> Result.Ok(Pick(event = one.event, binds = one.binds, place = place))
+
+verify pick
+    pick(here("a"), "U", Match(event = "marry", binds = [])) => Result.Err("'marry' has no argument U")
+
+fn argsOf(events: List<Event>, name: String) -> List<Arg>
+    ? "The arguments of this event."
+    match eventNamed(events, name)
+        Option.Some(event) -> event.args
+        Option.None -> []
+
+verify argsOf
+    argsOf([], "a") => []
+
+fn position(args: List<Arg>, role: String, from: Int) -> Int
+    ? "The number of this argument, -1 when there is none."
+    match args
+        [] -> -1
+        [first, ..rest] -> match first.role == role
+            true -> from
+            false -> position(rest, role, from + 1)
+
+verify position
+    position([Arg(role = "a", kind = "U"), Arg(role = "b", kind = "U")], "b", 0) => 1
+    position([], "b", 0) => -1
+
+fn patterns(at: Here, tokens: List<String>, done: List<Match>) -> Result<Matches, String>
+    ? "post M or edit M, also written: post or edit M"
+    got = group(at, tokens, [])?
+    all = List.concat(done, matched(got.events, got.binds))
+    match got.rest
+        ["or", next, ..rest] -> match isSome(eventOf(at, next))
+            true -> patterns(at, List.prepend(next, rest), all)
+            false -> Result.Ok(Matches(all = all, rest = got.rest))
+        _ -> Result.Ok(Matches(all = all, rest = got.rest))
+
+verify patterns
+    patterns(here("a"), ["marry", "or", "love"], []) => Result.Ok(Matches(all = [Match(event = "marry", binds = []), Match(event = "love", binds = [])], rest = []))
+
+fn matched(events: List<Event>, binds: List<Tuple<String, String>>) -> List<Match>
+    ? "The same arguments for all of these events."
+    match events
+        [] -> []
+        [first, ..rest] -> List.prepend(Match(event = first.name, binds = placed(first.args, binds)), matched(rest, binds))
+
+verify matched
+    matched([], []) => []
+
+fn placed(args: List<Arg>, binds: List<Tuple<String, String>>) -> List<Tuple<Int, String>>
+    ? "Arguments by number instead of by name."
+    match binds
+        [] -> []
+        [(role, value), ..rest] -> List.prepend((position(args, role, 0), value), placed(args, rest))
+
+verify placed
+    placed([Arg(role = "U", kind = "U")], [("U", "Ola")]) => [(0, "Ola")]
+
+fn group(at: Here, tokens: List<String>, waiting: List<Event>) -> Result<Group, String>
+    ? "One event, or some that share what stands after the last of them."
+    match tokens
+        [] -> Result.Err("expected more in: {at.text}")
+        [first, ..rest] -> match eventOf(at, first)
+            Option.None -> Result.Err(notEvent(at, first))
+            Option.Some(event) -> shared(at, List.concat(waiting, [event]), roles(at, event, waiting, already(at, first), rest)?)
+
+verify group
+    group(here("a"), [], []) => Result.Err("expected more in: a")
+
+fn already(at: Here, name: String) -> List<Tuple<String, String>>
+    ? "What the event an ending was put on already says."
+    match at.sub
+        Option.Some(sub) -> match sub.letter == name
+            true -> held(sub.base)
+            false -> []
+        Option.None -> []
+
+verify already
+    already(here("a"), "E") => []
+
+fn held(name: List<Piece>) -> List<Tuple<String, String>>
+    ? "The arguments written in love(Ola)."
+    match name
+        [piece, .._] -> match piece.held
+            Held.Binds(binds) -> binds
+            _ -> []
+        [] -> []
+
+verify held
+    held([Piece(word = "love", held = Held.Binds([("U", "Ola")]))]) => [("U", "Ola")]
+
+fn shared(at: Here, events: List<Event>, got: Marks) -> Result<Group, String>
+    ? "Without arguments the next event may bring them."
+    match got.all
+        [] -> match got.rest
+            ["or", next, ..rest] -> match isSome(eventOf(at, next))
+                true -> group(at, List.prepend(next, rest), events)
+                false -> Result.Ok(Group(events = events, binds = [], rest = got.rest))
+            _ -> Result.Ok(Group(events = events, binds = [], rest = got.rest))
+        _ -> Result.Ok(Group(events = events, binds = got.all, rest = got.rest))
+
+verify shared
+    shared(here("a"), [], Marks(all = [], rest = [])) => Result.Ok(Group(events = [], binds = [], rest = []))
+
+fn notEvent(at: Here, name: String) -> String
+    ? "Say what it is instead."
+    match at.sub
+        Option.Some(sub) -> match sub.letter == name
+            true -> "'{show(sub.base)}' is not an event, so this ending does not go on it"
+            false -> "'{name}' is not an event, in: {at.text}"
+        Option.None -> "'{name}' is not an event, in: {at.text}"
+
+verify notEvent
+    notEvent(here("a"), "x") => "'x' is not an event, in: a"
+
+fn roles(at: Here, event: Event, waiting: List<Event>, binds: List<Tuple<String, String>>, tokens: List<String>) -> Result<Marks, String>
+    ? "U, or from:U"
+    match tokens
+        [role, "of", .._] -> Result.Ok(Marks(all = binds, rest = tokens))
+        [role, ..rest] -> match position(event.args, role, 0) < 0
+            true -> Result.Ok(Marks(all = binds, rest = tokens))
+            false -> match rest
+                [":", name, ..more] -> roleIs(at, event, waiting, binds, role, name, more)
+                _ -> roleIs(at, event, waiting, binds, role, role, rest)
+        [] -> Result.Ok(Marks(all = binds, rest = []))
+
+verify roles
+    roles(here("a"), Event(name = "a", args = [], needs = "", phase = "", line = 1), [], [], ["U"]) => Result.Ok(Marks(all = [], rest = ["U"]))
+
+fn roleIs(at: Here, event: Event, waiting: List<Event>, binds: List<Tuple<String, String>>, role: String, name: String, rest: List<String>) -> Result<Marks, String>
+    ? "Remember what this argument has to be."
+    lacking = without(waiting, role)
+    value = Text.stands(name, at.vars)
+    match Bool.and(lacking == "", known(at.vars, name))
+        true -> match Bool.and(known(binds, role), Text.stands(role, binds) != value)
+            true -> Result.Err("{role} of '{event.name}' is given twice")
+            false -> roles(at, event, waiting, adding(binds, role, value), rest)
+        false -> match lacking
+            "" -> Result.Err("'{name}' is not known here; leave it out to mean any {name}")
+            _ -> Result.Err("'{lacking}' has no argument {role}")
+
+verify roleIs
+    roleIs(here("a"), Event(name = "a", args = [], needs = "", phase = "", line = 1), [], [], "U", "U", []) => Result.Err("'U' is not known here; leave it out to mean any U")
+
+fn without(events: List<Event>, role: String) -> String
+    ? "The first event that has no such argument, empty when they all do."
+    match events
+        [] -> ""
+        [first, ..rest] -> match position(first.args, role, 0) < 0
+            true -> first.name
+            false -> without(rest, role)
+
+verify without
+    without(marriage().events, "U") => "marry"
+    without([], "U") => ""
+
+fn adding(binds: List<Tuple<String, String>>, role: String, value: String) -> List<Tuple<String, String>>
+    ? "Once is enough."
+    match known(binds, role)
+        true -> binds
+        false -> List.concat(binds, [(role, value)])
+
+verify adding
+    adding([], "U", "Ola") => [("U", "Ola")]
+    adding([("U", "Ola")], "U", "Ola") => [("U", "Ola")]
+
+fn word(at: Here, first: String, rest: List<String>) -> Result<Got, String>
+    ? "A word of the program, with endings or without."
+    match Bool.or(Text.reserved(first), Bool.not(Text.isWord(String.slice(first, 0, 1))))
+        true -> Result.Err("expected a word, found '{first}' in: {at.text}")
+        false -> match List.contains(["ever", "since", "still"], Text.firstOf(rest))
+            true -> Result.Err(notEvent(at, first))
+            false -> resolved(at, nameFrom(at, List.prepend(first, rest), [])?)
+
+verify word
+    word(here("a"), "x", ["ever"]) => Result.Err("'x' is not an event, in: a")
+
+fn resolved(at: Here, got: Named) -> Result<Got, String>
+    ? "Replace the word by its meaning."
+    Result.Ok(Got(found = meaning(at, resolve(at, filled(got.pieces, at.vars))?)?, rest = got.rest))
+
+verify resolved
+    resolved(here("a"), Named(pieces = [Piece(word = "x", held = Held.Nothing)], rest = [])) => Result.Err("I don't know the word 'x'")
+
+fn filled(name: List<Piece>, vars: List<Tuple<String, String>>) -> List<Piece>
+    ? "Names in brackets replaced by what they stand for."
+    match name
+        [] -> []
+        [first, ..rest] -> List.prepend(Piece(word = first.word, held = filledOne(first.held, vars)), filled(rest, vars))
+
+verify filled
+    filled([], []) => []
+
+fn filledOne(what: Held, vars: List<Tuple<String, String>>) -> Held
+    ? "One bracket."
+    match what
+        Held.Of(name) -> Held.Of(Text.stands(name, vars))
+        _ -> what
+
+verify filledOne
+    filledOne(Held.Of("U"), [("U", "Ola")]) => Held.Of("Ola")
+
+fn resolve(at: Here, name: List<Piece>) -> Result<List<Piece>, String>
+    ? "W inside the meaning of an ending is the word it was put on."
+    match at.sub
+        Option.None -> Result.Ok(name)
+        Option.Some(sub) -> match name
+            [first, ..rest] -> match Bool.and(first.word == sub.letter, first.held == Held.Nothing)
+                false -> Result.Ok(name)
+                true -> match follows(sub.middle, rest)
+                    true -> Result.Ok(List.concat(sub.base, List.drop(rest, List.len(sub.middle))))
+                    false -> Result.Err("'{sub.letter}' must look the same on both sides of '='")
+            [] -> Result.Ok(name)
+
+verify resolve
+    resolve(here("a"), []) => Result.Ok([])
+
+fn follows(middle: List<String>, rest: List<Piece>) -> Bool
+    ? "W-of(M) stays W-of(M)."
+    match middle
+        [] -> true
+        [first, ..more] -> match rest
+            [] -> false
+            [piece, ..others] -> Bool.and(Bool.and(piece.word == first, piece.held != Held.Nothing), follows(more, others))
+
+verify follows
+    follows([], []) => true
+    follows(["of"], []) => false
+
+fn nameFrom(at: Here, tokens: List<String>, done: List<Piece>) -> Result<Named, String>
+    ? "text-of(M)-to(U) in pieces."
+    match tokens
+        [] -> Result.Err("expected more in: {at.text}")
+        [first, ..rest] -> goOn(at, joined(done, first), holding(at, first, done == [], rest)?)
+
+verify nameFrom
+    nameFrom(here("a"), ["a-b", "(", "U", ")"], []) => Result.Ok(Named(pieces = [Piece(word = "a", held = Held.Nothing), Piece(word = "b", held = Held.Of("U"))], rest = []))
+
+fn joined(done: List<Piece>, token: String) -> List<Piece>
+    ? "The pieces of one token, the last one still without its bracket."
+    List.concat(done, plain(String.split(stripped(token), "-")))
+
+verify joined
+    joined([], "-a-b") => [Piece(word = "a", held = Held.Nothing), Piece(word = "b", held = Held.Nothing)]
+
+fn stripped(token: String) -> String
+    ? "Without the dash in front."
+    match String.startsWith(token, "-")
+        true -> String.slice(token, 1, String.len(token))
+        false -> token
+
+verify stripped
+    stripped("-ed") => "ed"
+
+fn plain(parts: List<String>) -> List<Piece>
+    ? "Pieces with nothing in brackets."
+    match parts
+        [] -> []
+        [first, ..rest] -> List.prepend(Piece(word = first, held = Held.Nothing), plain(rest))
+
+verify plain
+    plain([]) => []
+
+fn holding(at: Here, token: String, start: Bool, rest: List<String>) -> Result<Holding, String>
+    ? "What stands in brackets after this token."
+    match rest
+        ["(", ..inner] -> match Bool.and(start, isSome(eventNamed(at.book.events, token)))
+            true -> told(argsFrom(at, token, inner, [])?)
+            false -> oneName(at, inner)
+        _ -> Result.Ok(Holding(held = Held.Nothing, rest = rest))
+
+verify holding
+    holding(here("a"), "x", true, []) => Result.Ok(Holding(held = Held.Nothing, rest = []))
+
+fn told(got: Marks) -> Result<Holding, String>
+    ? "The arguments of an event."
+    Result.Ok(Holding(held = Held.Binds(got.all), rest = got.rest))
+
+verify told
+    told(Marks(all = [], rest = [])) => Result.Ok(Holding(held = Held.Binds([]), rest = []))
+
+fn oneName(at: Here, inner: List<String>) -> Result<Holding, String>
+    ? "One name in brackets."
+    match inner
+        [value, ")", ..rest] -> Result.Ok(Holding(held = Held.Of(value), rest = rest))
+        [_, ..rest] -> Result.Err(missing(at, ")", rest))
+        [] -> Result.Err("expected more in: {at.text}")
+
+verify oneName
+    oneName(here("a"), ["U", ")"]) => Result.Ok(Holding(held = Held.Of("U"), rest = []))
+
+fn goOn(at: Here, pieces: List<Piece>, got: Holding) -> Result<Named, String>
+    ? "Put the bracket on the last piece and see if the name goes on."
+    so = hold(pieces, got.held)
+    match ending(Text.firstOf(got.rest))
+        true -> nameFrom(at, got.rest, so)
+        false -> Result.Ok(Named(pieces = so, rest = got.rest))
+
+verify goOn
+    goOn(here("a"), [], Holding(held = Held.Nothing, rest = [])) => Result.Ok(Named(pieces = [], rest = []))
+
+fn hold(pieces: List<Piece>, what: Held) -> List<Piece>
+    ? "The bracket belongs to the last piece."
+    match pieces
+        [] -> []
+        [last] -> [Piece(word = last.word, held = what)]
+        [first, ..rest] -> List.prepend(first, hold(rest, what))
+
+verify hold
+    hold([Piece(word = "a", held = Held.Nothing)], Held.Of("U")) => [Piece(word = "a", held = Held.Of("U"))]
+
+fn argsFrom(at: Here, event: String, tokens: List<String>, done: List<Tuple<String, String>>) -> Result<Marks, String>
+    ? "love(U), love(Ola) or pay(from:U, to:Ola) before an ending. What is left out means any."
+    match tokens
+        [role, ":", value, ..rest] -> argEnd(at, event, argIs(at, event, role, value, done)?, rest)
+        [value, ..rest] -> argEnd(at, event, argIs(at, event, guessed(at, event, value)?, value, done)?, rest)
+        [] -> Result.Err("expected more in: {at.text}")
+
+verify argsFrom
+    argsFrom(here("a"), "love", ["Ola", ")"], []) => Result.Ok(Marks(all = [("U", "Ola")], rest = []))
+    argsFrom(here("a"), "love", ["Ewa", ")"], []) => Result.Err("'love' has no argument Ewa")
+
+fn guessed(at: Here, event: String, value: String) -> Result<String, String>
+    ? "A bare value: there must be one place for it."
+    all = argsOf(at.book.events, event)
+    match position(all, value, 0) < 0
+        false -> Result.Ok(value)
+        true -> match places(at.book, all, Text.stands(value, at.vars))
+            [role] -> Result.Ok(role)
+            [] -> Result.Err("'{event}' has no argument {value}")
+            [role, .._] -> Result.Err("say which argument of '{event}' is {value}, like {role}:{value}")
+
+verify guessed
+    guessed(here("a"), "love", "Jan") => Result.Ok("U")
+
+fn places(book: Book, all: List<Arg>, value: String) -> List<String>
+    ? "The arguments that could be this value."
+    match all
+        [] -> []
+        [first, ..rest] -> match List.contains(kindNamed(book.kinds, first.kind), value)
+            true -> List.prepend(first.role, places(book, rest, value))
+            false -> places(book, rest, value)
+
+verify places
+    places(marriage(), [], "Ola") => []
+
+fn kindNamed(kinds: List<Kind>, name: String) -> List<String>
+    ? "The values of this kind."
+    match kinds
+        [] -> []
+        [first, ..rest] -> match first.name == name
+            true -> first.values
+            false -> kindNamed(rest, name)
+
+verify kindNamed
+    kindNamed(marriage().kinds, "U") => ["Ola", "Jan"]
+    kindNamed([], "U") => []
+
+fn argIs(at: Here, event: String, role: String, name: String, done: List<Tuple<String, String>>) -> Result<List<Tuple<String, String>>, String>
+    ? "Check one argument."
+    all = argsOf(at.book.events, event)
+    kind = kindOf(all, role)
+    value = Text.stands(name, at.vars)
+    match Bool.and(List.contains(kindNamed(at.book.kinds, kind), value), Bool.not(known(done, role)))
+        true -> Result.Ok(List.concat(done, [(role, value)]))
+        false -> match known(done, role)
+            true -> Result.Err("{role} of '{event}' is given twice")
+            false -> match position(all, role, 0) < 0
+                true -> Result.Err("'{event}' has no argument {role}")
+                false -> Result.Err("'{value}' is not a {kind}, in: {at.text}")
+
+verify argIs
+    argIs(here("a"), "love", "U", "Ola", []) => Result.Ok([("U", "Ola")])
+
+fn kindOf(all: List<Arg>, role: String) -> String
+    ? "The kind of this argument."
+    match all
+        [] -> ""
+        [first, ..rest] -> match first.role == role
+            true -> first.kind
+            false -> kindOf(rest, role)
+
+verify kindOf
+    kindOf([], "U") => ""
+
+fn argEnd(at: Here, event: String, done: List<Tuple<String, String>>, rest: List<String>) -> Result<Marks, String>
+    ? "A comma or the end."
+    match rest
+        [",", ..others] -> argsFrom(at, event, others, done)
+        [")", ..others] -> Result.Ok(Marks(all = done, rest = others))
+        _ -> Result.Err(missing(at, ")", rest))
+
+verify argEnd
+    argEnd(here("a"), "love", [], [")"]) => Result.Ok(Marks(all = [], rest = []))
+
+fn show(pieces: List<Piece>) -> String
+    ? "A name the way it is written."
+    match pieces
+        [] -> ""
+        [last] -> showOne(last)
+        [first, ..rest] -> showOne(first) + "-" + show(rest)
+
+verify show
+    show([Piece(word = "text", held = Held.Nothing), Piece(word = "of", held = Held.Of("M"))]) => "text-of(M)"
+
+fn showOne(piece: Piece) -> String
+    ? "One piece with its bracket."
+    match piece.held
+        Held.Nothing -> piece.word
+        Held.Of(value) -> "{piece.word}({value})"
+        Held.Binds(binds) -> "{piece.word}({String.join(values(binds), ", ")})"
+        Held.Param(var, _) -> "{piece.word}({var})"
+
+verify showOne
+    showOne(Piece(word = "love", held = Held.Binds([("U", "Ola")]))) => "love(Ola)"
+
+fn values(binds: List<Tuple<String, String>>) -> List<String>
+    ? "Only what they are."
+    match binds
+        [] -> []
+        [(_, value), ..rest] -> List.prepend(value, values(rest))
+
+verify values
+    values([("U", "Ola")]) => ["Ola"]
+
+fn sameShape(one: List<Piece>, two: List<Piece>) -> Bool
+    ? "The same words, with brackets in the same places."
+    match one
+        [] -> two == []
+        [first, ..rest] -> match two
+            [] -> false
+            [other, ..others] -> Bool.and(samePiece(first, other), sameShape(rest, others))
+
+verify sameShape
+    sameShape([], []) => true
+    sameShape([Piece(word = "a", held = Held.Nothing)], [Piece(word = "a", held = Held.Of("U"))]) => false
+
+fn samePiece(one: Piece, two: Piece) -> Bool
+    ? "The same word, with a bracket or without."
+    Bool.and(one.word == two.word, (one.held == Held.Nothing) == (two.held == Held.Nothing))
+
+verify samePiece
+    samePiece(Piece(word = "a", held = Held.Nothing), Piece(word = "a", held = Held.Nothing)) => true
+
+fn find(all: List<Meaning>, wanted: List<Piece>) -> Option<Meaning>
+    ? "The definition with this shape."
+    match all
+        [] -> Option.None
+        [first, ..rest] -> match sameShape(first.name, wanted)
+            true -> Option.Some(first)
+            false -> find(rest, wanted)
+
+verify find
+    find([], []) => Option.None
+
+fn findEnding(all: List<Meaning>, wanted: List<Piece>) -> Option<Meaning>
+    ? "The ending with this last piece."
+    match all
+        [] -> Option.None
+        [first, ..rest] -> match sameShape(tail(first.name), wanted)
+            true -> Option.Some(first)
+            false -> findEnding(rest, wanted)
+
+verify findEnding
+    findEnding([], []) => Option.None
+
+fn tail(pieces: List<Piece>) -> List<Piece>
+    ? "The last piece alone."
+    List.drop(pieces, List.len(pieces) - 1)
+
+verify tail
+    tail([Piece(word = "a", held = Held.Nothing), Piece(word = "b", held = Held.Nothing)]) => [Piece(word = "b", held = Held.Nothing)]
+
+fn meaning(at: Here, pieces: List<Piece>) -> Result<Expr, String>
+    ? "A word is replaced by what it means, so an answer never depends on the names the author picked."
+    match Bool.or(List.contains(at.inside, pieces), List.len(at.inside) >= 50)
+        true -> Result.Err(tooDeep(at, pieces))
+        false -> match find(at.book.words, pieces)
+            Option.Some(found) -> enter(at, pieces, found, bound(at.book, found.name, pieces, pieces)?, Option.None)
+            Option.None -> ended(at, pieces)
+
+verify meaning
+    meaning(here("a"), [Piece(word = "x", held = Held.Nothing)]) => Result.Err("I don't know the word 'x'")
+
+fn tooDeep(at: Here, pieces: List<Piece>) -> String
+    ? "Words that never end."
+    match List.contains(at.inside, pieces)
+        true -> "'{show(pieces)}' is defined through itself"
+        false -> "'{show(pieces)}' is more than 50 words deep"
+
+verify tooDeep
+    tooDeep(here("a"), []) => "'' is more than 50 words deep"
+
+fn ended(at: Here, pieces: List<Piece>) -> Result<Expr, String>
+    ? "Not a word of its own. It may be one with an ending."
+    match List.len(pieces) > 1
+        false -> unknown(at, pieces)
+        true -> match findEnding(at.book.endings, tail(pieces))
+            Option.None -> unknown(at, pieces)
+            Option.Some(found) -> onto(at, pieces, found, List.take(pieces, List.len(pieces) - 1))
+
+verify ended
+    ended(here("a"), [Piece(word = "marry", held = Held.Nothing)]) => Result.Err("'marry' is an event, not a word; say what you ask about it, like: marry ever")
+
+fn unknown(at: Here, pieces: List<Piece>) -> Result<Expr, String>
+    ? "An event on its own, or nothing we know."
+    match bare(at.book, pieces)
+        Option.Some(event) -> Result.Err("'{show(pieces)}' is an event, not a word; say what you ask about it, like: {event.name} ever")
+        Option.None -> Result.Err("I don't know the word '{show(pieces)}'")
+
+verify unknown
+    unknown(here("a"), []) => Result.Err("I don't know the word ''")
+
+fn onto(at: Here, pieces: List<Piece>, found: Meaning, base: List<Piece>) -> Result<Expr, String>
+    ? "An ending on a word or on an event."
+    middle = List.drop(List.take(found.name, List.len(found.name) - 1), 1)
+    from = person(at, found.name, base)?
+    marks = middled(at.book, middle, base, pieces)?
+    last = bound(at.book, tail(found.name), tail(pieces), pieces)?
+    enter(at, pieces, found, List.concat(last, List.concat(marks, from)), Option.Some(Sub(letter = letter(found.name), middle = wordsOf(middle), base = base)))
+
+verify onto
+    onto(here("a"), [], Meaning(name = [], text = "", line = 1), []) => Result.Err("line 1: expected more in: ")
+
+fn letter(pieces: List<Piece>) -> String
+    ? "The W or E of an ending."
+    match pieces
+        [] -> ""
+        [first, .._] -> first.word
+
+verify letter
+    letter([Piece(word = "W", held = Held.Nothing)]) => "W"
+
+fn wordsOf(pieces: List<Piece>) -> List<String>
+    ? "The names of the pieces."
+    match pieces
+        [] -> []
+        [first, ..rest] -> List.prepend(first.word, wordsOf(rest))
+
+verify wordsOf
+    wordsOf([Piece(word = "W", held = Held.Nothing)]) => ["W"]
+
+fn person(at: Here, pattern: List<Piece>, base: List<Piece>) -> Result<List<Tuple<String, String>>, String>
+    ? "E(U)-ending takes its U from love(U)."
+    match pattern
+        [first, .._] -> match first.held
+            Held.Param(var, kind) -> match bare(at.book, base)
+                Option.None -> Result.Err("'{show(base)}' is not an event, so this ending does not go on it")
+                Option.Some(event) -> personIs(event, var, letter(tail(pattern)), chosen(held(base), event.args, var, kind))
+            _ -> Result.Ok([])
+        [] -> Result.Ok([])
+
+verify person
+    person(here("a"), [], []) => Result.Ok([])
+
+fn chosen(binds: List<Tuple<String, String>>, all: List<Arg>, var: String, kind: String) -> List<String>
+    ? "The argument with this name, or else those of this kind."
+    match known(binds, var)
+        true -> [Text.stands(var, binds)]
+        false -> ofKind(binds, all, kind)
+
+verify chosen
+    chosen([("U", "Ola")], [], "U", "U") => ["Ola"]
+
+fn ofKind(binds: List<Tuple<String, String>>, all: List<Arg>, kind: String) -> List<String>
+    ? "What is given for arguments of this kind."
+    match binds
+        [] -> []
+        [(role, value), ..rest] -> match kindOf(all, role) == kind
+            true -> List.prepend(value, ofKind(rest, all, kind))
+            false -> ofKind(rest, all, kind)
+
+verify ofKind
+    ofKind([], [], "U") => []
+
+fn personIs(event: Event, var: String, end: String, found: List<String>) -> Result<List<Tuple<String, String>>, String>
+    ? "There must be exactly one."
+    match found
+        [value] -> Result.Ok([(var, value)])
+        _ -> Result.Err("the ending '-{end}' needs to know which {var}, like: {event.name}({var})-{end}")
+
+verify personIs
+    personIs(Event(name = "a", args = [], needs = "", phase = "", line = 1), "U", "ing", ["Ola"]) => Result.Ok([("U", "Ola")])
+
+fn middled(book: Book, middle: List<Piece>, base: List<Piece>, pieces: List<Piece>) -> Result<List<Tuple<String, String>>, String>
+    ? "W-of(M)-ending goes only on words with -of(...)."
+    match middle
+        [] -> Result.Ok([])
+        [first, ..rest] -> match bracket(List.drop(base, 1), first.word)
+            Held.Nothing -> Result.Err("the ending '-{letter(tail(pieces))}' goes only on words with -{first.word}(...), not on '{show(base)}'")
+            found -> Result.Ok(List.concat(boundOne(book, first.held, found, pieces)?, middled(book, rest, base, pieces)?))
+
+verify middled
+    middled(marriage(), [], [], []) => Result.Ok([])
+
+fn bracket(pieces: List<Piece>, wanted: String) -> Held
+    ? "What this piece holds."
+    match pieces
+        [] -> Held.Nothing
+        [first, ..rest] -> match first.word == wanted
+            true -> first.held
+            false -> bracket(rest, wanted)
+
+verify bracket
+    bracket([], "of") => Held.Nothing
+
+fn bound(book: Book, params: List<Piece>, got: List<Piece>, pieces: List<Piece>) -> Result<List<Tuple<String, String>>, String>
+    ? "Every name in the definition gets the value that was given."
+    match params
+        [] -> Result.Ok([])
+        [first, ..rest] -> match got
+            [] -> Result.Ok([])
+            [other, ..others] -> Result.Ok(List.concat(boundOne(book, first.held, other.held, pieces)?, bound(book, rest, others, pieces)?))
+
+verify bound
+    bound(marriage(), [], [], []) => Result.Ok([])
+
+fn boundOne(book: Book, param: Held, value: Held, pieces: List<Piece>) -> Result<List<Tuple<String, String>>, String>
+    ? "One name, one value of the right kind."
+    match param
+        Held.Param(var, kind) -> match value
+            Held.Of(what) -> match List.contains(kindNamed(book.kinds, kind), what)
+                true -> Result.Ok([(var, what)])
+                false -> Result.Err("'{what}' is not a {kind}, in: {show(pieces)}")
+            _ -> Result.Err("expected one {kind} in: {show(pieces)}")
+        _ -> Result.Ok([])
+
+verify boundOne
+    boundOne(marriage(), Held.Param("a", "U"), Held.Of("Ola"), []) => Result.Ok([("a", "Ola")])
+
+fn enter(at: Here, pieces: List<Piece>, found: Meaning, vars: List<Tuple<String, String>>, sub: Option<Sub>) -> Result<Expr, String>
+    ? "Read the definition, knowing what its names stand for."
+    lined(found.line, whole(Here(book = at.book, vars = vars, sub = sub, inside = List.prepend(pieces, at.inside), text = found.text)))
+
+verify enter
+    enter(here("a"), [], Meaning(name = [], text = "marry ever", line = 1), [], Option.None) => Result.Ok(Expr.Since([Match(event = "marry", binds = [])], []))
+
+fn lined(line: Int, result: Result<Expr, String>) -> Result<Expr, String>
+    ? "Say in which line it went wrong, unless that is already said."
+    match result
+        Result.Ok(_) -> result
+        Result.Err(why) -> match String.startsWith(why, "line ")
+            true -> result
+            false -> Result.Err("line {line}: {why}")
+
+verify lined
+    lined(3, Result.Err("no")) => Result.Err("line 3: no")
+    lined(3, Result.Err("line 1: no")) => Result.Err("line 1: no")
+
+fn definition(kinds: List<Kind>, text: String) -> Result<List<Piece>, String>
+    ? "The left side of a definition. (a:U) names the argument a."
+    defined(kinds, Text.words(text)?, [], text)
+
+verify definition
+    definition(marriage().kinds, "text-of(a:U)") => Result.Ok([Piece(word = "text", held = Held.Nothing), Piece(word = "of", held = Held.Param("a", "U"))])
+    definition([], "x(M)") => Result.Err("'M' is not a kind")
+
+fn defined(kinds: List<Kind>, tokens: List<String>, done: List<Piece>, text: String) -> Result<List<Piece>, String>
+    ? "Piece by piece."
+    match tokens
+        [] -> Result.Err("expected more in: {text}")
+        [first, "(", var, ":", kind, ")", ..rest] -> defining(kinds, hold(joined(done, first), Held.Param(var, kind)), kind, rest, text)
+        [first, "(", kind, ")", ..rest] -> defining(kinds, hold(joined(done, first), Held.Param(kind, kind)), kind, rest, text)
+        [first, ..rest] -> defining(kinds, joined(done, first), "", rest, text)
+
+verify defined
+    defined([], [], [], "a") => Result.Err("expected more in: a")
+
+fn defining(kinds: List<Kind>, done: List<Piece>, kind: String, rest: List<String>, text: String) -> Result<List<Piece>, String>
+    ? "Check the kind and see if the name goes on."
+    match Bool.or(kind == "", isKind(kinds, kind))
+        false -> Result.Err("'{kind}' is not a kind")
+        true -> match rest
+            [] -> Result.Ok(done)
+            [next, .._] -> match ending(next)
+                true -> defined(kinds, rest, done, text)
+                false -> Result.Err("I don't understand '{next}' in: {text}")
+
+verify defining
+    defining([], [], "", ["x"], "a x") => Result.Err("I don't understand 'x' in: a x")
+
+fn isKind(kinds: List<Kind>, wanted: String) -> Bool
+    ? "Is there such a kind?"
+    match kinds
+        [] -> false
+        [first, ..rest] -> Bool.or(first.name == wanted, isKind(rest, wanted))
+
+verify isKind
+    isKind(marriage().kinds, "U") => true
+    isKind([], "U") => false

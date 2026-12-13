@@ -1,0 +1,330 @@
+module Text
+    intent =
+        "The first step of reading a .pomny file: lines, blocks and words."
+    exposes [Line, lines, words, isWord, isNumber, isName, reserved, firstOf, split, fill, stands]
+    effects []
+
+record Line
+    number: Int
+    key: String
+    text: String
+    phase: String
+
+record Block
+    section: Int
+    phase: String
+    key: String
+
+fn isNumber(text: String) -> Bool
+    ? "Only digits."
+    Bool.and(String.len(text) > 0, digits(String.chars(text)))
+
+verify isNumber
+    isNumber("12") => true
+    isNumber("") => false
+    isNumber("1a") => false
+
+fn digits(chars: List<String>) -> Bool
+    ? "Are all of these digits?"
+    match chars
+        [] -> true
+        [first, ..rest] -> Bool.and(String.contains("0123456789", first), digits(rest))
+
+verify digits
+    digits(["1", "x"]) => false
+
+fn isWord(char: String) -> Bool
+    ? "A letter of any alphabet, a digit or _."
+    match String.contains("0123456789_", char)
+        true -> char != ""
+        false -> String.toLower(char) != String.toUpper(char)
+
+verify isWord
+    isWord("ż") => true
+    isWord("-") => false
+    isWord("") => false
+
+fn isName(text: String) -> Bool
+    ? "One word without dashes."
+    Bool.and(String.len(text) > 0, allWord(String.chars(text)))
+
+verify isName
+    isName("love") => true
+    isName("love-ing") => false
+
+fn allWord(chars: List<String>) -> Bool
+    ? "Are all of these parts of a word?"
+    match chars
+        [] -> true
+        [first, ..rest] -> Bool.and(isWord(first), allWord(rest))
+
+verify allWord
+    allWord(["a", " "]) => false
+
+fn reserved(name: String) -> Bool
+    ? "Words the language keeps for itself."
+    List.contains(["last", "since", "ever", "if", "while", "visible", "and", "or", "not", "is", "surely", "maybe", "number", "sum", "of", "with", "over", "so", "far", "each", "highest", "gap", "new", "like", "until", "always", "apart", "still", "possible"], name)
+
+verify reserved
+    reserved("ever") => true
+    reserved("love") => false
+
+fn firstOf(parts: List<String>) -> String
+    ? "The first one, empty when there is none."
+    match parts
+        [] -> ""
+        [first, ..rest] -> first
+
+verify firstOf
+    firstOf([]) => ""
+    firstOf(["a", "b"]) => "a"
+
+fn split(text: String, mark: String) -> Tuple<String, String>
+    ? "What stands before the first mark and what stands after it, trimmed."
+    match String.split(text, mark)
+        [] -> ("", "")
+        [first, ..rest] -> (String.trim(first), String.trim(String.join(rest, mark)))
+
+verify split
+    split("a = b = c", "=") => ("a", "b = c")
+    split("a", "=") => ("a", "")
+
+fn fill(text: String, vars: List<Tuple<String, String>>) -> String
+    ? "A question with the names in it replaced by what they stand for."
+    fillFrom(String.chars(text), "", "", vars)
+
+verify fill
+    fill("love U ever, pay-to(U)", [("U", "Ola")]) => "love Ola ever, pay-to(Ola)"
+    fill("U of last love U:x", [("U", "Ola")]) => "U of last love U:x"
+    fill("U-x x-U", [("U", "Ola")]) => "U-x x-U"
+
+fn fillFrom(chars: List<String>, word: String, done: String, vars: List<Tuple<String, String>>) -> String
+    ? "Collect one word at a time."
+    match chars
+        [] -> done + named(word, chars, vars)
+        [first, ..rest] -> match Bool.or(isWord(first), first == "-")
+            true -> fillFrom(rest, word + first, done, vars)
+            false -> fillFrom(rest, "", done + named(word, chars, vars) + first, vars)
+
+verify fillFrom
+    fillFrom(["U"], "", "", [("U", "Jan")]) => "Jan"
+
+fn named(word: String, next: List<String>, vars: List<Tuple<String, String>>) -> String
+    ? "What this word stands for here. The name of an argument stays: U of, U:"
+    match Bool.or(firstOf(next) == ":", ofNext(String.join(List.take(next, 4), "")))
+        true -> word
+        false -> stands(word, vars)
+
+verify named
+    named("U", [":", "x"], [("U", "Jan")]) => "U"
+    named("U", [], [("U", "Jan")]) => "Jan"
+
+fn ofNext(text: String) -> Bool
+    ? "Does it go on with the word of?"
+    Bool.and(String.startsWith(text, " of"), Bool.not(isWord(String.slice(text, 3, 4))))
+
+verify ofNext
+    ofNext(" of ") => true
+    ofNext(" off") => false
+
+fn stands(word: String, vars: List<Tuple<String, String>>) -> String
+    ? "The value of this name, or the name itself."
+    match vars
+        [] -> word
+        [(name, value), ..rest] -> match name == word
+            true -> value
+            false -> stands(word, rest)
+
+verify stands
+    stands("a", [("b", "1"), ("a", "2")]) => "2"
+
+fn words(text: String) -> Result<List<String>, String>
+    ? "The words and signs of one expression."
+    scan(String.chars(text), "", [], String.trim(text))
+
+verify words
+    words("a >= (b-c)") => Result.Ok(["a", ">=", "(", "b-c", ")"])
+    words("text-of(M)-to(U)") => Result.Ok(["text-of", "(", "M", ")", "-to", "(", "U", ")"])
+    words("a - b") => Result.Ok(["a", "-", "b"])
+    words("a ? b") => Result.Err("unexpected '?' in: a ? b")
+
+fn scan(chars: List<String>, word: String, done: List<String>, text: String) -> Result<List<String>, String>
+    ? "One sign at a time. The words found so far are kept newest first."
+    match chars
+        [] -> Result.Ok(List.reverse(ended(word, done)))
+        [first, ..rest] -> match isWord(first)
+            true -> scan(rest, word + first, done, text)
+            false -> sign(first, rest, word, done, text)
+
+verify scan
+    scan([], "a", [], "a") => Result.Ok(["a"])
+
+fn ended(word: String, done: List<String>) -> List<String>
+    ? "The word is over."
+    match word
+        "" -> done
+        _ -> List.prepend(word, done)
+
+verify ended
+    ended("", ["a"]) => ["a"]
+
+fn sign(first: String, rest: List<String>, word: String, done: List<String>, text: String) -> Result<List<String>, String>
+    ? "A sign that is not a part of a word, or a dash inside one."
+    match first
+        " " -> scan(rest, "", ended(word, done), text)
+        "-" -> dash(rest, word, done, text)
+        _ -> match List.contains([">", "<"], first)
+            true -> compared(first, rest, ended(word, done), text)
+            false -> single(first, rest, ended(word, done), text)
+
+verify sign
+    sign("(", [], "a", [], "a(") => Result.Ok(["a", "("])
+
+fn single(first: String, rest: List<String>, done: List<String>, text: String) -> Result<List<String>, String>
+    ? "A sign of its own."
+    match String.contains("+(),:", first)
+        true -> scan(rest, "", List.prepend(first, done), text)
+        false -> Result.Err("unexpected '{first}' in: {text}")
+
+verify single
+    single("!", [], [], "!") => Result.Err("unexpected '!' in: !")
+
+fn compared(first: String, rest: List<String>, done: List<String>, text: String) -> Result<List<String>, String>
+    ? "< or <=, > or >="
+    match rest
+        ["=", ..more] -> scan(more, "", List.prepend(first + "=", done), text)
+        _ -> scan(rest, "", List.prepend(first, done), text)
+
+verify compared
+    compared("<", ["="], [], "<=") => Result.Ok(["<="])
+
+fn dash(rest: List<String>, word: String, done: List<String>, text: String) -> Result<List<String>, String>
+    ? "A dash before a letter belongs to the word."
+    match isWord(firstOf(rest))
+        true -> scan(rest, word + "-", done, text)
+        false -> scan(rest, "", List.prepend("-", ended(word, done)), text)
+
+verify dash
+    dash(["b"], "a", [], "a-b") => Result.Ok(["a-b"])
+
+fn lines(source: String) -> Result<List<Line>, String>
+    ? "Every line that says something, with the heading it belongs to."
+    gather(String.split(source, "\n"), 1, Block(section = -1, phase = "", key = ""), [])
+
+verify lines
+    lines("happen a -- x\n\nuntil a\n  ask\n    u : b") => Result.Ok([Line(number = 1, key = "happen", text = "a", phase = ""), Line(number = 5, key = "ask", text = "u : b", phase = "a")])
+    lines("hapen a") => Result.Err("line 1: I don't know 'hapen'; a line starts with kind, apart, happen, word, ending, ask, until or always")
+
+fn gather(raw: List<String>, number: Int, block: Block, done: List<Line>) -> Result<List<Line>, String>
+    ? "Line by line. The lines found so far are kept newest first."
+    match raw
+        [] -> Result.Ok(List.reverse(done))
+        [first, ..rest] -> read(clean(first), rest, number, block, done)
+
+verify gather
+    gather([], 1, Block(section = -1, phase = "", key = ""), []) => Result.Ok([])
+
+fn clean(raw: String) -> String
+    ? "Without the comment and without spaces at the end."
+    text = String.replace(String.replace(firstOf(String.split(raw, "--")), "\t", "    "), "\r", "")
+    String.slice(text, 0, indent(text) + String.len(String.trim(text)))
+
+verify clean
+    clean("  a b  -- c") => "  a b"
+
+fn indent(text: String) -> Int
+    ? "How many spaces it starts with."
+    spaces(String.chars(text), 0)
+
+verify indent
+    indent("  a b") => 2
+
+fn spaces(chars: List<String>, count: Int) -> Int
+    ? "Count the spaces in front."
+    match chars
+        [" ", ..rest] -> spaces(rest, count + 1)
+        _ -> count
+
+verify spaces
+    spaces([" ", "a", " "], 0) => 1
+
+fn read(text: String, rest: List<String>, number: Int, block: Block, done: List<Line>) -> Result<List<Line>, String>
+    ? "One line without its comment."
+    match String.trim(text)
+        "" -> gather(rest, number + 1, block, done)
+        _ -> match opens(text)
+            true -> gather(rest, number + 1, Block(section = 0, phase = untilWhat(text), key = ""), done)
+            false -> inside(text, rest, number, place(block, indent(text)), done)
+
+verify read
+    read("", [], 1, Block(section = -1, phase = "", key = ""), []) => Result.Ok([])
+
+fn opens(text: String) -> Bool
+    ? "Is it until X or always?"
+    Bool.or(text == "always", untilWhat(text) != "")
+
+verify opens
+    opens("always") => true
+    opens("  always") => false
+    opens("until a b") => false
+
+fn untilWhat(text: String) -> String
+    ? "The event after until, empty when this is something else."
+    match String.split(text, " ")
+        ["until", name] -> whenName(name)
+        _ -> ""
+
+verify untilWhat
+    untilWhat("until leave") => "leave"
+
+fn whenName(name: String) -> String
+    ? "The name, when it is one."
+    match isName(name)
+        true -> name
+        false -> ""
+
+verify whenName
+    whenName("a-b") => ""
+
+fn place(block: Block, depth: Int) -> Block
+    ? "A line without indentation ends every section. The first line of a section says how deep it is."
+    match depth == 0
+        true -> Block(section = -1, phase = "", key = "")
+        false -> match block.section == 0
+            true -> Block.update(block, section = depth)
+            false -> block
+
+verify place
+    place(Block(section = 0, phase = "a", key = ""), 2).section => 2
+
+fn inside(text: String, rest: List<String>, number: Int, block: Block, done: List<Line>) -> Result<List<Line>, String>
+    ? "Take the section's own indentation away."
+    match indent(text) < block.section
+        true -> Result.Err("line {number}: this line is indented less than the rest of its section")
+        false -> level(String.slice(text, Int.max(block.section, 0), String.len(text)), rest, number, block, done)
+
+verify inside
+    inside(" a", [], 3, Block(section = 2, phase = "", key = ""), []) => Result.Err("line 3: this line is indented less than the rest of its section")
+
+fn level(text: String, rest: List<String>, number: Int, block: Block, done: List<Line>) -> Result<List<Line>, String>
+    ? "A heading, or a line under one."
+    match indent(text) == 0
+        true -> heading(split(text, " "), rest, number, block, done)
+        false -> match block.key
+            "" -> Result.Err("line {number}: this line is indented, but nothing above it opens a block")
+            _ -> gather(rest, number + 1, block, List.prepend(Line(number = number, key = block.key, text = String.trim(text), phase = block.phase), done))
+
+verify level
+    level("  a", [], 2, Block(section = -1, phase = "", key = ""), []) => Result.Err("line 2: this line is indented, but nothing above it opens a block")
+
+fn heading(parts: Tuple<String, String>, rest: List<String>, number: Int, block: Block, done: List<Line>) -> Result<List<Line>, String>
+    ? "A heading alone opens a block, a heading with something after it is a whole line."
+    match parts
+        (key, text) -> match List.contains(["kind", "happen", "word", "ending", "ask", "apart"], key)
+            false -> Result.Err("line {number}: I don't know '{key}'; a line starts with kind, apart, happen, word, ending, ask, until or always")
+            true -> match text
+                "" -> gather(rest, number + 1, Block.update(block, key = key), done)
+                _ -> gather(rest, number + 1, Block.update(block, key = ""), List.prepend(Line(number = number, key = key, text = text, phase = block.phase), done))
+
+verify heading
+    heading(("kind", "A"), [], 1, Block(section = -1, phase = "", key = ""), []) => Result.Ok([Line(number = 1, key = "kind", text = "A", phase = "")])

@@ -151,7 +151,7 @@ class Program:
         elif key == "happen":
             self._declare_event(text, phase)
         elif key == "apart":
-            m = re.fullmatch(r"(\w+) until (\w+)", text)
+            m = re.fullmatch(r"(\w+) +until +(\w+)", text)
             if not m or self.apart:
                 raise PomnyError("write it once, as: apart KIND until EVENT")
             self.apart, self.sync = m[1], m[2]
@@ -322,7 +322,7 @@ class Program:
                 for item in self._split(items):
                     for person in self.kinds.get(who, [who]):
                         env = {who: person} if who in self.kinds else {}
-                        m = re.match(r"each (\w+)\s*:\s*(.*)", item)
+                        m = re.match(r"each +(\w+)\s*:\s*(.*)", item)
                         if item.startswith("each ") and (not m or m[1] not in self.kinds or m[1] in self.open):
                             raise PomnyError("'each' looks like this: each KIND: question about KIND")
                         for v in self.kinds[m[1]] if m else [None]:

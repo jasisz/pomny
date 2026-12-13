@@ -361,7 +361,7 @@ Pomny is an alpha. The engine is written in Python because the meaning still cha
 - Aver also finds the situations of such a program itself. Finding them is not proved, but a small check accepts or rejects the result, and the check is.
 - Sums read from memory are the same as those read from the full history. This part is not connected to the rest yet.
 
-Nothing is proved about the Python engine or about the translation from `.pomny` files, which are only tested. Numbers, things made with `new`, questions that end with `until` and more than two people `apart` are not in Aver yet, and Python still reads the `.pomny` files.
+Nothing is proved about the Python engine or about reading `.pomny` files, which are only tested. Aver has a reader of its own for the programs it can run. Numbers, things made with `new`, questions that end with `until` and more than two people `apart` are not in Aver yet.
 
 There is no saving to disk and no network. Pomny simulates both sides of a missing link in one process. Memory is not promised to be minimal, and it can grow with the number of live things and the length of their texts.
 

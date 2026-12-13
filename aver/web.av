@@ -1,0 +1,101 @@
+module Web
+    intent =
+        "What the page runs: a program in, all its situations out, one thing on a line."
+        "The page only draws them and follows the arrows."
+    exposes [main]
+    depends [Find, Glue, Lives, Reader]
+    effects [Console.print, Disk.readText]
+
+fn main() -> Unit
+    ? "The page hands the program over as a file."
+    ! [Console.print, Disk.readText]
+    begin(Result.withDefault(Disk.readText("program.pomny"), ""))
+
+fn begin(text: String) -> Unit
+    ? "Read it, or say what is wrong."
+    ! [Console.print]
+    match Reader.read(text)
+        Result.Err(why) -> Console.print("error " + why)
+        Result.Ok(page) -> found(page, Find.derive(page.program))
+
+fn found(page: Reader.Page, result: Result<Find.Small, String>) -> Unit
+    ? "The names first, then the situations."
+    ! [Console.print]
+    match result
+        Result.Err(why) -> Console.print("error " + why)
+        Result.Ok(small) -> lines(List.concat(names(page), List.prepend("start {small.start}", situations(small.rows))))
+
+fn lines(all: List<String>) -> Unit
+    ? "Line by line."
+    ! [Console.print]
+    match all
+        [] -> Unit
+        [first, ..rest] -> line(first, rest)
+
+fn line(first: String, rest: List<String>) -> Unit
+    ? "One line and the others."
+    ! [Console.print]
+    Console.print(first)
+    lines(rest)
+
+fn names(page: Reader.Page) -> List<String>
+    ? "People, questions and buttons."
+    List.concat(people(page.people), List.concat(asks(page.asked), buttons(page.buttons)))
+
+verify names
+    names(Reader.Page(program = Lives.Program(places = 0, acts = [], asked = []), buttons = [Reader.Button(name = "love Ola", who = "Ola", needs = "not a")], asked = [Reader.Asked(who = "Ola", text = "a")], people = ["Ola"])) => ["person Ola", "ask Ola|a", "button Ola|love Ola|not a"]
+
+fn people(all: List<String>) -> List<String>
+    ? "Everyone with a screen."
+    match all
+        [] -> []
+        [first, ..rest] -> List.prepend("person " + first, people(rest))
+
+verify people
+    people(["Ola"]) => ["person Ola"]
+
+fn asks(all: List<Reader.Asked>) -> List<String>
+    ? "What they ask."
+    match all
+        [] -> []
+        [first, ..rest] -> List.prepend("ask {first.who}|{first.text}", asks(rest))
+
+verify asks
+    asks([Reader.Asked(who = "Ola", text = "a")]) => ["ask Ola|a"]
+
+fn buttons(all: List<Reader.Button>) -> List<String>
+    ? "What can be done."
+    match all
+        [] -> []
+        [first, ..rest] -> List.prepend("button {first.who}|{first.name}|{first.needs}", buttons(rest))
+
+verify buttons
+    buttons([Reader.Button(name = "meet", who = "", needs = "")]) => ["button |meet|"]
+
+fn situations(rows: List<Glue.Row>) -> List<String>
+    ? "What shows in each, and where every event leads."
+    match rows
+        [] -> []
+        [first, ..rest] -> List.prepend("situation {bits(first.shows)}{ways(first.ways)}", situations(rest))
+
+verify situations
+    situations([Glue.Row(shows = [true, false], ways = [Glue.Way(event = 0, target = 2)])]) => ["situation 10 0>2"]
+
+fn bits(all: List<Bool>) -> String
+    ? "Yes and no as 1 and 0."
+    match all
+        [] -> ""
+        [true, ..rest] -> "1" + bits(rest)
+        [false, ..rest] -> "0" + bits(rest)
+
+verify bits
+    bits([true, false]) => "10"
+
+fn ways(all: List<Glue.Way>) -> String
+    ? "Where every event leads."
+    match all
+        [] -> ""
+        [way, ..rest] -> " {way.event}>{way.target}" + ways(rest)
+
+verify ways
+    ways([Glue.Way(event = 1, target = 3)]) => " 1>3"
