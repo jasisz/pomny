@@ -336,7 +336,7 @@ You need [Aver](https://github.com/jasisz/aver) 0.39 or later. Run these from th
 ./pomny situations program.pomny
 ```
 
-Bigger programs take a while to start this way: about six seconds for the love story and twenty for `chat_offline`. In the browser the same engine is much faster.
+Bigger programs take a while to start this way: about twelve seconds for the love story and twenty for `chat_offline`. In the browser the same engine is much faster.
 
 A second, slow implementation in `aver/judge.av` keeps every event and tries every order. The tests compare the engine's answers with it, on random programs and on the examples:
 
@@ -372,7 +372,7 @@ Other pieces are just as old. Reading facts off events goes back to the [event c
 Pomny is an alpha, and the language may still change. It is written in [Aver](https://github.com/jasisz/aver), a language with laws the compiler can prove. Some of the engine in [`aver/`](aver) is proved:
 
 - The core covers yes/no words, last values, `if`, `surely` and `maybe`, and any number of people who live `apart` and meet as often as they like. For every program in it, and whatever happens, forgetting changes nothing: the answers and the allowed events are the same as with the full history.
-- Finding the situations is not proved, but a small check accepts or rejects the result, and the check is. A program whose questions have nothing to do with each other is split into parts first. Every part is checked, but putting them back together is only tested.
+- Finding the situations is not proved, but a small check accepts or rejects the result, and the check is. A program whose questions have nothing to do with each other is split into parts first. The check covers that too: the parts together say exactly what the whole program would.
 - Sums read from memory are the same as those read from the full history. This part is not connected to the rest yet.
 
 The rest is only tested: reading `.pomny` files, `still possible`, numbers and texts in a whole program, things made with `new` and questions that end with `until`.
