@@ -1,0 +1,84 @@
+module Play
+    intent =
+        "Runs a Pomny program of yes/no words on the proved core."
+        "A program is data: when each event is allowed, and what is asked. Events are numbered from 0."
+    exposes [Program, World, begin, step, answers, may]
+    depends [Forget]
+    effects []
+
+record Program
+    allowed: List<Forget.Word>
+    asked: List<Forget.Word>
+
+record World
+    allowed: List<Forget.Memory>
+    asked: List<Forget.Memory>
+
+fn begin(program: Program) -> World
+    ? "Nothing has happened yet."
+    World(allowed = blanks(program.allowed), asked = blanks(program.asked))
+
+verify begin
+    begin(Program(allowed = [], asked = [Forget.Word.Since([0], [1])])) => World(allowed = [], asked = [Forget.Memory.Bit(false)])
+
+fn blanks(words: List<Forget.Word>) -> List<Forget.Memory>
+    ? "A blank memory for every word."
+    match words
+        [] -> []
+        [word, ..rest] -> List.prepend(Forget.blank(word), blanks(rest))
+
+verify blanks
+    blanks([Forget.Word.Since([0], [1])]) => [Forget.Memory.Bit(false)]
+
+fn notices(words: List<Forget.Word>, memories: List<Forget.Memory>, event: Int) -> List<Forget.Memory>
+    ? "Every memory takes note of the event."
+    match (words, memories)
+        ([word, ..others], [memory, ..rest]) -> List.prepend(Forget.notice(word, memory, event), notices(others, rest, event))
+        (_, _) -> []
+
+verify notices
+    notices([Forget.Word.Since([0], [1])], [Forget.Memory.Bit(false)], 0) => [Forget.Memory.Bit(true)]
+
+fn reads(words: List<Forget.Word>, memories: List<Forget.Memory>) -> List<Bool>
+    ? "The answer to every word."
+    match (words, memories)
+        ([word, ..others], [memory, ..rest]) -> List.prepend(Forget.answer(word, memory), reads(others, rest))
+        (_, _) -> []
+
+verify reads
+    reads([Forget.Word.Since([0], [1])], [Forget.Memory.Bit(true)]) => [true]
+
+fn may(program: Program, world: World, event: Int) -> Bool
+    ? "Is this event allowed now?"
+    nth(reads(program.allowed, world.allowed), event)
+
+verify may
+    may(Program(allowed = [Forget.Word.Since([0], [1])], asked = []), World(allowed = [Forget.Memory.Bit(true)], asked = []), 0) => true
+
+fn nth(values: List<Bool>, at: Int) -> Bool
+    ? "The answer at this place, no when there is none."
+    match values
+        [] -> false
+        [first, ..rest] -> match at == 0
+            true -> first
+            false -> nth(rest, at - 1)
+
+verify nth
+    nth([false, true], 1) => true
+    nth([false], 5) => false
+
+fn step(program: Program, world: World, event: Int) -> World
+    ? "The world after an event. An event that is not allowed changes nothing."
+    match may(program, world, event)
+        false -> world
+        true -> World(allowed = notices(program.allowed, world.allowed, event), asked = notices(program.asked, world.asked, event))
+
+verify step
+    step(Program(allowed = [], asked = []), World(allowed = [], asked = []), 0) => World(allowed = [], asked = [])
+
+fn answers(program: Program, world: World) -> List<Bool>
+    ? "What can be known now."
+    reads(program.asked, world.asked)
+
+verify answers
+    answers(Program(allowed = [], asked = [Forget.Word.Since([0], [1])]), World(allowed = [], asked = [Forget.Memory.Bit(true)])) => [true]
