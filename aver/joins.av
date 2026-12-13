@@ -2,7 +2,7 @@ module Joins
     intent =
         "A meeting: two lives, every order, every past."
         "What may be true afterwards does not depend on what each of us had already forgotten."
-    exposes [joined, meeting]
+    exposes [joined, meeting, metAfter]
     depends [Apart, Surely, Empty, Pasts]
     effects []
 
@@ -521,3 +521,95 @@ verify meeting law ofSquashed
     because Pasts.within(meeting(Apart.trim(mine, []), Apart.trim(yours, []), pasts), meeting(Empty.kept(Apart.trim(mine, [])), Empty.kept(Apart.trim(yours, [])), pasts))
     using [meeting.withEmptyDays, meeting.withoutEmptyDays, meeting.trimmed, Empty.squash.isTrimmed]
     Pasts.alike(meeting(Empty.squash(mine), Empty.squash(yours), pasts), meeting(mine, yours, pasts)) => true
+
+verify joined law trimmedLife
+    given mine: List<List<Apart.Write>> = [[], busy()]
+    given store: List<Int> = [[], [7, 8, 9]]
+    given place: Int = [0, 1]
+    induction store
+    using [Apart.trim.readsTheSame]
+    Pasts.over(Apart.trim(mine, []), store, place) => Pasts.over(mine, store, place)
+
+verify joined law trimmedLives
+    given mine: List<List<Apart.Write>> = [[], busy()]
+    given pasts: List<List<Int>> = [[], [[7, 8, 9], [1, 2, 3]]]
+    induction pasts
+    using [joined.trimmedLife]
+    Pasts.overAll(Apart.trim(mine, []), pasts) => Pasts.overAll(mine, pasts)
+
+verify joined law squashed
+    given mine: List<List<Apart.Write>> = [[], busy()]
+    given pasts: List<List<Int>> = [[], [[7, 8, 9], [1, 2, 3]]]
+    using [joined.trimmedLives, joined.kept, Empty.squash.isTrimmed]
+    Pasts.overAll(Empty.squash(mine), pasts) => Pasts.overAll(mine, pasts)
+
+fn widerSteps(orders: List<List<Bool>>, mine: List<List<Apart.Write>>, yours: List<List<Apart.Write>>, known: List<List<Int>>, pasts: List<List<Int>>) -> Bool
+    ? "The reason, order by order."
+    match orders
+        [] -> true
+        [order, ..rest] -> Bool.and(Bool.and(Pasts.moved(Apart.written(Apart.weave(order, mine, yours)), known, pasts), Pasts.both(Pasts.overAll(Apart.written(Apart.weave(order, mine, yours)), known), joined(rest, mine, yours, known), Pasts.overAll(Apart.written(Apart.weave(order, mine, yours)), pasts), joined(rest, mine, yours, pasts))), widerSteps(rest, mine, yours, known, pasts))
+
+verify widerSteps law always
+    given orders: List<List<Bool>> = [[], [[true], [true, false, true]]]
+    given mine: List<List<Apart.Write>> = [[], busy()]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [Apart.Write(place = 0, value = 0)]]]
+    given known: List<List<Int>> = [[], [[1, 2, 3], [7, 8, 9], [1, 2, 3]]]
+    given pasts: List<List<Int>> = [[], [[7, 8, 9], [1, 2, 3]]]
+    induction orders
+    using [Pasts.moved.always, Pasts.both.always]
+    widerSteps(orders, mine, yours, known, pasts) holds
+
+fn wider(orders: List<List<Bool>>, mine: List<List<Apart.Write>>, yours: List<List<Apart.Write>>, known: List<List<Int>>, pasts: List<List<Int>>) -> Bool
+    ? "More pasts before a meeting, more pasts after it."
+    match Bool.and(Pasts.within(known, pasts), widerSteps(orders, mine, yours, known, pasts))
+        false -> true
+        true -> Pasts.within(joined(orders, mine, yours, known), joined(orders, mine, yours, pasts))
+
+verify wider law always
+    given orders: List<List<Bool>> = [[], [[true], [true, false, true]]]
+    given mine: List<List<Apart.Write>> = [[], busy()]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [Apart.Write(place = 0, value = 0)]]]
+    given known: List<List<Int>> = [[], [[1, 2, 3], [7, 8, 9], [1, 2, 3]]]
+    given pasts: List<List<Int>> = [[], [[7, 8, 9], [1, 2, 3]]]
+    induction orders
+    using []
+    wider(orders, mine, yours, known, pasts) holds
+
+fn metAlike(mine: List<List<Apart.Write>>, yours: List<List<Apart.Write>>, known: List<List<Int>>, pasts: List<List<Int>>) -> Bool
+    ? "The same pasts before a meeting, the same pasts after it."
+    match Pasts.alike(known, pasts)
+        false -> true
+        true -> Pasts.alike(meeting(mine, yours, known), meeting(mine, yours, pasts))
+
+verify metAlike law always
+    given mine: List<List<Apart.Write>> = [[], busy()]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [Apart.Write(place = 0, value = 0)]]]
+    given known: List<List<Int>> = [[], [[1, 2, 3], [7, 8, 9], [1, 2, 3]]]
+    given pasts: List<List<Int>> = [[], [[7, 8, 9], [1, 2, 3]]]
+    because widerSteps(Surely.orders(mine, yours), mine, yours, known, pasts)
+    because widerSteps(Surely.orders(mine, yours), mine, yours, pasts, known)
+    because wider(Surely.orders(mine, yours), mine, yours, known, pasts)
+    because wider(Surely.orders(mine, yours), mine, yours, pasts, known)
+    using [widerSteps.always, wider.always]
+    metAlike(mine, yours, known, pasts) holds
+
+fn metAfter(writes: List<Apart.Write>, mine: List<List<Apart.Write>>, yours: List<List<Apart.Write>>, known: List<List<Int>>, pasts: List<List<Int>>) -> Bool
+    ? "What the engine does at a meeting, and what the whole history says, allow the same pasts."
+    match Pasts.alike(known, pasts)
+        false -> true
+        true -> Pasts.alike(Pasts.once(Pasts.overAll([writes], meeting(Empty.squash(mine), Empty.squash(yours), known))), Pasts.overAll([writes], meeting(mine, yours, pasts)))
+
+verify metAfter law always
+    given writes: List<Apart.Write> = [[], [Apart.Write(place = 2, value = 0)]]
+    given mine: List<List<Apart.Write>> = [[], busy()]
+    given yours: List<List<Apart.Write>> = [[], [[Apart.Write(place = 1, value = 0)], [Apart.Write(place = 0, value = 0)]]]
+    given known: List<List<Int>> = [[], [[1, 2, 3], [7, 8, 9], [1, 2, 3]]]
+    given pasts: List<List<Int>> = [[], [[7, 8, 9], [1, 2, 3]]]
+    because metAlike(mine, yours, known, pasts)
+    because Pasts.alike(meeting(Empty.squash(mine), Empty.squash(yours), known), meeting(mine, yours, known))
+    because Pasts.linkedUp(meeting(Empty.squash(mine), Empty.squash(yours), known), meeting(mine, yours, known), meeting(mine, yours, pasts))
+    because Pasts.movedAlike([writes], meeting(Empty.squash(mine), Empty.squash(yours), known), meeting(mine, yours, pasts))
+    because Pasts.alike(Pasts.once(Pasts.overAll([writes], meeting(Empty.squash(mine), Empty.squash(yours), known))), Pasts.overAll([writes], meeting(Empty.squash(mine), Empty.squash(yours), known)))
+    because Pasts.linkedUp(Pasts.once(Pasts.overAll([writes], meeting(Empty.squash(mine), Empty.squash(yours), known))), Pasts.overAll([writes], meeting(Empty.squash(mine), Empty.squash(yours), known)), Pasts.overAll([writes], meeting(mine, yours, pasts)))
+    using [metAlike.always, meeting.ofSquashed, Pasts.linkedUp.always, Pasts.movedAlike.always, Pasts.once.alike]
+    metAfter(writes, mine, yours, known, pasts) holds
