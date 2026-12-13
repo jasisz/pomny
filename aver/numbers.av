@@ -1,0 +1,236 @@
+module Numbers
+    intent =
+        "Numbers in Pomny: the last amount, a running sum, and what you get by adding and taking away."
+        "total reads the whole history. count reads only the memory. The laws say they agree."
+    exposes [Event, Amount, Memory, total, count, blank, notice, recall]
+    effects []
+
+record Event
+    kind: Int
+    amount: Int
+
+type Amount
+    Last(Int)
+    Sum(Int)
+    SumSince(Int, Int)
+    Plus(Amount, Amount)
+    Minus(Amount, Amount)
+
+type Memory
+    Kept(Option<Int>)
+    Pair(Memory, Memory)
+
+fn latest(kind: Int, past: List<Event>) -> Option<Int>
+    ? "The amount of the newest event of this kind. The past is listed from the newest event."
+    match past
+        [] -> Option.None
+        [event, ..older] -> match event.kind == kind
+            true -> Option.Some(event.amount)
+            false -> latest(kind, older)
+
+verify latest
+    latest(1, [Event(kind = 2, amount = 9), Event(kind = 1, amount = 5), Event(kind = 1, amount = 4)]) => Option.Some(5)
+    latest(1, []) => Option.None
+
+fn replaced(kind: Int, event: Event, before: Option<Int>) -> Option<Int>
+    ? "What one event does to a last."
+    match event.kind == kind
+        true -> Option.Some(event.amount)
+        false -> before
+
+verify replaced
+    replaced(1, Event(kind = 1, amount = 5), Option.None) => Option.Some(5)
+    replaced(1, Event(kind = 2, amount = 5), Option.None) => Option.None
+
+fn own(kind: Int, event: Event) -> Int
+    ? "What this event brings to a sum of this kind."
+    match event.kind == kind
+        true -> event.amount
+        false -> 0
+
+verify own
+    own(1, Event(kind = 1, amount = 5)) => 5
+    own(1, Event(kind = 2, amount = 5)) => 0
+
+verify replaced law oneStep
+    given kind: Int = [1, 2]
+    given event: Event = [Event(kind = 1, amount = 5), Event(kind = 2, amount = 3)]
+    given older: List<Event> = [[], [Event(kind = 1, amount = 4)], [Event(kind = 2, amount = 9), Event(kind = 1, amount = 4)]]
+    replaced(kind, event, latest(kind, older)) => latest(kind, List.prepend(event, older))
+
+fn summed(kind: Int, past: List<Event>) -> Int
+    ? "All amounts of this kind, added up."
+    match past
+        [] -> 0
+        [event, ..older] -> own(kind, event) + summed(kind, older)
+
+verify summed
+    summed(1, [Event(kind = 1, amount = 5), Event(kind = 2, amount = 9), Event(kind = 1, amount = 4)]) => 9
+
+fn added(kind: Int, event: Event, before: Int) -> Int
+    ? "What one event does to a sum."
+    match event.kind == kind
+        true -> before + event.amount
+        false -> before
+
+verify added
+    added(1, Event(kind = 1, amount = 5), 2) => 7
+    added(1, Event(kind = 3, amount = 5), 2) => 2
+
+fn summedSince(kind: Int, reset: Int, past: List<Event>) -> Int
+    ? "Amounts of this kind since the newest reset."
+    match past
+        [] -> 0
+        [event, ..older] -> match event.kind == reset
+            true -> own(kind, event)
+            false -> own(kind, event) + summedSince(kind, reset, older)
+
+verify summedSince
+    summedSince(1, 2, [Event(kind = 1, amount = 5), Event(kind = 2, amount = 9), Event(kind = 1, amount = 4)]) => 5
+
+fn addedSince(kind: Int, reset: Int, event: Event, before: Int) -> Int
+    ? "What one event does to a sum that can be reset."
+    match event.kind == reset
+        true -> added(kind, event, 0)
+        false -> added(kind, event, before)
+
+verify addedSince
+    addedSince(1, 2, Event(kind = 2, amount = 5), 7) => 0
+    addedSince(1, 2, Event(kind = 1, amount = 5), 7) => 12
+
+verify added law oneStep
+    given kind: Int = [1, 2]
+    given event: Event = [Event(kind = 1, amount = 5), Event(kind = 2, amount = 3)]
+    given older: List<Event> = [[], [Event(kind = 1, amount = 4)], [Event(kind = 2, amount = 9), Event(kind = 1, amount = 4)]]
+    added(kind, event, summed(kind, older)) => summed(kind, List.prepend(event, older))
+
+verify addedSince law oneStep
+    given kind: Int = [1, 2]
+    given reset: Int = [1, 2]
+    given event: Event = [Event(kind = 1, amount = 5), Event(kind = 2, amount = 3)]
+    given older: List<Event> = [[], [Event(kind = 1, amount = 4)], [Event(kind = 2, amount = 9), Event(kind = 1, amount = 4)]]
+    addedSince(kind, reset, event, summedSince(kind, reset, older)) => summedSince(kind, reset, List.prepend(event, older))
+
+fn orZero(value: Option<Int>) -> Int
+    ? "Nothing yet counts as zero."
+    Option.withDefault(value, 0)
+
+verify orZero
+    orZero(Option.Some(3)) => 3
+    orZero(Option.None) => 0
+
+fn total(amount: Amount, past: List<Event>) -> Int
+    ? "The number read off the whole history."
+    match amount
+        Amount.Last(kind) -> orZero(latest(kind, past))
+        Amount.Sum(kind) -> summed(kind, past)
+        Amount.SumSince(kind, reset) -> summedSince(kind, reset, past)
+        Amount.Plus(one, two) -> total(one, past) + total(two, past)
+        Amount.Minus(one, two) -> total(one, past) - total(two, past)
+
+verify total
+    total(Amount.Minus(Amount.Sum(1), Amount.Sum(2)), [Event(kind = 2, amount = 3), Event(kind = 1, amount = 5)]) => 2
+
+fn blank(amount: Amount) -> Memory
+    ? "What is remembered before anything happens."
+    match amount
+        Amount.Last(_) -> Memory.Kept(Option.None)
+        Amount.Sum(_) -> Memory.Kept(Option.Some(0))
+        Amount.SumSince(_, _) -> Memory.Kept(Option.Some(0))
+        Amount.Plus(one, two) -> Memory.Pair(blank(one), blank(two))
+        Amount.Minus(one, two) -> Memory.Pair(blank(one), blank(two))
+
+verify blank
+    blank(Amount.Sum(1)) => Memory.Kept(Option.Some(0))
+
+fn kept(memory: Memory) -> Option<Int>
+    ? "The one value a last or a sum needs."
+    match memory
+        Memory.Kept(value) -> value
+        Memory.Pair(_, _) -> Option.None
+
+verify kept
+    kept(Memory.Kept(Option.Some(3))) => Option.Some(3)
+
+fn left(memory: Memory) -> Memory
+    ? "The memory of the first part."
+    match memory
+        Memory.Kept(_) -> memory
+        Memory.Pair(one, _) -> one
+
+verify left
+    left(Memory.Pair(Memory.Kept(Option.None), Memory.Kept(Option.Some(1)))) => Memory.Kept(Option.None)
+
+fn right(memory: Memory) -> Memory
+    ? "The memory of the second part."
+    match memory
+        Memory.Kept(_) -> memory
+        Memory.Pair(_, two) -> two
+
+verify right
+    right(Memory.Pair(Memory.Kept(Option.None), Memory.Kept(Option.Some(1)))) => Memory.Kept(Option.Some(1))
+
+fn notice(amount: Amount, memory: Memory, event: Event) -> Memory
+    ? "The memory after one more event. The event itself is thrown away."
+    match amount
+        Amount.Last(kind) -> Memory.Kept(replaced(kind, event, kept(memory)))
+        Amount.Sum(kind) -> Memory.Kept(Option.Some(added(kind, event, orZero(kept(memory)))))
+        Amount.SumSince(kind, reset) -> Memory.Kept(Option.Some(addedSince(kind, reset, event, orZero(kept(memory)))))
+        Amount.Plus(one, two) -> Memory.Pair(notice(one, left(memory), event), notice(two, right(memory), event))
+        Amount.Minus(one, two) -> Memory.Pair(notice(one, left(memory), event), notice(two, right(memory), event))
+
+verify notice
+    notice(Amount.Sum(1), Memory.Kept(Option.Some(2)), Event(kind = 1, amount = 5)) => Memory.Kept(Option.Some(7))
+
+fn recall(amount: Amount, past: List<Event>) -> Memory
+    ? "The memory left after a whole history, built one event at a time."
+    match past
+        [] -> blank(amount)
+        [event, ..older] -> notice(amount, recall(amount, older), event)
+
+verify recall law lastIsOneValue
+    given kind: Int = [1, 2]
+    given past: List<Event> = [[], [Event(kind = 1, amount = 5)], [Event(kind = 2, amount = 3), Event(kind = 1, amount = 5)]]
+    using [replaced.oneStep]
+    recall(Amount.Last(kind), past) => Memory.Kept(latest(kind, past))
+
+verify recall law sumIsOneNumber
+    given kind: Int = [1, 2]
+    given past: List<Event> = [[], [Event(kind = 1, amount = 5)], [Event(kind = 2, amount = 3), Event(kind = 1, amount = 5)]]
+    using [added.oneStep]
+    recall(Amount.Sum(kind), past) => Memory.Kept(Option.Some(summed(kind, past)))
+
+verify recall law sumSinceIsOneNumber
+    given kind: Int = [1, 2]
+    given reset: Int = [2]
+    given past: List<Event> = [[], [Event(kind = 1, amount = 5)], [Event(kind = 2, amount = 3), Event(kind = 1, amount = 5)]]
+    using [addedSince.oneStep]
+    recall(Amount.SumSince(kind, reset), past) => Memory.Kept(Option.Some(summedSince(kind, reset, past)))
+
+verify recall law plusIsTwo
+    given one: Amount = [Amount.Sum(1)]
+    given two: Amount = [Amount.Last(2)]
+    given past: List<Event> = [[], [Event(kind = 2, amount = 3), Event(kind = 1, amount = 5)]]
+    recall(Amount.Plus(one, two), past) => Memory.Pair(recall(one, past), recall(two, past))
+
+verify recall law minusIsTwo
+    given one: Amount = [Amount.Sum(1)]
+    given two: Amount = [Amount.Last(2)]
+    given past: List<Event> = [[], [Event(kind = 2, amount = 3), Event(kind = 1, amount = 5)]]
+    recall(Amount.Minus(one, two), past) => Memory.Pair(recall(one, past), recall(two, past))
+
+fn count(amount: Amount, memory: Memory) -> Int
+    ? "The number read off the memory alone."
+    match amount
+        Amount.Last(_) -> orZero(kept(memory))
+        Amount.Sum(_) -> orZero(kept(memory))
+        Amount.SumSince(_, _) -> orZero(kept(memory))
+        Amount.Plus(one, two) -> count(one, left(memory)) + count(two, right(memory))
+        Amount.Minus(one, two) -> count(one, left(memory)) - count(two, right(memory))
+
+verify count law memoryIsEnough
+    given amount: Amount = [Amount.Sum(1), Amount.Last(2), Amount.Minus(Amount.Sum(1), Amount.SumSince(2, 1))]
+    given past: List<Event> = [[], [Event(kind = 1, amount = 5)], [Event(kind = 2, amount = 3), Event(kind = 1, amount = 5)]]
+    induction amount
+    using [recall.lastIsOneValue, recall.sumIsOneNumber, recall.sumSinceIsOneNumber, recall.plusIsTwo, recall.minusIsTwo]
+    count(amount, recall(amount, past)) => total(amount, past)
