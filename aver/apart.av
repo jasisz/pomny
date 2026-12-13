@@ -1,0 +1,394 @@
+module Apart
+    intent =
+        "Two people live apart and then meet. Nobody knows in which order their days happened."
+        "Until they meet, each may forget what they overwrote themselves. The laws say no order can tell."
+    exposes [Write, Event, find, read, written, trim, forget]
+    effects []
+
+record Write
+    place: Int
+    value: Int
+
+record Event
+    mine: Bool
+    writes: List<Write>
+
+fn find(day: List<Write>, place: Int) -> Option<Int>
+    ? "What one event wrote here. An event may write in many places at once."
+    match day
+        [] -> Option.None
+        [first, ..rest] -> match first.place == place
+            true -> Option.Some(first.value)
+            false -> find(rest, place)
+
+verify find
+    find([Write(place = 1, value = 5)], 1) => Option.Some(5)
+    find([Write(place = 1, value = 5)], 2) => Option.None
+
+fn pick(newer: Option<Int>, older: Option<Int>) -> Option<Int>
+    ? "The newer one, if there is one."
+    match newer
+        Option.Some(value) -> Option.Some(value)
+        Option.None -> older
+
+verify pick
+    pick(Option.Some(1), Option.Some(2)) => Option.Some(1)
+    pick(Option.None, Option.Some(2)) => Option.Some(2)
+
+fn some(value: Option<Int>) -> Bool
+    ? "Is there anything?"
+    match value
+        Option.Some(_) -> true
+        Option.None -> false
+
+verify some
+    some(Option.None) => false
+
+fn read(days: List<List<Write>>, place: Int) -> Option<Int>
+    ? "What stands here after all events. Newest first, so the first write met wins."
+    match days
+        [] -> Option.None
+        [day, ..older] -> pick(find(day, place), read(older, place))
+
+verify read
+    read([[], [Write(place = 1, value = 5)], [Write(place = 1, value = 4)]], 1) => Option.Some(5)
+
+fn covered(newer: List<List<Write>>, place: Int) -> Bool
+    ? "Did something newer of mine write here?"
+    some(read(newer, place))
+
+verify covered
+    covered([[Write(place = 1, value = 7)]], 1) => true
+    covered([], 1) => false
+
+fn keep(hidden: Bool, write: Write, rest: List<Write>) -> List<Write>
+    ? "Keep the write unless it is covered."
+    match hidden
+        true -> rest
+        false -> List.prepend(write, rest)
+
+verify keep
+    keep(true, Write(place = 1, value = 7), []) => []
+
+fn fresh(day: List<Write>, newer: List<List<Write>>) -> List<Write>
+    ? "Only the writes that nothing newer of mine covers."
+    match day
+        [] -> []
+        [first, ..rest] -> keep(covered(newer, first.place), first, fresh(rest, newer))
+
+verify fresh
+    fresh([Write(place = 1, value = 5), Write(place = 2, value = 6)], [[Write(place = 1, value = 7)]]) => [Write(place = 2, value = 6)]
+
+fn trim(days: List<List<Write>>, newer: List<List<Write>>) -> List<List<Write>>
+    ? "My life with everything I overwrote myself forgotten."
+    match days
+        [] -> []
+        [day, ..older] -> List.prepend(fresh(day, newer), trim(older, List.prepend(day, newer)))
+
+verify trim
+    trim([[Write(place = 1, value = 7)], [Write(place = 1, value = 5), Write(place = 2, value = 6)]], []) => [[Write(place = 1, value = 7)], [Write(place = 2, value = 6)]]
+
+fn elsewhere(hidden: Bool, write: Write, rest: List<Write>, place: Int) -> Bool
+    ? "Keeping or dropping a write changes nothing in other places."
+    match write.place == place
+        true -> true
+        false -> find(keep(hidden, write, rest), place) == find(rest, place)
+
+verify elsewhere law always
+    given hidden: Bool = [true, false]
+    given write: Write = [Write(place = 1, value = 7)]
+    given rest: List<Write> = [[], [Write(place = 2, value = 7)]]
+    given place: Int = [1, 2]
+    using []
+    elsewhere(hidden, write, rest, place) holds
+
+fn unharmed(day: List<Write>, newer: List<List<Write>>, place: Int) -> Bool
+    ? "Where nothing newer wrote, the event still says the same."
+    match covered(newer, place)
+        true -> true
+        false -> find(fresh(day, newer), place) == find(day, place)
+
+fn unharmedAll(day: List<Write>, newer: List<List<Write>>, place: Int) -> Bool
+    ? "The same for every shorter event, with the reason at each step."
+    match day
+        [] -> unharmed(day, newer, place)
+        [first, ..rest] -> Bool.and(Bool.and(elsewhere(covered(newer, first.place), first, fresh(rest, newer), place), unharmedAll(rest, newer, place)), unharmed(day, newer, place))
+
+verify unharmedAll law always
+    given day: List<Write> = [[], [Write(place = 1, value = 5), Write(place = 2, value = 6)]]
+    given newer: List<List<Write>> = [[], [[Write(place = 1, value = 7)]]]
+    given place: Int = [1, 2, 3]
+    using [elsewhere.always]
+    induction day
+    unharmedAll(day, newer, place) holds
+
+verify unharmed law always
+    given day: List<Write> = [[], [Write(place = 1, value = 5), Write(place = 2, value = 6)]]
+    given newer: List<List<Write>> = [[], [[Write(place = 1, value = 7)]]]
+    given place: Int = [1, 2, 3]
+    because unharmedAll(day, newer, place)
+    using [unharmedAll.always]
+    unharmed(day, newer, place) holds
+
+fn written(story: List<Event>) -> List<List<Write>>
+    ? "What was written, whoever did it. A story is one way two lives may have been interleaved."
+    match story
+        [] -> []
+        [event, ..older] -> List.prepend(event.writes, written(older))
+
+verify written
+    written([Event(mine = true, writes = [])]) => [[]]
+
+fn forget(story: List<Event>, who: Bool, newer: List<List<Write>>) -> List<Event>
+    ? "The same story when one of us has forgotten everything they overwrote themselves."
+    match story
+        [] -> []
+        [event, ..older] -> match event.mine == who
+            true -> List.prepend(Event(mine = event.mine, writes = fresh(event.writes, newer)), forget(older, who, List.prepend(event.writes, newer)))
+            false -> List.prepend(event, forget(older, who, newer))
+
+verify forget
+    forget([], true, []) => []
+
+fn part(story: List<Event>, who: Bool) -> List<List<Write>>
+    ? "One person's life, without knowing the other one's."
+    match story
+        [] -> []
+        [event, ..older] -> match event.mine == who
+            true -> List.prepend(event.writes, part(older, who))
+            false -> part(older, who)
+
+verify part
+    part([Event(mine = true, writes = []), Event(mine = false, writes = [])], true) => [[]]
+
+verify forget law myOwnLifeIsEnough
+    given story: List<Event> = [[], [Event(mine = true, writes = [Write(place = 1, value = 7)]), Event(mine = false, writes = [Write(place = 1, value = 0), Write(place = 2, value = 0)]), Event(mine = true, writes = [Write(place = 1, value = 5), Write(place = 2, value = 6)])], [Event(mine = false, writes = [Write(place = 2, value = 3)]), Event(mine = true, writes = [Write(place = 2, value = 4)])]]
+    given newer: List<List<Write>> = [[], [[Write(place = 2, value = 9)]]]
+    given who: Bool = [true, false]
+    using []
+    induction story
+    part(forget(story, who, newer), who) => trim(part(story, who), newer)
+
+verify forget law yoursIsUntouched
+    given story: List<Event> = [[], [Event(mine = true, writes = [Write(place = 1, value = 7)]), Event(mine = false, writes = [Write(place = 1, value = 0), Write(place = 2, value = 0)]), Event(mine = true, writes = [Write(place = 1, value = 5), Write(place = 2, value = 6)])], [Event(mine = false, writes = [Write(place = 2, value = 3)]), Event(mine = true, writes = [Write(place = 2, value = 4)])]]
+    given newer: List<List<Write>> = [[], [[Write(place = 2, value = 9)]]]
+    using []
+    induction story
+    part(forget(story, true, newer), false) => part(story, false)
+
+verify forget law mineIsUntouched
+    given story: List<Event> = [[], [Event(mine = true, writes = [Write(place = 1, value = 7)]), Event(mine = false, writes = [Write(place = 1, value = 0), Write(place = 2, value = 0)]), Event(mine = true, writes = [Write(place = 1, value = 5), Write(place = 2, value = 6)])], [Event(mine = false, writes = [Write(place = 2, value = 3)]), Event(mine = true, writes = [Write(place = 2, value = 4)])]]
+    given newer: List<List<Write>> = [[], [[Write(place = 2, value = 9)]]]
+    using []
+    induction story
+    part(forget(story, false, newer), true) => part(story, true)
+
+fn long(story: List<Event>, place: Int) -> Option<Int>
+    ? "What stands here at the end of the full story."
+    match story
+        [] -> Option.None
+        [event, ..older] -> pick(find(event.writes, place), long(older, place))
+
+verify long law isTheFullStory
+    given story: List<Event> = [[], [Event(mine = true, writes = [Write(place = 1, value = 7)]), Event(mine = false, writes = [Write(place = 1, value = 0), Write(place = 2, value = 0)]), Event(mine = true, writes = [Write(place = 1, value = 5), Write(place = 2, value = 6)])], [Event(mine = false, writes = [Write(place = 2, value = 3)]), Event(mine = true, writes = [Write(place = 2, value = 4)])]]
+    given place: Int = [1, 2]
+    using []
+    induction story
+    long(story, place) => read(written(story), place)
+
+fn short(story: List<Event>, who: Bool, newer: List<List<Write>>, place: Int) -> Option<Int>
+    ? "What stands here at the end of the forgotten one."
+    match story
+        [] -> Option.None
+        [event, ..older] -> match event.mine == who
+            true -> pick(find(fresh(event.writes, newer), place), short(older, who, List.prepend(event.writes, newer), place))
+            false -> pick(find(event.writes, place), short(older, who, newer, place))
+
+verify short law isTheForgottenStory
+    given who: Bool = [true, false]
+    given story: List<Event> = [[], [Event(mine = true, writes = [Write(place = 1, value = 7)]), Event(mine = false, writes = [Write(place = 1, value = 0), Write(place = 2, value = 0)]), Event(mine = true, writes = [Write(place = 1, value = 5), Write(place = 2, value = 6)])], [Event(mine = false, writes = [Write(place = 2, value = 3)]), Event(mine = true, writes = [Write(place = 2, value = 4)])]]
+    given newer: List<List<Write>> = [[], [[Write(place = 2, value = 9)]]]
+    given place: Int = [1, 2]
+    using []
+    short(story, who, newer, place) => read(written(forget(story, who, newer)), place)
+
+verify fresh law underTheNewer
+    given day: List<Write> = [[], [Write(place = 1, value = 5), Write(place = 2, value = 6)]]
+    given newer: List<List<Write>> = [[], [[Write(place = 2, value = 9)]]]
+    given place: Int = [1, 2]
+    because unharmed(day, newer, place)
+    using [unharmed.always]
+    pick(read(newer, place), find(fresh(day, newer), place)) => pick(read(newer, place), find(day, place))
+
+verify short law underTheNewer
+    given who: Bool = [true, false]
+    given story: List<Event> = [[], [Event(mine = true, writes = [Write(place = 1, value = 7)]), Event(mine = false, writes = [Write(place = 1, value = 0), Write(place = 2, value = 0)]), Event(mine = true, writes = [Write(place = 1, value = 5), Write(place = 2, value = 6)])], [Event(mine = false, writes = [Write(place = 2, value = 3)]), Event(mine = true, writes = [Write(place = 2, value = 4)])]]
+    given newer: List<List<Write>> = [[], [[Write(place = 2, value = 9)]]]
+    given place: Int = [1, 2]
+    using [fresh.underTheNewer]
+    pick(read(newer, place), short(story, who, newer, place)) => pick(read(newer, place), long(story, place))
+
+verify short law isLong
+    given who: Bool = [true, false]
+    given story: List<Event> = [[], [Event(mine = true, writes = [Write(place = 1, value = 7)]), Event(mine = false, writes = [Write(place = 1, value = 0), Write(place = 2, value = 0)]), Event(mine = true, writes = [Write(place = 1, value = 5), Write(place = 2, value = 6)])], [Event(mine = false, writes = [Write(place = 2, value = 3)]), Event(mine = true, writes = [Write(place = 2, value = 4)])]]
+    given place: Int = [1, 2]
+    because pick(read([], place), short(story, who, [], place)) == pick(read([], place), long(story, place))
+    using [short.underTheNewer]
+    short(story, who, [], place) => long(story, place)
+
+verify forget law noOneCanTell
+    given who: Bool = [true, false]
+    given story: List<Event> = [[], [Event(mine = true, writes = [Write(place = 1, value = 7)]), Event(mine = false, writes = [Write(place = 1, value = 0), Write(place = 2, value = 0)]), Event(mine = true, writes = [Write(place = 1, value = 5), Write(place = 2, value = 6)])], [Event(mine = false, writes = [Write(place = 2, value = 3)]), Event(mine = true, writes = [Write(place = 2, value = 4)])]]
+    given place: Int = [1, 2]
+    because short(story, who, [], place) == read(written(forget(story, who, [])), place)
+    because long(story, place) == read(written(story), place)
+    because short(story, who, [], place) == long(story, place)
+    using [short.isTheForgottenStory, long.isTheFullStory, short.isLong]
+    read(written(forget(story, who, [])), place) => read(written(story), place)
+
+fn bothForget(story: List<Event>) -> List<Event>
+    ? "Each of us forgets what we overwrote ourselves. Nobody looks at the other one's life."
+    forget(forget(story, true, []), false, [])
+
+verify bothForget
+    bothForget([]) => []
+
+verify bothForget law noOneCanTell
+    given story: List<Event> = [[], [Event(mine = true, writes = [Write(place = 1, value = 7)]), Event(mine = false, writes = [Write(place = 1, value = 0), Write(place = 2, value = 0)]), Event(mine = true, writes = [Write(place = 1, value = 5), Write(place = 2, value = 6)])], [Event(mine = false, writes = [Write(place = 2, value = 3)]), Event(mine = true, writes = [Write(place = 2, value = 4)])]]
+    given place: Int = [1, 2]
+    using [forget.noOneCanTell]
+    read(written(bothForget(story)), place) => read(written(story), place)
+
+fn latest(life: List<List<Write>>) -> List<Write>
+    ? "The newest event of a life. When there is none, an event that writes nothing."
+    match life
+        [] -> []
+        [day, .._] -> day
+
+verify latest
+    latest([]) => []
+
+verify latest law ofTrimmed
+    given life: List<List<Write>> = [[], [[Write(place = 1, value = 7)], [Write(place = 1, value = 5), Write(place = 2, value = 6)]]]
+    given newer: List<List<Write>> = [[], [[Write(place = 2, value = 9)]]]
+    using []
+    latest(trim(life, newer)) => fresh(latest(life), newer)
+
+fn before(life: List<List<Write>>) -> List<List<Write>>
+    ? "A life without its newest event."
+    match life
+        [] -> []
+        [_, ..older] -> older
+
+verify before
+    before([[]]) => []
+
+verify before law ofTrimmed
+    given life: List<List<Write>> = [[], [[Write(place = 1, value = 7)], [Write(place = 1, value = 5), Write(place = 2, value = 6)]]]
+    given newer: List<List<Write>> = [[], [[Write(place = 2, value = 9)]]]
+    using []
+    before(trim(life, newer)) => trim(before(life), List.prepend(latest(life), newer))
+
+fn weave(order: List<Bool>, mine: List<List<Write>>, yours: List<List<Write>>) -> List<Event>
+    ? "Two lives put together in one order, newest first. true takes my next event, false takes yours."
+    match order
+        [] -> []
+        [me, ..later] -> match me
+            true -> List.prepend(Event(mine = true, writes = latest(mine)), weave(later, before(mine), yours))
+            false -> List.prepend(Event(mine = false, writes = latest(yours)), weave(later, mine, before(yours)))
+
+verify weave
+    weave([true, false], [[]], [[]]) => [Event(mine = true, writes = []), Event(mine = false, writes = [])]
+
+fn weaveMine(order: List<Bool>, mine: List<List<Write>>, yours: List<List<Write>>, newer: List<List<Write>>) -> List<Event>
+    ? "Put two lives together, trimming mine on the way."
+    match order
+        [] -> []
+        [me, ..later] -> match me
+            true -> List.prepend(Event(mine = true, writes = fresh(latest(mine), newer)), weaveMine(later, before(mine), yours, List.prepend(latest(mine), newer)))
+            false -> List.prepend(Event(mine = false, writes = latest(yours)), weaveMine(later, mine, before(yours), newer))
+
+verify weaveMine law trimmedBefore
+    given order: List<Bool> = [[], [true, true], [true, false, true], [false, true, true, false]]
+    given mine: List<List<Write>> = [[], [[Write(place = 1, value = 7)], [Write(place = 1, value = 5), Write(place = 2, value = 6)]]]
+    given yours: List<List<Write>> = [[], [[Write(place = 1, value = 0)], [Write(place = 1, value = 2), Write(place = 2, value = 0)]]]
+    given newer: List<List<Write>> = [[], [[Write(place = 2, value = 9)]]]
+    using [latest.ofTrimmed, before.ofTrimmed]
+    weaveMine(order, mine, yours, newer) => weave(order, trim(mine, newer), yours)
+
+verify weaveMine law forgottenAfter
+    given order: List<Bool> = [[], [true, true], [true, false, true], [false, true, true, false]]
+    given mine: List<List<Write>> = [[], [[Write(place = 1, value = 7)], [Write(place = 1, value = 5), Write(place = 2, value = 6)]]]
+    given yours: List<List<Write>> = [[], [[Write(place = 1, value = 0)], [Write(place = 1, value = 2), Write(place = 2, value = 0)]]]
+    given newer: List<List<Write>> = [[], [[Write(place = 2, value = 9)]]]
+    using []
+    weaveMine(order, mine, yours, newer) => forget(weave(order, mine, yours), true, newer)
+
+verify weave law iForgetFirst
+    given order: List<Bool> = [[], [true, true], [true, false, true], [false, true, true, false]]
+    given mine: List<List<Write>> = [[], [[Write(place = 1, value = 7)], [Write(place = 1, value = 5), Write(place = 2, value = 6)]]]
+    given yours: List<List<Write>> = [[], [[Write(place = 1, value = 0)], [Write(place = 1, value = 2), Write(place = 2, value = 0)]]]
+    given newer: List<List<Write>> = [[], [[Write(place = 2, value = 9)]]]
+    because weaveMine(order, mine, yours, newer) == weave(order, trim(mine, newer), yours)
+    because weaveMine(order, mine, yours, newer) == forget(weave(order, mine, yours), true, newer)
+    using [weaveMine.trimmedBefore, weaveMine.forgottenAfter]
+    forget(weave(order, mine, yours), true, newer) => weave(order, trim(mine, newer), yours)
+
+fn weaveYours(order: List<Bool>, mine: List<List<Write>>, yours: List<List<Write>>, newer: List<List<Write>>) -> List<Event>
+    ? "Put two lives together, trimming yours on the way."
+    match order
+        [] -> []
+        [me, ..later] -> match me
+            true -> List.prepend(Event(mine = true, writes = latest(mine)), weaveYours(later, before(mine), yours, newer))
+            false -> List.prepend(Event(mine = false, writes = fresh(latest(yours), newer)), weaveYours(later, mine, before(yours), List.prepend(latest(yours), newer)))
+
+verify weaveYours law trimmedBefore
+    given order: List<Bool> = [[], [true, true], [true, false, true], [false, true, true, false]]
+    given mine: List<List<Write>> = [[], [[Write(place = 1, value = 7)], [Write(place = 1, value = 5), Write(place = 2, value = 6)]]]
+    given yours: List<List<Write>> = [[], [[Write(place = 1, value = 0)], [Write(place = 1, value = 2), Write(place = 2, value = 0)]]]
+    given newer: List<List<Write>> = [[], [[Write(place = 2, value = 9)]]]
+    using [latest.ofTrimmed, before.ofTrimmed]
+    weaveYours(order, mine, yours, newer) => weave(order, mine, trim(yours, newer))
+
+verify weaveYours law forgottenAfter
+    given order: List<Bool> = [[], [true, true], [true, false, true], [false, true, true, false]]
+    given mine: List<List<Write>> = [[], [[Write(place = 1, value = 7)], [Write(place = 1, value = 5), Write(place = 2, value = 6)]]]
+    given yours: List<List<Write>> = [[], [[Write(place = 1, value = 0)], [Write(place = 1, value = 2), Write(place = 2, value = 0)]]]
+    given newer: List<List<Write>> = [[], [[Write(place = 2, value = 9)]]]
+    using []
+    weaveYours(order, mine, yours, newer) => forget(weave(order, mine, yours), false, newer)
+
+verify weave law youForgetFirst
+    given order: List<Bool> = [[], [true, true], [true, false, true], [false, true, true, false]]
+    given mine: List<List<Write>> = [[], [[Write(place = 1, value = 7)], [Write(place = 1, value = 5), Write(place = 2, value = 6)]]]
+    given yours: List<List<Write>> = [[], [[Write(place = 1, value = 0)], [Write(place = 1, value = 2), Write(place = 2, value = 0)]]]
+    given newer: List<List<Write>> = [[], [[Write(place = 2, value = 9)]]]
+    because weaveYours(order, mine, yours, newer) == weave(order, mine, trim(yours, newer))
+    because weaveYours(order, mine, yours, newer) == forget(weave(order, mine, yours), false, newer)
+    using [weaveYours.trimmedBefore, weaveYours.forgottenAfter]
+    forget(weave(order, mine, yours), false, newer) => weave(order, mine, trim(yours, newer))
+
+verify weave law meetingAfterForgetting
+    given order: List<Bool> = [[], [true, true], [true, false, true], [false, true, true, false]]
+    given mine: List<List<Write>> = [[], [[Write(place = 1, value = 7)], [Write(place = 1, value = 5), Write(place = 2, value = 6)]]]
+    given yours: List<List<Write>> = [[], [[Write(place = 1, value = 0)], [Write(place = 1, value = 2), Write(place = 2, value = 0)]]]
+    given place: Int = [1, 2]
+    because bothForget(weave(order, mine, yours)) == weave(order, trim(mine, []), trim(yours, []))
+    because read(written(bothForget(weave(order, mine, yours))), place) == read(written(weave(order, mine, yours)), place)
+    using [weave.iForgetFirst, weave.youForgetFirst, bothForget.noOneCanTell]
+    read(written(weave(order, trim(mine, []), trim(yours, []))), place) => read(written(weave(order, mine, yours)), place)
+
+fn meet(order: List<Bool>) -> Tuple<Option<Int>, Option<Int>>
+    ? "I wrote 1 to the first place, then to the second. You wrote 0 to the second, then to the first."
+    mine = [[Write(place = 2, value = 1)], [Write(place = 1, value = 1)]]
+    yours = [[Write(place = 1, value = 0)], [Write(place = 2, value = 0)]]
+    after = written(weave(order, trim(mine, []), trim(yours, [])))
+    (read(after, 1), read(after, 2))
+
+verify meet
+    meet([true, true, false, false]) => (Option.Some(1), Option.Some(1))
+    meet([false, false, true, true]) => (Option.Some(0), Option.Some(0))
+    meet([true, false, true, false]) => (Option.Some(0), Option.Some(1))
+    meet([true, false, false, true]) => (Option.Some(0), Option.Some(1))
+    meet([false, true, true, false]) => (Option.Some(0), Option.Some(1))
+    meet([false, true, false, true]) => (Option.Some(0), Option.Some(1))
