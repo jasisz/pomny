@@ -1,6 +1,6 @@
 """A bridge for now: Python reads a .pomny file, Aver runs it.
 
-Only yes/no words so far: since, ever, and, or, not, is. Anything else is refused.
+Yes/no words so far: since, ever, and, or, not, is, surely, maybe, for one world or two people apart. Anything else is refused.
 """
 import sys
 from pathlib import Path
@@ -8,39 +8,71 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from pomny.syntax import NO, YES, PomnyError, Program, matches  # noqa: E402
 
-TRUE, FALSE = "Forget.Word.Not(Forget.Word.Since([], []))", "Forget.Word.Since([], [])"
+TRUE, FALSE = "Lives.Word.Not(Lives.Word.Is(-1, 1))", "Lives.Word.Is(-1, 1)"
 
 
-def word(p, x):
-    k = x[0]
-    if x in (("const", YES), ("const", NO)):
-        return TRUE if x[1] == YES else FALSE
-    if k == "since":
-        on = [i for i, e in enumerate(p.events) if any(matches(e, q) for q in x[1])]
-        off = [i for i, e in enumerate(p.events) if any(matches(e, q) for q in x[2])]
-        return f"Forget.Word.Since({on}, {off})"
-    if k == "is" and x[1][0] == "last":         # the last value is this one: written since anything else was written
-        on, off = [], []
-        for i, e in enumerate(p.events):
-            for name, binds, at in x[1][1]:
-                if matches(e, (name, binds)):
-                    (on if e[1 + at] == x[2] else off).append(i)
-                    break
-        return f"Forget.Word.Since({on}, {off})"
-    if k == "not":
-        return f"Forget.Word.Not({word(p, x[1])})"
-    if k in ("and", "or"):
-        return f"Forget.Word.{k.capitalize()}({word(p, x[1])}, {word(p, x[2])})"
-    raise PomnyError(f"Aver cannot run '{k}' yet")
+class Places:
+    """Every since and every last value gets a place. A place holds 0 until something is written there."""
+    def __init__(self, p):
+        self.p, self.at, self.names = p, {}, {}
+
+    def place(self, x):
+        return self.at.setdefault(x, len(self.at))
+
+    def number(self, text):
+        return self.names.setdefault(text, len(self.names) + 1)
+
+    def word(self, x):
+        k = x[0]
+        if x in (("const", YES), ("const", NO)):
+            return TRUE if x[1] == YES else FALSE
+        if k == "since":
+            return f"Lives.Word.Is({self.place(x)}, 1)"
+        if k == "is" and x[1][0] == "last":
+            return f"Lives.Word.Is({self.place(x[1])}, {self.number(x[2])})"
+        if k == "not":
+            return f"Lives.Word.Not({self.word(x[1])})"
+        if k in ("and", "or"):
+            return f"Lives.Word.{k.capitalize()}({self.word(x[1])}, {self.word(x[2])})"
+        if k == "mode":
+            return f"Lives.Word.{x[1].capitalize()}({self.word(x[2])})"
+        raise PomnyError(f"Aver cannot run '{k}' yet")
+
+    def writes(self, e):
+        out = []
+        for x, at in self.at.items():
+            if x[0] == "since":
+                if any(matches(e, q) for q in x[1]):
+                    out.append((at, 1))
+                elif any(matches(e, q) for q in x[2]):
+                    out.append((at, 0))
+            else:
+                for name, binds, i in x[1]:
+                    if matches(e, (name, binds)):
+                        out.append((at, self.number(e[1 + i])))
+                        break
+        return "[" + ", ".join(f"Apart.Write(place = {a}, value = {v})" for a, v in out) + "]"
 
 
 def load(source):
     p = Program(source)
-    if p.thing or p.apart or p.sums or p.open or p.minimum:
-        raise PomnyError("Aver cannot run things, numbers or apart yet")
+    if p.thing or p.sums or p.open or p.minimum:
+        raise PomnyError("Aver cannot run things or numbers yet")
     if p.closes:
         raise PomnyError("Aver cannot run questions that end with 'until' yet")
+    if p.apart and len(p.people) != 2:
+        raise PomnyError("Aver can only run two people apart yet")
     return p
+
+
+def program(p):
+    at = Places(p)
+    me = lambda d: "Lives.Who." + ("Me", "You")[d]
+    asked = [f"Lives.Question(who = {me(p.asker(who))}, word = {at.word(x)})" for who, _, x in questions(p)]
+    needs = [at.word(p.guards[e]) for e in p.events]
+    whose = lambda e: me(p.who(e)) if p.apart and e[0] != p.sync else "Lives.Who.Together"
+    acts = [f"Lives.Act(who = {whose(e)}, needs = {n}, writes = {at.writes(e)})" for e, n in zip(p.events, needs)]
+    return f"Lives.Program(places = {len(at.at)}, acts = [{', '.join(acts)}], asked = [{', '.join(asked)}])"
 
 
 def questions(p):
@@ -48,17 +80,15 @@ def questions(p):
 
 
 def module(p, events):
-    allowed, asked = ([word(p, x) for x in xs] for xs in ([p.guards[e] for e in p.events], [x for *_, x in questions(p)]))
-    lines = lambda xs: "[" + ", ".join(xs) + "]"
     return f'''module Tree
     intent = "Written by tree.py."
     exposes [main]
-    depends [Forget, Play, Glue, Find]
+    depends [Apart, Lives, Glue, Find]
     effects [Console.print]
 
-fn source() -> Play.Program
+fn source() -> Lives.Program
     ? "The program, read by Python."
-    Play.Program(allowed = {lines(allowed)}, asked = {lines(asked)})
+    {program(p)}
 
 fn line(bits: List<Bool>) -> String
     ? "What can be noticed, as one line of 0 and 1."

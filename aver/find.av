@@ -3,58 +3,79 @@ module Find
         "Finds the situations of a program by itself: every world that can come up, then glues those nothing can tell apart."
         "Nothing here is proved and nothing has to be: derive hands the result out only after Glue.checked says yes."
     exposes [Small, derive]
-    depends [Forget, Play, Glue]
+    depends [Apart, Lives, Glue]
     effects []
 
 record Small
     rows: List<Glue.Row>
     start: Int
 
-fn always() -> Forget.Word
+fn always() -> Lives.Word
     ? "A condition that is always met."
-    Forget.Word.Not(Forget.Word.Since([], []))
+    Lives.Word.Not(Lives.Word.Is(-1, 1))
 
 verify always
-    Forget.ask(always(), []) => true
+    always() => Lives.Word.Not(Lives.Word.Is(-1, 1))
 
-fn asking(question: Forget.Word) -> Play.Program
+fn doing(who: Lives.Who, place: Int, value: Int) -> Lives.Act
+    ? "Puts a value in a place."
+    Lives.Act(who = who, needs = always(), writes = [Apart.Write(place = place, value = value)])
+
+verify doing
+    doing(Lives.Who.Me, 0, 1).who => Lives.Who.Me
+
+fn meeting() -> Lives.Act
+    ? "Only a meeting."
+    Lives.Act(who = Lives.Who.Together, needs = always(), writes = [])
+
+verify meeting
+    meeting().writes => []
+
+fn asking(question: Lives.Word) -> Lives.Program
     ? "One question, two events, no conditions."
-    Play.Program(allowed = [always(), always()], asked = [question])
+    Lives.Program(places = 1, acts = [doing(Lives.Who.Together, 0, 1), doing(Lives.Who.Together, 0, 0)], asked = [Lives.Question(who = Lives.Who.Me, word = question)])
 
 verify asking
     List.len(asking(always()).asked) => 1
 
-fn switch() -> Play.Program
+fn switch() -> Lives.Program
     ? "0 turns it on, 1 turns it off."
-    asking(Forget.Word.Since([0], [1]))
+    asking(Lives.Word.Is(0, 1))
 
 verify switch
-    List.len(switch().allowed) => 2
+    List.len(switch().acts) => 2
 
-fn off() -> Play.World
+fn quarrel() -> Lives.Program
+    ? "0: I write 1. 1: you write 2. 2: we meet. I ask whether mine won."
+    Lives.Program(places = 1, acts = [doing(Lives.Who.Me, 0, 1), doing(Lives.Who.You, 0, 2), meeting()], asked = [Lives.Question(who = Lives.Who.Me, word = Lives.Word.Is(0, 1))])
+
+verify quarrel
+    List.len(quarrel().acts) => 3
+
+fn off() -> Lives.World
     ? "Before anything happens."
-    Play.begin(switch())
+    Lives.begin(switch())
 
 verify off
-    Play.shows(switch(), off()) => [false, true, true]
+    Lives.shows(switch(), off()) => [false, false, true, true]
 
-fn on() -> Play.World
+fn on() -> Lives.World
     ? "Turned on."
-    Play.step(switch(), off(), 0)
+    Lives.step(switch(), off(), 0)
 
 verify on
-    Play.shows(switch(), on()) => [true, true, true]
+    Lives.shows(switch(), on()) => [true, true, true, true]
 
-fn after(program: Play.Program, memory: Play.World, events: List<Int>) -> List<Play.World>
+fn after(program: Lives.Program, memory: Lives.World, events: List<Int>) -> List<Lives.World>
     ? "The memories one event away."
     match events
         [] -> []
-        [event, ..rest] -> List.prepend(Play.step(program, memory, event), after(program, memory, rest))
+        [event, ..rest] -> List.prepend(Lives.step(program, memory, event), after(program, memory, rest))
 
 verify after
     after(switch(), off(), [0, 1]) => [on(), off()]
 
-fn explore(program: Play.Program, events: List<Int>, waiting: List<Play.World>, met: List<Play.World>) -> List<Play.World>
+fn explore(program: Lives.Program, events: List<Int>, waiting: List<Lives.World>, met: List<Lives.World>) -> List<Lives.World>
     ? "Every memory that can ever come up."
     match waiting
         [] -> List.reverse(met)
@@ -65,7 +86,7 @@ fn explore(program: Play.Program, events: List<Int>, waiting: List<Play.World>, 
 verify explore
     explore(switch(), [0, 1], [off()], []) => [off(), on()]
 
-fn together(memories: List<Play.World>) -> List<Glue.Seen>
+fn together(memories: List<Lives.World>) -> List<Glue.Seen>
     ? "At first everything is one situation."
     match memories
         [] -> []
@@ -74,12 +95,12 @@ fn together(memories: List<Play.World>) -> List<Glue.Seen>
 verify together
     together([on()]) => [Glue.Seen(memory = on(), place = 0)]
 
-fn look(program: Play.Program, events: List<Int>, seen: List<Glue.Seen>, memory: Play.World) -> Glue.Row
+fn look(program: Lives.Program, events: List<Int>, seen: List<Glue.Seen>, memory: Lives.World) -> Glue.Row
     ? "What can be told about a memory, as far as the situations are split now."
-    Glue.Row(shows = Play.shows(program, memory), ways = Glue.truth(program, seen, memory, events))
+    Glue.Row(shows = Lives.shows(program, memory), ways = Glue.truth(program, seen, memory, events))
 
 verify look
-    look(switch(), [], [], on()) => Glue.Row(shows = [true, true, true], ways = [])
+    look(switch(), [], [], on()) => Glue.Row(shows = [true, true, true, true], ways = [])
 
 fn position(rows: List<Glue.Row>, row: Glue.Row, at: Int) -> Int
     ? "Where this row is, or where it would be added."
@@ -96,7 +117,7 @@ record Split
     rows: List<Glue.Row>
     seen: List<Glue.Seen>
 
-fn split(program: Play.Program, events: List<Int>, before: List<Glue.Seen>, todo: List<Glue.Seen>, so: Split) -> Split
+fn split(program: Lives.Program, events: List<Int>, before: List<Glue.Seen>, todo: List<Glue.Seen>, so: Split) -> Split
     ? "Memories with equal rows stay together, the others part."
     match todo
         [] -> Split(rows = so.rows, seen = List.reverse(so.seen))
@@ -105,7 +126,7 @@ fn split(program: Play.Program, events: List<Int>, before: List<Glue.Seen>, todo
 verify split
     split(switch(), [], [], [], Split(rows = [], seen = [])) => Split(rows = [], seen = [])
 
-fn put(so: Split, memory: Play.World, row: Glue.Row) -> Split
+fn put(so: Split, memory: Lives.World, row: Glue.Row) -> Split
     ? "Put a memory where its row is."
     match List.contains(so.rows, row)
         true -> Split.update(so, seen = List.prepend(Glue.Seen(memory = memory, place = position(so.rows, row, 0)), so.seen))
@@ -114,7 +135,7 @@ fn put(so: Split, memory: Play.World, row: Glue.Row) -> Split
 verify put
     put(Split(rows = [], seen = []), on(), Glue.Row(shows = [true], ways = [])) => Split(rows = [Glue.Row(shows = [true], ways = [])], seen = [Glue.Seen(memory = on(), place = 0)])
 
-fn settle(program: Play.Program, events: List<Int>, seen: List<Glue.Seen>) -> Split
+fn settle(program: Lives.Program, events: List<Int>, seen: List<Glue.Seen>) -> Split
     ? "Split again and again until nothing changes."
     next = split(program, events, seen, seen, Split(rows = [], seen = []))
     match next.seen == seen
@@ -124,11 +145,11 @@ fn settle(program: Play.Program, events: List<Int>, seen: List<Glue.Seen>) -> Sp
 verify settle
     List.len(settle(switch(), [0, 1], together([off(), on()])).rows) => 2
 
-fn derive(program: Play.Program) -> Result<Small, String>
+fn derive(program: Lives.Program) -> Result<Small, String>
     ? "The situations of a program. Given out only when the proved check accepts them."
-    events = Play.events(program)
-    found = settle(program, events, together(explore(program, events, [Play.begin(program)], [])))
-    start = Glue.place(found.seen, Play.begin(program))
+    events = Lives.events(program)
+    found = settle(program, events, together(explore(program, events, [Lives.begin(program)], [])))
+    start = Glue.place(found.seen, Lives.begin(program))
     match Glue.checked(program, events, found.rows, found.seen, start)
         true -> Result.Ok(Small(rows = found.rows, start = start))
         false -> Result.Err("the situations do not pass the check")
@@ -144,7 +165,5 @@ verify size
 
 verify derive
     size(derive(switch())) => 2
-    size(derive(asking(Forget.Word.Or(Forget.Word.Since([0], [1]), Forget.Word.Not(Forget.Word.Since([0], [1])))))) => 1
-    size(derive(asking(Forget.Word.And(Forget.Word.Since([0], []), Forget.Word.Since([1], []))))) => 4
-    size(derive(Play.Program(allowed = [always(), always()], asked = []))) => 1
-    size(derive(Play.Program(allowed = [always(), Forget.Word.Since([0], [1])], asked = []))) => 2
+    size(derive(asking(Lives.Word.Or(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(0, 1)))))) => 1
+    size(derive(quarrel())) => 8
