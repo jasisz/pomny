@@ -337,7 +337,7 @@ A second, slow implementation in `tests/history.py` keeps every event and tries 
 
 ## Relatives
 
-The closest one is [Elephant 2000](http://www-formal.stanford.edu/jmc/elephant.pdf), a language John McCarthy proposed in 1989. Its programs need few data structures, because they refer directly to the past. His example is a passenger who has a reservation if one was made and not cancelled since. In Pomny that is one line:
+The closest one is [Elephant 2000](http://www-formal.stanford.edu/jmc/elephant.pdf), a language John McCarthy proposed in 1989. We found it only after Pomny was already running. Its programs need few data structures, because they refer directly to the past. His example is a passenger who has a reservation if one was made and not cancelled since. In Pomny that is one line:
 
 ```pomny
 word reservation = reserve since last cancel
