@@ -1,0 +1,619 @@
+module Split
+    intent =
+        "A program can be looked at one part at a time. A part knows only some of the places and forgets that the others exist."
+        "Whatever happens, its questions have the same answers as in the whole program."
+    exposes [thin]
+    depends [Apart, Crowd, Forget, Lives, Pasts, Surely]
+    effects []
+
+fn keep(mine: Bool, write: Apart.Write, rest: List<Apart.Write>) -> List<Apart.Write>
+    ? "Keep the write when it is ours."
+    match mine
+        true -> List.prepend(write, rest)
+        false -> rest
+
+verify keep
+    keep(false, Apart.Write(place = 1, value = 2), []) => []
+
+fn day(places: List<Int>, writes: List<Apart.Write>) -> List<Apart.Write>
+    ? "What one event wrote in our places."
+    match writes
+        [] -> []
+        [first, ..rest] -> keep(Forget.has(places, first.place), first, day(places, rest))
+
+verify day
+    day([1], [Apart.Write(place = 0, value = 5), Apart.Write(place = 1, value = 6)]) => [Apart.Write(place = 1, value = 6)]
+
+fn life(places: List<Int>, days: List<List<Apart.Write>>) -> List<List<Apart.Write>>
+    ? "The same days, with our places only."
+    match days
+        [] -> []
+        [first, ..rest] -> List.prepend(day(places, first), life(places, rest))
+
+verify life
+    life([1], [[Apart.Write(place = 0, value = 5)]]) => [[]]
+
+fn thin(places: List<Int>, lives: List<List<List<Apart.Write>>>) -> List<List<List<Apart.Write>>>
+    ? "The same lives, or the same stories."
+    match lives
+        [] -> []
+        [first, ..rest] -> List.prepend(life(places, first), thin(places, rest))
+
+verify thin
+    thin([1], [[[Apart.Write(place = 0, value = 5)]]]) => [[[]]]
+
+fn twoDays() -> List<List<Apart.Write>>
+    ? "For the examples."
+    [[Apart.Write(place = 0, value = 5)], [Apart.Write(place = 1, value = 6), Apart.Write(place = 0, value = 7)]]
+
+verify twoDays
+    List.len(twoDays()) => 2
+
+fn found(places: List<Int>, writes: List<Apart.Write>, place: Int) -> Bool
+    ? "In our places one event wrote the same."
+    match Forget.has(places, place)
+        false -> true
+        true -> Apart.find(day(places, writes), place) == Apart.find(writes, place)
+
+fn foundOne(places: List<Int>, first: Apart.Write, rest: List<Apart.Write>, place: Int) -> Bool
+    ? "One more write."
+    match found(places, rest, place)
+        false -> true
+        true -> found(places, List.prepend(first, rest), place)
+
+fn sameSpot(places: List<Int>, first: Int, place: Int) -> Bool
+    ? "If it is the same place, it is ours too."
+    match first == place
+        false -> true
+        true -> Forget.has(places, first) == Forget.has(places, place)
+
+verify sameSpot law always
+    given places: List<Int> = [[], [1]]
+    given first: Int = [0, 1]
+    given place: Int = [0, 1]
+    using []
+    sameSpot(places, first, place) holds
+
+verify foundOne law always
+    given places: List<Int> = [[], [1], [0, 1]]
+    given first: Apart.Write = [Apart.Write(place = 0, value = 5), Apart.Write(place = 1, value = 6)]
+    given rest: List<Apart.Write> = [[], [Apart.Write(place = 0, value = 5)]]
+    given place: Int = [0, 1, 2]
+    because sameSpot(places, first.place, place)
+    using [sameSpot.always]
+    foundOne(places, first, rest, place) holds
+
+verify found law always
+    given places: List<Int> = [[], [1], [0, 1]]
+    given writes: List<Apart.Write> = [[], [Apart.Write(place = 0, value = 5), Apart.Write(place = 1, value = 6)]]
+    given place: Int = [0, 1, 2]
+    induction writes
+    using [foundOne.always]
+    found(places, writes, place) holds
+
+fn read(places: List<Int>, all: List<List<Apart.Write>>, place: Int) -> Bool
+    ? "In our places all days together wrote the same."
+    match Forget.has(places, place)
+        false -> true
+        true -> Apart.read(life(places, all), place) == Apart.read(all, place)
+
+fn readOne(places: List<Int>, first: List<Apart.Write>, rest: List<List<Apart.Write>>, place: Int) -> Bool
+    ? "One more day."
+    match read(places, rest, place)
+        false -> true
+        true -> read(places, List.prepend(first, rest), place)
+
+verify readOne law always
+    given places: List<Int> = [[], [1], [0, 1]]
+    given first: List<Apart.Write> = [[], [Apart.Write(place = 0, value = 5)]]
+    given rest: List<List<Apart.Write>> = [[], twoDays()]
+    given place: Int = [0, 1, 2]
+    because found(places, first, place)
+    using [found.always]
+    readOne(places, first, rest, place) holds
+
+fn readSteps(places: List<Int>, all: List<List<Apart.Write>>, place: Int) -> Bool
+    ? "The reason, day by day."
+    match all
+        [] -> true
+        [first, ..rest] -> Bool.and(readOne(places, first, rest, place), readSteps(places, rest, place))
+
+verify readSteps law always
+    given places: List<Int> = [[], [1], [0, 1]]
+    given all: List<List<Apart.Write>> = [[], twoDays()]
+    given place: Int = [0, 1, 2]
+    induction all
+    using [readOne.always]
+    readSteps(places, all, place) holds
+
+fn readEnds(places: List<Int>, all: List<List<Apart.Write>>, place: Int) -> Bool
+    ? "The reason is enough."
+    match readSteps(places, all, place)
+        false -> true
+        true -> read(places, all, place)
+
+verify readEnds law always
+    given places: List<Int> = [[], [1], [0, 1]]
+    given all: List<List<Apart.Write>> = [[], twoDays()]
+    given place: Int = [0, 1, 2]
+    induction all
+    using []
+    readEnds(places, all, place) holds
+
+verify read law always
+    given places: List<Int> = [[], [1], [0, 1]]
+    given all: List<List<Apart.Write>> = [[], twoDays()]
+    given place: Int = [0, 1, 2]
+    because readSteps(places, all, place)
+    because readEnds(places, all, place)
+    using [readSteps.always, readEnds.always]
+    read(places, all, place) holds
+
+fn missing(places: List<Int>, writes: List<Apart.Write>, place: Int) -> Bool
+    ? "In a place that is not ours nothing is left of one event."
+    match Forget.has(places, place)
+        true -> true
+        false -> Apart.find(day(places, writes), place) == Option.None
+
+fn missingOne(places: List<Int>, first: Apart.Write, rest: List<Apart.Write>, place: Int) -> Bool
+    ? "One more write."
+    match missing(places, rest, place)
+        false -> true
+        true -> missing(places, List.prepend(first, rest), place)
+
+verify missingOne law always
+    given places: List<Int> = [[], [1], [0, 1]]
+    given first: Apart.Write = [Apart.Write(place = 0, value = 5), Apart.Write(place = 1, value = 6)]
+    given rest: List<Apart.Write> = [[], [Apart.Write(place = 0, value = 5)]]
+    given place: Int = [0, 1, 2]
+    because sameSpot(places, first.place, place)
+    using [sameSpot.always]
+    missingOne(places, first, rest, place) holds
+
+verify missing law always
+    given places: List<Int> = [[], [1], [0, 1]]
+    given writes: List<Apart.Write> = [[], [Apart.Write(place = 0, value = 5), Apart.Write(place = 1, value = 6)]]
+    given place: Int = [0, 1, 2]
+    induction writes
+    using [missingOne.always]
+    missing(places, writes, place) holds
+
+fn gone(places: List<Int>, all: List<List<Apart.Write>>, place: Int) -> Bool
+    ? "Nor of all the days."
+    match Forget.has(places, place)
+        true -> true
+        false -> Apart.read(life(places, all), place) == Option.None
+
+fn goneOne(places: List<Int>, first: List<Apart.Write>, rest: List<List<Apart.Write>>, place: Int) -> Bool
+    ? "One more day."
+    match gone(places, rest, place)
+        false -> true
+        true -> gone(places, List.prepend(first, rest), place)
+
+verify goneOne law always
+    given places: List<Int> = [[], [1], [0, 1]]
+    given first: List<Apart.Write> = [[], [Apart.Write(place = 0, value = 5)]]
+    given rest: List<List<Apart.Write>> = [[], twoDays()]
+    given place: Int = [0, 1, 2]
+    because missing(places, first, place)
+    using [missing.always]
+    goneOne(places, first, rest, place) holds
+
+fn goneSteps(places: List<Int>, all: List<List<Apart.Write>>, place: Int) -> Bool
+    ? "The reason, day by day."
+    match all
+        [] -> true
+        [first, ..rest] -> Bool.and(goneOne(places, first, rest, place), goneSteps(places, rest, place))
+
+verify goneSteps law always
+    given places: List<Int> = [[], [1], [0, 1]]
+    given all: List<List<Apart.Write>> = [[], twoDays()]
+    given place: Int = [0, 1, 2]
+    induction all
+    using [goneOne.always]
+    goneSteps(places, all, place) holds
+
+fn goneEnds(places: List<Int>, all: List<List<Apart.Write>>, place: Int) -> Bool
+    ? "The reason is enough."
+    match goneSteps(places, all, place)
+        false -> true
+        true -> gone(places, all, place)
+
+verify goneEnds law always
+    given places: List<Int> = [[], [1], [0, 1]]
+    given all: List<List<Apart.Write>> = [[], twoDays()]
+    given place: Int = [0, 1, 2]
+    induction all
+    using []
+    goneEnds(places, all, place) holds
+
+verify gone law always
+    given places: List<Int> = [[], [1], [0, 1]]
+    given all: List<List<Apart.Write>> = [[], twoDays()]
+    given place: Int = [0, 1, 2]
+    because goneSteps(places, all, place)
+    because goneEnds(places, all, place)
+    using [goneSteps.always, goneEnds.always]
+    gone(places, all, place) holds
+
+fn ours(mine: Bool, value: Int) -> Int
+    ? "Somebody else's value is not seen."
+    match mine
+        true -> value
+        false -> 0
+
+verify ours
+    ours(false, 5) => 0
+
+fn spot(places: List<Int>, all: List<List<Apart.Write>>, place: Int) -> Int
+    ? "What is written here, 0 when it is not our place."
+    ours(Forget.has(places, place), Option.withDefault(Apart.read(all, place), 0))
+
+verify spot law ofThinned
+    given places: List<Int> = [[], [1], [0, 1]]
+    given all: List<List<Apart.Write>> = [[], twoDays()]
+    given place: Int = [0, 1, 2]
+    because read(places, all, place)
+    because gone(places, all, place)
+    using [read.always, gone.always]
+    Option.withDefault(Apart.read(life(places, all), place), 0) => spot(places, all, place)
+
+fn mask(places: List<Int>, store: List<Int>, from: Int) -> List<Int>
+    ? "The same store with 0 in all places that are not ours. The numbers begin at from."
+    match store
+        [] -> []
+        [first, ..rest] -> List.prepend(ours(Forget.has(places, from), first), mask(places, rest, from + 1))
+
+verify mask
+    mask([1], [4, 5], 0) => [0, 5]
+
+fn spots(places: List<Int>, all: List<List<Apart.Write>>, size: Int, from: Int) -> List<Int>
+    ? "Place by place."
+    match size <= 0
+        true -> []
+        false -> List.prepend(spot(places, all, from), spots(places, all, size - 1, from + 1))
+
+verify spots law ofThinned
+    given places: List<Int> = [[], [1], [0, 1]]
+    given all: List<List<Apart.Write>> = [[], twoDays()]
+    given size: Int = [0, 2]
+    given from: Int = [0, 1]
+    using [spot.ofThinned]
+    Pasts.over(life(places, all), Lives.empty(size), from) => spots(places, all, size, from)
+
+verify spots law ofMasked
+    given places: List<Int> = [[], [1], [0, 1]]
+    given all: List<List<Apart.Write>> = [[], twoDays()]
+    given size: Int = [0, 2]
+    given from: Int = [0, 1]
+    using []
+    mask(places, Pasts.over(all, Lives.empty(size), from), from) => spots(places, all, size, from)
+
+fn masks(places: List<Int>, pasts: List<List<Int>>) -> List<List<Int>>
+    ? "The same in every past."
+    match pasts
+        [] -> []
+        [first, ..rest] -> List.prepend(mask(places, first, 0), masks(places, rest))
+
+verify masks
+    masks([1], [[4, 5]]) => [[0, 5]]
+
+verify life law joined
+    given places: List<Int> = [[], [1], [0, 1]]
+    given one: List<List<Apart.Write>> = [[], twoDays()]
+    given two: List<List<Apart.Write>> = [[], twoDays()]
+    induction one
+    using []
+    life(places, List.concat(one, two)) => List.concat(life(places, one), life(places, two))
+
+verify thin law joined
+    given places: List<Int> = [[], [1], [0, 1]]
+    given one: List<List<List<Apart.Write>>> = [[], [twoDays(), []]]
+    given two: List<List<List<Apart.Write>>> = [[], [twoDays()]]
+    induction one
+    using []
+    thin(places, List.concat(one, two)) => List.concat(thin(places, one), thin(places, two))
+
+verify life law newest
+    given places: List<Int> = [[], [1], [0, 1]]
+    given all: List<List<Apart.Write>> = [[], twoDays()]
+    using []
+    Apart.latest(life(places, all)) => day(places, Apart.latest(all))
+
+verify life law older
+    given places: List<Int> = [[], [1], [0, 1]]
+    given all: List<List<Apart.Write>> = [[], twoDays()]
+    using []
+    Apart.before(life(places, all)) => life(places, Apart.before(all))
+
+fn woven(places: List<Int>, order: List<Bool>, one: List<List<Apart.Write>>, two: List<List<Apart.Write>>) -> List<List<Apart.Write>>
+    ? "Two lives put together, our places only."
+    match order
+        [] -> []
+        [me, ..later] -> match me
+            true -> List.prepend(day(places, Apart.latest(one)), woven(places, later, Apart.before(one), two))
+            false -> List.prepend(day(places, Apart.latest(two)), woven(places, later, one, Apart.before(two)))
+
+verify woven law thinnedBefore
+    given places: List<Int> = [[], [1], [0, 1]]
+    given order: List<Bool> = [[], [true, false, true]]
+    given one: List<List<Apart.Write>> = [[], twoDays()]
+    given two: List<List<Apart.Write>> = [[], twoDays()]
+    using [life.newest, life.older]
+    Apart.written(Apart.weave(order, life(places, one), life(places, two))) => woven(places, order, one, two)
+
+verify woven law thinnedAfter
+    given places: List<Int> = [[], [1], [0, 1]]
+    given order: List<Bool> = [[], [true, false, true]]
+    given one: List<List<Apart.Write>> = [[], twoDays()]
+    given two: List<List<Apart.Write>> = [[], twoDays()]
+    using []
+    life(places, Apart.written(Apart.weave(order, one, two))) => woven(places, order, one, two)
+
+verify life law sameShape
+    given places: List<Int> = [[], [1], [0, 1]]
+    given all: List<List<Apart.Write>> = [[], twoDays()]
+    induction all
+    using []
+    Surely.bits(life(places, all)) => Surely.bits(all)
+
+verify life law sameLength
+    given places: List<Int> = [[], [1], [0, 1]]
+    given all: List<List<Apart.Write>> = [[], twoDays()]
+    induction all
+    using []
+    List.len(life(places, all)) => List.len(all)
+
+fn together(places: List<Int>, one: List<List<Apart.Write>>, two: List<List<Apart.Write>>) -> Bool
+    ? "Two lives give the same guesses when they are thinned."
+    Surely.bits(List.concat(life(places, one), life(places, two))) == Surely.bits(List.concat(one, two))
+
+verify together law always
+    given places: List<Int> = [[], [1], [0, 1]]
+    given one: List<List<Apart.Write>> = [[], twoDays()]
+    given two: List<List<Apart.Write>> = [[], twoDays()]
+    because life(places, List.concat(one, two)) == List.concat(life(places, one), life(places, two))
+    because Surely.bits(life(places, List.concat(one, two))) == Surely.bits(List.concat(one, two))
+    using [life.joined, life.sameShape]
+    together(places, one, two) holds
+
+verify life law sameChoice
+    given places: List<Int> = [[], [1], [0, 1]]
+    given all: List<List<Bool>> = [[], [[true, false], [true]]]
+    given one: List<List<Apart.Write>> = [[], twoDays()]
+    given two: List<List<Apart.Write>> = [[], twoDays()]
+    induction all
+    using [life.sameLength]
+    Surely.select(all, life(places, one), life(places, two)) => Surely.select(all, one, two)
+
+verify life law sameOrders
+    given places: List<Int> = [[], [1], [0, 1]]
+    given one: List<List<Apart.Write>> = [[], twoDays()]
+    given two: List<List<Apart.Write>> = [[], twoDays()]
+    because together(places, one, two)
+    using [together.always, life.sameChoice]
+    Surely.orders(life(places, one), life(places, two)) => Surely.orders(one, two)
+
+verify thin law ofWoven
+    given places: List<Int> = [[], [1], [0, 1]]
+    given orders: List<List<Bool>> = [[], [[true, false], [true]]]
+    given one: List<List<Apart.Write>> = [[], twoDays()]
+    given two: List<List<Apart.Write>> = [[], twoDays()]
+    induction orders
+    using [woven.thinnedBefore, woven.thinnedAfter]
+    Crowd.woven(orders, life(places, one), life(places, two)) => thin(places, Crowd.woven(orders, one, two))
+
+verify thin law ofMixed
+    given places: List<Int> = [[], [1], [0, 1]]
+    given one: List<List<Apart.Write>> = [[], twoDays()]
+    given tales: List<List<List<Apart.Write>>> = [[], [twoDays(), []]]
+    induction tales
+    using [thin.joined, thin.ofWoven, life.sameOrders]
+    Crowd.mixed(life(places, one), thin(places, tales)) => thin(places, Crowd.mixed(one, tales))
+
+verify thin law ofEvery
+    given places: List<Int> = [[], [1], [0, 1]]
+    given lives: List<List<List<Apart.Write>>> = [[], [twoDays(), []]]
+    induction lives
+    using [thin.ofMixed]
+    Crowd.every(thin(places, lives)) => thin(places, Crowd.every(lives))
+
+verify thin law ofTold
+    given places: List<Int> = [[], [1], [0, 1]]
+    given tale: List<List<Apart.Write>> = [[], twoDays()]
+    given known: List<List<List<Apart.Write>>> = [[], [twoDays(), []]]
+    induction known
+    using [life.joined]
+    Lives.told(life(places, tale), thin(places, known)) => thin(places, Lives.told(tale, known))
+
+verify thin law ofMeet
+    given places: List<Int> = [[], [1], [0, 1]]
+    given tales: List<List<List<Apart.Write>>> = [[], [twoDays(), []]]
+    given known: List<List<List<Apart.Write>>> = [[], [twoDays(), []]]
+    induction tales
+    using [thin.joined, thin.ofTold]
+    Lives.meet(thin(places, tales), thin(places, known)) => thin(places, Lives.meet(tales, known))
+
+verify thin law ofEnding
+    given places: List<Int> = [[], [1], [0, 1]]
+    given writes: List<Apart.Write> = [[], [Apart.Write(place = 0, value = 5)]]
+    given known: List<List<List<Apart.Write>>> = [[], [twoDays(), []]]
+    induction known
+    using []
+    Lives.ending(day(places, writes), thin(places, known)) => thin(places, Lives.ending(writes, known))
+
+verify thin law ofPut
+    given places: List<Int> = [[], [1], [0, 1]]
+    given lives: List<List<List<Apart.Write>>> = [[], [twoDays(), []]]
+    given person: Int = [0, 1]
+    given writes: List<Apart.Write> = [[], [Apart.Write(place = 0, value = 5)]]
+    using []
+    Lives.put(thin(places, lives), person, day(places, writes)) => thin(places, Lives.put(lives, person, writes))
+
+verify thin law ofAnew
+    given places: List<Int> = [[], [1], [0, 1]]
+    given lives: List<List<List<Apart.Write>>> = [[], [twoDays(), []]]
+    induction lives
+    using []
+    Lives.anew(thin(places, lives)) => Lives.anew(lives)
+
+verify thin law ofMeeting
+    given places: List<Int> = [[], [1], [0, 1]]
+    given lives: List<List<List<Apart.Write>>> = [[], [twoDays(), []]]
+    induction lives
+    using []
+    thin(places, Lives.anew(lives)) => Lives.anew(lives)
+
+verify thin law ofNobody
+    given places: List<Int> = [[], [1], [0, 1]]
+    given people: Int = [0, 2]
+    using []
+    thin(places, Lives.nobody(people)) => Lives.nobody(people)
+
+verify thin law ofOne
+    given places: List<Int> = [[], [1], [0, 1]]
+    given lives: List<List<List<Apart.Write>>> = [[], [twoDays(), []]]
+    given person: Int = [0, 1]
+    using []
+    Lives.lifeOf(thin(places, lives), person) => life(places, Lives.lifeOf(lives, person))
+
+fn looks(places: List<Int>, word: Lives.Word) -> Bool
+    ? "Does this word look at our places only? Below 0 there is nothing to see."
+    match word
+        Lives.Word.Is(place, _) -> Bool.or(place < 0, Forget.has(places, place))
+        Lives.Word.Not(inner) -> looks(places, inner)
+        Lives.Word.And(one, two) -> Bool.and(looks(places, one), looks(places, two))
+        Lives.Word.Or(one, two) -> Bool.and(looks(places, one), looks(places, two))
+        Lives.Word.Surely(inner) -> looks(places, inner)
+        Lives.Word.Maybe(inner) -> looks(places, inner)
+        Lives.Word.Known(_) -> true
+
+verify looks
+    looks([1], Lives.Word.Is(1, 5)) => true
+    looks([1], Lives.Word.Is(0, 5)) => false
+
+verify looks law nothingThere
+    given store: List<Int> = [[], [4, 5]]
+    given place: Int = [-2, -1]
+    when place < 0
+    induction store
+    using []
+    Lives.at(store, place) => 0
+
+fn noFurther(places: List<Int>, from: Int, place: Int) -> Bool
+    ? "Is from + place our place? Looked at on its own when place is 0."
+    match place == 0
+        true -> Forget.has(places, from)
+        false -> Forget.has(places, from + place)
+
+verify noFurther law theSame
+    given places: List<Int> = [[], [1], [0, 1]]
+    given from: Int = [0, 1]
+    given place: Int = [0, 1, 2]
+    using []
+    noFurther(places, from, place) => Forget.has(places, from + place)
+
+verify noFurther law atOnce
+    given places: List<Int> = [[], [1], [0, 1]]
+    given from: Int = [0, 1]
+    given place: Int = [0, 1, 2]
+    when place == 0
+    because noFurther(places, from, place) == Forget.has(places, from + place)
+    using [noFurther.theSame]
+    Forget.has(places, from + place) => Forget.has(places, from)
+
+fn seenAt(places: List<Int>, store: List<Int>, from: Int, place: Int) -> Int
+    ? "One place of a masked store."
+    match store
+        [] -> 0
+        [first, ..rest] -> match place == 0
+            true -> ours(Forget.has(places, from + place), first)
+            false -> seenAt(places, rest, from + 1, place - 1)
+
+verify seenAt law masked
+    given places: List<Int> = [[], [1], [0, 1]]
+    given store: List<Int> = [[], [4, 5]]
+    given from: Int = [0, 1]
+    given place: Int = [0, 1, 2]
+    using [noFurther.atOnce]
+    Lives.at(mask(places, store, from), place) => seenAt(places, store, from, place)
+
+verify seenAt law oursOnly
+    given places: List<Int> = [[], [1], [0, 1]]
+    given store: List<Int> = [[], [4, 5]]
+    given from: Int = [0, 1]
+    given place: Int = [0, 1, 2]
+    using []
+    ours(Forget.has(places, from + place), Lives.at(store, place)) => seenAt(places, store, from, place)
+
+verify looks law ourPlace
+    given places: List<Int> = [[], [1], [0, 1]]
+    given store: List<Int> = [[], [4, 5]]
+    given place: Int = [0, 1, 2]
+    when Forget.has(places, place)
+    because Lives.at(mask(places, store, 0), place) == seenAt(places, store, 0, place)
+    because ours(Forget.has(places, 0 + place), Lives.at(store, place)) == seenAt(places, store, 0, place)
+    using [seenAt.masked, seenAt.oursOnly]
+    Lives.at(mask(places, store, 0), place) => Lives.at(store, place)
+
+verify looks law sameAnswer
+    given places: List<Int> = [[], [1], [0, 1]]
+    given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.Surely(Lives.Word.Is(1, 1))]
+    given store: List<Int> = [[], [4, 5]]
+    when looks(places, word)
+    induction word
+    using [looks.ourPlace, looks.nothingThere]
+    Lives.flat(word, mask(places, store, 0)) => Lives.flat(word, store)
+
+verify looks law sameInEvery
+    given places: List<Int> = [[], [1], [0, 1]]
+    given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.Surely(Lives.Word.Is(1, 1))]
+    given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
+    when looks(places, word)
+    induction pasts
+    using [looks.sameAnswer]
+    Lives.every(word, masks(places, pasts)) => Lives.every(word, pasts)
+
+fn settled(word: Lives.Word, pasts: List<List<Int>>) -> Lives.Word
+    ? "Lives.settle once more, so that the laws can follow it."
+    match word
+        Lives.Word.Is(place, value) -> Lives.Word.Is(place, value)
+        Lives.Word.Not(inner) -> Lives.Word.Not(settled(inner, pasts))
+        Lives.Word.And(one, two) -> Lives.Word.And(settled(one, pasts), settled(two, pasts))
+        Lives.Word.Or(one, two) -> Lives.Word.Or(settled(one, pasts), settled(two, pasts))
+        Lives.Word.Surely(inner) -> Lives.Word.Known(Lives.every(settled(inner, pasts), pasts))
+        Lives.Word.Maybe(inner) -> Lives.Word.Known(Bool.not(Lives.every(Lives.Word.Not(settled(inner, pasts)), pasts)))
+        Lives.Word.Known(answer) -> Lives.Word.Known(answer)
+
+verify settled law plain
+    given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.Surely(Lives.Word.Is(1, 1))]
+    given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
+    induction word
+    using []
+    Lives.settle(word, pasts) => settled(word, pasts)
+
+verify settled law looksAtOurs
+    given places: List<Int> = [[], [1], [0, 1]]
+    given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.Surely(Lives.Word.Is(1, 1))]
+    given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
+    when looks(places, word)
+    induction word
+    using []
+    looks(places, settled(word, pasts)) => true
+
+verify settled law masked
+    given places: List<Int> = [[], [1], [0, 1]]
+    given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.Surely(Lives.Word.Is(1, 1))]
+    given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
+    when looks(places, word)
+    induction word
+    using [settled.looksAtOurs, looks.sameInEvery]
+    Lives.settle(word, masks(places, pasts)) => settled(word, pasts)
+
+verify looks law sameForSure
+    given places: List<Int> = [[], [1], [0, 1]]
+    given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.Surely(Lives.Word.Is(1, 1))]
+    given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
+    when looks(places, word)
+    using [settled.masked, settled.plain, settled.looksAtOurs, looks.sameInEvery]
+    Lives.surely(word, masks(places, pasts)) => Lives.surely(word, pasts)
