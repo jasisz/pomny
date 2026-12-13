@@ -233,6 +233,20 @@ python3 -m unittest
 
 A second, slow implementation in `tests/history.py` keeps every event and tries every order. Tests compare the engine's answers with it using the examples and random programs.
 
+## Relatives
+
+The closest one is [Elephant 2000](http://www-formal.stanford.edu/jmc/elephant.pdf), a language John McCarthy proposed in 1989. Its programs need few data structures, because they refer directly to the past. His example is a passenger who has a reservation if one was made and not cancelled since. In Pomny that is one line:
+
+```pomny
+word reservation = reserve since last cancel
+```
+
+McCarthy described an interpreter that keeps the whole history, and a future compiler that would work out which data to keep instead. Pomny is a small attempt at that second part. The paper opens with "An elephant never forgets!" The flower in our logo is a forget-me-not losing a petal.
+
+[Edelweiss](https://www.vldb.org/pvldb/vol7/p481-conway.pdf) (2014) is close too. You write programs over event logs that only grow, and it works out which entries can be thrown away. It is made for real networks, which Pomny only simulates. Pomny keeps no log. It works out ahead of time which pasts no later question can tell apart, and treats them as one.
+
+Other pieces are just as old. Reading facts off events goes back to the [event calculus](https://doi.org/10.1007/BF03037383) (1986). `surely` and `maybe` are close to [knowledge-based programs](https://dblp.org/rec/conf/podc/FaginHMV95) (1995). Work on [monitors](https://link.springer.com/chapter/10.1007/3-540-46002-0_24) (2002) showed that questions about the past can be answered in constant memory. [Cozy](https://homes.cs.washington.edu/~mernst/pubs/generalized-synthesis-icse2018.pdf) (2018) builds data structures from the queries you want to ask, but you still describe the state.
+
 ## Status
 
 Pomny is an alpha. The engine is written in Python because the meaning still changes. The goal is to implement it in [Aver](https://github.com/jasisz/aver), a language with laws the compiler can prove. The first law to prove is that the derived memory gives the same answers as the full history.
