@@ -2,7 +2,7 @@ module Empty
     intent =
         "A day on which nothing is left may be dropped from a life, and no meeting can tell."
         "Every order of the full lives has an order of the shorter ones that writes the same, and the other way round."
-    exposes [kept, skip, fill]
+    exposes [kept, skip, fill, after, squash]
     depends [Apart, Surely]
     effects []
 
@@ -342,3 +342,84 @@ verify flip law yourTurnsBecomeMine
     given order: List<Bool> = [[], [true, false, true, true, false]]
     using []
     Surely.myTurns(flip(order)) => Surely.yourTurns(order)
+
+fn strike(newest: List<Apart.Write>, days: List<List<Apart.Write>>) -> List<List<Apart.Write>>
+    ? "Take out of every day what the newest one has overwritten. A day with nothing left goes too."
+    match days
+        [] -> []
+        [day, ..older] -> keepDay(Apart.fresh(day, [newest]), strike(newest, older))
+
+verify strike
+    strike([Apart.Write(place = 1, value = 9)], busy()) => [[Apart.Write(place = 2, value = 6)]]
+
+fn after(days: List<List<Apart.Write>>, newest: List<Apart.Write>) -> List<List<Apart.Write>>
+    ? "A life with one more event, without what that event overwrote."
+    keepDay(newest, strike(newest, days))
+
+verify after
+    after([[Apart.Write(place = 0, value = 1)]], [Apart.Write(place = 0, value = 2)]) => [[Apart.Write(place = 0, value = 2)]]
+
+fn squash(life: List<List<Apart.Write>>) -> List<List<Apart.Write>>
+    ? "A whole life, forgetting after every event."
+    match life
+        [] -> []
+        [newest, ..older] -> after(squash(older), newest)
+
+verify squash
+    squash(busy()) => [[Apart.Write(place = 1, value = 5)], [Apart.Write(place = 2, value = 6)]]
+
+fn either(one: Option<Int>, two: Option<Int>) -> Bool
+    ? "Was it written in either?"
+    Bool.or(Apart.some(one), Apart.some(two))
+
+verify either law asPicked
+    given one: Option<Int> = [Option.None, Option.Some(1)]
+    given two: Option<Int> = [Option.None, Option.Some(2)]
+    using []
+    Apart.some(Apart.pick(one, two)) => Bool.or(Apart.some(one), Apart.some(two))
+
+fn hides(newer: List<List<Apart.Write>>, newest: List<Apart.Write>, place: Int) -> Bool
+    ? "Is this place covered, when one more day is put below the others?"
+    Apart.covered(List.concat(newer, [newest]), place)
+
+verify hides law either
+    given newer: List<List<Apart.Write>> = [[], [[Apart.Write(place = 2, value = 8)]]]
+    given newest: List<Apart.Write> = [[], [Apart.Write(place = 1, value = 9)]]
+    given place: Int = [1, 2]
+    induction newer
+    using [either.asPicked]
+    Apart.covered(List.concat(newer, [newest]), place) => Bool.or(Apart.covered(newer, place), Apart.covered([newest], place))
+
+verify strike law twiceFresh
+    given day: List<Apart.Write> = [[], [Apart.Write(place = 1, value = 4), Apart.Write(place = 2, value = 4)]]
+    given newer: List<List<Apart.Write>> = [[], [[Apart.Write(place = 2, value = 8)]]]
+    given newest: List<Apart.Write> = [[], [Apart.Write(place = 1, value = 9)]]
+    induction day
+    using [hides.either]
+    Apart.fresh(Apart.fresh(day, newer), [newest]) => Apart.fresh(day, List.concat(newer, [newest]))
+
+verify strike law pastADay
+    given day: List<Apart.Write> = [[], [Apart.Write(place = 1, value = 4), Apart.Write(place = 2, value = 4)]]
+    given newest: List<Apart.Write> = [[], [Apart.Write(place = 1, value = 9)]]
+    given days: List<List<Apart.Write>> = [[], busy()]
+    using []
+    strike(newest, keepDay(day, days)) => keepDay(Apart.fresh(day, [newest]), strike(newest, days))
+
+verify strike law isTrimmed
+    given days: List<List<Apart.Write>> = [[], busy()]
+    given newer: List<List<Apart.Write>> = [[], [[Apart.Write(place = 2, value = 8)]]]
+    given newest: List<Apart.Write> = [[], [Apart.Write(place = 1, value = 9)]]
+    using [strike.twiceFresh, strike.pastADay]
+    strike(newest, kept(Apart.trim(days, newer))) => kept(Apart.trim(days, List.concat(newer, [newest])))
+
+verify after law freshAlone
+    given day: List<Apart.Write> = [[], [Apart.Write(place = 1, value = 4), Apart.Write(place = 2, value = 4)]]
+    induction day
+    using []
+    Apart.fresh(day, []) => day
+
+verify squash law isTrimmed
+    given life: List<List<Apart.Write>> = [[], busy(), [[Apart.Write(place = 1, value = 1)], [Apart.Write(place = 1, value = 2), Apart.Write(place = 2, value = 3)]]]
+    induction life
+    using [strike.isTrimmed, after.freshAlone]
+    squash(life) => kept(Apart.trim(life, []))
