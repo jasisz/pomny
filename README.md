@@ -344,6 +344,7 @@ A second, slow implementation in `aver/judge.av` keeps every event and tries eve
 aver verify aver/tests.av --module-root aver
 aver run aver/tests.av --module-root aver
 aver run aver/hunt.av --module-root aver -- 1 100 4
+aver run aver/hunt.av --module-root aver -- files 1 4 examples/boxes.pomny
 ```
 
 `web/build.sh` builds the page.
