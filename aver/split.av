@@ -631,7 +631,12 @@ fn needsOf(places: List<Int>, word: Lives.Word) -> Lives.Word
     ? "Our part of a condition. Both sides of an and can be looked at apart."
     match word
         Lives.Word.And(one, two) -> Lives.Word.And(needsOf(places, one), needsOf(places, two))
-        _ -> owned(places, word)
+        Lives.Word.Is(place, value) -> owned(places, Lives.Word.Is(place, value))
+        Lives.Word.Not(inner) -> owned(places, Lives.Word.Not(inner))
+        Lives.Word.Or(one, two) -> owned(places, Lives.Word.Or(one, two))
+        Lives.Word.Surely(inner) -> owned(places, Lives.Word.Surely(inner))
+        Lives.Word.Maybe(inner) -> owned(places, Lives.Word.Maybe(inner))
+        Lives.Word.Known(answer) -> owned(places, Lives.Word.Known(answer))
 
 verify needsOf
     needsOf([1], Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Is(1, 1))) => Lives.Word.And(Lives.always(), Lives.Word.Is(1, 1))
@@ -656,10 +661,19 @@ fn askedOf(places: List<Int>, asked: List<Lives.Question>) -> List<Lives.Questio
     ? "So are the questions, but somebody else's are always answered yes."
     match asked
         [] -> []
-        [first, ..rest] -> List.prepend(Lives.Question(who = first.who, word = owned(places, first.word)), askedOf(places, rest))
+        [first, ..rest] -> List.prepend(askedBy(places, first), askedOf(places, rest))
 
 verify askedOf
     List.len(askedOf([1], sample().asked)) => 2
+
+fn askedBy(places: List<Int>, question: Lives.Question) -> Lives.Question
+    ? "Our question stays as it is."
+    match looks(places, question.word)
+        true -> question
+        false -> Lives.Question(who = question.who, word = Lives.always())
+
+verify askedBy
+    askedBy([1], Lives.Question(who = Lives.Who.Together, word = Lives.Word.Is(0, 1))).word => Lives.always()
 
 fn piece(places: List<Int>, program: Lives.Program) -> Lives.Program
     ? "One part of a program."
@@ -866,3 +880,621 @@ verify owned law perhaps
     using [perhaps.always]
     Lives.surely(Lives.Word.Maybe(owned(places, word)), masks(places, pasts)) => Bool.or(Bool.not(looks(places, word)), Lives.surely(Lives.Word.Maybe(word), pasts))
 
+
+fn shared(groups: List<List<Int>>, word: Lives.Word) -> Bool
+    ? "Does it belong to one of the parts?"
+    match groups
+        [] -> false
+        [first, ..rest] -> Bool.or(looks(first, word), shared(rest, word))
+
+verify shared
+    shared([[1], [0]], Lives.Word.Is(0, 1)) => true
+    shared([[1], [0]], Lives.Word.Or(Lives.Word.Is(0, 1), Lives.Word.Is(1, 1))) => false
+
+fn covered(groups: List<List<Int>>, word: Lives.Word) -> Bool
+    ? "Does every side of this condition belong to one of the parts?"
+    match word
+        Lives.Word.And(one, two) -> Bool.and(covered(groups, one), covered(groups, two))
+        Lives.Word.Is(place, value) -> shared(groups, Lives.Word.Is(place, value))
+        Lives.Word.Not(inner) -> shared(groups, Lives.Word.Not(inner))
+        Lives.Word.Or(one, two) -> shared(groups, Lives.Word.Or(one, two))
+        Lives.Word.Surely(inner) -> shared(groups, Lives.Word.Surely(inner))
+        Lives.Word.Maybe(inner) -> shared(groups, Lives.Word.Maybe(inner))
+        Lives.Word.Known(answer) -> shared(groups, Lives.Word.Known(answer))
+
+verify covered
+    covered([[1], [0]], Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Is(1, 1))) => true
+
+fn said(groups: List<List<Int>>, word: Lives.Word, answer: Bool) -> Bool
+    ? "All the parts together: the one it belongs to gives this answer, the others say yes."
+    match groups
+        [] -> true
+        [first, ..rest] -> Bool.and(Bool.or(Bool.not(looks(first, word)), answer), said(rest, word, answer))
+
+fn orNot(mine: Bool, others: Bool, answer: Bool) -> Bool
+    ? "One of them says it, or nobody has to."
+    Bool.or(Bool.not(Bool.or(mine, others)), answer)
+
+verify orNot law together
+    given mine: Bool = [true, false]
+    given others: Bool = [true, false]
+    given answer: Bool = [true, false]
+    using []
+    Bool.and(Bool.or(Bool.not(mine), answer), Bool.or(Bool.not(others), answer)) => Bool.or(Bool.not(Bool.or(mine, others)), answer)
+
+verify said law once
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Is(1, 1))]
+    given answer: Bool = [true, false]
+    induction groups
+    using [orNot.together]
+    said(groups, word, answer) => Bool.or(Bool.not(shared(groups, word)), answer)
+
+fn needed(places: List<Int>, word: Lives.Word, pasts: List<List<Int>>) -> Bool
+    ? "What one part says about a condition."
+    match word
+        Lives.Word.And(one, two) -> Bool.and(needed(places, one, pasts), needed(places, two, pasts))
+        Lives.Word.Is(place, value) -> Bool.or(Bool.not(looks(places, Lives.Word.Is(place, value))), Lives.surely(Lives.Word.Is(place, value), pasts))
+        Lives.Word.Not(inner) -> Bool.or(Bool.not(looks(places, Lives.Word.Not(inner))), Lives.surely(Lives.Word.Not(inner), pasts))
+        Lives.Word.Or(one, two) -> Bool.or(Bool.not(looks(places, Lives.Word.Or(one, two))), Lives.surely(Lives.Word.Or(one, two), pasts))
+        Lives.Word.Surely(inner) -> Bool.or(Bool.not(looks(places, Lives.Word.Surely(inner))), Lives.surely(Lives.Word.Surely(inner), pasts))
+        Lives.Word.Maybe(inner) -> Bool.or(Bool.not(looks(places, Lives.Word.Maybe(inner))), Lives.surely(Lives.Word.Maybe(inner), pasts))
+        Lives.Word.Known(answer) -> Bool.or(Bool.not(looks(places, Lives.Word.Known(answer))), Lives.surely(Lives.Word.Known(answer), pasts))
+
+fn settledAnd(one: Lives.Word, two: Lives.Word, pasts: List<List<Int>>) -> Bool
+    ? "Two conditions in every past."
+    Lives.every(Lives.Word.And(one, two), pasts)
+
+verify settledAnd law apart
+    given one: Lives.Word = [Lives.Word.Is(0, 1)]
+    given two: Lives.Word = [Lives.Word.Is(1, 1)]
+    given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
+    induction pasts
+    using []
+    Lives.every(Lives.Word.And(one, two), pasts) => Bool.and(Lives.every(one, pasts), Lives.every(two, pasts))
+
+verify settledAnd law forSure
+    given one: Lives.Word = [Lives.Word.Is(0, 1)]
+    given two: Lives.Word = [Lives.Word.Is(1, 1)]
+    given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
+    using [settledAnd.apart]
+    Lives.surely(Lives.Word.And(one, two), pasts) => Bool.and(Lives.surely(one, pasts), Lives.surely(two, pasts))
+
+verify needed law ofPart
+    given places: List<Int> = [[], [1], [0, 1]]
+    given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Is(1, 1))]
+    given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
+    induction word
+    using [settledAnd.forSure, owned.forSure]
+    Lives.surely(needsOf(places, word), masks(places, pasts)) => needed(places, word, pasts)
+
+fn neededAll(groups: List<List<Int>>, word: Lives.Word, pasts: List<List<Int>>) -> Bool
+    ? "What all the parts say about it."
+    match groups
+        [] -> true
+        [first, ..rest] -> Bool.and(needed(first, word, pasts), neededAll(rest, word, pasts))
+
+fn crossed(a: Bool, b: Bool, c: Bool, d: Bool) -> Bool
+    ? "The order of ands does not matter."
+    Bool.and(Bool.and(a, c), Bool.and(b, d))
+
+verify crossed law sorted
+    given a: Bool = [true, false]
+    given b: Bool = [true, false]
+    given c: Bool = [true, false]
+    given d: Bool = [true, false]
+    using []
+    Bool.and(Bool.and(a, b), Bool.and(c, d)) => crossed(a, b, c, d)
+
+verify neededAll law ofAnd
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given one: Lives.Word = [Lives.Word.Is(0, 1)]
+    given two: Lives.Word = [Lives.Word.Is(1, 1)]
+    given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
+    induction groups
+    using [crossed.sorted]
+    neededAll(groups, Lives.Word.And(one, two), pasts) => Bool.and(neededAll(groups, one, pasts), neededAll(groups, two, pasts))
+
+fn wholeAll(groups: List<List<Int>>, word: Lives.Word, pasts: List<List<Int>>) -> Bool
+    ? "The same, side by side."
+    match word
+        Lives.Word.And(one, two) -> Bool.and(wholeAll(groups, one, pasts), wholeAll(groups, two, pasts))
+        Lives.Word.Is(place, value) -> said(groups, Lives.Word.Is(place, value), Lives.surely(Lives.Word.Is(place, value), pasts))
+        Lives.Word.Not(inner) -> said(groups, Lives.Word.Not(inner), Lives.surely(Lives.Word.Not(inner), pasts))
+        Lives.Word.Or(one, two) -> said(groups, Lives.Word.Or(one, two), Lives.surely(Lives.Word.Or(one, two), pasts))
+        Lives.Word.Surely(inner) -> said(groups, Lives.Word.Surely(inner), Lives.surely(Lives.Word.Surely(inner), pasts))
+        Lives.Word.Maybe(inner) -> said(groups, Lives.Word.Maybe(inner), Lives.surely(Lives.Word.Maybe(inner), pasts))
+        Lives.Word.Known(answer) -> said(groups, Lives.Word.Known(answer), Lives.surely(Lives.Word.Known(answer), pasts))
+
+verify neededAll law ofIs
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given place: Int = [0]
+    given value: Int = [1]
+    given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
+    induction groups
+    using []
+    neededAll(groups, Lives.Word.Is(place, value), pasts) => said(groups, Lives.Word.Is(place, value), Lives.surely(Lives.Word.Is(place, value), pasts))
+
+verify neededAll law ofNot
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given inner: Lives.Word = [Lives.Word.Is(0, 1)]
+    given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
+    induction groups
+    using []
+    neededAll(groups, Lives.Word.Not(inner), pasts) => said(groups, Lives.Word.Not(inner), Lives.surely(Lives.Word.Not(inner), pasts))
+
+verify neededAll law ofOr
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given one: Lives.Word = [Lives.Word.Is(0, 1)]
+    given two: Lives.Word = [Lives.Word.Is(1, 1)]
+    given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
+    induction groups
+    using []
+    neededAll(groups, Lives.Word.Or(one, two), pasts) => said(groups, Lives.Word.Or(one, two), Lives.surely(Lives.Word.Or(one, two), pasts))
+
+verify neededAll law ofSurely
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given inner: Lives.Word = [Lives.Word.Is(0, 1)]
+    given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
+    induction groups
+    using []
+    neededAll(groups, Lives.Word.Surely(inner), pasts) => said(groups, Lives.Word.Surely(inner), Lives.surely(Lives.Word.Surely(inner), pasts))
+
+verify neededAll law ofMaybe
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given inner: Lives.Word = [Lives.Word.Is(0, 1)]
+    given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
+    induction groups
+    using []
+    neededAll(groups, Lives.Word.Maybe(inner), pasts) => said(groups, Lives.Word.Maybe(inner), Lives.surely(Lives.Word.Maybe(inner), pasts))
+
+verify neededAll law ofKnown
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given answer: Bool = [true, false]
+    given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
+    induction groups
+    using []
+    neededAll(groups, Lives.Word.Known(answer), pasts) => said(groups, Lives.Word.Known(answer), Lives.surely(Lives.Word.Known(answer), pasts))
+
+verify wholeAll law sideBySide
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Is(1, 1))]
+    given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
+    induction word
+    using [neededAll.ofAnd, neededAll.ofIs, neededAll.ofNot, neededAll.ofOr, neededAll.ofSurely, neededAll.ofMaybe, neededAll.ofKnown]
+    neededAll(groups, word, pasts) => wholeAll(groups, word, pasts)
+
+verify wholeAll law isWhole
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Is(1, 1))]
+    given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
+    when covered(groups, word)
+    induction word
+    using [said.once, settledAnd.forSure, settledAnd.apart]
+    wholeAll(groups, word, pasts) => Lives.surely(word, pasts)
+
+verify neededAll law theWhole
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Is(1, 1))]
+    given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
+    when covered(groups, word)
+    using [wholeAll.sideBySide, wholeAll.isWhole]
+    neededAll(groups, word, pasts) => Lives.surely(word, pasts)
+
+fn both(one: List<Bool>, two: List<Bool>) -> List<Bool>
+    ? "Yes where both say yes."
+    match one
+        [] -> []
+        [a, ..rest] -> match two
+            [] -> []
+            [b, ..others] -> List.prepend(Bool.and(a, b), both(rest, others))
+
+verify both
+    both([true, true], [true, false]) => [true, false]
+
+fn answeredPart(places: List<Int>, asked: List<Lives.Question>, program: Lives.Program, past: List<Int>) -> List<Bool>
+    ? "What one part says to every question, read off the whole program."
+    match asked
+        [] -> []
+        [first, ..rest] -> List.prepend(Bool.or(Bool.not(looks(places, first.word)), Lives.surely(first.word, Lives.possible(program, past, first.who))), List.prepend(Bool.or(Bool.not(looks(places, first.word)), Lives.surely(Lives.Word.Maybe(first.word), Lives.possible(program, past, first.who))), answeredPart(places, rest, program, past)))
+
+verify piece law forSure
+    given places: List<Int> = [[], [1], [0, 1]]
+    given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Is(1, 1))]
+    given program: Lives.Program = [sample()]
+    given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    given who: Lives.Who = [Lives.Who.Person(1), Lives.Who.Together]
+    using [piece.samePasts, owned.forSure]
+    Lives.surely(owned(places, word), Lives.possible(piece(places, program), past, who)) => Bool.or(Bool.not(looks(places, word)), Lives.surely(word, Lives.possible(program, past, who)))
+
+verify piece law perhaps
+    given places: List<Int> = [[], [1], [0, 1]]
+    given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Is(1, 1))]
+    given program: Lives.Program = [sample()]
+    given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    given who: Lives.Who = [Lives.Who.Person(1), Lives.Who.Together]
+    using [piece.samePasts, owned.perhaps]
+    Lives.surely(Lives.Word.Maybe(owned(places, word)), Lives.possible(piece(places, program), past, who)) => Bool.or(Bool.not(looks(places, word)), Lives.surely(Lives.Word.Maybe(word), Lives.possible(program, past, who)))
+
+verify piece law sureOfOurs
+    given places: List<Int> = [[], [1], [0, 1]]
+    given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Is(1, 1))]
+    given program: Lives.Program = [sample()]
+    given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    given who: Lives.Who = [Lives.Who.Person(1), Lives.Who.Together]
+    when looks(places, word)
+    using [piece.samePasts, looks.sameForSure]
+    Lives.surely(word, Lives.possible(piece(places, program), past, who)) => Lives.surely(word, Lives.possible(program, past, who))
+
+verify piece law maybeOurs
+    given places: List<Int> = [[], [1], [0, 1]]
+    given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Is(1, 1))]
+    given program: Lives.Program = [sample()]
+    given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    given who: Lives.Who = [Lives.Who.Person(1), Lives.Who.Together]
+    when looks(places, word)
+    using [piece.samePasts, looks.sameMaybe]
+    Lives.surely(Lives.Word.Maybe(word), Lives.possible(piece(places, program), past, who)) => Lives.surely(Lives.Word.Maybe(word), Lives.possible(program, past, who))
+
+verify piece law allows
+    given places: List<Int> = [[], [1], [0, 1]]
+    given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Is(1, 1))]
+    given program: Lives.Program = [sample()]
+    given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    given who: Lives.Who = [Lives.Who.Person(1), Lives.Who.Together]
+    using [piece.samePasts, needed.ofPart]
+    Lives.surely(needsOf(places, word), Lives.possible(piece(places, program), past, who)) => needed(places, word, Lives.possible(program, past, who))
+
+fn heard(places: List<Int>, asked: List<Lives.Question>, part: Lives.Program, past: List<Int>) -> List<Bool>
+    ? "The answers of a part, with yes written out for the questions of others."
+    match asked
+        [] -> []
+        [first, ..rest] -> match looks(places, first.word)
+            true -> List.prepend(Lives.surely(first.word, Lives.possible(part, past, first.who)), List.prepend(Lives.surely(Lives.Word.Maybe(first.word), Lives.possible(part, past, first.who)), heard(places, rest, part, past)))
+            false -> List.prepend(true, List.prepend(true, heard(places, rest, part, past)))
+
+verify owned law alwaysSure
+    given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
+    using [owned.alwaysMet]
+    Lives.surely(Lives.always(), pasts) => true
+
+verify heard law ofOurs
+    given places: List<Int> = [[], [1], [0, 1]]
+    given first: Lives.Question = [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]
+    given asked: List<Lives.Question> = [[], sample().asked]
+    given part: Lives.Program = [piece([1], sample())]
+    given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    when looks(places, first.word)
+    using []
+    Lives.answered(List.prepend(askedBy(places, first), asked), part, past) => List.prepend(Lives.surely(first.word, Lives.possible(part, past, first.who)), List.prepend(Lives.surely(Lives.Word.Maybe(first.word), Lives.possible(part, past, first.who)), Lives.answered(asked, part, past)))
+
+verify askedBy law theirs
+    given places: List<Int> = [[], [1], [0, 1]]
+    given first: Lives.Question = [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]
+    when Bool.not(looks(places, first.word))
+    using []
+    askedBy(places, first) => Lives.Question(who = first.who, word = Lives.always())
+
+verify heard law writtenOut
+    given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
+    induction pasts
+    using [looks.nothingThere]
+    Lives.every(Lives.Word.Not(Lives.Word.Is(-1, 1)), pasts) => true
+
+verify heard law writtenOutToo
+    given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
+    using [looks.nothingThere, owned.neverRefused]
+    Lives.every(Lives.Word.Known(Bool.not(Lives.every(Lives.Word.Not(Lives.Word.Not(Lives.Word.Is(-1, 1))), pasts))), pasts) => true
+
+verify heard law ofYes
+    given who: Lives.Who = [Lives.Who.Person(1), Lives.Who.Together]
+    given asked: List<Lives.Question> = [[], sample().asked]
+    given part: Lives.Program = [piece([1], sample())]
+    given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    using [heard.writtenOut, heard.writtenOutToo]
+    Lives.answered(List.prepend(Lives.Question(who = who, word = Lives.always()), asked), part, past) => List.prepend(true, List.prepend(true, Lives.answered(asked, part, past)))
+
+verify heard law ofOthers
+    given places: List<Int> = [[], [1], [0, 1]]
+    given first: Lives.Question = [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]
+    given asked: List<Lives.Question> = [[], sample().asked]
+    given part: Lives.Program = [piece([1], sample())]
+    given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    when Bool.not(looks(places, first.word))
+    using [askedBy.theirs, heard.ofYes]
+    Lives.answered(List.prepend(askedBy(places, first), asked), part, past) => List.prepend(true, List.prepend(true, Lives.answered(asked, part, past)))
+
+fn heardRight(places: List<Int>, asked: List<Lives.Question>, part: Lives.Program, past: List<Int>) -> Bool
+    ? "The answers of a part are the ones written out."
+    Lives.answered(askedOf(places, asked), part, past) == heard(places, asked, part, past)
+
+verify heardRight
+    heardRight([1], sample().asked, piece([1], sample()), [1]) => true
+
+fn heardNext(places: List<Int>, first: Lives.Question, asked: List<Lives.Question>, part: Lives.Program, past: List<Int>) -> Bool
+    ? "The answers to one question, in front of the rest."
+    match looks(places, first.word)
+        true -> Lives.answered(List.prepend(askedBy(places, first), asked), part, past) == List.prepend(Lives.surely(first.word, Lives.possible(part, past, first.who)), List.prepend(Lives.surely(Lives.Word.Maybe(first.word), Lives.possible(part, past, first.who)), Lives.answered(asked, part, past)))
+        false -> Lives.answered(List.prepend(askedBy(places, first), asked), part, past) == List.prepend(true, List.prepend(true, Lives.answered(asked, part, past)))
+
+verify heardNext law always
+    given places: List<Int> = [[], [1], [0, 1]]
+    given first: Lives.Question = [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]
+    given asked: List<Lives.Question> = [[], sample().asked]
+    given part: Lives.Program = [piece([1], sample())]
+    given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    using [heard.ofOurs, heard.ofOthers]
+    heardNext(places, first, asked, part, past) holds
+
+fn heardMore(places: List<Int>, first: Lives.Question, rest: List<Lives.Question>, part: Lives.Program, past: List<Int>) -> Bool
+    ? "One more question."
+    match heardRight(places, rest, part, past)
+        false -> true
+        true -> Lives.answered(List.prepend(askedBy(places, first), askedOf(places, rest)), part, past) == heard(places, List.prepend(first, rest), part, past)
+
+verify heardMore law always
+    given places: List<Int> = [[], [1], [0, 1]]
+    given first: Lives.Question = [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]
+    given rest: List<Lives.Question> = [[], sample().asked]
+    given part: Lives.Program = [piece([1], sample())]
+    given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    because heardNext(places, first, askedOf(places, rest), part, past)
+    using [heardNext.always]
+    heardMore(places, first, rest, part, past) holds
+
+fn heardSteps(places: List<Int>, asked: List<Lives.Question>, part: Lives.Program, past: List<Int>) -> Bool
+    ? "The reason, question by question."
+    match asked
+        [] -> true
+        [first, ..rest] -> Bool.and(heardMore(places, first, rest, part, past), heardSteps(places, rest, part, past))
+
+verify heardSteps law always
+    given places: List<Int> = [[], [1], [0, 1]]
+    given asked: List<Lives.Question> = [[], sample().asked]
+    given part: Lives.Program = [piece([1], sample())]
+    given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    induction asked
+    using [heardMore.always]
+    heardSteps(places, asked, part, past) holds
+
+fn heardEnds(places: List<Int>, asked: List<Lives.Question>, part: Lives.Program, past: List<Int>) -> Bool
+    ? "The reason is enough."
+    match heardSteps(places, asked, part, past)
+        false -> true
+        true -> heardRight(places, asked, part, past)
+
+verify heardEnds law always
+    given places: List<Int> = [[], [1], [0, 1]]
+    given asked: List<Lives.Question> = [[], sample().asked]
+    given part: Lives.Program = [piece([1], sample())]
+    given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    induction asked
+    using []
+    heardEnds(places, asked, part, past) holds
+
+verify heard law theAnswers
+    given places: List<Int> = [[], [1], [0, 1]]
+    given asked: List<Lives.Question> = [[], sample().asked]
+    given part: Lives.Program = [piece([1], sample())]
+    given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    because heardSteps(places, asked, part, past)
+    because heardEnds(places, asked, part, past)
+    using [heardSteps.always, heardEnds.always]
+    Lives.answered(askedOf(places, asked), part, past) => heard(places, asked, part, past)
+
+fn toldOne(places: List<Int>, first: Lives.Question, part: Lives.Program, program: Lives.Program, past: List<Int>) -> Bool
+    ? "What a part says to one of them."
+    match looks(places, first.word)
+        false -> true
+        true -> Bool.and(Lives.surely(first.word, Lives.possible(part, past, first.who)) == Lives.surely(first.word, Lives.possible(program, past, first.who)), Lives.surely(Lives.Word.Maybe(first.word), Lives.possible(part, past, first.who)) == Lives.surely(Lives.Word.Maybe(first.word), Lives.possible(program, past, first.who)))
+
+verify toldOne law always
+    given places: List<Int> = [[], [1], [0, 1]]
+    given first: Lives.Question = [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]
+    given program: Lives.Program = [sample()]
+    given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    using [piece.sureOfOurs, piece.maybeOurs]
+    toldOne(places, first, piece(places, program), program, past) holds
+
+fn told(places: List<Int>, asked: List<Lives.Question>, part: Lives.Program, program: Lives.Program, past: List<Int>) -> Bool
+    ? "And to all of them."
+    heard(places, asked, part, past) == answeredPart(places, asked, program, past)
+
+verify told
+    told([1], sample().asked, piece([1], sample()), sample(), [1]) => true
+
+fn toldMore(places: List<Int>, first: Lives.Question, rest: List<Lives.Question>, part: Lives.Program, program: Lives.Program, past: List<Int>) -> Bool
+    ? "One more question."
+    match Bool.and(toldOne(places, first, part, program, past), told(places, rest, part, program, past))
+        false -> true
+        true -> told(places, List.prepend(first, rest), part, program, past)
+
+verify toldMore law always
+    given places: List<Int> = [[], [1], [0, 1]]
+    given first: Lives.Question = [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]
+    given rest: List<Lives.Question> = [[], sample().asked]
+    given part: Lives.Program = [piece([1], sample())]
+    given program: Lives.Program = [sample()]
+    given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    using []
+    toldMore(places, first, rest, part, program, past) holds
+
+fn toldSteps(places: List<Int>, asked: List<Lives.Question>, part: Lives.Program, program: Lives.Program, past: List<Int>) -> Bool
+    ? "The reason, question by question."
+    match asked
+        [] -> true
+        [first, ..rest] -> Bool.and(Bool.and(toldOne(places, first, part, program, past), toldMore(places, first, rest, part, program, past)), toldSteps(places, rest, part, program, past))
+
+verify toldSteps law always
+    given places: List<Int> = [[], [1], [0, 1]]
+    given asked: List<Lives.Question> = [[], sample().asked]
+    given program: Lives.Program = [sample()]
+    given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    induction asked
+    using [toldOne.always, toldMore.always]
+    toldSteps(places, asked, piece(places, program), program, past) holds
+
+fn toldEnds(places: List<Int>, asked: List<Lives.Question>, part: Lives.Program, program: Lives.Program, past: List<Int>) -> Bool
+    ? "The reason is enough."
+    match toldSteps(places, asked, part, program, past)
+        false -> true
+        true -> told(places, asked, part, program, past)
+
+verify toldEnds law always
+    given places: List<Int> = [[], [1], [0, 1]]
+    given asked: List<Lives.Question> = [[], sample().asked]
+    given part: Lives.Program = [piece([1], sample())]
+    given program: Lives.Program = [sample()]
+    given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    induction asked
+    using []
+    toldEnds(places, asked, part, program, past) holds
+
+verify answeredPart law ofPiece
+    given places: List<Int> = [[], [1], [0, 1]]
+    given asked: List<Lives.Question> = [[], sample().asked]
+    given program: Lives.Program = [sample()]
+    given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    because toldSteps(places, asked, piece(places, program), program, past)
+    because toldEnds(places, asked, piece(places, program), program, past)
+    using [toldSteps.always, toldEnds.always, heard.theAnswers]
+    Lives.answered(askedOf(places, asked), piece(places, program), past) => answeredPart(places, asked, program, past)
+
+fn answeredAll(groups: List<List<Int>>, asked: List<Lives.Question>, program: Lives.Program, past: List<Int>) -> List<Bool>
+    ? "What all the parts say to every question."
+    match asked
+        [] -> []
+        [first, ..rest] -> List.prepend(said(groups, first.word, Lives.surely(first.word, Lives.possible(program, past, first.who))), List.prepend(said(groups, first.word, Lives.surely(Lives.Word.Maybe(first.word), Lives.possible(program, past, first.who))), answeredAll(groups, rest, program, past)))
+
+fn allShared(groups: List<List<Int>>, asked: List<Lives.Question>) -> Bool
+    ? "Does every question belong to a part?"
+    match asked
+        [] -> true
+        [first, ..rest] -> Bool.and(shared(groups, first.word), allShared(groups, rest))
+
+verify allShared
+    allShared([[0], [1]], sample().asked) => true
+    allShared([[0]], sample().asked) => false
+
+verify answeredAll law theWhole
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given asked: List<Lives.Question> = [[], sample().asked]
+    given program: Lives.Program = [sample()]
+    given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    when allShared(groups, asked)
+    induction asked
+    using [said.once]
+    answeredAll(groups, asked, program, past) => Lives.answered(asked, program, past)
+
+fn permittedPart(places: List<Int>, acts: List<Lives.Act>, program: Lives.Program, past: List<Int>) -> List<Bool>
+    ? "What one part allows."
+    match acts
+        [] -> []
+        [first, ..rest] -> List.prepend(needed(places, first.needs, Lives.possible(program, past, first.who)), permittedPart(places, rest, program, past))
+
+fn letOne(places: List<Int>, first: Lives.Act, part: Lives.Program, program: Lives.Program, past: List<Int>) -> Bool
+    ? "What a part says to one of them."
+    Lives.surely(needsOf(places, first.needs), Lives.possible(part, past, first.who)) == needed(places, first.needs, Lives.possible(program, past, first.who))
+
+verify letOne law always
+    given places: List<Int> = [[], [1], [0, 1]]
+    given first: Lives.Act = [Lives.act(sample().acts, 0)]
+    given program: Lives.Program = [sample()]
+    given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    using [piece.allows]
+    letOne(places, first, piece(places, program), program, past) holds
+
+fn letSteps(places: List<Int>, acts: List<Lives.Act>, part: Lives.Program, program: Lives.Program, past: List<Int>) -> Bool
+    ? "To each of them."
+    match acts
+        [] -> true
+        [first, ..rest] -> Bool.and(letOne(places, first, part, program, past), letSteps(places, rest, part, program, past))
+
+verify letSteps law always
+    given places: List<Int> = [[], [1], [0, 1]]
+    given acts: List<Lives.Act> = [[], sample().acts]
+    given program: Lives.Program = [sample()]
+    given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    induction acts
+    using [letOne.always]
+    letSteps(places, acts, piece(places, program), program, past) holds
+
+fn letEnds(places: List<Int>, acts: List<Lives.Act>, part: Lives.Program, program: Lives.Program, past: List<Int>) -> Bool
+    ? "So to all of them."
+    match letSteps(places, acts, part, program, past)
+        false -> true
+        true -> Lives.permitted(actsOf(places, acts), part, past) == permittedPart(places, acts, program, past)
+
+verify letEnds law always
+    given places: List<Int> = [[], [1], [0, 1]]
+    given acts: List<Lives.Act> = [[], sample().acts]
+    given part: Lives.Program = [piece([1], sample())]
+    given program: Lives.Program = [sample()]
+    given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    induction acts
+    using []
+    letEnds(places, acts, part, program, past) holds
+
+verify permittedPart law ofPiece
+    given places: List<Int> = [[], [1], [0, 1]]
+    given acts: List<Lives.Act> = [[], sample().acts]
+    given program: Lives.Program = [sample()]
+    given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    because letSteps(places, acts, piece(places, program), program, past)
+    because letEnds(places, acts, piece(places, program), program, past)
+    using [letSteps.always, letEnds.always]
+    Lives.permitted(actsOf(places, acts), piece(places, program), past) => permittedPart(places, acts, program, past)
+
+fn permittedAll(groups: List<List<Int>>, acts: List<Lives.Act>, program: Lives.Program, past: List<Int>) -> List<Bool>
+    ? "What all the parts allow."
+    match acts
+        [] -> []
+        [first, ..rest] -> List.prepend(neededAll(groups, first.needs, Lives.possible(program, past, first.who)), permittedAll(groups, rest, program, past))
+
+fn allCovered(groups: List<List<Int>>, acts: List<Lives.Act>) -> Bool
+    ? "Does every condition belong to the parts?"
+    match acts
+        [] -> true
+        [first, ..rest] -> Bool.and(covered(groups, first.needs), allCovered(groups, rest))
+
+verify allCovered
+    allCovered([[0], [1]], sample().acts) => true
+    allCovered([[0]], sample().acts) => false
+
+verify permittedAll law theWhole
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given acts: List<Lives.Act> = [[], sample().acts]
+    given program: Lives.Program = [sample()]
+    given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    when allCovered(groups, acts)
+    induction acts
+    using [neededAll.theWhole]
+    permittedAll(groups, acts, program, past) => Lives.permitted(acts, program, past)
+
+fn noticed(program: Lives.Program, past: List<Int>) -> List<Bool>
+    ? "Everything that can be noticed after this history, in which every event was allowed."
+    List.concat(Lives.answered(program.asked, program, past), Lives.permitted(program.acts, program, past))
+
+fn noticedAll(groups: List<List<Int>>, asked: List<Lives.Question>, program: Lives.Program, past: List<Int>) -> List<Bool>
+    ? "The same from all the parts."
+    List.concat(answeredAll(groups, asked, program, past), permittedAll(groups, program.acts, program, past))
+
+verify permittedAll law onePartMore
+    given places: List<Int> = [[], [1], [0, 1]]
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given acts: List<Lives.Act> = [[], sample().acts]
+    given program: Lives.Program = [sample()]
+    given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    induction acts
+    using []
+    both(permittedPart(places, acts, program, past), permittedAll(groups, acts, program, past)) => permittedAll(List.prepend(places, groups), acts, program, past)
+
+verify noticedAll law onePartMore
+    given places: List<Int> = [[], [1], [0, 1]]
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given asked: List<Lives.Question> = [[], sample().asked]
+    given program: Lives.Program = [sample()]
+    given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    induction asked
+    using [permittedAll.onePartMore]
+    both(List.concat(answeredPart(places, asked, program, past), permittedPart(places, program.acts, program, past)), List.concat(answeredAll(groups, asked, program, past), permittedAll(groups, program.acts, program, past))) => List.concat(answeredAll(List.prepend(places, groups), asked, program, past), permittedAll(List.prepend(places, groups), program.acts, program, past))
