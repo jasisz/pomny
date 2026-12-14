@@ -3,7 +3,7 @@ module Flight
         "Runs a program without a map. It keeps the facts, and looks ahead only from where it is."
         "When little can still happen, it looks to the very end, and forgets what can't matter any more."
         "With 'new' it works only when the whole map is small. Nothing here is proved, but the steps and the answers come from what is."
-    exposes [openRead, settledFor, Flight, Place, open, begin, may, whyNot, happen, answers, states, size, kept, facts, whereabouts, memories]
+    exposes [openRead, mightSay, Flight, Place, open, begin, may, whyNot, happen, answers, states, size, kept, facts, whereabouts, memories]
     depends [Apart, Find, Lives, Machine, Mix, Parts, Program, Reader]
     effects []
 
@@ -167,52 +167,91 @@ fn moved(flight: Flight, old: Lives.World, new: Lives.World, machine: Machine.Ma
 verify moved
     size(moved(Flight(page = Program.empty(), near = 1), Lives.begin(Program.empty().program), Lives.begin(Program.empty().program), Machine.none(), Machine.begin(Machine.none()))) => 0
 
-fn settledFor(flight: Flight, world: Lives.World, own: List<Int>) -> Bool
-    ? "Can none of these events ever happen, and no answer ever change, whatever everyone else does? It says no when it can't tell."
+fn mightSay(flight: Flight, world: Lives.World, own: List<Int>) -> Option<List<List<Program.Said>>>
+    ? "Every answer these questions may still get, whatever everyone else does. Nothing when one of our own events could still happen, or when we can't tell."
     match world.common
         [store] -> match world.lives
-            [] -> settledHere(flight, store, Map.fromList(othersWrite(flight.page.program.acts, own, 0, [])), own)
-            _ -> false
-        _ -> false
+            [] -> mightHere(flight, store, loosened(flight.page.program.acts, store, {}), own)
+            _ -> Option.None
+        _ -> Option.None
 
-verify settledFor
-    settledFor(Flight(page = Program.empty(), near = 0), Lives.begin(Program.empty().program), []) => true
+verify mightSay
+    mightSay(Flight(page = Program.empty(), near = 0), Lives.begin(Program.empty().program), []) => Option.Some([])
 
-fn settledHere(flight: Flight, store: List<Int>, loose: Map<Int, Bool>, own: List<Int>) -> Bool
+fn mightHere(flight: Flight, store: List<Int>, loose: Map<Int, Bool>, own: List<Int>) -> Option<List<List<Program.Said>>>
     ? "First the events, then the questions."
-    Bool.and(Bool.not(someday(flight.page.program.acts, own, 0, store, loose)), steady(List.take(flight.page.program.asked, questions(flight.page.asked, 0)), store, loose))
+    match someday(flight.page.program.acts, own, 0, store, loose)
+        true -> Option.None
+        false -> Option.Some(eachMight(flight.page.asked, flight.page.program.asked, store, loose, []))
 
-verify settledHere
-    settledHere(Flight(page = Program.empty(), near = 0), [], {}, []) => true
+verify mightHere
+    mightHere(Flight(page = Program.empty(), near = 0), [], {}, []) => Option.Some([])
 
-fn questions(asked: List<Program.Asked>, so: Int) -> Int
-    ? "How many yes-or-no questions are asked by somebody. The rest is asked by us."
+fn eachMight(asked: List<Program.Asked>, words: List<Lives.Question>, store: List<Int>, loose: Map<Int, Bool>, done: List<List<Program.Said>>) -> List<List<Program.Said>>
+    ? "Question by question. Each has a yes or no for every answer it can get."
     match asked
-        [] -> so
-        [first, ..rest] -> questions(rest, so + Int.div(Machine.marksFor(first), 2))
+        [] -> List.reverse(done)
+        [first, ..rest] -> eachMight(rest, List.drop(words, Int.div(Machine.marksFor(first), 2)), store, loose, List.prepend(mightBe(first.answers, words, Int.div(Machine.marksFor(first), 2), store, loose), done))
 
-verify questions
-    questions([], 1) => 1
+verify eachMight
+    eachMight([], [], [], {}, []) => []
 
-fn othersWrite(acts: List<Lives.Act>, own: List<Int>, event: Int, done: List<Tuple<Int, Bool>>) -> List<Tuple<Int, Bool>>
-    ? "Every fact somebody else can change."
+fn mightBe(all: List<Program.Said>, words: List<Lives.Question>, count: Int, store: List<Int>, loose: Map<Int, Bool>) -> List<Program.Said>
+    ? "The only answer is always the one."
+    match all
+        [_] -> all
+        _ -> chosen(all, all, List.take(words, count), store, loose, [])
+
+verify mightBe
+    mightBe([Program.Said.Word("a")], [], 0, [], {}) => [Program.Said.Word("a")]
+
+fn chosen(left: List<Program.Said>, all: List<Program.Said>, words: List<Lives.Question>, store: List<Int>, loose: Map<Int, Bool>, done: List<Program.Said>) -> List<Program.Said>
+    ? "Asked more than once when something lies ahead, so the answers go round."
+    match words
+        [] -> done
+        [word, ..rest] -> match left
+            [] -> match all
+                [] -> done
+                _ -> chosen(all, all, words, store, loose, done)
+            [first, ..others] -> match could(word.word, true, store, loose)
+                true -> chosen(others, all, rest, store, loose, List.prepend(first, done))
+                false -> chosen(others, all, rest, store, loose, done)
+
+verify chosen
+    chosen([], [Program.Said.Word("a")], [Lives.Question(who = Lives.Who.Together, word = Lives.Word.Known(true))], [], {}, []) => [Program.Said.Word("a")]
+
+fn loosened(acts: List<Lives.Act>, store: List<Int>, loose: Map<Int, Bool>) -> Map<Int, Bool>
+    ? "Every fact that may still change: some event that may still happen says otherwise. Once more as long as there are new ones."
+    next = loosenedBy(acts, store, loose)
+    match Map.len(next) == Map.len(loose)
+        true -> loose
+        false -> loosened(acts, store, next)
+
+verify loosened
+    loosened([], [], {}) => {}
+
+fn loosenedBy(acts: List<Lives.Act>, store: List<Int>, loose: Map<Int, Bool>) -> Map<Int, Bool>
+    ? "Event by event."
     match acts
-        [] -> done
-        [first, ..rest] -> match List.contains(own, event)
-            true -> othersWrite(rest, own, event + 1, done)
-            false -> othersWrite(rest, own, event + 1, written(first.writes, done))
+        [] -> loose
+        [first, ..rest] -> match could(first.needs, true, store, loose)
+            true -> loosenedBy(rest, store, rewritten(first.writes, store, loose))
+            false -> loosenedBy(rest, store, loose)
 
-verify othersWrite
-    othersWrite([], [], 0, []) => []
+verify loosenedBy
+    loosenedBy([Lives.Act(who = Lives.Who.Together, needs = Lives.Word.Known(true), writes = [Apart.Write(place = 1, value = 1)])], [0, 0], {}) => {1 => true}
+    loosenedBy([Lives.Act(who = Lives.Who.Together, needs = Lives.Word.Is(0, 1), writes = [Apart.Write(place = 1, value = 1)])], [0, 0], {}) => {}
 
-fn written(writes: List<Apart.Write>, done: List<Tuple<Int, Bool>>) -> List<Tuple<Int, Bool>>
-    ? "The places."
+fn rewritten(writes: List<Apart.Write>, store: List<Int>, loose: Map<Int, Bool>) -> Map<Int, Bool>
+    ? "Writing what is there already changes nothing."
     match writes
-        [] -> done
-        [first, ..rest] -> written(rest, List.prepend((first.place, true), done))
+        [] -> loose
+        [first, ..rest] -> match Lives.at(store, first.place) == first.value
+            true -> rewritten(rest, store, loose)
+            false -> rewritten(rest, store, Map.set(loose, first.place, true))
 
-verify written
-    written([Apart.Write(place = 2, value = 1)], []) => [(2, true)]
+verify rewritten
+    rewritten([Apart.Write(place = 0, value = 1), Apart.Write(place = 1, value = 1)], [1, 0], {}) => {1 => true}
 
 fn someday(acts: List<Lives.Act>, own: List<Int>, event: Int, store: List<Int>, loose: Map<Int, Bool>) -> Bool
     ? "Could one of ours happen?"
@@ -224,17 +263,6 @@ fn someday(acts: List<Lives.Act>, own: List<Int>, event: Int, store: List<Int>, 
 
 verify someday
     someday([], [0], 0, [], {}) => false
-
-fn steady(asked: List<Lives.Question>, store: List<Int>, loose: Map<Int, Bool>) -> Bool
-    ? "Will every answer stay as it is?"
-    match asked
-        [] -> true
-        [first, ..rest] -> match Bool.and(could(first.word, true, store, loose), could(first.word, false, store, loose))
-            true -> false
-            false -> steady(rest, store, loose)
-
-verify steady
-    steady([], [], {}) => true
 
 fn could(word: Lives.Word, wanted: Bool, store: List<Int>, loose: Map<Int, Bool>) -> Bool
     ? "Could it come out like this one day, when nobody knows what becomes of the loose facts?"
