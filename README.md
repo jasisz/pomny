@@ -39,6 +39,8 @@ still remembered: nothing, it is all as at the start
 
 The only thing you can ever ask is whether they are married, so one yes or no is enough. Nobody can ask how many weddings there were, so nobody counts them. After `leave` everything is as it was at the start, and there is nothing left to remember.
 
+Think of it as a garbage collector for facts. An ordinary one throws away what a program can no longer reach. Pomny throws away what can no longer change any answer, or what may happen next. What turns into rubbish, and when, is worked out beforehand.
+
 All the memory there is, from `./pomny situations marriage`:
 
 ```text
@@ -51,7 +53,7 @@ All the memory there is, from `./pomny situations marriage`:
 
 `situation 4 of 11` at the end of a demo is a line from such a list.
 
-If you know event sourcing, this is event sourcing the other way round. There you keep every event, because someone may need it one day. Here the questions are known up front, so an event can be thrown away as soon as no answer depends on it.
+If you know event sourcing, this is event sourcing the other way round. There you keep every event, because someone may need it one day. Here the questions are known up front.
 
 ## A robot with a battery
 
@@ -95,7 +97,7 @@ still remembered: situation 4 of 11, 1 number
 
 In `gap(here, X)` the robot has not moved yet: conditions and sums look at the moment just before the event.
 
-Asking a different question changes what is kept. Remove `used` from the program and no number is remembered at all.
+Conditions need memory too. Stop asking for `used` and the number stays, because the battery check still needs it. Remove the check as well, and no number is remembered at all.
 
 ## Two servers without a link
 
@@ -160,7 +162,10 @@ More small programs are in `examples/`. In `boxes.pomny` every box carries its o
 
 ## A love story
 
-The last example is bigger. Meeting combines the separate views. Leaving ends the relationship part of the program. The purse remains.
+Meeting combines the separate views. Leaving ends the relationship part of the program. The purse remains.
+
+<details>
+<summary>The whole program</summary>
 
 ```pomny
 -- A long-distance love story.
@@ -220,6 +225,8 @@ word
 ending
     W-of(L)-to(U)    = W-of(L), visible while read-of(L)-by(U)
 ```
+
+</details>
 
 Running `./pomny demo love` ends with:
 
@@ -299,7 +306,7 @@ Running `./pomny demo grammar` prints:
 still remembered: situation 2 of 2 in part 1, situation 10 of 12 in part 2, situation 2 of 2 in part 3
 ```
 
-`love(Ola)-ed` stays true after Ola leaves, `love-ing(Ola)` does not. `propose-er` is whoever proposed last. `propose-able` looks ahead: after the first proposal it is `no` for good, and knowing that takes no extra memory. Endings are read from the left, each one working on everything before it, so `love(Jan)-ed-un` means that Jan has never loved.
+`love(Ola)-ed` stays true after Ola leaves, `love(Ola)-ing` does not. `propose-er` is whoever proposed last. `propose-able` looks ahead: after the first proposal it is `no` for good, and knowing that takes no extra memory. Endings are read from the left, each one working on everything before it, so `love(Jan)-ed-un` means that Jan has never loved.
 
 ## Reading the language
 
@@ -321,7 +328,7 @@ What binds first: `is` and comparisons, then `not`, `and`, `or`, and `, while` l
 
 ## What it works for
 
-A Pomny program is a finite automaton with a few counters. Anything with a listed set of values ends up in a finite number of situations, which can grow quickly: the engine gives up at 200,000. Questions that have nothing to do with each other don't multiply, each such part has its own situations. Numbers can be added up, counted and compared, but a comparison can't go inside `or` or `not`. Texts are only carried. There can be any number of things made with `new`, but only of one kind, and each lives on its own.
+Underneath, a Pomny program is a finite automaton that carries a few numbers and texts, and a small memory for each thing made with `new`. Anything with a listed set of values ends up in a finite number of situations, which can grow quickly: the engine gives up at 200,000. Questions that have nothing to do with each other don't multiply, each such part has its own situations. Numbers can be added up, counted and compared. A comparison can go inside `or` and `not` too, but not yet in a program with `apart`, and not after `while`. Texts are only carried. There can be any number of things made with `new`, but only of one kind, and each lives on its own.
 
 So permissions, reservations, simple games and workflows fit. "The five newest letters", searching in a text or connecting two things do not.
 
@@ -344,6 +351,7 @@ A second, slow implementation in `aver/judge.av` keeps every event and tries eve
 aver verify aver/tests.av --module-root aver
 aver run aver/tests.av --module-root aver
 aver run aver/hunt.av --module-root aver -- 1 100 4
+aver run aver/hunt.av --module-root aver -- limits 1 100 4
 aver run aver/hunt.av --module-root aver -- files 1 4 examples/boxes.pomny
 ```
 
