@@ -12,6 +12,7 @@ record View
     board: Room.Room
     at: Map<String, Int>
     dead: List<Vector<Bool>>
+    gone: List<Vector<Bool>>
     own: List<Int>
 
 record Act
@@ -99,12 +100,10 @@ verify flies
 
 fn among(source: String, draft: Reader.Draft, how: Room.How) -> Result<Company, String>
     ? "Those who come, each with a memory."
-    match troubleWith(draft)
-        "" -> inWords(gathered(source, kindsOf(draft.book.comers), how))
-        why -> Result.Err(why)
+    inWords(gathered(source, kindsOf(draft.book.comers), how))
 
 verify among
-    among("", Reader.Draft.update(Reader.nothing(), apart = "U"), Room.How.Map(1)) => Result.Err("'apart' does not work yet in a program where those who come can meet")
+    among("", Reader.nothing(), Room.How.Map(1)) => Result.Err("nobody asks anything, so there is nothing to remember; add an 'ask'")
 
 fn hello() -> Company
     ? "Anybody can say hi to anybody. For the examples below."
@@ -161,6 +160,15 @@ fn troubleWith(draft: Reader.Draft) -> String
 verify troubleWith
     troubleWith(Reader.nothing()) => ""
 
+fn whole(why: String) -> Result<Unit, String>
+    ? "Go on when nothing is wrong."
+    match why
+        "" -> Result.Ok(Unit)
+        _ -> Result.Err(why)
+
+verify whole
+    whole("a") => Result.Err("a")
+
 fn threeInOne(book: Grammar.Book, events: List<Grammar.Event>) -> String
     ? "A memory for every two, not for every three."
     match events
@@ -204,6 +212,7 @@ verify inWords
 fn gathered(source: String, kinds: List<String>, how: Room.How) -> Result<Company, String>
     ? "Nobody, then one, then two."
     found = Reader.readAs(source, castOf(kinds, []))?
+    _together = whole(troubleWith(found.draft))?
     board = Room.openRead(found, how)?
     views = List.concat(ones(source, kinds, kinds, how)?, twos(source, kinds, kinds, how)?)
     page = Program.Page.update(Room.board(board).page, buttons = plainly(Room.board(board).page.buttons, found.happenings, found.draft.book.comers, []), asked = askedIn(views, Room.board(board).page.asked), people = [])
@@ -274,7 +283,7 @@ verify viewOf
 fn viewed(cast: List<String>, board: Room.Room, found: Reader.Found) -> View
     ? "With the number of each event, and the situations after which nothing about these can matter."
     own = owned(found.happenings, cast, 0, [])
-    View(kinds = cast, board = board, at = numberedFrom(Room.board(board).page.buttons, 0, {}), dead = Room.deadOf(board, own), own = own)
+    View(kinds = cast, board = board, at = numberedFrom(Room.board(board).page.buttons, 0, {}), dead = Room.deadOf(board, own, false), gone = Room.deadOf(board, own, true), own = own)
 
 verify viewed
     viewed([], Room.none(), Reader.Found(draft = Reader.nothing(), happenings = [], needs = [], queries = [])).kinds => []
@@ -837,7 +846,9 @@ fn isOver(views: List<View>, cell: Cell) -> Bool
     ? "In every part."
     match viewAt(views, cell.view)
         Option.None -> false
-        Option.Some(view) -> Room.isOver(view.board, cell.memory, view.dead, view.own)
+        Option.Some(view) -> match Bool.and(cell.me != "", cell.you != "")
+            true -> Room.isOver(view.board, cell.memory, view.dead, view.own, false)
+            false -> Room.isOver(view.board, cell.memory, view.gone, view.own, true)
 
 verify isOver
     isOver([], Cell(view = 0, me = "", you = "", memory = Room.Mind.Known([]))) => false

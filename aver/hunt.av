@@ -1,7 +1,7 @@
 module Hunt
     intent =
         "Looks for a disagreement between the engine and the slow judge, which keeps the whole history."
-        "hunt SEED PROGRAMS STORIES  |  hunt limits SEED PROGRAMS STORIES  |  hunt files SEED STORIES a.pomny b.pomny  |  hunt show [limits] SEED"
+        "hunt SEED PROGRAMS STORIES  |  hunt limits SEED PROGRAMS STORIES  |  hunt files SEED STORIES a.pomny b.pomny  |  hunt fly NEAR and then SEED or files, without maps  |  hunt show [limits] SEED"
     exposes [main, program, score, Score]
     depends [Company, Dice, Judge, Machine, Program, Reader, Grammar, Text, Web]
     effects [Args.get, Console.print, Disk.readText]
@@ -31,9 +31,11 @@ fn main() -> Result<Unit, String>
     match Args.get()
         ["show", seed] -> shown(Dice.program(number(seed)))
         ["show", "limits", seed] -> shown(Dice.limits(number(seed)))
-        ["files", seed, stories, ..paths] -> files(paths, number(seed), number(stories))
-        ["limits", seed, programs, stories] -> searched(Dice.limits, number(seed), number(programs), number(stories), score())
-        [seed, programs, stories] -> searched(Dice.program, number(seed), number(programs), number(stories), score())
+        ["files", seed, stories, ..paths] -> files(paths, number(seed), number(stories), 200000)
+        ["fly", near, "files", seed, stories, ..paths] -> files(paths, number(seed), number(stories), -1 - number(near))
+        ["fly", near, seed, programs, stories] -> searched(Dice.program, number(seed), number(programs), number(stories), -1 - number(near), score())
+        ["limits", seed, programs, stories] -> searched(Dice.limits, number(seed), number(programs), number(stories), 1500, score())
+        [seed, programs, stories] -> searched(Dice.program, number(seed), number(programs), number(stories), 1500, score())
         _ -> Result.Err("hunt SEED PROGRAMS STORIES, or hunt files SEED STORIES FILES")
 
 fn shown(source: String) -> Result<Unit, String>
@@ -57,35 +59,35 @@ fn score() -> Score
 verify score
     score().played => 0
 
-fn files(paths: List<String>, seed: Int, stories: Int) -> Result<Unit, String>
+fn files(paths: List<String>, seed: Int, stories: Int, most: Int) -> Result<Unit, String>
     ? "File by file."
     ! [Console.print, Disk.readText]
     match paths
         [] -> Result.Ok(Unit)
-        [path, ..rest] -> nextFile(path, program(Disk.readText(path)?, seed, stories, 200000, score()), rest, seed, stories)
+        [path, ..rest] -> nextFile(path, program(Disk.readText(path)?, seed, stories, most, score()), rest, seed, stories, most)
 
-fn nextFile(path: String, found: Score, rest: List<String>, seed: Int, stories: Int) -> Result<Unit, String>
+fn nextFile(path: String, found: Score, rest: List<String>, seed: Int, stories: Int, most: Int) -> Result<Unit, String>
     ? "Stop at the first disagreement."
     ! [Console.print, Disk.readText]
     match found.trouble
         "" -> match found.checked
             0 -> Result.Err("{path}: nothing was checked, it is refused or nothing can happen")
-            _ -> goOn(path, found, rest, seed, stories)
+            _ -> goOn(path, found, rest, seed, stories, most)
         why -> Result.Err("{path}: {why}")
 
-fn goOn(path: String, found: Score, rest: List<String>, seed: Int, stories: Int) -> Result<Unit, String>
+fn goOn(path: String, found: Score, rest: List<String>, seed: Int, stories: Int, most: Int) -> Result<Unit, String>
     ? "This one was fine."
     ! [Console.print, Disk.readText]
     Console.print("{path}: {found.checked} steps the same")
-    files(rest, seed, stories)
+    files(rest, seed, stories, most)
 
-fn searched(make: Fn(Int) -> String, seed: Int, left: Int, stories: Int, so: Score) -> Result<Unit, String>
+fn searched(make: Fn(Int) -> String, seed: Int, left: Int, stories: Int, most: Int, so: Score) -> Result<Unit, String>
     ? "Program by program, until one disagrees."
     ! [Console.print]
     match so.trouble
         "" -> match left
             0 -> finished(so)
-            _ -> searched(make, seed + 1, left - 1, stories, program(make(seed), seed, stories, 1500, so))
+            _ -> searched(make, seed + 1, left - 1, stories, most, program(make(seed), seed, stories, most, so))
         why -> Result.Err("program {seed - 1}\n{make(seed - 1)}\n{why}")
 
 fn finished(so: Score) -> Result<Unit, String>
@@ -96,7 +98,7 @@ fn finished(so: Score) -> Result<Unit, String>
 
 fn program(text: String, seed: Int, stories: Int, most: Int, so: Score) -> Score
     ? "The same stories told to both."
-    game = Web.openUpTo(text, most)
+    game = ready(text, most)
     match game.why
         "" -> match byName(text, guestsIn(game))
             Result.Err(why) -> Score.update(so, trouble = why)
@@ -106,6 +108,15 @@ fn program(text: String, seed: Int, stories: Int, most: Int, so: Score) -> Score
 verify program
     program("happen a\nhappen b if a ever\nask you : b since last a", 1, 2, 100, score()).trouble => ""
     program("happen a", 1, 2, 100, score()).refused => 1
+
+fn ready(text: String, most: Int) -> Web.Game
+    ? "With a map of at most so many situations. Below zero there is no map: -1 looks no further than it has to, -6 five situations further."
+    match most < 0
+        true -> Web.flying(text, -1 - most)
+        false -> Web.openUpTo(text, most)
+
+verify ready
+    ready("happen a", -1).why == "" => false
 
 fn byName(text: String, guests: List<Grammar.Kind>) -> Result<Reader.Found, String>
     ? "With everyone who will come known from the start."

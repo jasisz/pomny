@@ -158,54 +158,54 @@ fn numbers(all: List<Int>) -> List<String>
 verify numbers
     numbers([1, 2]) => ["1", "2"]
 
-fn isOver(room: Room, mind: Mind, dead: List<Vector<Bool>>, own: List<Int>) -> Bool
+fn isOver(room: Room, mind: Mind, dead: List<Vector<Bool>>, own: List<Int>, alone: Bool) -> Bool
     ? "Can nothing about these be seen or done any more?"
     match mind
         Mind.Known(memory) -> allOver(dead, memory)
         Mind.Up(place) -> match room
             Room.Mapped(_) -> false
-            Room.Aloft(flight) -> overAloft(flight, place, own)
+            Room.Aloft(flight) -> overAloft(flight, place, own, alone)
 
 verify isOver
-    isOver(none(), begin(none()), [], []) => true
-    isOver(sky(), begin(sky()), [], [0]) => false
+    isOver(none(), begin(none()), [], [], true) => true
+    isOver(sky(), begin(sky()), [], [0], true) => false
 
-fn overAloft(flight: Flight.Flight, place: Flight.Place, own: List<Int>) -> Bool
+fn overAloft(flight: Flight.Flight, place: Flight.Place, own: List<Int>, alone: Bool) -> Bool
     ? "A small map says it all. Without one, look at what can never change."
     match place
-        Flight.Place.Near(machine, memory) -> Machine.isDead(closed(machine, own), memory.at)
-        Flight.Place.Far(world, machine, memory) -> Bool.and(silentNow(machine, memory.at), Flight.settledFor(flight, world, own))
+        Flight.Place.Near(machine, memory) -> Machine.isDead(closed(machine, own, alone), memory.at)
+        Flight.Place.Far(world, machine, memory) -> Bool.and(silentNow(machine, memory.at, alone), Flight.settledFor(flight, world, own))
         Flight.Place.Stuck(_) -> false
 
 verify overAloft
-    overAloft(Flight.Flight(page = Program.empty(), near = 0), Flight.Place.Stuck("a"), []) => false
+    overAloft(Flight.Flight(page = Program.empty(), near = 0), Flight.Place.Stuck("a"), [], true) => false
 
-fn silentNow(machine: Machine.Machine, at: Int) -> Bool
+fn silentNow(machine: Machine.Machine, at: Int, alone: Bool) -> Bool
     ? "Not one answer here."
     match Vector.get(machine.world.spots, at)
         Option.None -> false
-        Option.Some(spot) -> noAnswers(spot.answers, machine.world.page.asked)
+        Option.Some(spot) -> noAnswers(spot.answers, machine.world.page.asked, alone)
 
 verify silentNow
-    silentNow(Machine.none(), 5) => false
+    silentNow(Machine.none(), 5, true) => false
 
-fn deadOf(room: Room, own: List<Int>) -> List<Vector<Bool>>
+fn deadOf(room: Room, own: List<Int>, alone: Bool) -> List<Vector<Bool>>
     ? "One part alone has all the conditions."
     match board(room).parts
-        [one] -> [closed(one.machine, own)]
-        parts -> deadIn(parts, own, [])
+        [one] -> [closed(one.machine, own, alone)]
+        parts -> deadIn(parts, own, alone, [])
 
 verify deadOf
-    deadOf(sky(), []) => []
+    deadOf(sky(), [], true) => []
 
-fn deadIn(parts: List<Board.Part>, own: List<Int>, done: List<Vector<Bool>>) -> List<Vector<Bool>>
+fn deadIn(parts: List<Board.Part>, own: List<Int>, alone: Bool, done: List<Vector<Bool>>) -> List<Vector<Bool>>
     ? "Part by part, from where nothing can be seen or done any more. A part knows only about its own conditions."
     match parts
         [] -> List.reverse(done)
-        [first, ..rest] -> deadIn(rest, own, List.prepend(closed(first.machine, common(own, first.needs)), done))
+        [first, ..rest] -> deadIn(rest, own, alone, List.prepend(closed(first.machine, common(own, first.needs), alone), done))
 
 verify deadIn
-    deadIn([], [], []) => []
+    deadIn([], [], true, []) => []
 
 fn common(some: List<Int>, all: List<Int>) -> List<Int>
     ? "Those on both lists."
@@ -227,36 +227,47 @@ fn spotsOf(all: Vector<Machine.Spot>, left: Int, done: List<Machine.Spot>) -> Li
 verify spotsOf
     spotsOf(Vector.fromList([]), 0, []) => []
 
-fn closed(machine: Machine.Machine, own: List<Int>) -> Vector<Bool>
+fn closed(machine: Machine.Machine, own: List<Int>, alone: Bool) -> Vector<Bool>
     ? "And it stays like that."
     spots = spotsOf(machine.world.spots, Vector.len(machine.world.spots), [])
-    Vector.fromList(Machine.allDead(spots, quietNow(spots, machine.world.page.asked, own, [])))
+    Vector.fromList(Machine.allDead(spots, quietNow(spots, machine.world.page.asked, own, alone, [])))
 
 verify closed
-    closed(Machine.none(), []) => Vector.fromList([])
+    closed(Machine.none(), [], true) => Vector.fromList([])
 
-fn quietNow(spots: List<Machine.Spot>, asked: List<Program.Asked>, own: List<Int>, done: List<Bool>) -> List<Bool>
+fn quietNow(spots: List<Machine.Spot>, asked: List<Program.Asked>, own: List<Int>, alone: Bool, done: List<Bool>) -> List<Bool>
     ? "No answer, and nothing to do."
     match spots
         [] -> List.reverse(done)
-        [first, ..rest] -> quietNow(rest, asked, own, List.prepend(Bool.and(noAnswers(first.answers, asked), noneOf(first.steps, own)), done))
+        [first, ..rest] -> quietNow(rest, asked, own, alone, List.prepend(Bool.and(noAnswers(first.answers, asked, alone), noneOf(first.steps, own)), done))
 
 verify quietNow
-    quietNow([], [], [], []) => []
+    quietNow([], [], [], true, []) => []
 
-fn noAnswers(all: List<List<Program.Said>>, asked: List<Program.Asked>) -> Bool
-    ? "Saying 'none' is saying nothing, and not being counted is no answer either."
+fn noAnswers(all: List<List<Program.Said>>, asked: List<Program.Asked>, alone: Bool) -> Bool
+    ? "Saying 'none' is saying nothing, and not being counted is no answer either. But whoever counts, and is here alone, still wants to hear 0."
     match all
         [] -> true
         [first, ..rest] -> match asked
             [] -> true
-            [one, ..others] -> match Bool.or(saysNothing(first), Bool.and(String.startsWith(one.who, "#"), first == [Program.Said.Word("no")]))
-                true -> noAnswers(rest, others)
+            [one, ..others] -> match Bool.or(saysNothing(first), Bool.and(onlyCounts(one.who, alone), first == [Program.Said.Word("no")]))
+                true -> noAnswers(rest, others, alone)
                 false -> false
 
 verify noAnswers
-    noAnswers([[]], []) => true
-    noAnswers([[Program.Said.Word("none")]], Program.empty().asked) => true
+    noAnswers([[]], [], true) => true
+    noAnswers([[Program.Said.Word("none")]], Program.empty().asked, true) => true
+
+fn onlyCounts(who: String, alone: Bool) -> Bool
+    ? "Somebody who will still be here without these adds them up."
+    match who
+        "#me__" -> Bool.not(alone)
+        "#you__" -> Bool.not(alone)
+        _ -> String.startsWith(who, "#")
+
+verify onlyCounts
+    onlyCounts("#host", true) => true
+    onlyCounts("#me__", true) => false
 
 fn saysNothing(answer: List<Program.Said>) -> Bool
     ? "None, or no answer at all."
