@@ -118,7 +118,7 @@ fn build(page: Program.Page, small: Parts.Small) -> Result<Machine, String>
     Result.Ok(finished(page, again.spots, placeIn(again.places, placeIn(found.places, 0))))
 
 verify build
-    build(purse(), Parts.Small(rows = [], start = 0)) => Result.Ok(finished(purse(), [Spot(made = false, answers = [[]], steps = [], flags = [])], 0))
+    build(purse(), Parts.Small(rows = [], start = 0)) => Result.Ok(finished(purse(), [Spot(made = false, answers = [[Program.Said.Count([Program.Part(what = Program.Thing.Sum(0), times = 1)], 0)]], steps = [], flags = [])], 0))
 
 fn placeIn(places: List<Int>, at: Int) -> Int
     ? "Where it went."
@@ -281,11 +281,21 @@ verify total
 fn marksFor(asked: Program.Asked) -> Int
     ? "Two for each answer, all of them twice for each thing that may lie ahead, and two more when the question can be over."
     match asked.closes
-        true -> doubled(2 * List.len(asked.answers), asked.ahead) + 2
-        false -> doubled(2 * List.len(asked.answers), asked.ahead)
+        true -> doubled(marksOf(asked.answers), asked.ahead) + 2
+        false -> doubled(marksOf(asked.answers), asked.ahead)
 
 verify marksFor
     marksFor(Program.Asked(who = "", text = "", side = 0, answers = [Program.Said.Word("yes"), Program.Said.Word("no")], ahead = [0], closes = false, about = false, hides = false)) => 8
+
+fn marksOf(all: List<Program.Said>) -> Int
+    ? "Two for each, and none when there is nothing to choose from."
+    match all
+        [_] -> 0
+        _ -> 2 * List.len(all)
+
+verify marksOf
+    marksOf([Program.Said.Word("yes"), Program.Said.Word("no")]) => 4
+    marksOf([Program.Said.Word("yes")]) => 0
 
 fn doubled(marks: Int, ahead: List<Int>) -> Int
     ? "Twice as many for each of them."
@@ -357,9 +367,10 @@ verify amountsOf
     amountsOf([]) => []
 
 fn limitsNow(all: List<List<Program.Said>>, marks: List<Bool>, done: List<List<Program.Said>>) -> Marks
-    ? "Two marks for each thing it could be. Here are those it can be now."
+    ? "Two marks for each thing it could be, and none when it can be only one. Here are those it can be now."
     match all
         [] -> Marks(said = List.reverse(done), rest = marks)
+        [[only], ..rest] -> limitsNow(rest, marks, List.prepend([only], done))
         [first, ..rest] -> limitsNow(rest, List.drop(marks, 2 * List.len(first)), List.prepend(can(first, marks), done))
 
 verify limitsNow
@@ -376,6 +387,16 @@ fn can(all: List<Program.Said>, marks: List<Bool>) -> List<Program.Said>
 
 verify can
     can([Program.Said.Word("a"), Program.Said.Word("b")], [false, true, false, true]) => [Program.Said.Word("a"), Program.Said.Word("b")]
+
+fn oneOf(all: List<Program.Said>, marks: List<Bool>) -> List<Program.Said>
+    ? "The only one needs no marks."
+    match all
+        [_] -> all
+        _ -> can(all, marks)
+
+verify oneOf
+    oneOf([Program.Said.Word("a")], []) => [Program.Said.Word("a")]
+    oneOf([Program.Said.Word("a"), Program.Said.Word("b")], [false, false, true, true]) => [Program.Said.Word("b")]
 
 fn open(all: List<List<Program.Said>>) -> List<Program.Said>
     ? "Limits that are met already are no limits."
@@ -672,7 +693,7 @@ fn picked(asked: List<Program.Asked>, marks: List<Bool>, known: List<Bool>) -> L
     ? "What the answer to each question can be. Nothing when it is over."
     match asked
         [] -> []
-        [first, ..rest] -> List.prepend(quiet(first, can(first.answers, half(List.take(marks, doubled(2 * List.len(first.answers), first.ahead)), known, first.ahead)), List.drop(marks, marksFor(first) - 2)), picked(rest, List.drop(marks, marksFor(first)), known))
+        [first, ..rest] -> List.prepend(quiet(first, oneOf(first.answers, half(List.take(marks, doubled(marksOf(first.answers), first.ahead)), known, first.ahead)), List.drop(marks, marksFor(first) - 2)), picked(rest, List.drop(marks, marksFor(first)), known))
 
 verify picked
     picked([], [], []) => []
