@@ -95,7 +95,7 @@ Running `./pomny demo robot` ends with:
 still remembered: situation 4 of 11, 1 number
 ```
 
-In `gap(here, X)` the robot has not moved yet: conditions and sums look at the moment just before the event.
+In `gap(here, X)` the robot has not moved yet: conditions and sums look at the moment just before the event. A number that is 0 is not counted at the end.
 
 Conditions need memory too. Stop asking for `used` and the number stays, because the battery check still needs it. Remove the check as well, and no number is remembered at all.
 

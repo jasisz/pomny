@@ -539,21 +539,21 @@ fn calledFor(company: Company, now: Now, event: Int, args: List<String>) -> Resu
         [] -> Result.Err("not now")
         [act, .._] -> match List.drop(company.page.buttons, event)
             [] -> Result.Err("not now")
-            [button, .._] -> sorted(act, now, args, List.len(atPlaces(act.values, act.new)), List.len(button.least))
+            [button, .._] -> sorted(company.page, act, now, args, List.len(atPlaces(act.values, act.new)), List.len(button.least))
 
 verify calledFor
     calledFor(none(), begin(none()), 0, []) => Result.Err("not now")
 
-fn sorted(act: Act, now: Now, args: List<String>, people: Int, opens: Int) -> Result<Call, String>
+fn sorted(page: Program.Page, act: Act, now: Now, args: List<String>, people: Int, opens: Int) -> Result<Call, String>
     ? "Those who came, then numbers and texts, then a name."
     _known = known(now.people, atPlaces(act.values, act.new), List.take(args, people))?
     given = List.take(List.drop(args, people), opens)
     match List.len(given) == opens
         false -> Result.Err("not now")
-        true -> Result.Ok(Call(act = act, names = List.take(args, people), given = given, called = nameFor(act.new, now, List.drop(args, people + opens))?))
+        true -> Result.Ok(Call(act = act, names = List.take(args, people), given = given, called = nameFor(page, act.new, now, List.drop(args, people + opens))?))
 
 verify sorted
-    sorted(Act(event = "a", values = ["else__U"], new = -1), begin(none()), ["Ola"], 1, 0) => Result.Err("there is no Ola")
+    sorted(none().page, Act(event = "a", values = ["else__U"], new = -1), begin(none()), ["Ola"], 1, 0) => Result.Err("there is no Ola")
 
 fn atPlaces(values: List<String>, new: Int) -> List<String>
     ? "The kinds of those who have to be there already."
@@ -592,34 +592,34 @@ fn kindOf(people: List<Person>, name: String) -> String
 verify kindOf
     kindOf([Person(name = "Ola", kind = "U")], "Ola") => "U"
 
-fn nameFor(new: Int, now: Now, given: List<String>) -> Result<String, String>
+fn nameFor(page: Program.Page, new: Int, now: Now, given: List<String>) -> Result<String, String>
     ? "The name that was given, or the next one. Nothing when nobody comes."
     match new < 0
         true -> match given
             [] -> Result.Ok("")
             _ -> Result.Err("not now")
         false -> match given
-            [] -> Result.Ok("n{freeFrom(now.people, now.made + 1)}")
-            [""] -> Result.Ok("n{freeFrom(now.people, now.made + 1)}")
+            [] -> Result.Ok("n{freeFrom(page, now.people, now.made + 1)}")
+            [""] -> Result.Ok("n{freeFrom(page, now.people, now.made + 1)}")
             [one] -> match Text.isName(one)
                 false -> Result.Err("a name is one word")
-                true -> match kindOf(now.people, one)
-                    "" -> Result.Ok(one)
-                    _ -> Result.Err("there is already {one}")
+                true -> match Bool.or(Program.knows(page, one), kindOf(now.people, one) != "")
+                    false -> Result.Ok(one)
+                    true -> Result.Err("there is already {one}")
             _ -> Result.Err("a name is one word")
 
 verify nameFor
-    nameFor(0, begin(none()), []) => Result.Ok("n1")
-    nameFor(0, begin(none()), ["a b"]) => Result.Err("a name is one word")
+    nameFor(none().page, 0, begin(none()), []) => Result.Ok("n1")
+    nameFor(none().page, 0, begin(none()), ["a b"]) => Result.Err("a name is one word")
 
-fn freeFrom(people: List<Person>, number: Int) -> Int
+fn freeFrom(page: Program.Page, people: List<Person>, number: Int) -> Int
     ? "The next one nobody is called by."
-    match kindOf(people, "n{number}")
-        "" -> number
-        _ -> freeFrom(people, number + 1)
+    match Bool.or(Program.knows(page, "n{number}"), kindOf(people, "n{number}") != "")
+        false -> number
+        true -> freeFrom(page, people, number + 1)
 
 verify freeFrom
-    freeFrom([Person(name = "n1", kind = "U")], 1) => 2
+    freeFrom(none().page, [Person(name = "n1", kind = "U")], 1) => 2
 
 fn deciding(company: Company, now: Now, call: Call) -> Option<Deciding>
     ? "The smallest cast with everyone in it knows whether it may happen. Somebody yet to come has no name there."
@@ -734,7 +734,7 @@ fn joined(company: Company, now: Now, call: Call) -> Now
     ? "Whoever comes starts with what somebody yet to come would remember, alone and next to each of the others."
     match call.act.new < 0
         true -> now
-        false -> withOne(company, now, Person(name = call.called, kind = newKind(call.act.values, call.act.new)), call.called == "n{freeFrom(now.people, now.made + 1)}")
+        false -> withOne(company, now, Person(name = call.called, kind = newKind(call.act.values, call.act.new)), call.called == "n{freeFrom(company.page, now.people, now.made + 1)}")
 
 verify joined
     joined(none(), begin(none()), Call(act = Act(event = "a", values = [], new = -1), names = [], given = [], called = "")) => begin(none())
@@ -749,7 +749,7 @@ verify newKind
 fn withOne(company: Company, now: Now, new: Person, unnamed: Bool) -> Now
     ? "One more."
     number = match unnamed
-        true -> freeFrom(now.people, now.made + 1)
+        true -> freeFrom(company.page, now.people, now.made + 1)
         false -> now.made
     Now.update(now, cells = List.concat(now.cells, copies(company.views, now.cells, new)), people = List.concat(now.people, [new]), made = number)
 
