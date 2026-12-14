@@ -3,7 +3,7 @@ module Tests
         "Whole programs with what must come out of them, most of them things that were broken once."
         "Run it to see that everything the README shows is real."
     exposes [main]
-    depends [Dice, Grammar, Hunt, Judge, Machine, Pomny, Reader, Talk, Web]
+    depends [Company, Dice, Grammar, Hunt, Judge, Machine, Pomny, Reader, Talk, Web]
     effects [Console.print, Disk.readText]
 
 fn refused(source: String, reason: String) -> Bool
@@ -27,7 +27,6 @@ verify refused
     refused("happen a\nask user : c", "I don't know the word") => true
     refused("kind U = Ola, Jan\nhappen pay U U\nask user : pay ever", "two arguments called the same") => true
     refused("kind M\nkind D = 1, 2\nhappen make new M\nhappen set M D\nhappen tick\nask user : each M: sum of (D of last set M) over tick, while make M ever", "say so after 'over' too") => true
-    refused("kind M\nhappen make new M\nhappen link M to:M\nask user : each M: link M ever", "about two things") => true
     refused("happen add\nask user : surely(sum of 1 over add > 0)", "not used inside") => true
     refused("kind M\nhappen make new M\nask user : each M: M of last make M", "can't be an answer") => true
     refused("kind T\nhappen say T if T > 0\nask user : say ever", "compared, and something") => true
@@ -53,6 +52,55 @@ verify refused
     refused("kind N = 1..\nhappen put N\nhappen open\nask user : open ever, while sum of N over put < 5", "this 'while' depends on a number") => true
     refused("kind U = Ola, Jan\nkind N = 1..\napart U until sync\nhappen\n  put U N\n  go U if sum of N over put > 5 so far or go ever\n  sync\nask U : go ever", "together with 'apart' yet") => true
     refused("kind U = Ola, Jan\nkind N = 1..\napart U until sync\nhappen\n  put U N\n  sync\nask U : not (sum of N over put > 5)", "together with 'apart' yet") => true
+
+fn neverMet(source: String, reason: String) -> Bool
+    ? "The same for programs where those who come can meet."
+    match Company.open(source, 1000)
+        Result.Err(why) -> String.contains(why, reason)
+        Result.Ok(_) -> false
+
+verify neverMet
+    neverMet("kind U\nhappen come new U\nhappen trio U a:U b:U\nask host : trio ever", "an event can be about two") => true
+    neverMet("kind U\nhappen come new U\nhappen hi U to:U if number of other:U with come U:other ever > 2\nask host : hi ever", "has to be a whole question") => true
+    neverMet("kind U\nhappen come new U\nhappen hi U to:U\nask host : U of last hi", "can't be an answer yet") => true
+    neverMet("kind U\nhappen come new U\nhappen hi U to:U\nask host : hi still possible", "does not work yet") => true
+
+fn lovers() -> String
+    ? "Everybody can wave at everybody, and leave."
+    "kind U\nhappen\n    come new U\n    wave U to:U if U is not to and here(U) and here(to)\n    leave U if here(U)\nword\n    here(U) = come U since last leave U\n    likes(U)-who(V:U) = wave U to:V ever\nask\n    U : each other:U: (likes(U)-who(other) and likes(other)-who(U)), while here(U) and here(other)"
+
+verify lovers
+    String.contains(lovers(), "new U") => true
+
+fn met(events: List<Tuple<Int, List<String>>>) -> List<String>
+    ? "Who is in love after these events, and how many are remembered. 0 is 'come', 1 is 'wave', 2 is 'leave'."
+    match Company.open(lovers(), 1000)
+        Result.Err(why) -> [why]
+        Result.Ok(company) -> inLove(company, Company.after(company, Company.begin(company), events))
+
+verify met
+    met([(0, ["Ola"]), (0, ["Jan"]), (1, ["Ola", "Jan"])]) => ["2 remembered"]
+    met([(0, ["Ola"]), (0, ["Jan"]), (0, ["Ewa"]), (1, ["Ola", "Jan"]), (1, ["Jan", "Ola"])]) => ["Ola", "Jan", "3 remembered"]
+    met([(0, ["Ola"]), (0, ["Jan"]), (1, ["Ola", "Jan"]), (1, ["Jan", "Ola"]), (2, ["Ola"])]) => ["1 remembered"]
+    met([(0, ["Ola"]), (0, ["Jan"]), (1, ["Ola", "Ola"])]) => ["2 remembered"]
+
+fn inLove(company: Company.Company, now: Company.Now) -> List<String>
+    ? "One for each who is, and the count."
+    List.concat(sayYes(Company.answers(company, now)), ["{List.len(now.people)} remembered"])
+
+verify inLove
+    inLove(Company.none(), Company.begin(Company.none())) => ["0 remembered"]
+
+fn sayYes(all: List<Machine.Seen>) -> List<String>
+    ? "Whose answer is yes."
+    match all
+        [] -> []
+        [first, ..rest] -> match first.answers == ["yes"]
+            true -> List.prepend(first.who, sayYes(rest))
+            false -> sayYes(rest)
+
+verify sayYes
+    sayYes([Machine.Seen(who = "Ola", label = "a", answers = ["yes"])]) => ["Ola"]
 
 fn after(source: String, events: List<String>) -> Talk.Story
     ? "The program after these events. Those that can't happen don't."

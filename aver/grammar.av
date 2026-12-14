@@ -2,7 +2,7 @@ module Grammar
     intent =
         "What an expression means: words are replaced by what they stand for, endings too."
         "What is left speaks of events only."
-    exposes [wasMade, aware, argsOf, kindAt, leastOf, Kind, Arg, Event, Held, Piece, Meaning, Book, Match, Pick, Expr, Here, parse, whole, possible, numeric, definition, eventNamed, kindNamed, position, sameShape, show, yesNo, isKind, marriage]
+    exposes [Comer, isComer, isOther, countedOne, madeBy, meeting, cameHere, wasMade, aware, argsOf, kindAt, leastOf, Kind, Arg, Event, Held, Piece, Meaning, Book, Match, Pick, Expr, Here, parse, whole, possible, numeric, definition, eventNamed, kindNamed, position, sameShape, show, yesNo, isKind, marriage]
     depends [Text]
     effects []
 
@@ -45,6 +45,12 @@ record Book
     people: List<String>
     thing: String
     maker: String
+    comers: List<Comer>
+
+record Comer
+    kind: String
+    maker: String
+    place: Int
 
 record Match
     event: String
@@ -118,7 +124,7 @@ record Holding
 
 fn marriage() -> Book
     ? "A small book for the examples below."
-    Book(kinds = [Kind(name = "U", values = ["Ola", "Jan"], least = Option.None)], events = [Event(name = "marry", args = [], needs = "", phase = "", line = 1), Event(name = "love", args = [Arg(role = "U", kind = "U")], needs = "", phase = "", line = 2)], words = [Meaning(name = [Piece(word = "loved", held = Held.Param("U", "U"))], text = "love U ever", line = 3)], endings = [Meaning(name = [Piece(word = "W", held = Held.Nothing), Piece(word = "un", held = Held.Nothing)], text = "not W", line = 4), Meaning(name = [Piece(word = "E", held = Held.Param("U", "U")), Piece(word = "ing", held = Held.Nothing)], text = "E U since last marry", line = 5)], people = [], thing = "", maker = "")
+    Book(kinds = [Kind(name = "U", values = ["Ola", "Jan"], least = Option.None)], events = [Event(name = "marry", args = [], needs = "", phase = "", line = 1), Event(name = "love", args = [Arg(role = "U", kind = "U")], needs = "", phase = "", line = 2)], words = [Meaning(name = [Piece(word = "loved", held = Held.Param("U", "U"))], text = "love U ever", line = 3)], endings = [Meaning(name = [Piece(word = "W", held = Held.Nothing), Piece(word = "un", held = Held.Nothing)], text = "not W", line = 4), Meaning(name = [Piece(word = "E", held = Held.Param("U", "U")), Piece(word = "ing", held = Held.Nothing)], text = "E U since last marry", line = 5)], people = [], thing = "", maker = "", comers = [])
 
 verify marriage
     List.len(marriage().events) => 2
@@ -418,6 +424,7 @@ fn term(at: Here, tokens: List<String>) -> Result<Got, String>
         ["surely", ..rest] -> sure(compare(at, rest)?)
         ["maybe", ..rest] -> maybe(compare(at, rest)?)
         ["number", "of", name, "with", ..rest] -> howMany(at, name, rest)
+        ["number", "of", role, ":", name, "with", ..rest] -> othersOf(at, role, name, rest)
         ["number", "of", _, ..rest] -> Result.Err(missing(at, "with", rest))
         ["number", ..rest] -> Result.Err(missing(at, "of", rest))
         ["sum", "of", ..rest] -> summed(at, rest, 0, [])
@@ -435,11 +442,132 @@ verify term
 fn howMany(at: Here, name: String, rest: List<String>) -> Result<Got, String>
     ? "number of M with ..."
     match Bool.and(name == at.book.thing, name != "")
-        false -> Result.Err("number of {name}: only for a kind made with 'new'")
+        false -> match isComer(at.book, name)
+            true -> match List.contains(roleNames(at.vars), name)
+                true -> Result.Err("'number of {name}' would count the {name} who asks as well; say: number of other:{name} with ...")
+                false -> cameAnd(at, name, name, Text.firstOf(kindNamed(at.book.kinds, name)), rest)
+            false -> Result.Err("number of {name}: only for a kind made with 'new'")
         true -> manyOf(at, either(Here.update(at, counting = true, vars = List.prepend((name, "@"), at.vars)), rest)?)
 
 verify howMany
     howMany(here("a"), "U", []) => Result.Err("number of U: only for a kind made with 'new'")
+
+fn othersOf(at: Here, role: String, name: String, rest: List<String>) -> Result<Got, String>
+    ? "number of other:U with ..., everyone but those who are named here already."
+    match Bool.and(isComer(at.book, name), Text.isName(role))
+        false -> Result.Err("number of {role}:{name}: only for a kind made with 'new', when two who were made can meet")
+        true -> cameAnd(at, role, name, notAmong(kindNamed(at.book.kinds, name), values(at.vars)), rest)
+
+verify othersOf
+    othersOf(here("a"), "other", "U", []) => Result.Err("number of other:U: only for a kind made with 'new', when two who were made can meet")
+
+fn notAmong(all: List<String>, taken: List<String>) -> String
+    ? "The first one who is not."
+    match all
+        [] -> ""
+        [first, ..rest] -> match List.contains(taken, first)
+            true -> notAmong(rest, taken)
+            false -> first
+
+verify notAmong
+    notAmong(["a", "b"], ["a"]) => "b"
+
+fn roleNames(vars: List<Tuple<String, String>>) -> List<String>
+    ? "What they are called here."
+    match vars
+        [] -> []
+        [(role, _), ..rest] -> List.prepend(role, roleNames(rest))
+
+verify roleNames
+    roleNames([("U", "Ola")]) => ["U"]
+
+fn cameAnd(at: Here, role: String, kind: String, one: String, rest: List<String>) -> Result<Got, String>
+    ? "Whoever is counted has come."
+    got = either(Here.update(at, counting = true, vars = List.prepend((role, one), at.vars)), rest)?
+    Result.Ok(Got(found = Expr.Number(Expr.And(cameHere(at.book, kind, one), condition(got.found)?)), rest = got.rest))
+
+verify cameAnd
+    cameAnd(here("a"), "U", "U", "Ola", ["marry", "ever"]) => Result.Ok(Got(found = Expr.Number(Expr.And(Expr.Known(false), Expr.Since([Match(event = "marry", binds = [])], []))), rest = []))
+
+fn countedOne(x: Expr) -> String
+    ? "Who stands for those who are counted."
+    match x
+        Expr.And(Expr.Since([first, .._], _), _) -> firstValue(first.binds)
+        _ -> ""
+
+verify countedOne
+    countedOne(Expr.And(Expr.Since([Match(event = "come", binds = [(0, "Ola")])], []), Expr.Known(true))) => "Ola"
+
+fn firstValue(binds: List<Tuple<Int, String>>) -> String
+    ? "There is only one."
+    match binds
+        [] -> ""
+        [(_, value), .._] -> value
+
+verify firstValue
+    firstValue([(0, "Ola")]) => "Ola"
+
+fn isOther(value: String) -> Bool
+    ? "Somebody else, no matter who."
+    String.startsWith(value, "else__")
+
+verify isOther
+    isOther("else__U") => true
+
+fn isComer(book: Book, kind: String) -> Bool
+    ? "Are there as many of them as come? Only when a program has more than one such kind, or two of them can meet."
+    Bool.and(meeting(book), makerOf(book.comers, kind) != "")
+
+verify isComer
+    isComer(marriage(), "U") => false
+
+fn meeting(book: Book) -> Bool
+    ? "One kind made with 'new' that keeps to itself is simpler. Here they can meet."
+    Bool.and(book.thing == "", book.comers != [])
+
+verify meeting
+    meeting(marriage()) => false
+
+fn makerOf(all: List<Comer>, kind: String) -> String
+    ? "The event that makes them, empty when there is none."
+    match all
+        [] -> ""
+        [first, ..rest] -> match first.kind == kind
+            true -> first.maker
+            false -> makerOf(rest, kind)
+
+verify makerOf
+    makerOf([Comer(kind = "U", maker = "come", place = 0)], "U") => "come"
+
+fn cameHere(book: Book, kind: String, name: String) -> Expr
+    ? "This one has come."
+    came(book.comers, kind, name)
+
+verify cameHere
+    cameHere(marriage(), "U", "Ola") => Expr.Known(false)
+
+fn came(all: List<Comer>, kind: String, name: String) -> Expr
+    ? "Their event has been."
+    match all
+        [] -> Expr.Known(false)
+        [first, ..rest] -> match first.kind == kind
+            true -> Expr.Since([Match(event = first.maker, binds = [(first.place, name)])], [])
+            false -> came(rest, kind, name)
+
+verify came
+    came([Comer(kind = "U", maker = "come", place = 0)], "U", "Ola") => Expr.Since([Match(event = "come", binds = [(0, "Ola")])], [])
+
+fn madeBy(all: List<Comer>, event: String) -> Int
+    ? "Which argument of this event is the new one; -1 when nobody is new."
+    match all
+        [] -> -1
+        [first, ..rest] -> match first.maker == event
+            true -> first.place
+            false -> madeBy(rest, event)
+
+verify madeBy
+    madeBy([Comer(kind = "U", maker = "come", place = 0)], "come") => 0
+    madeBy([], "come") => -1
 
 fn manyOf(at: Here, got: Got) -> Result<Got, String>
     ? "While people are apart, you can't count what you have not heard of."
@@ -487,7 +615,7 @@ verify highest
 
 fn listedOnly(book: Book, kind: String) -> List<String>
     ? "Nothing for a kind made with 'new'."
-    match kind == book.thing
+    match Bool.or(kind == book.thing, isComer(book, kind))
         true -> []
         false -> kindNamed(book.kinds, kind)
 
