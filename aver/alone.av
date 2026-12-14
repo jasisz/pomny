@@ -46,7 +46,7 @@ fn sizes(source: String) -> List<Int>
     ? "How many questions each part has."
     match split(source)
         Result.Err(_) -> []
-        Result.Ok(done) -> counted(done.sides)
+        Result.Ok(done) -> counted(done.sides, [])
 
 verify sizes
     sizes("happen\n    a\n    b\nask you : a ever, b ever") => [1, 1]
@@ -56,14 +56,14 @@ verify sizes
     sizes("happen\n    a\n    b\n    c\nask you : a since last c, b since last c") => [1, 1]
     sizes("a") => []
 
-fn counted(sides: List<Side>) -> List<Int>
+fn counted(sides: List<Side>, done: List<Int>) -> List<Int>
     ? "Part by part."
     match sides
-        [] -> []
-        [first, ..rest] -> List.prepend(List.len(first.page.asked), counted(rest))
+        [] -> List.reverse(done)
+        [first, ..rest] -> counted(rest, List.prepend(List.len(first.page.asked), done))
 
 verify counted
-    counted([Side(page = Program.empty(), needs = [], busy = [], places = [], picks = [])]) => [0]
+    counted([Side(page = Program.empty(), needs = [], busy = [], places = [], picks = [])], []) => [0]
 
 fn uncut(page: Program.Page) -> Split
     ? "Nothing to cut."
@@ -109,30 +109,30 @@ verify pages
 
 fn side(entire: Program.Page, group: Group, page: Program.Page) -> Side
     ? "What it looks at, and which questions of the whole program are its own."
-    Side(page = page, needs = group.needs, busy = List.concat(group.needs, group.touched), places = placesOf(entire.places.at, group.facts, 0), picks = picked(page.program.asked, entire.program.asked))
+    Side(page = page, needs = group.needs, busy = List.concat(group.needs, group.touched), places = placesOf(entire.places.at, group.facts, 0, []), picks = picked(page.program.asked, entire.program.asked, []))
 
 verify side
     side(Program.empty(), facing([1], [2]), Program.empty()).busy => [1, 2]
 
-fn placesOf(all: List<Grammar.Expr>, mine: List<Grammar.Expr>, at: Int) -> List<Int>
+fn placesOf(all: List<Grammar.Expr>, mine: List<Grammar.Expr>, at: Int, done: List<Int>) -> List<Int>
     ? "Where these facts are kept."
     match all
-        [] -> []
+        [] -> List.reverse(done)
         [first, ..rest] -> match List.contains(mine, first)
-            true -> List.prepend(at, placesOf(rest, mine, at + 1))
-            false -> placesOf(rest, mine, at + 1)
+            true -> placesOf(rest, mine, at + 1, List.prepend(at, done))
+            false -> placesOf(rest, mine, at + 1, done)
 
 verify placesOf
-    placesOf([Grammar.Expr.Known(true), Grammar.Expr.Known(false)], [Grammar.Expr.Known(false)], 0) => [1]
+    placesOf([Grammar.Expr.Known(true), Grammar.Expr.Known(false)], [Grammar.Expr.Known(false)], 0, []) => [1]
 
-fn picked(mine: List<Lives.Question>, all: List<Lives.Question>) -> List<Int>
+fn picked(mine: List<Lives.Question>, all: List<Lives.Question>, done: List<Int>) -> List<Int>
     ? "The numbers of these questions in the whole program."
     match mine
-        [] -> []
-        [first, ..rest] -> List.prepend(numberIn(all, first, 0), picked(rest, all))
+        [] -> List.reverse(done)
+        [first, ..rest] -> picked(rest, all, List.prepend(numberIn(all, first, 0), done))
 
 verify picked
-    picked([], []) => []
+    picked([], [], []) => []
 
 fn numberIn(all: List<Lives.Question>, wanted: Lives.Question, at: Int) -> Int
     ? "-1 when it is not there."
@@ -147,32 +147,32 @@ verify numberIn
 
 fn only(found: Reader.Found, queries: List<Int>, needs: List<Int>) -> Reader.Found
     ? "The same events with these questions and these conditions."
-    Reader.Found.update(found, queries = theseQueries(found.queries, queries, 0), needs = theseNeeds(found.needs, needs, 0))
+    Reader.Found.update(found, queries = theseQueries(found.queries, queries, 0, []), needs = theseNeeds(found.needs, needs, 0, []))
 
 verify only
     only(noone(), [0], [0]) => noone()
 
-fn theseQueries(all: List<Reader.Query>, wanted: List<Int>, at: Int) -> List<Reader.Query>
+fn theseQueries(all: List<Reader.Query>, wanted: List<Int>, at: Int, done: List<Reader.Query>) -> List<Reader.Query>
     ? "In the order they were written."
     match all
-        [] -> []
+        [] -> List.reverse(done)
         [first, ..rest] -> match List.contains(wanted, at)
-            true -> List.prepend(first, theseQueries(rest, wanted, at + 1))
-            false -> theseQueries(rest, wanted, at + 1)
+            true -> theseQueries(rest, wanted, at + 1, List.prepend(first, done))
+            false -> theseQueries(rest, wanted, at + 1, done)
 
 verify theseQueries
-    theseQueries([], [0], 0) => []
+    theseQueries([], [0], 0, []) => []
 
-fn theseNeeds(all: List<Reader.Need>, wanted: List<Int>, at: Int) -> List<Reader.Need>
+fn theseNeeds(all: List<Reader.Need>, wanted: List<Int>, at: Int, done: List<Reader.Need>) -> List<Reader.Need>
     ? "The others are somebody else's business: here those events can always happen."
     match all
-        [] -> []
+        [] -> List.reverse(done)
         [first, ..rest] -> match List.contains(wanted, at)
-            true -> List.prepend(first, theseNeeds(rest, wanted, at + 1))
-            false -> List.prepend(free(), theseNeeds(rest, wanted, at + 1))
+            true -> theseNeeds(rest, wanted, at + 1, List.prepend(first, done))
+            false -> theseNeeds(rest, wanted, at + 1, List.prepend(free(), done))
 
 verify theseNeeds
-    theseNeeds([Reader.Need(plain = Grammar.Expr.Known(false), checks = [], words = ["a"])], [], 0) => [free()]
+    theseNeeds([Reader.Need(plain = Grammar.Expr.Known(false), checks = [], words = ["a"])], [], 0, []) => [free()]
 
 fn free() -> Reader.Need
     ? "No condition."
@@ -203,36 +203,36 @@ verify withNeeds
 
 fn newGroup(queries: List<Int>, needs: List<Int>, page: Program.Page) -> Group
     ? "What it looks at, which events change that, and which ones it hopes for."
-    Group(queries = queries, needs = needs, facts = List.concat(page.places.at, page.added), touched = touching(page.program.acts, page.moves, 0), awaited = flat(page.aheads))
+    Group(queries = queries, needs = needs, facts = List.concat(page.places.at, page.added), touched = touching(page.program.acts, page.moves, 0, []), awaited = flat(page.aheads, []))
 
 verify newGroup
     newGroup([1], [], Program.empty()).facts => []
 
-fn flat(all: List<List<Int>>) -> List<Int>
+fn flat(all: List<List<Int>>, done: List<Int>) -> List<Int>
     ? "All in one list."
     match all
-        [] -> []
-        [first, ..rest] -> List.concat(first, flat(rest))
+        [] -> List.reverse(done)
+        [first, ..rest] -> flat(rest, List.concat(List.reverse(first), done))
 
 verify flat
-    flat([[1], [2, 3]]) => [1, 2, 3]
+    flat([[1], [2, 3]], []) => [1, 2, 3]
 
-fn touching(acts: List<Lives.Act>, moves: List<Program.Move>, at: Int) -> List<Int>
+fn touching(acts: List<Lives.Act>, moves: List<Program.Move>, at: Int, done: List<Int>) -> List<Int>
     ? "The events that change anything here."
     match acts
-        [] -> []
+        [] -> List.reverse(done)
         [act, ..rest] -> match moves
-            [] -> []
+            [] -> List.reverse(done)
             [move, ..others] -> match Bool.and(act.writes == [], Bool.and(move.gains == [], Bool.and(move.resets == [], move.carries == [])))
-                true -> touching(rest, others, at + 1)
-                false -> List.prepend(at, touching(rest, others, at + 1))
+                true -> touching(rest, others, at + 1, done)
+                false -> touching(rest, others, at + 1, List.prepend(at, done))
 
 verify touching
-    touching([], [], 0) => []
+    touching([], [], 0, []) => []
 
 fn joined(groups: List<Group>, new: Group) -> List<Group>
     ? "Every group it has something to do with becomes one."
-    placed(groups, new, grown(groups, new, new), false)
+    placed(groups, new, grown(groups, new, new), false, [])
 
 verify joined
     List.len(joined([facing([1], [])], facing([1], []))) => 1
@@ -257,20 +257,21 @@ fn grown(groups: List<Group>, new: Group, so: Group) -> Group
 verify grown
     grown([], facing([1], []), facing([1], [])) => facing([1], [])
 
-fn placed(groups: List<Group>, new: Group, entire: Group, done: Bool) -> List<Group>
+fn placed(groups: List<Group>, new: Group, entire: Group, stands: Bool, done: List<Group>) -> List<Group>
     ? "It stands where its first relative stood. The others stay as they are."
     match groups
-        [] -> match done
-            true -> []
-            false -> [entire]
+        [] -> match stands
+            true -> List.reverse(done)
+            false -> List.reverse(List.prepend(entire, done))
         [first, ..rest] -> match related(first, new)
-            false -> List.prepend(first, placed(rest, new, entire, done))
-            true -> match done
-                true -> placed(rest, new, entire, true)
-                false -> List.prepend(entire, placed(rest, new, entire, true))
+            false -> placed(rest, new, entire, stands, List.prepend(first, done))
+            true -> match stands
+                true -> placed(rest, new, entire, true, done)
+                false -> placed(rest, new, entire, true, List.prepend(entire, done))
 
 verify placed
-    placed([facing([1], []), facing([2], [])], facing([1], []), facing([1], [3]), false) => [facing([1], [3]), facing([2], [])]
+    placed([facing([1], []), facing([2], [])], facing([1], []), facing([1], [3]), false, []) => [facing([1], [3]), facing([2], [])]
+    placed([facing([1], [])], facing([2], []), facing([2], []), false, []) => [facing([1], []), facing([2], [])]
 
 fn both(one: Group, two: Group) -> Group
     ? "Put together."

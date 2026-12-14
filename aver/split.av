@@ -2,7 +2,7 @@ module Split
     intent =
         "A program can be looked at one part at a time. A part knows only some of the places and forgets that the others exist."
         "Whatever happens, its questions have the same answers as in the whole program."
-    exposes [piece, noticed, agreed, both, bothFlat, yes, yesTo, allows, fits, sample, there, skip, behind, mark, letInBy, rightMark, livesOn]
+    exposes [yesMade, piece, pieceMade, noticed, agreed, both, bothFlat, yes, yesTo, allows, fits, sample, there, skip, behind, mark, letInBy, rightMark, livesOn]
     depends [Apart, Crowd, Forget, Lives, Pasts, Surely]
     effects []
 
@@ -681,6 +681,48 @@ fn piece(places: List<Int>, program: Lives.Program) -> Lives.Program
 
 verify piece
     piece([1], sample()).people => 2
+
+fn actsMade(places: List<Int>, acts: List<Lives.Act>, done: List<Lives.Act>) -> List<Lives.Act>
+    ? "The same events, without going one call deeper for every one of them."
+    match acts
+        [] -> List.reverse(done)
+        [first, ..rest] -> actsMade(places, rest, List.prepend(actOf(places, first), done))
+
+verify actsMade
+    List.len(actsMade([1], sample().acts, [])) => 3
+
+verify actsMade law onTop
+    given places: List<Int> = [[], [1]]
+    given acts: List<Lives.Act> = [[], sample().acts]
+    given done: List<Lives.Act> = [[], sample().acts]
+    using []
+    actsMade(places, acts, done) => List.concat(List.reverse(done), actsOf(places, acts))
+
+fn askedMade(places: List<Int>, asked: List<Lives.Question>, done: List<Lives.Question>) -> List<Lives.Question>
+    ? "The same for questions."
+    match asked
+        [] -> List.reverse(done)
+        [first, ..rest] -> askedMade(places, rest, List.prepend(askedBy(places, first), done))
+
+verify askedMade
+    List.len(askedMade([1], sample().asked, [])) => 2
+
+verify askedMade law onTop
+    given places: List<Int> = [[], [1]]
+    given asked: List<Lives.Question> = [[], sample().asked]
+    given done: List<Lives.Question> = [[], sample().asked]
+    using []
+    askedMade(places, asked, done) => List.concat(List.reverse(done), askedOf(places, asked))
+
+fn pieceMade(places: List<Int>, program: Lives.Program) -> Lives.Program
+    ? "The same part, for big programs. A phone has little room for going deep."
+    Lives.Program(people = program.people, places = program.places, acts = actsMade(places, program.acts, []), asked = askedMade(places, program.asked, []))
+
+verify pieceMade law theSame
+    given places: List<Int> = [[], [1], [0, 1]]
+    given program: Lives.Program = [sample()]
+    using [actsMade.onTop, askedMade.onTop]
+    pieceMade(places, program) => piece(places, program)
 
 fn sample() -> Lives.Program
     ? "Two people, two places that have nothing to do with each other, and a meeting."
@@ -1394,7 +1436,9 @@ fn allShared(groups: List<List<Int>>, asked: List<Lives.Question>) -> Bool
     ? "Does every question belong to a part?"
     match asked
         [] -> true
-        [first, ..rest] -> Bool.and(shared(groups, first.word), allShared(groups, rest))
+        [first, ..rest] -> match shared(groups, first.word)
+            true -> allShared(groups, rest)
+            false -> false
 
 verify allShared
     allShared([[0], [1]], sample().asked) => true
@@ -1479,7 +1523,9 @@ fn allCovered(groups: List<List<Int>>, acts: List<Lives.Act>) -> Bool
     ? "Does every condition belong to the parts?"
     match acts
         [] -> true
-        [first, ..rest] -> Bool.and(covered(groups, first.needs), allCovered(groups, rest))
+        [first, ..rest] -> match covered(groups, first.needs)
+            true -> allCovered(groups, rest)
+            false -> false
 
 verify allCovered
     allCovered([[0], [1]], sample().acts) => true
@@ -1924,6 +1970,37 @@ fn yesTo(acts: List<Lives.Act>) -> List<Bool>
     match acts
         [] -> []
         [_, ..rest] -> List.prepend(true, yesTo(rest))
+
+fn yesToMade(acts: List<Lives.Act>, done: List<Bool>) -> List<Bool>
+    ? "The same, without going deep."
+    match acts
+        [] -> List.reverse(done)
+        [_, ..rest] -> yesToMade(rest, List.prepend(true, done))
+
+verify yesToMade
+    yesToMade(sample().acts, [false]) => [false, true, true, true]
+
+verify yesToMade law onTop
+    given acts: List<Lives.Act> = [[], sample().acts]
+    given done: List<Bool> = [[], [true, false]]
+    using []
+    yesToMade(acts, done) => List.concat(List.reverse(done), yesTo(acts))
+
+fn yesMade(asked: List<Lives.Question>, acts: List<Lives.Act>, done: List<Bool>) -> List<Bool>
+    ? "The same for the questions and then the events."
+    match asked
+        [] -> yesToMade(acts, done)
+        [_, ..rest] -> yesMade(rest, acts, List.prepend(true, List.prepend(true, done)))
+
+verify yesMade
+    yesMade(sample().asked, [], []) => [true, true, true, true]
+
+verify yesMade law onTop
+    given asked: List<Lives.Question> = [[], sample().asked]
+    given acts: List<Lives.Act> = [[], sample().acts]
+    given done: List<Bool> = [[], [true, false]]
+    using [yesToMade.onTop]
+    yesMade(asked, acts, done) => List.concat(List.reverse(done), yes(asked, acts))
 
 verify yesTo
     yesTo(sample().acts) => [true, true, true]

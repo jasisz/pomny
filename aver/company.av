@@ -180,10 +180,10 @@ fn gathered(source: String, kinds: List<String>, most: Int) -> Result<Company, S
     found = Reader.readAs(source, castOf(kinds, []))?
     board = Board.openRead(found, most)?
     views = List.concat(ones(source, kinds, kinds, most)?, twos(source, kinds, kinds, most)?)
-    page = Program.Page.update(board.page, buttons = plainly(board.page.buttons, found.happenings, found.draft.book.comers), asked = askedIn(views, board.page.asked), people = [])
+    page = Program.Page.update(board.page, buttons = plainly(board.page.buttons, found.happenings, found.draft.book.comers, []), asked = askedIn(views, board.page.asked), people = [])
     match page.asked
         [] -> Result.Err("nobody asks anything, so there is nothing to remember; add an 'ask'")
-        _ -> Result.Ok(Company(page = Program.Page.update(page, people = whoAsk(page.asked, ["@"])), board = board, views = views, acts = actsOf(found.happenings, found.draft.book.comers)))
+        _ -> Result.Ok(Company(page = Program.Page.update(page, people = whoAsk(page.asked, ["@"])), board = board, views = views, acts = actsOf(found.happenings, found.draft.book.comers, [])))
 
 verify gathered
     gathered("kind U\nhappen\n    come new U\n    wave U to:U", ["U"], 10) => Result.Err("nobody asks anything, so there is nothing to remember; add an 'ask'")
@@ -265,7 +265,9 @@ fn anyOwn(all: List<Reader.Happening>, cast: List<String>) -> Bool
     ? "Can they do something together?"
     match all
         [] -> false
-        [first, ..rest] -> Bool.or(isOwn(first.values, cast), anyOwn(rest, cast))
+        [first, ..rest] -> match isOwn(first.values, cast)
+            true -> true
+            false -> anyOwn(rest, cast)
 
 verify anyOwn
     anyOwn([], ["U"]) => false
@@ -296,19 +298,19 @@ fn deadOf(parts: List<Board.Part>, own: List<Int>) -> List<Vector<Bool>>
     ? "One part alone has all the conditions."
     match parts
         [one] -> [closed(one, own)]
-        _ -> deadIn(parts, own)
+        _ -> deadIn(parts, own, [])
 
 verify deadOf
     deadOf([], []) => []
 
-fn deadIn(parts: List<Board.Part>, own: List<Int>) -> List<Vector<Bool>>
+fn deadIn(parts: List<Board.Part>, own: List<Int>, done: List<Vector<Bool>>) -> List<Vector<Bool>>
     ? "Part by part, from where nothing can be seen or done any more. A part knows only about its own conditions."
     match parts
-        [] -> []
-        [first, ..rest] -> List.prepend(closed(first, common(own, first.needs)), deadIn(rest, own))
+        [] -> List.reverse(done)
+        [first, ..rest] -> deadIn(rest, own, List.prepend(closed(first, common(own, first.needs)), done))
 
 verify deadIn
-    deadIn([], []) => []
+    deadIn([], [], []) => []
 
 fn common(some: List<Int>, all: List<Int>) -> List<Int>
     ? "Those on both lists."
@@ -383,29 +385,29 @@ fn noneOf(steps: List<Machine.Step>, own: List<Int>) -> Bool
 verify noneOf
     noneOf([], []) => true
 
-fn actsOf(all: List<Reader.Happening>, comers: List<Grammar.Comer>) -> List<Act>
+fn actsOf(all: List<Reader.Happening>, comers: List<Grammar.Comer>, done: List<Act>) -> List<Act>
     ? "Every event, with places for those who come."
     match all
-        [] -> []
-        [first, ..rest] -> List.prepend(Act(event = first.event.name, values = first.values, new = Grammar.madeBy(comers, first.event.name)), actsOf(rest, comers))
+        [] -> List.reverse(done)
+        [first, ..rest] -> actsOf(rest, comers, List.prepend(Act(event = first.event.name, values = first.values, new = Grammar.madeBy(comers, first.event.name)), done))
 
 verify actsOf
-    actsOf([], []) => []
+    actsOf([], [], []) => []
 
-fn plainly(buttons: List<Program.Button>, all: List<Reader.Happening>, comers: List<Grammar.Comer>) -> List<Program.Button>
+fn plainly(buttons: List<Program.Button>, all: List<Reader.Happening>, comers: List<Grammar.Comer>, done: List<Program.Button>) -> List<Program.Button>
     ? "@ for each of those who come. The new one is left out."
     match buttons
-        [] -> []
+        [] -> List.reverse(done)
         [first, ..rest] -> match all
-            [] -> []
-            [one, ..others] -> List.prepend(nicer(first, one, Grammar.madeBy(comers, one.event.name)), plainly(rest, others, comers))
+            [] -> List.reverse(done)
+            [one, ..others] -> plainly(rest, others, comers, List.prepend(nicer(first, one, Grammar.madeBy(comers, one.event.name)), done))
 
 verify plainly
-    plainly([], [], []) => []
+    plainly([], [], [], []) => []
 
 fn nicer(button: Program.Button, one: Reader.Happening, new: Int) -> Program.Button
     ? "The one who comes can have a name, unless a text comes along."
-    Program.Button.update(button, name = String.join(List.prepend(one.event.name, places(one.values, new)), " "), named = Bool.and(new >= 0, Bool.not(List.contains(button.least, Option.None))), words = String.split(one.event.needs, "\n"), who = doing(places(one.values, new)))
+    Program.Button.update(button, name = String.join(List.prepend(one.event.name, places(one.values, new, [])), " "), named = Bool.and(new >= 0, Bool.not(List.contains(button.least, Option.None))), words = String.split(one.event.needs, "\n"), who = doing(places(one.values, new, [])))
 
 verify nicer
     nicer(Program.Button(name = "wave else__U else__U", who = "", needs = "", words = [], limits = [], least = [], named = false), Reader.Happening(event = Grammar.Event(name = "wave", args = [], needs = "", phase = "", line = 1), values = ["else__U", "else__U"]), -1).name => "wave @ @"
@@ -419,18 +421,18 @@ fn doing(values: List<String>) -> String
 verify doing
     doing(["@", "@"]) => "@"
 
-fn places(values: List<String>, new: Int) -> List<String>
+fn places(values: List<String>, new: Int, done: List<String>) -> List<String>
     ? "Value by value."
     match values
-        [] -> []
+        [] -> List.reverse(done)
         [first, ..rest] -> match new == 0
-            true -> places(rest, -1)
+            true -> places(rest, -1, done)
             false -> match Grammar.isOther(first)
-                true -> List.prepend("@", places(rest, new - 1))
-                false -> List.prepend(first, places(rest, new - 1))
+                true -> places(rest, new - 1, List.prepend("@", done))
+                false -> places(rest, new - 1, List.prepend(first, done))
 
 verify places
-    places(["else__U", "red", "else__R"], 2) => ["@", "red"]
+    places(["else__U", "red", "else__R"], 2, []) => ["@", "red"]
 
 fn askedIn(views: List<View>, done: List<Program.Asked>) -> List<Program.Asked>
     ? "All the questions, with @ for one and @2 for another."
@@ -483,19 +485,19 @@ verify whoAsk
 
 fn begin(company: Company) -> Now
     ? "Before anybody came."
-    Now(memory = Board.begin(company.board), cells = firstCells(company.views, 0), people = [], made = 0)
+    Now(memory = Board.begin(company.board), cells = firstCells(company.views, 0, []), people = [], made = 0)
 
 verify begin
     begin(none()).people => []
 
-fn firstCells(views: List<View>, number: Int) -> List<Cell>
+fn firstCells(views: List<View>, number: Int, done: List<Cell>) -> List<Cell>
     ? "What somebody yet to come would find."
     match views
-        [] -> []
-        [first, ..rest] -> List.prepend(Cell(view = number, me = "", you = "", memory = Board.begin(first.board)), firstCells(rest, number + 1))
+        [] -> List.reverse(done)
+        [first, ..rest] -> firstCells(rest, number + 1, List.prepend(Cell(view = number, me = "", you = "", memory = Board.begin(first.board)), done))
 
 verify firstCells
-    firstCells([], 0) => []
+    firstCells([], 0, []) => []
 
 fn may(company: Company, now: Now, event: Int, args: List<String>) -> Bool
     ? "Can this happen now?"
@@ -539,14 +541,14 @@ fn calledFor(company: Company, now: Now, event: Int, args: List<String>) -> Resu
         [] -> Result.Err("not now")
         [act, .._] -> match List.drop(company.page.buttons, event)
             [] -> Result.Err("not now")
-            [button, .._] -> sorted(company.page, act, now, args, List.len(atPlaces(act.values, act.new)), List.len(button.least))
+            [button, .._] -> sorted(company.page, act, now, args, List.len(atPlaces(act.values, act.new, [])), List.len(button.least))
 
 verify calledFor
     calledFor(none(), begin(none()), 0, []) => Result.Err("not now")
 
 fn sorted(page: Program.Page, act: Act, now: Now, args: List<String>, people: Int, opens: Int) -> Result<Call, String>
     ? "Those who came, then numbers and texts, then a name."
-    _known = known(now.people, atPlaces(act.values, act.new), List.take(args, people))?
+    _known = known(now.people, atPlaces(act.values, act.new, []), List.take(args, people))?
     given = List.take(List.drop(args, people), opens)
     match List.len(given) == opens
         false -> Result.Err("not now")
@@ -555,16 +557,16 @@ fn sorted(page: Program.Page, act: Act, now: Now, args: List<String>, people: In
 verify sorted
     sorted(none().page, Act(event = "a", values = ["else__U"], new = -1), begin(none()), ["Ola"], 1, 0) => Result.Err("there is no Ola")
 
-fn atPlaces(values: List<String>, new: Int) -> List<String>
+fn atPlaces(values: List<String>, new: Int, done: List<String>) -> List<String>
     ? "The kinds of those who have to be there already."
     match values
-        [] -> []
+        [] -> List.reverse(done)
         [first, ..rest] -> match Bool.and(Grammar.isOther(first), new != 0)
-            true -> List.prepend(String.replace(first, "else__", ""), atPlaces(rest, new - 1))
-            false -> atPlaces(rest, new - 1)
+            true -> atPlaces(rest, new - 1, List.prepend(String.replace(first, "else__", ""), done))
+            false -> atPlaces(rest, new - 1, done)
 
 verify atPlaces
-    atPlaces(["else__U", "red", "else__R"], 2) => ["U"]
+    atPlaces(["else__U", "red", "else__R"], 2, []) => ["U"]
 
 fn known(people: List<Person>, kinds: List<String>, names: List<String>) -> Result<Unit, String>
     ? "Everyone is there, and is what they should be."
@@ -659,7 +661,7 @@ fn decidingIn(views: List<View>, cells: List<Cell>, names: List<String>, act: Ac
             Option.None -> Option.None
             Option.Some(view) -> match exactly(view.kinds, first, names)
                 false -> decidingIn(views, rest, names, act)
-                true -> match Map.get(view.at, spelled(act.event, inRoles(act.values, allNames(names, act.values, act.new, ""), first)))
+                true -> match Map.get(view.at, spelled(act.event, inRoles(act.values, allNames(names, act.values, act.new, "", []), first, [])))
                     Option.None -> decidingIn(views, rest, names, act)
                     Option.Some(event) -> Option.Some(Deciding(board = view.board, memory = first.memory, event = event, me = first.me, you = first.you))
 
@@ -694,16 +696,16 @@ fn onlyThese(names: List<String>, one: String, two: String) -> Bool
 verify onlyThese
     onlyThese(["Ola", "Jan"], "Ola", "Jan") => true
 
-fn inRoles(values: List<String>, names: List<String>, cell: Cell) -> List<String>
+fn inRoles(values: List<String>, names: List<String>, cell: Cell, done: List<String>) -> List<String>
     ? "The same event as these two see it."
     match values
-        [] -> []
+        [] -> List.reverse(done)
         [first, ..rest] -> match Grammar.isOther(first)
-            false -> List.prepend(first, inRoles(rest, names, cell))
-            true -> List.prepend(roleOf(first, Text.firstOf(names), cell), inRoles(rest, List.drop(names, 1), cell))
+            false -> inRoles(rest, names, cell, List.prepend(first, done))
+            true -> inRoles(rest, List.drop(names, 1), cell, List.prepend(roleOf(first, Text.firstOf(names), cell), done))
 
 verify inRoles
-    inRoles(["else__U", "else__U"], ["Ola", "Ewa"], Cell(view = 0, me = "Jan", you = "Ola", memory = [])) => ["you__", "else__U"]
+    inRoles(["else__U", "else__U"], ["Ola", "Ewa"], Cell(view = 0, me = "Jan", you = "Ola", memory = []), []) => ["you__", "else__U"]
 
 fn roleOf(other: String, name: String, cell: Cell) -> String
     ? "Me, you or somebody else. Without a name it is the first free place."
@@ -751,21 +753,21 @@ fn withOne(company: Company, now: Now, new: Person, unnamed: Bool) -> Now
     number = match unnamed
         true -> freeFrom(company.page, now.people, now.made + 1)
         false -> now.made
-    Now.update(now, cells = List.concat(now.cells, copies(company.views, now.cells, new)), people = List.concat(now.people, [new]), made = number)
+    Now.update(now, cells = List.concat(now.cells, copies(company.views, now.cells, new, [])), people = List.concat(now.people, [new]), made = number)
 
 verify withOne
     withOne(none(), begin(none()), Person(name = "Ola", kind = "U"), false).people => [Person(name = "Ola", kind = "U")]
 
-fn copies(views: List<View>, cells: List<Cell>, new: Person) -> List<Cell>
+fn copies(views: List<View>, cells: List<Cell>, new: Person, done: List<Cell>) -> List<Cell>
     ? "Every memory with a free place for this kind."
     match cells
-        [] -> []
+        [] -> List.reverse(done)
         [first, ..rest] -> match viewAt(views, first.view)
-            Option.None -> copies(views, rest, new)
-            Option.Some(view) -> List.concat(seated(view.kinds, first, new), copies(views, rest, new))
+            Option.None -> copies(views, rest, new, done)
+            Option.Some(view) -> copies(views, rest, new, List.concat(List.reverse(seated(view.kinds, first, new)), done))
 
 verify copies
-    copies([], [], Person(name = "Ola", kind = "U")) => []
+    copies([], [], Person(name = "Ola", kind = "U"), []) => []
 
 fn seated(kinds: List<String>, cell: Cell, new: Person) -> List<Cell>
     ? "Of two of the same kind the one who came first is me."
@@ -794,41 +796,41 @@ verify seatedAs
 
 fn lived(company: Company, now: Now, call: Call) -> Now
     ? "The same event, seen from everywhere."
-    names = allNames(call.names, call.act.values, call.act.new, call.called)
-    Now.update(now, memory = Board.happen(company.board, now.memory, eventAt(company.board.page.buttons, spelled(call.act.event, call.act.values), 0), call.given), cells = eachLived(company.views, now.cells, call, names))
+    names = allNames(call.names, call.act.values, call.act.new, call.called, [])
+    Now.update(now, memory = Board.happen(company.board, now.memory, eventAt(company.board.page.buttons, spelled(call.act.event, call.act.values), 0), call.given), cells = eachLived(company.views, now.cells, call, names, []))
 
 verify lived
     lived(none(), begin(none()), Call(act = Act(event = "a", values = [], new = -1), names = [], given = [], called = "")).cells => []
 
-fn allNames(names: List<String>, values: List<String>, new: Int, called: String) -> List<String>
+fn allNames(names: List<String>, values: List<String>, new: Int, called: String, done: List<String>) -> List<String>
     ? "Everyone in their place, the new one too."
     match values
-        [] -> []
+        [] -> List.reverse(done)
         [first, ..rest] -> match Grammar.isOther(first)
-            false -> allNames(names, rest, new - 1, called)
+            false -> allNames(names, rest, new - 1, called, done)
             true -> match new == 0
-                true -> List.prepend(called, allNames(names, rest, new - 1, called))
-                false -> List.prepend(Text.firstOf(names), allNames(List.drop(names, 1), rest, new - 1, called))
+                true -> allNames(names, rest, new - 1, called, List.prepend(called, done))
+                false -> allNames(List.drop(names, 1), rest, new - 1, called, List.prepend(Text.firstOf(names), done))
 
 verify allNames
-    allNames(["Ola"], ["else__U", "else__U"], 0, "Jan") => ["Jan", "Ola"]
+    allNames(["Ola"], ["else__U", "else__U"], 0, "Jan", []) => ["Jan", "Ola"]
 
-fn eachLived(views: List<View>, cells: List<Cell>, call: Call, names: List<String>) -> List<Cell>
+fn eachLived(views: List<View>, cells: List<Cell>, call: Call, names: List<String>, done: List<Cell>) -> List<Cell>
     ? "Cell by cell."
     match cells
-        [] -> []
+        [] -> List.reverse(done)
         [first, ..rest] -> match viewAt(views, first.view)
-            Option.None -> []
-            Option.Some(view) -> List.prepend(Cell.update(first, memory = Board.happen(view.board, first.memory, Option.withDefault(Map.get(view.at, spelled(call.act.event, inRoles(call.act.values, names, first))), -1), call.given)), eachLived(views, rest, call, names))
+            Option.None -> List.reverse(done)
+            Option.Some(view) -> eachLived(views, rest, call, names, List.prepend(Cell.update(first, memory = Board.happen(view.board, first.memory, Option.withDefault(Map.get(view.at, spelled(call.act.event, inRoles(call.act.values, names, first, []))), -1), call.given)), done))
 
 verify eachLived
-    eachLived([], [], Call(act = Act(event = "a", values = [], new = -1), names = [], given = [], called = ""), []) => []
+    eachLived([], [], Call(act = Act(event = "a", values = [], new = -1), names = [], given = [], called = ""), [], []) => []
 
 fn forgetting(views: List<View>, now: Now) -> Now
     ? "Two who can't matter to each other any more are forgotten as two, and whoever can't matter to anyone is forgotten."
     cells = stillThere(views, now.cells, [])
-    people = alive(views, cells, now.people)
-    Now.update(now, cells = about(cells, people), people = people)
+    people = alive(views, cells, now.people, [])
+    Now.update(now, cells = about(cells, people, []), people = people)
 
 verify forgetting
     forgetting([], begin(none())) => begin(none())
@@ -859,21 +861,23 @@ fn allOver(dead: List<Vector<Bool>>, memory: List<Machine.Memory>) -> Bool
         [] -> true
         [first, ..rest] -> match memory
             [] -> true
-            [mine, ..others] -> Bool.and(Machine.isDead(first, mine.at), allOver(rest, others))
+            [mine, ..others] -> match Machine.isDead(first, mine.at)
+                true -> allOver(rest, others)
+                false -> false
 
 verify allOver
     allOver([], []) => true
 
-fn alive(views: List<View>, cells: List<Cell>, people: List<Person>) -> List<Person>
+fn alive(views: List<View>, cells: List<Cell>, people: List<Person>, done: List<Person>) -> List<Person>
     ? "Those somebody can still see or meet."
     match people
-        [] -> []
+        [] -> List.reverse(done)
         [first, ..rest] -> match matters(views, cells, first.name)
-            true -> List.prepend(first, alive(views, cells, rest))
-            false -> alive(views, cells, rest)
+            true -> alive(views, cells, rest, List.prepend(first, done))
+            false -> alive(views, cells, rest, done)
 
 verify alive
-    alive([], [], [Person(name = "Ola", kind = "U")]) => []
+    alive([], [], [Person(name = "Ola", kind = "U")], []) => []
 
 fn matters(views: List<View>, cells: List<Cell>, name: String) -> Bool
     ? "Is there a memory of this one that is not over?"
@@ -886,16 +890,16 @@ fn matters(views: List<View>, cells: List<Cell>, name: String) -> Bool
 verify matters
     matters([], [], "Ola") => false
 
-fn about(cells: List<Cell>, people: List<Person>) -> List<Cell>
+fn about(cells: List<Cell>, people: List<Person>, done: List<Cell>) -> List<Cell>
     ? "Only about those who are left."
     match cells
-        [] -> []
+        [] -> List.reverse(done)
         [first, ..rest] -> match Bool.and(hereOrFree(people, first.me), hereOrFree(people, first.you))
-            true -> List.prepend(first, about(rest, people))
-            false -> about(rest, people)
+            true -> about(rest, people, List.prepend(first, done))
+            false -> about(rest, people, done)
 
 verify about
-    about([Cell(view = 0, me = "Ola", you = "", memory = [])], []) => []
+    about([Cell(view = 0, me = "Ola", you = "", memory = [])], [], []) => []
 
 fn hereOrFree(people: List<Person>, name: String) -> Bool
     ? "Remembered, or nobody yet."
@@ -908,21 +912,21 @@ fn answers(company: Company, now: Now) -> List<Machine.Seen>
     ? "What all see, then each of them, then every two. How many there are is added up here."
     match company.views
         [] -> Board.answers(company.board, now.memory)
-        _ -> added(List.concat(Board.answers(company.board, now.memory), saidBy(company.views, now.cells)))
+        _ -> added(List.concat(Board.answers(company.board, now.memory), saidBy(company.views, now.cells, [])))
 
 verify answers
     answers(none(), begin(none())) => []
 
-fn saidBy(views: List<View>, cells: List<Cell>) -> List<Machine.Seen>
+fn saidBy(views: List<View>, cells: List<Cell>, done: List<Machine.Seen>) -> List<Machine.Seen>
     ? "Cell by cell."
     match cells
-        [] -> []
+        [] -> List.reverse(done)
         [first, ..rest] -> match viewAt(views, first.view)
-            Option.None -> []
-            Option.Some(view) -> List.concat(inNames(Board.answers(view.board, first.memory), first, full(view.kinds, first)), saidBy(views, rest))
+            Option.None -> List.reverse(done)
+            Option.Some(view) -> saidBy(views, rest, List.concat(List.reverse(inNames(Board.answers(view.board, first.memory), first, full(view.kinds, first), [])), done))
 
 verify saidBy
-    saidBy([], []) => []
+    saidBy([], [], []) => []
 
 fn full(kinds: List<String>, cell: Cell) -> Bool
     ? "Is everyone in it somebody?"
@@ -933,16 +937,16 @@ fn full(kinds: List<String>, cell: Cell) -> Bool
 verify full
     full(["U", "U"], Cell(view = 0, me = "Ola", you = "", memory = [])) => false
 
-fn inNames(all: List<Machine.Seen>, cell: Cell, entire: Bool) -> List<Machine.Seen>
+fn inNames(all: List<Machine.Seen>, cell: Cell, entire: Bool, done: List<Machine.Seen>) -> List<Machine.Seen>
     ? "Nobody asks on behalf of somebody yet to come. How many there are is asked even when there is nobody."
     match all
-        [] -> []
+        [] -> List.reverse(done)
         [first, ..rest] -> match Bool.or(entire, Bool.and(String.startsWith(first.who, "#"), Bool.not(nobodyYet(first.who, cell))))
-            true -> List.prepend(Machine.Seen.update(first, who = withNames(first.who, cell.me, cell.you), label = withNames(first.label, cell.me, cell.you)), inNames(rest, cell, entire))
-            false -> inNames(rest, cell, entire)
+            true -> inNames(rest, cell, entire, List.prepend(Machine.Seen.update(first, who = withNames(first.who, cell.me, cell.you), label = withNames(first.label, cell.me, cell.you)), done))
+            false -> inNames(rest, cell, entire, done)
 
 verify inNames
-    inNames([Machine.Seen(who = "me__", label = "a", answers = [])], Cell(view = 0, me = "Ola", you = "", memory = []), true) => [Machine.Seen(who = "Ola", label = "a", answers = [])]
+    inNames([Machine.Seen(who = "me__", label = "a", answers = [])], Cell(view = 0, me = "Ola", you = "", memory = []), true, []) => [Machine.Seen(who = "Ola", label = "a", answers = [])]
 
 fn nobodyYet(who: String, cell: Cell) -> Bool
     ? "Is the one who asks still to come?"
@@ -993,19 +997,19 @@ fn things(company: Company, now: Now) -> List<Machine.One>
     ? "Everyone who is remembered."
     match company.views
         [] -> Board.things(now.memory)
-        _ -> asThings(now.people)
+        _ -> asThings(now.people, [])
 
 verify things
     things(none(), begin(none())) => []
 
-fn asThings(people: List<Person>) -> List<Machine.One>
+fn asThings(people: List<Person>, done: List<Machine.One>) -> List<Machine.One>
     ? "Only the names."
     match people
-        [] -> []
-        [first, ..rest] -> List.prepend(Machine.One(name = first.name, at = 0, numbers = [], texts = []), asThings(rest))
+        [] -> List.reverse(done)
+        [first, ..rest] -> asThings(rest, List.prepend(Machine.One(name = first.name, at = 0, numbers = [], texts = []), done))
 
 verify asThings
-    asThings([]) => []
+    asThings([], []) => []
 
 fn made(now: Now) -> Int
     ? "How many came without a name."
@@ -1036,43 +1040,43 @@ verify pairsIn
 
 fn waiting(company: Company, now: Now) -> Bool
     ? "Is there something those yet to come will have to know?"
-    ofNobody(now.cells) != begin(company).cells
+    ofNobody(now.cells, []) != begin(company).cells
 
 verify waiting
     waiting(none(), begin(none())) => false
 
-fn ofNobody(cells: List<Cell>) -> List<Cell>
+fn ofNobody(cells: List<Cell>, done: List<Cell>) -> List<Cell>
     ? "Kept for those who have not come."
     match cells
-        [] -> []
+        [] -> List.reverse(done)
         [first, ..rest] -> match Bool.and(first.me == "", first.you == "")
-            true -> List.prepend(first, ofNobody(rest))
-            false -> ofNobody(rest)
+            true -> ofNobody(rest, List.prepend(first, done))
+            false -> ofNobody(rest, done)
 
 verify ofNobody
-    ofNobody([Cell(view = 0, me = "Ola", you = "", memory = [])]) => []
+    ofNobody([Cell(view = 0, me = "Ola", you = "", memory = [])], []) => []
 
 fn allMemories(now: Now) -> List<Machine.Memory>
     ? "The one that all share, and the rest."
-    List.concat(now.memory, memoriesOf(now.cells))
+    List.concat(now.memory, memoriesOf(now.cells, []))
 
 verify allMemories
     allMemories(Now(memory = [], cells = [], people = [], made = 0)) => []
 
-fn memoriesOf(cells: List<Cell>) -> List<Machine.Memory>
+fn memoriesOf(cells: List<Cell>, done: List<Machine.Memory>) -> List<Machine.Memory>
     ? "Cell by cell."
     match cells
-        [] -> []
-        [first, ..rest] -> List.concat(first.memory, memoriesOf(rest))
+        [] -> List.reverse(done)
+        [first, ..rest] -> memoriesOf(rest, List.concat(List.reverse(first.memory), done))
 
 verify memoriesOf
-    memoriesOf([]) => []
+    memoriesOf([], []) => []
 
 fn letters(company: Company, now: Now, names: List<String>) -> String
     ? "One letter for every event about exactly these, in this order. See Machine.states."
     match company.views
         [] -> Board.states(company.board, now.memory)
-        _ -> String.join(lettersOf(company, now, names, company.acts), "")
+        _ -> String.join(lettersOf(company, now, names, company.acts, []), "")
 
 verify letters
     letters(none(), begin(none()), []) => ""
@@ -1086,20 +1090,20 @@ verify lit
     lit(played([(0, ["Ola"])]), ["Ola"]) => "--"
     lit(played([]), []) => "1-"
 
-fn lettersOf(company: Company, now: Now, names: List<String>, acts: List<Act>) -> List<String>
+fn lettersOf(company: Company, now: Now, names: List<String>, acts: List<Act>, done: List<String>) -> List<String>
     ? "Event by event."
     match acts
-        [] -> []
-        [first, ..rest] -> List.prepend(letter(company, now, names, first), lettersOf(company, now, names, rest))
+        [] -> List.reverse(done)
+        [first, ..rest] -> lettersOf(company, now, names, rest, List.prepend(letter(company, now, names, first), done))
 
 verify lettersOf
-    lettersOf(none(), begin(none()), [], []) => []
+    lettersOf(none(), begin(none()), [], [], []) => []
 
 fn letter(company: Company, now: Now, names: List<String>, act: Act) -> String
     ? "- when it is about somebody else."
-    match List.len(atPlaces(act.values, act.new)) == List.len(names)
+    match List.len(atPlaces(act.values, act.new, [])) == List.len(names)
         false -> "-"
-        true -> match known(now.people, atPlaces(act.values, act.new), names)
+        true -> match known(now.people, atPlaces(act.values, act.new, []), names)
             Result.Err(_) -> "-"
             Result.Ok(_) -> match deciding(company, now, Call(act = act, names = names, given = [], called = ""))
                 Option.None -> "0"

@@ -2,7 +2,7 @@ module Lives
     intent =
         "Runs a whole Pomny program of yes/no words and last values, together or apart."
         "Someone who was apart sees the shared past and their own events. A meeting keeps every order that was pasts."
-    exposes [Word, Who, Act, Question, Program, World, events, begin, step, shows, may, run, tells, always, at, flat, every, settle, surely, empty, nobody, lifeOf, number, act, anew, put, lived, life, told, meet, ending, stories, readings, possible, happened, admitted, answered, permitted, numbers]
+    exposes [Word, Who, Act, Question, Program, World, events, begin, step, shows, may, run, tells, always, at, flat, every, settle, surely, empty, nobody, lifeOf, number, act, anew, put, lived, life, told, meet, ending, stories, readings, possible, happened, admitted, answered, permitted, numbers, showsMade, eventsMade]
     depends [Forget, Apart, Empty, Pasts, Joins, Crowd]
     effects []
 
@@ -179,12 +179,58 @@ verify numbers law exactlyTheseEvents
     using []
     Forget.has(numbers(acts, from), event) => Bool.and(event >= from, event < from + List.len(acts))
 
+fn numbersMade(acts: List<Act>, from: Int, done: List<Int>) -> List<Int>
+    ? "The same, without going deep."
+    match acts
+        [] -> List.reverse(done)
+        [_, ..rest] -> numbersMade(rest, from + 1, List.prepend(from, done))
+
+verify numbersMade
+    numbersMade(switch().acts, 0, []) => [0, 1]
+
+verify numbersMade law onTop
+    given acts: List<Act> = [[], switch().acts]
+    given from: Int = [0, 3]
+    given done: List<Int> = [[], [8, 9]]
+    using []
+    numbersMade(acts, from, done) => List.concat(List.reverse(done), numbers(acts, from))
+
+fn eventsMade(program: Program) -> List<Int>
+    ? "All the events, for big programs."
+    numbersMade(program.acts, 0, [])
+
+verify eventsMade law theSame
+    given program: Program = [switch()]
+    using [numbersMade.onTop]
+    eventsMade(program) => events(program)
+
 verify events
     events(switch()) => [0, 1]
 
+fn emptyMade(places: Int, done: List<Int>) -> List<Int>
+    ? "The same as empty, without going one call deeper for every place."
+    match places <= 0
+        true -> done
+        false -> emptyMade(places - 1, List.prepend(0, done))
+
+verify emptyMade
+    emptyMade(2, [5]) => [0, 0, 5]
+
+verify empty law oneMore
+    given places: Int = [-1, 0, 3]
+    given done: List<Int> = [[], [7]]
+    using []
+    List.concat(empty(places), List.prepend(0, done)) => List.prepend(0, List.concat(empty(places), done))
+
+verify emptyMade law onTop
+    given places: Int = [-1, 0, 3]
+    given done: List<Int> = [[], [7]]
+    using [empty.oneMore]
+    emptyMade(places, done) => List.concat(empty(places), done)
+
 fn begin(program: Program) -> World
     ? "Nothing has happened yet."
-    World(common = [empty(program.places)], lives = nobody(program.people))
+    World(common = [emptyMade(program.places, [])], lives = nobody(program.people))
 
 verify begin
     begin(switch()) => World(common = [[0]], lives = [])
@@ -278,6 +324,48 @@ fn shows(program: Program, world: World) -> List<Bool>
 
 verify shows
     shows(switch(), begin(switch())) => [false, false, true, true]
+
+fn answersMade(questions: List<Question>, world: World, done: List<Bool>) -> List<Bool>
+    ? "The same answers, without going one call deeper for every question."
+    match questions
+        [] -> List.reverse(done)
+        [first, ..rest] -> answersMade(rest, world, List.prepend(surely(Word.Maybe(first.word), view(world, first.who)), List.prepend(surely(first.word, view(world, first.who)), done)))
+
+verify answersMade
+    answersMade([Question(who = Who.Together, word = Word.Is(0, 1))], World(common = [[0], [1]], lives = []), []) => [false, true]
+
+verify answersMade law onTop
+    given questions: List<Question> = [[], switch().asked]
+    given world: World = [begin(switch())]
+    given done: List<Bool> = [[], [true, false]]
+    using []
+    answersMade(questions, world, done) => List.concat(List.reverse(done), answers(questions, world))
+
+fn allowedMade(acts: List<Act>, world: World, done: List<Bool>) -> List<Bool>
+    ? "The same for events."
+    match acts
+        [] -> List.reverse(done)
+        [first, ..rest] -> allowedMade(rest, world, List.prepend(surely(first.needs, view(world, first.who)), done))
+
+verify allowedMade
+    allowedMade(switch().acts, begin(switch()), []) => [true, true]
+
+verify allowedMade law onTop
+    given acts: List<Act> = [[], switch().acts]
+    given world: World = [begin(switch())]
+    given done: List<Bool> = [[], [true, false]]
+    using []
+    allowedMade(acts, world, done) => List.concat(List.reverse(done), allowed(acts, world))
+
+fn showsMade(program: Program, world: World) -> List<Bool>
+    ? "Everything that can be noticed now, for big programs. A phone has little room for going deep."
+    List.concat(answersMade(program.asked, world, []), allowedMade(program.acts, world, []))
+
+verify showsMade law theSame
+    given program: Program = [switch()]
+    given world: World = [begin(switch())]
+    using [answersMade.onTop, allowedMade.onTop]
+    showsMade(program, world) => shows(program, world)
 
 fn run(program: Program, attempts: List<Int>) -> World
     ? "The world after all attempts, one at a time."
@@ -526,7 +614,7 @@ verify readings law mineOnTop
     given mine: List<List<Apart.Write>> = [[], [[Apart.Write(place = 0, value = 1)], [Apart.Write(place = 1, value = 3)]]]
     given known: List<List<List<Apart.Write>>> = [[], [[], [[Apart.Write(place = 1, value = 2)]]]]
     induction known
-    using [Joins.joined.twiceOne]
+    using [Joins.joined.twiceOne, Pasts.overMade.onTop]
     readings(places, mine, known) => Pasts.overAll(mine, readings(places, [], known))
 
 verify readings law together
@@ -542,7 +630,7 @@ verify readings law ofTold
     given tale: List<List<Apart.Write>> = [[], [[Apart.Write(place = 0, value = 1)], [Apart.Write(place = 1, value = 3)]]]
     given known: List<List<List<Apart.Write>>> = [[], [[], [[Apart.Write(place = 1, value = 2)]]]]
     induction known
-    using [Joins.joined.twiceOne]
+    using [Joins.joined.twiceOne, Pasts.overMade.onTop]
     readings(places, [], told(tale, known)) => Pasts.overAll(tale, readings(places, [], known))
 
 verify readings law ofMeet
@@ -570,7 +658,7 @@ verify readings law ofEnding
     given writes: List<Apart.Write> = [[], [Apart.Write(place = 1, value = 4)]]
     given known: List<List<List<Apart.Write>>> = [[], [[], [[Apart.Write(place = 1, value = 2)]]]]
     induction known
-    using [lastDay.onTop]
+    using [lastDay.onTop, Pasts.overMade.onTop]
     readings(places, [], ending(writes, known)) => Pasts.overAll([writes], readings(places, [], known))
 
 fn replay(program: Program, past: List<Int>) -> World
@@ -623,7 +711,7 @@ fn startAlike(program: Program) -> Bool
 
 verify startAlike law always
     given program: Program = [switch(), wedding()]
-    using [Pasts.over.nothingNew, Pasts.same.itself]
+    using [Pasts.over.nothingNew, Pasts.same.itself, emptyMade.onTop]
     startAlike(program) holds
 
 fn engineNext(done: Act, lives: List<List<List<Apart.Write>>>, known: List<List<Int>>) -> List<List<Int>>

@@ -162,8 +162,8 @@ verify page
 
 fn pageWith(found: Reader.Found, places: Places) -> Result<Page, String>
     ? "Find what is added up and what lies ahead, then ask about all of it. Facts that already have a place keep it."
-    sums = atoms(Reader.walk(List.concat(meanings(found.queries), limitsOf(found.needs)), []), true, [])
-    aheads = atoms(Reader.walk(meanings(found.queries), []), false, [])
+    sums = atoms(Reader.walk(List.concat(meanings(found.queries, []), limitsOf(found.needs, [])), []), true, [])
+    aheads = atoms(Reader.walk(meanings(found.queries, []), []), false, [])
     all = efforts(found.draft, found.happenings, found.needs, sums, [])?
     _sure = watched(found.draft, all, all)?
     written(found, sums, aheads, all, places)
@@ -174,15 +174,15 @@ verify pageWith
 fn written(found: Reader.Found, sums: List<Grammar.Expr>, aheads: List<Grammar.Expr>, all: List<Effort>, known: Places) -> Result<Page, String>
     ? "Give every fact a place and write the program down."
     draft = found.draft
-    sight = Sight(draft = draft, sums = sums, args = [], carried = carriedIn(draft.book, Reader.walk(meanings(found.queries), []), []), side = 0)
+    sight = Sight(draft = draft, sums = sums, args = [], carried = carriedIn(draft.book, Reader.walk(meanings(found.queries, []), []), []), side = 0)
     people = List.len(Grammar.kindNamed(draft.book.kinds, draft.apart))
     flags = flagged(sums, 0, people)
-    tasks = prepared(found.queries, sight, aheads)
-    extra = List.concat(tasks, List.concat(counting(flags, sums, draft.book), efforted(draft, all, sums)))
-    words = built(wordsOf(extra), known, [])?
-    conditions = built(plains(found.needs), words.places, [])?
+    tasks = prepared(found.queries, sight, aheads, [])
+    extra = List.concat(tasks, List.concat(counting(flags, sums, draft.book), efforted(draft, all, [])))
+    words = built(wordsOf(extra, []), known, [])?
+    conditions = built(plains(found.needs, []), words.places, [])?
     done = acts(draft, found.happenings, conditions.words, conditions.places.at, conditions.places.names, [])
-    Result.Ok(Page(program = Lives.Program(people = people, places = List.len(conditions.places.at), acts = done.acts, asked = posing(extra, words.words, [])), buttons = buttons(draft, found.happenings, found.needs), asked = labels(draft, tasks), moves = moves(all, sight), people = shown(draft, found.queries), aheads = eventsOf(aheads, found.happenings), apart = draft.apart != "", own = ownSums(sums, 0), sums = List.len(sums), flags = flags, book = draft.book, places = conditions.places, added = sums))
+    Result.Ok(Page(program = Lives.Program(people = people, places = List.len(conditions.places.at), acts = done.acts, asked = posing(extra, words.words, [])), buttons = buttons(draft, found.happenings, found.needs, []), asked = labels(draft, tasks, []), moves = moves(all, sight, []), people = shown(draft, found.queries), aheads = eventsOf(aheads, found.happenings, []), apart = draft.apart != "", own = ownSums(sums, 0), sums = List.len(sums), flags = flags, book = draft.book, places = conditions.places, added = sums))
 
 verify written
     written(Reader.Found(draft = Reader.nothing(), happenings = [], needs = [], queries = []), [], [], [], Places(at = [], names = [])) => page(Reader.Found(draft = Reader.nothing(), happenings = [], needs = [], queries = []))
@@ -276,23 +276,23 @@ record Task
     asked: Option<Asked>
     words: List<Grammar.Expr>
 
-fn plains(needs: List<Reader.Need>) -> List<Grammar.Expr>
+fn plains(needs: List<Reader.Need>, done: List<Grammar.Expr>) -> List<Grammar.Expr>
     ? "The conditions without numbers."
     match needs
-        [] -> []
-        [first, ..rest] -> List.prepend(first.plain, plains(rest))
+        [] -> List.reverse(done)
+        [first, ..rest] -> plains(rest, List.prepend(first.plain, done))
 
 verify plains
-    plains([Reader.Need(plain = Grammar.Expr.Known(true), checks = [], words = [])]) => [Grammar.Expr.Known(true)]
+    plains([Reader.Need(plain = Grammar.Expr.Known(true), checks = [], words = [])], []) => [Grammar.Expr.Known(true)]
 
-fn limitsOf(needs: List<Reader.Need>) -> List<Grammar.Expr>
+fn limitsOf(needs: List<Reader.Need>, done: List<Grammar.Expr>) -> List<Grammar.Expr>
     ? "What the limits are counted from."
     match needs
-        [] -> []
-        [first, ..rest] -> List.concat(inChecks(first.checks), limitsOf(rest))
+        [] -> List.reverse(done)
+        [first, ..rest] -> limitsOf(rest, List.concat(List.reverse(inChecks(first.checks)), done))
 
 verify limitsOf
-    limitsOf([]) => []
+    limitsOf([], []) => []
 
 fn inChecks(checks: List<Reader.Check>) -> List<Grammar.Expr>
     ? "Every sum in them."
@@ -513,14 +513,14 @@ verify wrongWay
     wrongWay(Worth.Answer.Text("3"), -1) => true
     wrongWay(Worth.Answer.Text("3"), 1) => false
 
-fn prepared(queries: List<Reader.Query>, sight: Sight, aheads: List<Grammar.Expr>) -> List<Task>
+fn prepared(queries: List<Reader.Query>, sight: Sight, aheads: List<Grammar.Expr>, done: List<Task>) -> List<Task>
     ? "One yes or no for each answer, all of them again for each thing that may lie ahead or not."
     match queries
-        [] -> []
-        [query, ..rest] -> List.prepend(task(query, Worth.cases(sight.draft.book, query.meaning), Reader.walk([query.meaning], []), sight, aheads), prepared(rest, sight, aheads))
+        [] -> List.reverse(done)
+        [query, ..rest] -> prepared(rest, sight, aheads, List.prepend(task(query, Worth.cases(sight.draft.book, query.meaning), Reader.walk([query.meaning], []), sight, aheads), done))
 
 verify prepared
-    prepared([], blind(), []) => []
+    prepared([], blind(), [], []) => []
 
 fn blind() -> Sight
     ? "Nothing to look at."
@@ -534,7 +534,7 @@ fn task(query: Reader.Query, all: List<Worth.Case>, inner: List<Grammar.Expr>, s
     who = side(sight.draft, query.who)
     place = number3(who, sight.draft.apart != "")
     mine = atoms(inner, false, [])
-    Task(who = who, asked = Option.Some(Asked(who = query.who, text = query.label, side = place, answers = saids(all, Sight.update(sight, side = place)), ahead = numbered(mine, aheads), closes = query.closed != Option.None, about = String.contains(query.label, "@"), hides = canHide(inner))), words = List.concat(versions(telling(all), mine), closing(query.closed)))
+    Task(who = who, asked = Option.Some(Asked(who = query.who, text = query.label, side = place, answers = saids(all, Sight.update(sight, side = place)), ahead = numbered(mine, aheads, []), closes = query.closed != Option.None, about = String.contains(query.label, "@"), hides = canHide(inner))), words = List.concat(versions(telling(all), mine), closing(query.closed)))
 
 verify task
     task(Reader.Query(who = "a", label = "b", meaning = Grammar.Expr.Const("x"), closed = Option.None), [], [], blind(), []).words => []
@@ -677,11 +677,11 @@ fn placeOf(all: List<String>, what: String, at: Int) -> Int
 verify placeOf
     placeOf(["a", "b"], "b", 0) => 1
 
-fn efforted(draft: Reader.Draft, all: List<Effort>, sums: List<Grammar.Expr>) -> List<Task>
+fn efforted(draft: Reader.Draft, all: List<Effort>, done: List<Task>) -> List<Task>
     ? "Which limit it is now, and how much is added now, asked by whoever does it."
     match all
-        [] -> []
-        [first, ..rest] -> List.prepend(Task(who = whose(draft, first.happening), asked = Option.None, words = List.concat(checkWords(first.checks), weightWords(first.weights))), efforted(draft, rest, sums))
+        [] -> List.reverse(done)
+        [first, ..rest] -> efforted(draft, rest, List.prepend(Task(who = whose(draft, first.happening), asked = Option.None, words = List.concat(checkWords(first.checks), weightWords(first.weights))), done))
 
 verify efforted
     efforted(Reader.nothing(), [], []) => []
@@ -714,14 +714,14 @@ fn weightWords(all: List<Weight>) -> List<Grammar.Expr>
 verify weightWords
     weightWords([]) => []
 
-fn moves(all: List<Effort>, sight: Sight) -> List<Move>
+fn moves(all: List<Effort>, sight: Sight, done: List<Move>) -> List<Move>
     ? "How to read it back."
     match all
-        [] -> []
-        [first, ..rest] -> List.prepend(moveOf(first, first.happening, Sight.update(sight, args = first.happening.values)), moves(rest, sight))
+        [] -> List.reverse(done)
+        [first, ..rest] -> moves(rest, sight, List.prepend(moveOf(first, first.happening, Sight.update(sight, args = first.happening.values)), done))
 
 verify moves
-    moves([], blind()) => []
+    moves([], blind(), []) => []
 
 fn moveOf(one: Effort, happening: Reader.Happening, sight: Sight) -> Move
     ? "One event."
@@ -802,32 +802,32 @@ fn conditionsOf(all: List<Worth.Case>) -> List<Grammar.Expr>
 verify conditionsOf
     conditionsOf([]) => []
 
-fn numbered(mine: List<Grammar.Expr>, aheads: List<Grammar.Expr>) -> List<Int>
+fn numbered(mine: List<Grammar.Expr>, aheads: List<Grammar.Expr>, done: List<Int>) -> List<Int>
     ? "Which of them all these are."
     match mine
-        [] -> []
-        [one, ..rest] -> List.prepend(indexOf(aheads, one, 0), numbered(rest, aheads))
+        [] -> List.reverse(done)
+        [one, ..rest] -> numbered(rest, aheads, List.prepend(indexOf(aheads, one, 0), done))
 
 verify numbered
-    numbered([Grammar.Expr.Still([])], [Grammar.Expr.Still([])]) => [0]
+    numbered([Grammar.Expr.Still([])], [Grammar.Expr.Still([])], []) => [0]
 
 fn versions(words: List<Grammar.Expr>, mine: List<Grammar.Expr>) -> List<Grammar.Expr>
     ? "First as if it could still happen, then as if it could not."
     match mine
         [] -> words
-        [one, ..rest] -> List.concat(versions(supposing(words, one, true), rest), versions(supposing(words, one, false), rest))
+        [one, ..rest] -> List.concat(versions(supposing(words, one, true, []), rest), versions(supposing(words, one, false, []), rest))
 
 verify versions
     versions([Grammar.Expr.Still([])], [Grammar.Expr.Still([])]) => [Grammar.Expr.Known(true), Grammar.Expr.Known(false)]
 
-fn supposing(words: List<Grammar.Expr>, what: Grammar.Expr, so: Bool) -> List<Grammar.Expr>
+fn supposing(words: List<Grammar.Expr>, what: Grammar.Expr, so: Bool, done: List<Grammar.Expr>) -> List<Grammar.Expr>
     ? "Every word with this settled."
     match words
-        [] -> []
-        [one, ..rest] -> List.prepend(suppose(one, what, so), supposing(rest, what, so))
+        [] -> List.reverse(done)
+        [one, ..rest] -> supposing(rest, what, so, List.prepend(suppose(one, what, so), done))
 
 verify supposing
-    supposing([], Grammar.Expr.Still([]), true) => []
+    supposing([], Grammar.Expr.Still([]), true, []) => []
 
 fn suppose(x: Grammar.Expr, what: Grammar.Expr, so: Bool) -> Grammar.Expr
     ? "One word with this settled."
@@ -876,56 +876,56 @@ fn once(x: Grammar.Expr, done: List<Grammar.Expr>) -> List<Grammar.Expr>
 verify once
     once(Grammar.Expr.Known(true), [Grammar.Expr.Known(true)]) => [Grammar.Expr.Known(true)]
 
-fn eventsOf(aheads: List<Grammar.Expr>, all: List<Reader.Happening>) -> List<List<Int>>
+fn eventsOf(aheads: List<Grammar.Expr>, all: List<Reader.Happening>, done: List<List<Int>>) -> List<List<Int>>
     ? "The events each of them is about."
     match aheads
-        [] -> []
+        [] -> List.reverse(done)
         [one, ..rest] -> match one
-            Grammar.Expr.Still(wanted) -> List.prepend(fitting(wanted, all, 0), eventsOf(rest, all))
-            _ -> eventsOf(rest, all)
+            Grammar.Expr.Still(wanted) -> eventsOf(rest, all, List.prepend(fitting(wanted, all, 0, []), done))
+            _ -> eventsOf(rest, all, done)
 
 verify eventsOf
-    eventsOf([], []) => []
+    eventsOf([], [], []) => []
 
-fn fitting(wanted: List<Grammar.Match>, all: List<Reader.Happening>, at: Int) -> List<Int>
+fn fitting(wanted: List<Grammar.Match>, all: List<Reader.Happening>, at: Int, done: List<Int>) -> List<Int>
     ? "The numbers of the events that fit."
     match all
-        [] -> []
+        [] -> List.reverse(done)
         [one, ..rest] -> match happensIn(one, wanted)
-            true -> List.prepend(at, fitting(wanted, rest, at + 1))
-            false -> fitting(wanted, rest, at + 1)
+            true -> fitting(wanted, rest, at + 1, List.prepend(at, done))
+            false -> fitting(wanted, rest, at + 1, done)
 
 verify fitting
-    fitting([], [], 0) => []
+    fitting([], [], 0, []) => []
 
-fn meanings(queries: List<Reader.Query>) -> List<Grammar.Expr>
+fn meanings(queries: List<Reader.Query>, done: List<Grammar.Expr>) -> List<Grammar.Expr>
     ? "Only what they ask."
     match queries
-        [] -> []
-        [query, ..rest] -> List.prepend(query.meaning, meanings(rest))
+        [] -> List.reverse(done)
+        [query, ..rest] -> meanings(rest, List.prepend(query.meaning, done))
 
 verify meanings
-    meanings([]) => []
+    meanings([], []) => []
 
-fn wordsOf(tasks: List<Task>) -> List<Grammar.Expr>
+fn wordsOf(tasks: List<Task>, done: List<Grammar.Expr>) -> List<Grammar.Expr>
     ? "All the words there are, in order."
     match tasks
-        [] -> []
-        [one, ..rest] -> List.concat(one.words, wordsOf(rest))
+        [] -> List.reverse(done)
+        [one, ..rest] -> wordsOf(rest, List.concat(List.reverse(one.words), done))
 
 verify wordsOf
-    wordsOf([]) => []
+    wordsOf([], []) => []
 
-fn labels(draft: Reader.Draft, tasks: List<Task>) -> List<Asked>
+fn labels(draft: Reader.Draft, tasks: List<Task>, done: List<Asked>) -> List<Asked>
     ? "Who asks, how it reads and what the answers are."
     match tasks
-        [] -> []
+        [] -> List.reverse(done)
         [one, ..rest] -> match one.asked
-            Option.Some(found) -> List.prepend(found, labels(draft, rest))
-            Option.None -> labels(draft, rest)
+            Option.Some(found) -> labels(draft, rest, List.prepend(found, done))
+            Option.None -> labels(draft, rest, done)
 
 verify labels
-    labels(Reader.nothing(), []) => []
+    labels(Reader.nothing(), [], []) => []
 
 fn built(all: List<Grammar.Expr>, places: Places, done: List<Lives.Word>) -> Result<BuiltAll, String>
     ? "Every expression as the engine wants it."
@@ -1178,16 +1178,16 @@ fn posed(who: Lives.Who, words: List<Lives.Word>, done: List<Lives.Question>) ->
 verify posed
     posed(Lives.Who.Person(0), [Lives.Word.Known(true)], []) => [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Known(true))]
 
-fn buttons(draft: Reader.Draft, all: List<Reader.Happening>, needs: List<Reader.Need>) -> List<Button>
+fn buttons(draft: Reader.Draft, all: List<Reader.Happening>, needs: List<Reader.Need>, done: List<Button>) -> List<Button>
     ? "What can be done, by whom, what it needs, and how small the numbers given with it can be."
     match all
-        [] -> []
+        [] -> List.reverse(done)
         [first, ..rest] -> match needs
-            [] -> []
-            [need, ..others] -> List.prepend(Button(name = String.join(List.prepend(first.event.name, withoutNew(draft, first)), " "), who = doer(draft, first), needs = first.event.needs, words = need.words, limits = limitTexts(need.checks), least = smallest(draft, first.event.args), named = canName(draft, first, smallest(draft, first.event.args))), buttons(draft, rest, others))
+            [] -> List.reverse(done)
+            [need, ..others] -> buttons(draft, rest, others, List.prepend(Button(name = String.join(List.prepend(first.event.name, withoutNew(draft, first)), " "), who = doer(draft, first), needs = first.event.needs, words = need.words, limits = limitTexts(need.checks), least = smallest(draft, first.event.args), named = canName(draft, first, smallest(draft, first.event.args))), done))
 
 verify buttons
-    buttons(Reader.nothing(), [], []) => []
+    buttons(Reader.nothing(), [], [], []) => []
 
 fn canName(draft: Reader.Draft, one: Reader.Happening, least: List<Option<Int>>) -> Bool
     ? "Whoever is made here can be given a name, unless a text comes along: nobody could tell the two apart."

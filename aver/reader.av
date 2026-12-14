@@ -54,7 +54,7 @@ fn readAs(source: String, cast: List<Grammar.Kind>) -> Result<Found, String>
     events = playedBy(together(declare(all, "happen", kinds)?), cast)?
     draft = declare(all, "", events)?
     so = checked(draft)?
-    happenings = everything(so.book.kinds, so.book.events)
+    happenings = everything(so.book.kinds, so.book.events, [])
     needs = guards(so, happenings, [])?
     queries = questions(so, so.asks, [])?
     Result.Ok(Found(draft = so, happenings = happenings, needs = needs, queries = queries))
@@ -629,31 +629,31 @@ fn everyoneNamed(draft: Draft, events: List<Grammar.Event>) -> Result<Draft, Str
 verify everyoneNamed
     everyoneNamed(nothing(), []) => Result.Ok(nothing())
 
-fn everything(kinds: List<Grammar.Kind>, events: List<Grammar.Event>) -> List<Happening>
+fn everything(kinds: List<Grammar.Kind>, events: List<Grammar.Event>, done: List<Happening>) -> List<Happening>
     ? "Every event with every choice of arguments."
     match events
-        [] -> []
-        [first, ..rest] -> List.concat(withEach(first, choices(kinds, first.args)), everything(kinds, rest))
+        [] -> List.reverse(done)
+        [first, ..rest] -> everything(kinds, rest, List.concat(List.reverse(withEach(first, choices(kinds, first.args), [])), done))
 
 verify everything
-    List.len(everything(Grammar.marriage().kinds, Grammar.marriage().events)) => 3
+    List.len(everything(Grammar.marriage().kinds, Grammar.marriage().events, [])) => 3
 
-fn withEach(one: Grammar.Event, all: List<List<String>>) -> List<Happening>
-    ? "This event with each of these arguments."
+fn withEach(one: Grammar.Event, all: List<List<String>>, done: List<Happening>) -> List<Happening>
+    ? "This event with each of these arguments. There can be hundreds, and a phone has little room for going deep, so this goes round."
     match all
-        [] -> []
-        [first, ..rest] -> List.prepend(Happening(event = one, values = first), withEach(one, rest))
+        [] -> List.reverse(done)
+        [first, ..rest] -> withEach(one, rest, List.prepend(Happening(event = one, values = first), done))
 
 verify withEach
-    withEach(Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), []) => []
+    withEach(Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), [], []) => []
 
 fn choices(kinds: List<Grammar.Kind>, args: List<Grammar.Arg>) -> List<List<String>>
     ? "Every choice of values, the last one changes first. #N is a number nobody knows yet, ##T a text."
     match args
         [] -> [[]]
         [first, ..rest] -> match Grammar.kindNamed(kinds, first.kind)
-            [] -> each([openMark(first.role, Grammar.leastOf(kinds, first.kind))], choices(kinds, rest))
-            values -> each(values, choices(kinds, rest))
+            [] -> each([openMark(first.role, Grammar.leastOf(kinds, first.kind))], choices(kinds, rest), [])
+            values -> each(values, choices(kinds, rest), [])
 
 verify choices
     choices(Grammar.marriage().kinds, [Grammar.Arg(role = "a", kind = "U"), Grammar.Arg(role = "b", kind = "U")]) => [["Ola", "Ola"], ["Ola", "Jan"], ["Jan", "Ola"], ["Jan", "Jan"]]
@@ -667,23 +667,23 @@ fn openMark(role: String, least: Option<Int>) -> String
 verify openMark
     openMark("T", Option.None) => "##T"
 
-fn each(values: List<String>, rest: List<List<String>>) -> List<List<String>>
+fn each(values: List<String>, rest: List<List<String>>, done: List<List<String>>) -> List<List<String>>
     ? "Put every value in front of every choice."
     match values
-        [] -> []
-        [first, ..more] -> List.concat(inFront(first, rest), each(more, rest))
+        [] -> List.reverse(done)
+        [first, ..more] -> each(more, rest, List.concat(List.reverse(inFront(first, rest, [])), done))
 
 verify each
-    each([], []) => []
+    each([], [], []) => []
 
-fn inFront(value: String, all: List<List<String>>) -> List<List<String>>
+fn inFront(value: String, all: List<List<String>>, done: List<List<String>>) -> List<List<String>>
     ? "Put this value in front."
     match all
-        [] -> []
-        [first, ..rest] -> List.prepend(List.prepend(value, first), inFront(value, rest))
+        [] -> List.reverse(done)
+        [first, ..rest] -> inFront(value, rest, List.prepend(List.prepend(value, first), done))
 
 verify inFront
-    inFront("a", [["b"]]) => [["a", "b"]]
+    inFront("a", [["b"]], []) => [["a", "b"]]
 
 fn guards(draft: Draft, all: List<Happening>, done: List<Need>) -> Result<List<Need>, String>
     ? "When each event may happen."
@@ -1597,7 +1597,7 @@ verify picksComer
 fn added(new: Query, done: List<Query>) -> Result<List<Query>, String>
     ? "Next to the other questions of the same person. The same question twice is one question."
     match asked(done, new)
-        Option.None -> Result.Ok(beside(done, new, knows(done, new.who)))
+        Option.None -> Result.Ok(beside(done, new, knows(done, new.who), []))
         Option.Some(old) -> match old.meaning == new.meaning
             true -> Result.Ok(stays(done, new, old.closed))
             false -> Result.Err("'{new.label}' is asked twice with two meanings")
@@ -1662,18 +1662,20 @@ fn knows(done: List<Query>, who: String) -> Bool
     ? "Has this person asked anything?"
     match done
         [] -> false
-        [first, ..rest] -> Bool.or(first.who == who, knows(rest, who))
+        [first, ..rest] -> match first.who == who
+            true -> true
+            false -> knows(rest, who)
 
 verify knows
     knows([], "a") => false
 
-fn beside(done: List<Query>, new: Query, waiting: Bool) -> List<Query>
+fn beside(all: List<Query>, new: Query, waiting: Bool, done: List<Query>) -> List<Query>
     ? "After the last question of this person, or at the end."
-    match done
-        [] -> [new]
+    match all
+        [] -> List.reverse(List.prepend(new, done))
         [first, ..rest] -> match Bool.and(waiting, Bool.and(first.who == new.who, Bool.not(knows(rest, new.who))))
-            true -> List.prepend(first, List.prepend(new, rest))
-            false -> List.prepend(first, beside(rest, new, waiting))
+            true -> List.concat(List.reverse(done), List.prepend(first, List.prepend(new, rest)))
+            false -> beside(rest, new, waiting, List.prepend(first, done))
 
 verify beside
-    beside([], Query(who = "a", label = "b", meaning = Grammar.Expr.Known(true), closed = Option.None), false) => [Query(who = "a", label = "b", meaning = Grammar.Expr.Known(true), closed = Option.None)]
+    beside([], Query(who = "a", label = "b", meaning = Grammar.Expr.Known(true), closed = Option.None), false, []) => [Query(who = "a", label = "b", meaning = Grammar.Expr.Known(true), closed = Option.None)]

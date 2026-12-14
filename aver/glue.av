@@ -101,6 +101,37 @@ fn tried(leads: List<Rows.Way>) -> List<Int>
 verify tried
     tried(second().leads) => [0, 1]
 
+fn targetsMade(ids: Map<Int, Seen>, leads: List<Rows.Way>, done: List<Rows.Way>) -> List<Rows.Way>
+    ? "The same, without going one call deeper for every event."
+    match leads
+        [] -> List.reverse(done)
+        [first, ..rest] -> targetsMade(ids, rest, List.prepend(Rows.Way(event = first.event, target = get(ids, first.target).place), done))
+
+verify targetsMade
+    targetsMade(all(), second().leads, []) => [Rows.Way(event = 0, target = 1), Rows.Way(event = 1, target = 0)]
+
+verify targetsMade law onTop
+    given ids: Map<Int, Seen> = [all()]
+    given leads: List<Rows.Way> = [[], second().leads]
+    given done: List<Rows.Way> = [[], second().leads]
+    using []
+    targetsMade(ids, leads, done) => List.concat(List.reverse(done), targets(ids, leads))
+
+fn triedMade(leads: List<Rows.Way>, done: List<Int>) -> List<Int>
+    ? "The same for the events."
+    match leads
+        [] -> List.reverse(done)
+        [first, ..rest] -> triedMade(rest, List.prepend(first.event, done))
+
+verify triedMade
+    triedMade(second().leads, []) => [0, 1]
+
+verify triedMade law onTop
+    given leads: List<Rows.Way> = [[], second().leads]
+    given done: List<Int> = [[], [5]]
+    using []
+    triedMade(leads, done) => List.concat(List.reverse(done), tried(leads))
+
 fn same(one: Mix.Spot, two: Mix.Spot, calm: List<Int>) -> Bool
     ? "Are they equal? calm is always empty when this runs. With an unknown calm the proofs can talk about two memories without opening them."
     match calm
@@ -148,7 +179,7 @@ verify reaches
 
 fn told(game: Mix.Game, ids: Map<Int, Seen>, size: Int, memory: Mix.Spot, leads: List<Rows.Way>, event: Int, calm: List<Int>) -> Bool
     ? "When all of them lead right, so does this one."
-    match Bool.and(reaches(game, ids, size, memory, leads, calm), Forget.has(tried(leads), event))
+    match Bool.and(reaches(game, ids, size, memory, leads, calm), Forget.among(tried(leads), event))
         false -> true
         true -> Bool.and(right(game, ids, size, memory, event, Rows.go(leads, event), calm), Rows.go(targets(ids, leads), event) == get(ids, Rows.go(leads, event)).place)
 
@@ -210,13 +241,33 @@ verify numbers law allOfThem
 
 fn deserved(game: Mix.Game, events: List<Int>, known: Rows.Row, ids: Map<Int, Seen>, size: Int, one: Seen, calm: List<Int>) -> Bool
     ? "The row says exactly what this memory shows and where every event takes it."
-    match known == Rows.Row(shows = Mix.shows(game, one.memory), ways = targets(ids, one.leads))
+    match known == Rows.Row(shows = Mix.shows(game, one.memory), ways = targetsMade(ids, one.leads, []))
         false -> false
-        true -> Bool.and(tried(one.leads) == events, reaches(game, ids, size, one.memory, one.leads, calm))
+        true -> Bool.and(triedMade(one.leads, []) == events, reaches(game, ids, size, one.memory, one.leads, calm))
 
 verify deserved
     deserved(switch(), [0, 1], Rows.Row(shows = [true, true, true, true], ways = second().leads), all(), 2, second(), []) => true
     deserved(switch(), [0, 1], Rows.Row(shows = [], ways = []), all(), 2, second(), []) => false
+
+fn deservedSo(game: Mix.Game, events: List<Int>, known: Rows.Row, ids: Map<Int, Seen>, size: Int, one: Seen, calm: List<Int>) -> Bool
+    ? "The same in the words the proofs use."
+    match known == Rows.Row(shows = Mix.shows(game, one.memory), ways = targets(ids, one.leads))
+        false -> false
+        true -> Bool.and(tried(one.leads) == events, reaches(game, ids, size, one.memory, one.leads, calm))
+
+verify deservedSo
+    deservedSo(switch(), [0, 1], Rows.Row(shows = [true, true, true, true], ways = second().leads), all(), 2, second(), []) => true
+
+verify deserved law spelledOut
+    given game: Mix.Game = [switch()]
+    given events: List<Int> = [[0, 1]]
+    given known: Rows.Row = [Rows.Row(shows = [true, true, true, true], ways = second().leads), Rows.Row(shows = [], ways = [])]
+    given ids: Map<Int, Seen> = [all()]
+    given size: Int = [2]
+    given one: Seen = [second()]
+    given calm: List<Int> = [[]]
+    using [targetsMade.onTop, triedMade.onTop]
+    deserved(game, events, known, ids, size, one, calm) => deservedSo(game, events, known, ids, size, one, calm)
 
 fn good(game: Mix.Game, events: List<Int>, rows: List<Rows.Row>, ids: Map<Int, Seen>, size: Int, todo: List<Int>, calm: List<Int>) -> Bool
     ? "Every memory has the row it deserves."
@@ -278,7 +329,7 @@ verify speaks law always
     given event: Int = [0, 1, 2]
     given calm: List<Int> = [[]]
     because alike(known, Rows.Row(shows = Mix.shows(game, one.memory), ways = targets(ids, one.leads)), event)
-    using [alike.always]
+    using [alike.always, deserved.spelledOut]
     speaks(game, events, known, ids, size, one, event, calm) holds
 
 fn guides(game: Mix.Game, events: List<Int>, known: Rows.Row, ids: Map<Int, Seen>, size: Int, one: Seen, event: Int, calm: List<Int>) -> Bool
@@ -298,7 +349,7 @@ verify guides law always
     given calm: List<Int> = [[]]
     because told(game, ids, size, one.memory, one.leads, event, calm)
     because alike(known, Rows.Row(shows = Mix.shows(game, one.memory), ways = targets(ids, one.leads)), event)
-    using [told.always, alike.always]
+    using [told.always, alike.always, Forget.has.asAmong, deserved.spelledOut]
     guides(game, events, known, ids, size, one, event, calm) holds
 
 fn counted(seen: List<Seen>, at: Int) -> Bool

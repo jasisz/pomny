@@ -168,19 +168,19 @@ fn split(all: List<Look>, before: List<Int>, at: Vector<Int>, so: Sorted) -> Sor
         [] -> Sorted.update(so, places = List.reverse(so.places))
         [first, ..rest] -> match before
             [] -> Sorted.update(so, places = List.reverse(so.places))
-            [was, ..others] -> split(rest, others, at, put(so, Key(was = was, ways = placesOf(first.leads, at))))
+            [was, ..others] -> split(rest, others, at, put(so, Key(was = was, ways = placesOf(first.leads, at, []))))
 
 verify split
     split([], [], Vector.fromList([]), Sorted(places = [], names = {}, count = 0)).places => []
 
-fn placesOf(leading: List<Rows.Way>, at: Vector<Int>) -> List<Int>
+fn placesOf(leading: List<Rows.Way>, at: Vector<Int>, done: List<Int>) -> List<Int>
     ? "The situations they are in."
     match leading
-        [] -> []
-        [first, ..rest] -> List.prepend(Option.withDefault(Vector.get(at, first.target), -1), placesOf(rest, at))
+        [] -> List.reverse(done)
+        [first, ..rest] -> placesOf(rest, at, List.prepend(Option.withDefault(Vector.get(at, first.target), -1), done))
 
 verify placesOf
-    placesOf([Rows.Way(event = 0, target = 1), Rows.Way(event = 1, target = 5)], Vector.fromList([7, 8])) => [8, -1]
+    placesOf([Rows.Way(event = 0, target = 1), Rows.Way(event = 1, target = 5)], Vector.fromList([7, 8]), []) => [8, -1]
 
 fn put(so: Sorted, key: Key) -> Sorted
     ? "Put a memory where its row is."
@@ -198,20 +198,20 @@ fn rows(all: List<Look>, left: List<Int>, at: Vector<Int>, count: Int, done: Lis
         [first, ..rest] -> match left
             [] -> List.reverse(done)
             [one, ..others] -> match one == count
-                true -> rows(rest, others, at, count + 1, List.prepend(Rows.Row(shows = first.shows, ways = ways(first.leads, at)), done))
+                true -> rows(rest, others, at, count + 1, List.prepend(Rows.Row(shows = first.shows, ways = ways(first.leads, at, [])), done))
                 false -> rows(rest, others, at, count, done)
 
 verify rows
     rows([Look(shows = [true], leads = [Rows.Way(event = 0, target = 0)])], [0], Vector.fromList([0]), 0, []) => [Rows.Row(shows = [true], ways = [Rows.Way(event = 0, target = 0)])]
 
-fn ways(leading: List<Rows.Way>, at: Vector<Int>) -> List<Rows.Way>
+fn ways(leading: List<Rows.Way>, at: Vector<Int>, done: List<Rows.Way>) -> List<Rows.Way>
     ? "The same, to situations."
     match leading
-        [] -> []
-        [first, ..rest] -> List.prepend(Rows.Way(event = first.event, target = Option.withDefault(Vector.get(at, first.target), -1)), ways(rest, at))
+        [] -> List.reverse(done)
+        [first, ..rest] -> ways(rest, at, List.prepend(Rows.Way(event = first.event, target = Option.withDefault(Vector.get(at, first.target), -1)), done))
 
 verify ways
-    ways([Rows.Way(event = 3, target = 0)], Vector.fromList([7])) => [Rows.Way(event = 3, target = 7)]
+    ways([Rows.Way(event = 3, target = 0)], Vector.fromList([7]), []) => [Rows.Way(event = 3, target = 7)]
 
 fn paired(met: Met, places: List<Int>, done: List<Glue.Seen>) -> List<Glue.Seen>
     ? "Every memory with its situation."
@@ -237,7 +237,7 @@ verify index
 
 fn from(game: Mix.Game, here: Mix.Spot, most: Int) -> Option<List<Rows.Row>>
     ? "The situations that can still come up after this one, this one first. Nothing when there are too many."
-    met = explore(Trip(game = game, events = Mix.events(game), most = most), [here], [], Map.set({}, here, 0), 1, Met(all = [], leads = []))
+    met = explore(Trip(game = game, events = Lives.eventsMade(game.program), most = most), [here], [], Map.set({}, here, 0), 1, Met(all = [], leads = []))
     match met.all
         [] -> Option.None
         _ -> Option.Some(glued(game, [], met).rows)
@@ -248,7 +248,7 @@ verify from
 fn find(game: Mix.Game, places: List<Int>, most: Int) -> Result<Whole.Found, String>
     ? "The situations of a program or of one part of it. Not checked yet."
     begin = Mix.begin(game)
-    met = explore(Trip(game = game, events = Mix.events(game), most = most), [begin], [], Map.set({}, begin, 0), 1, Met(all = [], leads = []))
+    met = explore(Trip(game = game, events = Lives.eventsMade(game.program), most = most), [begin], [], Map.set({}, begin, 0), 1, Met(all = [], leads = []))
     match met.all
         [] -> Result.Err("this program has more than {most} different situations; that is too many for this version")
         _ -> Result.Ok(glued(game, places, met))

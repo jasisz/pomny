@@ -48,19 +48,19 @@ fn openRead(found: Reader.Found, most: Int) -> Result<Board, String>
     split = Alone.splitRead(found)?
     match split.sides
         [one] -> Result.Ok(Board(page = Program.lean(split.page), parts = [ready(one, Parts.derive(one.page.program, most)?)?]))
-        sides -> Result.Ok(Board(page = Program.lean(split.page), parts = built(split.page, sides, Parts.deriveAll(split.page.program, placesOf(sides), most)?)?))
+        sides -> Result.Ok(Board(page = Program.lean(split.page), parts = built(split.page, sides, Parts.deriveAll(split.page.program, placesOf(sides, []), most)?)?))
 
 verify openRead
     openRead(Result.withDefault(Reader.read("happen a\nask you : a ever"), Reader.Found(draft = Reader.nothing(), happenings = [], needs = [], queries = [])), 1) => Result.Err("this program has more than 1 different situations; that is too many for this version")
 
-fn placesOf(sides: List<Alone.Side>) -> List<List<Int>>
+fn placesOf(sides: List<Alone.Side>, done: List<List<Int>>) -> List<List<Int>>
     ? "What each side looks at."
     match sides
-        [] -> []
-        [first, ..rest] -> List.prepend(first.places, placesOf(rest))
+        [] -> List.reverse(done)
+        [first, ..rest] -> placesOf(rest, List.prepend(first.places, done))
 
 verify placesOf
-    placesOf([]) => []
+    placesOf([], []) => []
 
 fn ready(side: Alone.Side, small: Parts.Small) -> Result<Part, String>
     ? "Ready to run."
@@ -93,70 +93,70 @@ fn ownRows(rows: List<Rows.Row>, picks: List<Int>, asked: Int, done: List<Rows.R
     ? "Row by row."
     match rows
         [] -> List.reverse(done)
-        [first, ..rest] -> ownRows(rest, picks, asked, List.prepend(Rows.Row.update(first, shows = List.concat(marks(first.shows, picks), List.drop(first.shows, asked * 2))), done))
+        [first, ..rest] -> ownRows(rest, picks, asked, List.prepend(Rows.Row.update(first, shows = List.concat(marks(first.shows, picks, []), List.drop(first.shows, asked * 2))), done))
 
 verify ownRows
     ownRows([], [], 0, []) => []
 
-fn marks(all: List<Bool>, picks: List<Int>) -> List<Bool>
+fn marks(all: List<Bool>, picks: List<Int>, done: List<Bool>) -> List<Bool>
     ? "Two for each question."
     match picks
-        [] -> []
-        [first, ..rest] -> List.concat(List.take(List.drop(all, first * 2), 2), marks(all, rest))
+        [] -> List.reverse(done)
+        [first, ..rest] -> marks(all, rest, List.concat(List.reverse(List.take(List.drop(all, first * 2), 2)), done))
 
 verify marks
-    marks([true, false, false, true], [1]) => [false, true]
+    marks([true, false, false, true], [1], []) => [false, true]
 
 fn sizes(board: Board) -> List<Int>
     ? "How many situations each part has."
-    sizesOf(board.parts)
+    sizesOf(board.parts, [])
 
 verify sizes
     sizes(two()) => [2, 2]
 
-fn sizesOf(parts: List<Part>) -> List<Int>
+fn sizesOf(parts: List<Part>, done: List<Int>) -> List<Int>
     ? "Part by part."
     match parts
-        [] -> []
-        [first, ..rest] -> List.prepend(Vector.len(first.machine.world.spots), sizesOf(rest))
+        [] -> List.reverse(done)
+        [first, ..rest] -> sizesOf(rest, List.prepend(Vector.len(first.machine.world.spots), done))
 
 verify sizesOf
-    sizesOf([]) => []
+    sizesOf([], []) => []
 
-fn telling(all: List<Int>) -> List<Int>
+fn telling(all: List<Int>, done: List<Int>) -> List<Int>
     ? "Only the parts where there is something to tell apart. A part that just counts has one situation."
     match all
-        [] -> []
-        [1, ..rest] -> telling(rest)
-        [first, ..rest] -> List.prepend(first, telling(rest))
+        [] -> List.reverse(done)
+        [1, ..rest] -> telling(rest, done)
+        [first, ..rest] -> telling(rest, List.prepend(first, done))
 
 verify telling
-    telling([1, 3, 1, 2]) => [3, 2]
+    telling([1, 3, 1, 2], []) => [3, 2]
 
-fn places(memory: List<Machine.Memory>) -> List<Int>
+fn places(memory: List<Machine.Memory>, done: List<Int>) -> List<Int>
     ? "Which situation each part is in."
     match memory
-        [] -> []
-        [first, ..rest] -> List.prepend(first.at, places(rest))
+        [] -> List.reverse(done)
+        [first, ..rest] -> places(rest, List.prepend(first.at, done))
 
 verify places
-    places(begin(none())) => [0]
+    places(begin(none()), []) => [0]
 
 fn begin(board: Board) -> List<Machine.Memory>
     ? "Before anything happened."
-    beginAll(board.parts)
+    beginAll(board.parts, [])
 
 verify begin
     List.len(begin(two())) => 2
 
-fn beginAll(parts: List<Part>) -> List<Machine.Memory>
+fn beginAll(parts: List<Part>, done: List<Machine.Memory>) -> List<Machine.Memory>
     ? "Part by part."
     match parts
-        [] -> []
-        [first, ..rest] -> List.prepend(Machine.begin(first.machine), beginAll(rest))
+        [] -> List.reverse(done)
+        [first, ..rest] -> beginAll(rest, List.prepend(Machine.begin(first.machine), done))
 
 verify beginAll
-    beginAll([]) => []
+    beginAll([], []) => []
 
 fn may(board: Board, memory: List<Machine.Memory>, event: Int, args: List<String>) -> Bool
     ? "Can this happen now? Everybody has to agree, and only the part with its condition can say no."
@@ -183,23 +183,23 @@ verify allMay
 fn happen(board: Board, memory: List<Machine.Memory>, event: Int, args: List<String>) -> List<Machine.Memory>
     ? "It happens in every part, or nowhere."
     match may(board, memory, event, args)
-        true -> happenAll(board.parts, memory, event, args)
+        true -> happenAll(board.parts, memory, event, args, [])
         false -> memory
 
 verify happen
     happen(two(), begin(two()), 2, []) => begin(two())
-    places(happen(two(), begin(two()), 5, [])) => places(begin(two()))
+    places(happen(two(), begin(two()), 5, []), []) => places(begin(two()), [])
 
-fn happenAll(parts: List<Part>, memory: List<Machine.Memory>, event: Int, args: List<String>) -> List<Machine.Memory>
+fn happenAll(parts: List<Part>, memory: List<Machine.Memory>, event: Int, args: List<String>, done: List<Machine.Memory>) -> List<Machine.Memory>
     ? "Part by part."
     match parts
-        [] -> []
+        [] -> List.reverse(done)
         [part, ..others] -> match memory
-            [] -> []
-            [mine, ..rest] -> List.prepend(Machine.happen(part.machine, mine, event, args), happenAll(others, rest, event, args))
+            [] -> List.reverse(done)
+            [mine, ..rest] -> happenAll(others, rest, event, args, List.prepend(Machine.happen(part.machine, mine, event, args), done))
 
 verify happenAll
-    happenAll([], [], 0, []) => []
+    happenAll([], [], 0, [], []) => []
 
 fn whyNot(board: Board, memory: List<Machine.Memory>, event: Int, args: List<String>) -> String
     ? "What is missing, in the words of the program. Nothing when it may happen."
@@ -233,23 +233,23 @@ verify refused
 
 fn answers(board: Board, memory: List<Machine.Memory>) -> List<Machine.Seen>
     ? "Every question with everything the answer can be, in the order of the program."
-    match answered(board.parts, memory)
+    match answered(board.parts, memory, [])
         [one] -> one
         all -> inOrder(board.page.asked, all, [])
 
 verify answers
     answers(two(), happen(two(), begin(two()), 0, [])) => [Machine.Seen(who = "you", label = "b since last c", answers = ["no"]), Machine.Seen(who = "you", label = "a since last c", answers = ["yes"])]
 
-fn answered(parts: List<Part>, memory: List<Machine.Memory>) -> List<List<Machine.Seen>>
+fn answered(parts: List<Part>, memory: List<Machine.Memory>, done: List<List<Machine.Seen>>) -> List<List<Machine.Seen>>
     ? "What each part says."
     match parts
-        [] -> []
+        [] -> List.reverse(done)
         [part, ..others] -> match memory
-            [] -> []
-            [mine, ..rest] -> List.prepend(Machine.answers(part.machine, mine), answered(others, rest))
+            [] -> List.reverse(done)
+            [mine, ..rest] -> answered(others, rest, List.prepend(Machine.answers(part.machine, mine), done))
 
 verify answered
-    answered([], []) => []
+    answered([], [], []) => []
 
 fn inOrder(asked: List<Program.Asked>, all: List<List<Machine.Seen>>, done: List<Machine.Seen>) -> List<Machine.Seen>
     ? "Each part keeps the order, so its next answer is always in front."
@@ -304,23 +304,24 @@ fn laid(parts: List<Part>, memory: List<Machine.Memory>, letters: List<String>) 
         [] -> letters
         [part, ..others] -> match memory
             [] -> letters
-            [mine, ..rest] -> laid(others, rest, over(letters, String.chars(Machine.states(part.machine, mine)), part.needs, 0))
+            [mine, ..rest] -> laid(others, rest, over(letters, String.chars(Machine.states(part.machine, mine)), part.needs, 0, []))
 
 verify laid
     laid([], [], ["1"]) => ["1"]
 
-fn over(letters: List<String>, mine: List<String>, needs: List<Int>, at: Int) -> List<String>
+fn over(letters: List<String>, mine: List<String>, needs: List<Int>, at: Int, done: List<String>) -> List<String>
     ? "Only where it decides."
     match letters
-        [] -> []
+        [] -> List.reverse(done)
         [letter, ..rest] -> match mine
-            [] -> letters
+            [] -> List.concat(List.reverse(done), letters)
             [own, ..others] -> match List.contains(needs, at)
-                true -> List.prepend(own, over(rest, others, needs, at + 1))
-                false -> List.prepend(letter, over(rest, others, needs, at + 1))
+                true -> over(rest, others, needs, at + 1, List.prepend(own, done))
+                false -> over(rest, others, needs, at + 1, List.prepend(letter, done))
 
 verify over
-    over(["1", "1"], ["0", "0"], [1], 0) => ["1", "0"]
+    over(["1", "1"], ["0", "0"], [1], 0, []) => ["1", "0"]
+    over(["1", "1"], ["0"], [0], 0, []) => ["0", "1"]
 
 fn things(memory: List<Machine.Memory>) -> List<Machine.One>
     ? "A program with things is always one part."
@@ -351,20 +352,20 @@ fn thingStates(board: Board, memory: List<Machine.Memory>, one: Machine.One) -> 
 verify thingStates
     thingStates(none(), [], Machine.One(name = "n1", at = 0, numbers = [], texts = [])) => ""
 
-fn numbersKept(memory: List<Machine.Memory>) -> List<Int>
+fn numbersKept(memory: List<Machine.Memory>, done: List<Int>) -> List<Int>
     ? "From all the parts."
     match memory
-        [] -> []
-        [first, ..rest] -> List.concat(Machine.numbersKept(first), numbersKept(rest))
+        [] -> List.reverse(done)
+        [first, ..rest] -> numbersKept(rest, List.concat(List.reverse(Machine.numbersKept(first)), done))
 
 verify numbersKept
-    numbersKept(begin(two())) => []
+    numbersKept(begin(two()), []) => []
 
-fn textsKept(memory: List<Machine.Memory>) -> List<String>
+fn textsKept(memory: List<Machine.Memory>, done: List<String>) -> List<String>
     ? "From all the parts."
     match memory
-        [] -> []
-        [first, ..rest] -> List.concat(Machine.textsKept(first), textsKept(rest))
+        [] -> List.reverse(done)
+        [first, ..rest] -> textsKept(rest, List.concat(List.reverse(Machine.textsKept(first)), done))
 
 verify textsKept
-    textsKept(begin(two())) => []
+    textsKept(begin(two()), []) => []
