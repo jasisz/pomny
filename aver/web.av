@@ -2,14 +2,20 @@ module Web
     intent =
         "What the page talks to: open a program, let things happen, look at what everyone sees."
         "The page holds the program and the memory, and never looks inside."
-    exposes [texts, Game, main, open, openUpTo, start, happen, may, names, view, kept, fits, back]
-    depends [Board, Company, Kept, Machine, Program, Stamp]
+        "A program with too many situations for a map flies: it looks ahead only from where it is."
+    exposes [texts, Game, Now, main, open, openUpTo, start, happen, step, aloft, may, whyNot, names, view, answers, kept, fits, back]
+    depends [Board, Company, Flight, Kept, Machine, Mark, Program, Stamp]
     effects [Console.print, Disk.readText]
 
 record Game
     why: String
     board: Company.Company
     mark: Int
+    flight: Option<Flight.Flight>
+
+type Now
+    Map(Company.Now)
+    Fly(Flight.Place)
 
 fn main() -> Unit
     ? "Not used by the page. It says what is in program.pomny."
@@ -18,47 +24,123 @@ fn main() -> Unit
 
 fn open(text: String) -> Game
     ? "A program ready to run, or what is wrong with it."
-    openUpTo(text, 200000)
+    openEither(text, 6000, 200000)
 
 verify open
     open("happen a").why => "nobody asks anything, so there is nothing to remember; add an 'ask'"
 
+fn openEither(text: String, small: Int, most: Int) -> Game
+    ? "A small program gets a map. A bigger one flies, if it can. One that can't gets a map all the same, unless it is too big even for that."
+    match Company.open(text, small)
+        Result.Ok(board) -> onMap(board)
+        Result.Err(why) -> match why == tooMany(small)
+            false -> broken(why)
+            true -> match Flight.open(text, 40)
+                Result.Ok(flight) -> flying(text, flight)
+                Result.Err(_) -> openUpTo(text, most)
+
+verify openEither
+    openEither("happen a\nask you : a ever", 1, 1).why => ""
+    openEither("happen a\nask you : a ever", 1, 1).flight == Option.None => false
+    openEither("happen a\nask you : a ever", 2, 2).flight => Option.None
+
+fn tooMany(most: Int) -> String
+    ? "What is said then."
+    "this program has more than {most} different situations; that is too many for this version"
+
+verify tooMany
+    tooMany(1) => "this program has more than 1 different situations; that is too many for this version"
+
 fn openUpTo(text: String, most: Int) -> Game
-    ? "The same, giving up when a part has too many situations to look through."
+    ? "Only with a map. Gives up when a part has too many situations to look through."
     match Company.open(text, most)
-        Result.Err(why) -> Game(why = why, board = Company.none(), mark = 0)
-        Result.Ok(board) -> Game(why = "", board = board, mark = Stamp.program(board))
+        Result.Ok(board) -> onMap(board)
+        Result.Err(why) -> broken(why)
 
 verify openUpTo
-    openUpTo("happen a\nask you : a ever", 1).why => "this program has more than 1 different situations; that is too many for this version"
-    openUpTo("happen a\nask you : a ever", 2).why => ""
+    openUpTo("happen a\nask you : a ever", 1).why => tooMany(1)
 
-fn start(game: Game) -> Company.Now
+fn broken(why: String) -> Game
+    ? "Nothing to run."
+    Game(why = why, board = Company.none(), mark = 0, flight = Option.None)
+
+verify broken
+    broken("a").why => "a"
+
+fn onMap(board: Company.Company) -> Game
+    ? "Every situation is known."
+    Game(why = "", board = board, mark = Stamp.program(board), flight = Option.None)
+
+verify onMap
+    onMap(Company.none()).why => ""
+
+fn flying(text: String, flight: Flight.Flight) -> Game
+    ? "There is no map to tell programs apart by, so the text has to do."
+    Game(why = "", board = Company.Company.update(Company.none(), page = flight.page), mark = Mark.text(2, text), flight = Option.Some(flight))
+
+verify flying
+    flying("a", Flight.Flight(page = Program.empty(), near = 1)).mark => Mark.text(2, "a")
+
+fn start(game: Game) -> Now
     ? "Before anything happened."
-    Company.begin(game.board)
+    match game.flight
+        Option.Some(flight) -> Now.Fly(Flight.begin(flight))
+        Option.None -> Now.Map(Company.begin(game.board))
 
 verify start
-    start(open("")) => Company.begin(Company.none())
+    start(open("")) => Now.Map(Company.begin(Company.none()))
 
-fn happen(game: Game, memory: Company.Now, event: String) -> Company.Now
+fn happen(game: Game, memory: Now, event: String) -> Now
     ? "The number of the event, then the name of the thing it happens to, then what comes with it. Tabs in between."
     match String.split(event, "\t")
         [] -> memory
-        [first, ..rest] -> Company.happen(game.board, memory, number(first), rest)
+        [first, ..rest] -> step(game, memory, number(first), rest)
 
 verify happen
     happen(open(""), start(open("")), "0") => start(open(""))
+    view(aloft(), happen(aloft(), start(aloft()), "0")) => "left 1 2\n\n\nx\n0\nyou\ta ever\tyes"
 
-fn kept(game: Game, memory: Company.Now) -> String
-    ? "The memory as a text that can be put away."
-    Kept.write(game.mark, memory)
+fn step(game: Game, memory: Now, event: Int, args: List<String>) -> Now
+    ? "The same, already taken apart."
+    match memory
+        Now.Map(now) -> Now.Map(Company.happen(game.board, now, event, args))
+        Now.Fly(place) -> match game.flight
+            Option.None -> memory
+            Option.Some(flight) -> Now.Fly(Flight.happen(flight, place, event, args))
+
+verify step
+    step(aloft(), start(aloft()), 0, []) => happen(aloft(), start(aloft()), "0")
+
+fn whyNot(game: Game, memory: Now, event: Int, args: List<String>) -> String
+    ? "What is missing, in the words of the program. Nothing when it may happen."
+    match memory
+        Now.Map(now) -> Company.whyNot(game.board, now, event, args)
+        Now.Fly(place) -> Flight.whyNot(place, event, args)
+
+verify whyNot
+    whyNot(aloft(), start(aloft()), 0, []) => ""
+    whyNot(aloft(), happen(aloft(), start(aloft()), "0"), 0, []) => "needs not a ever"
+
+fn aloft() -> Game
+    ? "A small one that flies all the same. For the examples."
+    openEither("happen a if not a ever\nask you : a ever", 1, 1)
+
+verify aloft
+    names(aloft()) => "person you\nask you|a ever\nbutton |a||not a ever\nsituations "
+
+fn kept(game: Game, memory: Now) -> String
+    ? "The memory as a text that can be put away. What flies can't be put away yet, so it always looks as at the start."
+    match memory
+        Now.Map(now) -> Kept.write(game.mark, now)
+        Now.Fly(_) -> "pomny {game.mark} 0"
 
 verify kept
     kept(open(""), start(open(""))) == "" => false
+    kept(aloft(), start(aloft())) == kept(aloft(), happen(aloft(), start(aloft()), "0")) => true
 
 fn fits(game: Game, text: String) -> Bool
     ? "Is this what this very program kept, and all of it?"
-    Kept.read(game.mark, text) != Option.None
+    Bool.and(game.flight == Option.None, Kept.read(game.mark, text) != Option.None)
 
 verify fits
     fits(open("happen a\nask you : a ever"), later()) => true
@@ -74,19 +156,23 @@ fn later() -> String
 verify later
     String.startsWith(later(), "pomny ") => true
 
-fn back(game: Game, text: String) -> Company.Now
+fn back(game: Game, text: String) -> Now
     ? "It goes on from there, or from the start when the text does not fit."
-    Option.withDefault(Kept.read(game.mark, text), start(game))
+    match fits(game, text)
+        false -> start(game)
+        true -> Now.Map(Option.withDefault(Kept.read(game.mark, text), Company.begin(game.board)))
 
 verify back
     back(open("happen a\nask you : a ever"), "") => start(open("happen a\nask you : a ever"))
     view(open("happen a\nask you : a ever"), back(open("happen a\nask you : a ever"), later())) => view(open("happen a\nask you : a ever"), happen(open("happen a\nask you : a ever"), start(open("happen a\nask you : a ever")), "0"))
 
-fn may(game: Game, memory: Company.Now, event: String) -> Bool
+fn may(game: Game, memory: Now, event: String) -> Bool
     ? "Written the same way."
     match String.split(event, "\t")
         [] -> false
-        [first, ..rest] -> Company.may(game.board, memory, number(first), rest)
+        [first, ..rest] -> match memory
+            Now.Map(now) -> Company.may(game.board, now, number(first), rest)
+            Now.Fly(place) -> Flight.may(place, number(first), rest)
 
 verify may
     may(open(""), start(open("")), "0") => false
@@ -101,11 +187,20 @@ verify number
 fn names(game: Game) -> String
     ? "Everything that stays the same: people, questions and buttons, one on a line."
     match game.why
-        "" -> String.join(List.concat(people(game.board.page.people), List.concat(asks(game.board.page.asked), List.concat(buttons(game.board.page.buttons), ["situations {spaced(Board.sizes(game.board.board))}"]))), "\n")
+        "" -> String.join(List.concat(people(game.board.page.people), List.concat(asks(game.board.page.asked), List.concat(buttons(game.board.page.buttons), ["situations {spaced(sizes(game))}"]))), "\n")
         why -> "error " + why
 
 verify names
     names(open("happen a")) => "error nobody asks anything, so there is nothing to remember; add an 'ask'"
+
+fn sizes(game: Game) -> List<Int>
+    ? "Of every part. Nobody has counted them for what flies."
+    match game.flight
+        Option.None -> Board.sizes(game.board.board)
+        Option.Some(_) -> []
+
+verify sizes
+    sizes(open("happen a\nask you : a ever")) => [2]
 
 fn people(all: List<String>) -> List<String>
     ? "Everyone with a screen."
@@ -169,12 +264,23 @@ fn texts(all: List<Int>) -> List<String>
 verify texts
     texts([1]) => ["1"]
 
-fn view(game: Game, memory: Company.Now) -> String
+fn view(game: Game, memory: Now) -> String
     ? "Which situation it is, the numbers and the texts kept, what may happen, every thing on a line of its own, and the answers. Tabs in between."
-    String.join(List.concat([spaced(Board.places(memory.memory)), spaced(Board.numbersKept(Company.allMemories(memory))), String.join(Board.textsKept(Company.allMemories(memory)), "\t"), Company.letters(game.board, memory, []), counts(game, memory)], List.concat(things(game, memory, Company.things(game.board, memory)), told(Company.answers(game.board, memory)))), "\n")
+    match memory
+        Now.Map(now) -> String.join(List.concat([spaced(Board.places(now.memory)), spaced(Board.numbersKept(Company.allMemories(now))), String.join(Board.textsKept(Company.allMemories(now)), "\t"), Company.letters(game.board, now, []), counts(game, now)], List.concat(things(game, now, Company.things(game.board, now)), told(answers(game, memory)))), "\n")
+        Now.Fly(place) -> String.join(List.concat([Flight.whereabouts(place), spaced(Board.numbersKept(Flight.memories(place))), String.join(Board.textsKept(Flight.memories(place)), "\t"), Flight.states(place), "0"], told(answers(game, memory))), "\n")
 
 verify view
     view(open(""), start(open(""))) => "0\n\n\n\n0"
+
+fn answers(game: Game, memory: Now) -> List<Machine.Seen>
+    ? "What everyone is told."
+    match memory
+        Now.Map(now) -> Company.answers(game.board, now)
+        Now.Fly(place) -> Flight.answers(place)
+
+verify answers
+    answers(open(""), start(open(""))) => []
 
 fn things(game: Game, memory: Company.Now, left: List<Machine.One>) -> List<String>
     ? "Its name, its situation and what may happen to it."
@@ -183,7 +289,7 @@ fn things(game: Game, memory: Company.Now, left: List<Machine.One>) -> List<Stri
         [first, ..rest] -> List.prepend("{first.name}\t{first.at}\t{lettersFor(game, memory, first)}", things(game, memory, rest))
 
 verify things
-    things(open(""), start(open("")), []) => []
+    things(open(""), Company.begin(Company.none()), []) => []
 
 fn counts(game: Game, memory: Company.Now) -> String
     ? "How many things there are. When they can meet, how many pairs as well, and 1 if those yet to come will have to know something."
@@ -195,7 +301,7 @@ fn counts(game: Game, memory: Company.Now) -> String
             false -> "{count} {Company.pairs(memory)} 0"
 
 verify counts
-    counts(open(""), start(open(""))) => "0"
+    counts(open(""), Company.begin(Company.none())) => "0"
 
 fn lettersFor(game: Game, memory: Company.Now, one: Machine.One) -> String
     ? "What may happen to it, and after that to it and each of the others."
@@ -204,7 +310,7 @@ fn lettersFor(game: Game, memory: Company.Now, one: Machine.One) -> String
         _ -> String.join(List.prepend(Company.letters(game.board, memory, [one.name]), withOthers(game.board, memory, one.name, memory.people)), "\t")
 
 verify lettersFor
-    lettersFor(open(""), start(open("")), Machine.One(name = "n1", at = 0, numbers = [], texts = [])) => ""
+    lettersFor(open(""), Company.begin(Company.none()), Machine.One(name = "n1", at = 0, numbers = [], texts = [])) => ""
 
 fn withOthers(company: Company.Company, memory: Company.Now, name: String, left: List<Company.Person>) -> List<String>
     ? "Their name, and the letters."

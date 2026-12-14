@@ -2,9 +2,9 @@ module Flight
     intent =
         "Runs a program without a map. It keeps the facts, and looks ahead only from where it is."
         "When little can still happen, it looks to the very end, and forgets what can't matter any more."
-        "An experiment. With 'new' it works only when the whole map is small."
-    exposes [Flight, Place, open, begin, may, happen, answers, states, size, kept]
-    depends [Find, Lives, Machine, Mix, Parts, Program, Reader]
+        "With 'new' it works only when the whole map is small. Nothing here is proved, but the steps and the answers come from what is."
+    exposes [Flight, Place, open, begin, may, whyNot, happen, answers, states, size, kept, facts, whereabouts, memories]
+    depends [Apart, Find, Lives, Machine, Mix, Parts, Program, Reader]
     effects []
 
 record Flight
@@ -127,6 +127,16 @@ fn may(place: Place, event: Int, args: List<String>) -> Bool
 verify may
     may(Place.Stuck(""), 0, []) => false
 
+fn whyNot(place: Place, event: Int, args: List<String>) -> String
+    ? "What is missing, in the words of the program. Nothing when it may happen."
+    match place
+        Place.Far(_, machine, memory) -> Machine.whyNot(machine, memory, event, args)
+        Place.Near(machine, memory) -> Machine.whyNot(machine, memory, event, args)
+        Place.Stuck(why) -> why
+
+verify whyNot
+    whyNot(Place.Stuck("a"), 0, []) => "a"
+
 fn happen(flight: Flight, place: Place, event: Int, args: List<String>) -> Place
     ? "One step. What can't happen changes nothing."
     match place
@@ -245,3 +255,67 @@ fn states(place: Place) -> String
 
 verify states
     states(Place.Stuck("")) => ""
+
+fn whereabouts(place: Place) -> String
+    ? "How many facts are kept, or which situation of how many there still can be."
+    match place
+        Place.Near(machine, memory) -> "left {memory.at} {Vector.len(machine.world.spots)}"
+        Place.Far(world, _, _) -> "facts {facts(world)}"
+        Place.Stuck(why) -> "stuck {why}"
+
+verify whereabouts
+    whereabouts(Place.Stuck("a")) => "stuck a"
+
+fn facts(world: Lives.World) -> Int
+    ? "Everything that is not as at the start."
+    factsIn(world.common, 0) + apartFacts(world.lives, 0)
+
+verify facts
+    facts(Lives.World(common = [[0, 2], [1]], lives = [[[Apart.Write(place = 0, value = 1)]]])) => 3
+
+fn factsIn(all: List<List<Int>>, so: Int) -> Int
+    ? "Those all know."
+    match all
+        [] -> so
+        [first, ..rest] -> factsIn(rest, notZero(first, so))
+
+verify factsIn
+    factsIn([], 2) => 2
+
+fn notZero(all: List<Int>, so: Int) -> Int
+    ? "Place by place."
+    match all
+        [] -> so
+        [0, ..rest] -> notZero(rest, so)
+        [_, ..rest] -> notZero(rest, so + 1)
+
+verify notZero
+    notZero([0, 3], 1) => 2
+
+fn apartFacts(lives: List<List<List<Apart.Write>>>, so: Int) -> Int
+    ? "What each has done alone since they last met."
+    match lives
+        [] -> so
+        [first, ..rest] -> apartFacts(rest, writesIn(first, so))
+
+verify apartFacts
+    apartFacts([], 1) => 1
+
+fn writesIn(steps: List<List<Apart.Write>>, so: Int) -> Int
+    ? "Step by step."
+    match steps
+        [] -> so
+        [first, ..rest] -> writesIn(rest, so + List.len(first))
+
+verify writesIn
+    writesIn([[]], 1) => 1
+
+fn memories(place: Place) -> List<Machine.Memory>
+    ? "The numbers and the texts."
+    match place
+        Place.Near(_, memory) -> [memory]
+        Place.Far(_, _, memory) -> [memory]
+        Place.Stuck(_) -> []
+
+verify memories
+    memories(Place.Stuck("")) => []

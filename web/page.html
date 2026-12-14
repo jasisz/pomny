@@ -98,7 +98,7 @@ function answer(m){
   const p={people:[],asks:[],buttons:[],count:[]},[at,numbers,texts,states,sizes,...rest]=m.view.split("\n"),[count,pairs=0,later=0]=sizes.split(" ").map(Number)
   for(const l of m.names.split("\n")){const i=l.indexOf(" "),k=l.slice(0,i),v=l.slice(i+1),[a,b,c,...d]=v.split("|")
     if(k=="person")p.people.push(v);if(k=="ask")p.asks.push({who:a,text:v.slice(a.length+1)});if(k=="button")p.buttons.push({who:a||p.people.find(w=>w==b.split(" ")[1])||"",name:b,least:c?c.split(" "):[],needs:d.join("|")});if(k=="situations")p.count=v.split(" ").map(Number)}
-  now={...p,never:m.first.split("\n")[3],at:at.split(" ").map(Number),numbers:numbers?numbers.split(" "):[],texts:texts?texts.split("\t"):[],states,
+  now={...p,never:m.first.split("\n")[3],at:at.split(" ").map(Number),ahead:/^(left|facts) /.test(at)?at.split(" "):null,numbers:numbers?numbers.split(" "):[],texts:texts?texts.split("\t"):[],states,
     pairs,later,things:rest.slice(0,count).map(x=>{const [name,,states,...more]=x.split("\t");return{name,states,others:more.flatMap((w,i)=>i%2?[]:[{name:w,states:more[i+1]}])}}),told:new Map(rest.slice(count).map(x=>{const [who,text,...can]=x.split("\t");return[who+"\t"+text,can]}))}
   if(mark!=m.mark)lost=null;past=m.past;steps=m.steps;base=m.base;mark=m.mark;kept=m.kept==m.fresh?"":m.kept
   $("why").textContent=m.left?"A changed program can't use what the old one remembered. Change it back, and it is all there.":"";$("why").className=m.left?"soft":"";$("stage").className="";point(0);draw()
@@ -107,7 +107,7 @@ function answer(m){
 function wrong(why){$("why").className="";$("why").textContent=why[0].toUpperCase()+why.slice(1);$("stage").className=now?"old":"";point(+(/^line (\d+)/.exec(why)?.[1]??0))}
 const replay=story=>run(asked,story,true)
 const gaming=()=>!$("play").hidden
-const shelved=()=>{$("shelf").textContent=gaming()||!kept?"":refused?"This browser does not let the page keep it. It will be gone when you leave.":past.length||base?`All of it is ${new TextEncoder().encode(kept).length} bytes, and they stay in this browser. Come back any day.`:""}
+const shelved=()=>{$("shelf").textContent=now?.ahead&&past.length?"This program is too big to be kept in the browser. It starts over when you come back.":gaming()||!kept?"":refused?"This browser does not let the page keep it. It will be gone when you leave.":past.length||base?`All of it is ${new TextEncoder().encode(kept).length} bytes, and they stay in this browser. Come back any day.`:""}
 const short=b=>(b.who?b.name.split(" ").filter((w,j)=>!j||w!=b.who):b.name.split(" ")).filter(w=>w[0]!="#"&&w!="@").join(" ")
 const told=([name,thing,given])=>{const n=[...given],who=(thing??"").split("\t");return name.split(" ").map(w=>w=="@"?who.shift():w.startsWith("##")?`“${n.shift()}”`:w[0]=="#"?n.shift():w).concat(n.filter(w=>w)).join(" ")}
 const typed={}
@@ -146,8 +146,10 @@ function draw(){
     a.append(...own(w));f.append(el("h2",w),d,...cards(w));if(a.children.length)f.append(a);return f})))
   $("all").replaceChildren(...own(""),...(field&&stack()?[]:cards("")))
   const parts=now.count.map((n,i)=>({n,at:now.at[i]})).filter(p=>p.n>1),count=(k,what)=>k==1?"one "+what:k+" "+what+"s",list=[]
+  if(now.ahead){const [k,n,of]=now.ahead;if(k=="facts"&&n>0)list.push(count(+n,"fact")+" it may still need");if(k=="left"&&of>1)list.push(`which of the ${of} situations this is`)}
   if(past.length||base){if(parts.length==1)list.push(`which of the ${parts[0].n} situations this is`);if(parts.length>1)list.push(`which situation this is, for each of the ${parts.length} parts that have nothing to do with each other`);if(now.things.length)list.push(count(now.things.length,"thing"));if(now.pairs)list.push(count(now.pairs,"pair"));if(now.later)list.push("something for those yet to come");if(now.numbers.length)list.push(count(now.numbers.length,"number")+(now.numbers.length>12?" (zeros not counted)":` (${now.numbers.join(", ")}${now.numbers.length>1?"; zeros not counted":""})`));if(now.texts.length)list.push(`${count(now.texts.length,"text")} (${now.texts.map(t=>`“${t}”`).join(", ")})`)}
   const said=list.join(", ");$("where").textContent=!past.length&&!base?"Nothing, it is all as at the start.":said?said[0].toUpperCase()+said.slice(1)+". Nothing else.":"Nothing."
+  if(now.ahead?.[0]=="facts")$("where").textContent+=" There are too many situations to look through all of them, so it looks ahead only from here."
   $("dots").replaceChildren(...(parts.reduce((a,p)=>a+p.n,0)>400?[]:parts.map(p=>{const e=el("span");e.append(...Array.from({length:p.n},(_,i)=>el("i",null,i==p.at?"on":"")));return e})))
   const game=field||!past.length;$("log").hidden=!game;$("steps").hidden=game
   if(game)$("log").textContent=(past.length>40?`${past.length-40} things, and then: `:"")+past.slice(-40).map(told).join(", ")||(base?"Nothing since you came back. What happened before is forgotten.":"Nothing yet.")
@@ -213,11 +215,11 @@ function drawBoard(){
   const head=headAt()?.join(" ");$("board").style.gridTemplateColumns=`repeat(${size[0]},1fr)`
   const taps=now.taps=playable()?null:tapsNow(),crosses=words[0]=="cross",sign=k=>k==1?petals:crosses?cross:""
   // Whatever was there when the last event came, and that event itself, so that one can watch it being forgotten.
-  const gone=new Map();if(taps&&past.length&&!yes.size&&shown.size){for(const [p,k] of shown)gone.set(p,k);const e=past.at(-1)[0],p=onBoard(e),mate=past.findLast(([n],i)=>i<past.length-1&&n.split(" ")[1]==e.split(" ")[1]);if(p&&mate)gone.set(p,shown.get(onBoard(mate[0])))}shown=yes
+  const gone=new Map();if(taps&&past.length&&!yes.size&&shown.size){for(const [p,k] of shown)if(sign(k)||words.length<2)gone.set(p,k);const e=past.at(-1)[0],p=onBoard(e),mate=past.findLast(([n],i)=>i<past.length-1&&n.split(" ")[1]==e.split(" ")[1]);if(p&&mate)gone.set(p,shown.get(onBoard(mate[0])))}shown=yes
   $("board").replaceChildren(...Array.from({length:size[0]*size[1]},(_,i)=>{const at=`${i%size[0]+1} ${Math.floor(i/size[0])+1}`,k=yes.get(at),b=taps?.get(at)?.[0],c=el(b?"button":"i",null,k===0&&!crosses?"one"+(at==head?" head":""):"");if(k!=null&&sign(k))c.innerHTML=sign(k);if(k===0&&at==head)c.innerHTML=eyes
     if(b){c.setAttribute("aria-label",b.name);c.dataset.i=b.name;c.onclick=()=>{focus="";replay([...past,[b.name,undefined,[]]])}}
     if(gone.has(at)){c.innerHTML=sign(gone.get(at))||petals;c.className="gone";c.style.setProperty("--turn",(i*67%120-60)+"deg");c.style.setProperty("--late",700+i*90+"ms")}return c}))
-  $("board").setAttribute("role",taps?"group":"img");if(taps)$("how").textContent=!past.length?"Tap a place.":[...taps.values()].some(l=>l.length)?"":"Nobody can move any more, so Pomny has forgotten the board."
+  $("board").setAttribute("role",taps?"group":"img");if(taps)$("how").textContent=!past.length?"Tap a place.":[...taps.values()].some(l=>l.length)?"":yes.size?"Nobody can move any more.":"Nobody can move any more, so Pomny has forgotten the board."
   $("board").setAttribute("aria-label",words.map((w,i)=>`${w}: ${[...yes].filter(([,k])=>k==i).map(([at])=>at).join(", ")||"nowhere"}`).join("; "))
   $("keys").hidden=!playable();if(playable()&&!game)$("how").textContent=past.length?"":"Use the arrow keys, or swipe. The page keeps the time and throws the flowers. Pomny does the rest."
   return true}
