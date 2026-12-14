@@ -23,6 +23,8 @@ dl{margin:0;display:grid;gap:8px}dl div{display:flex;justify-content:space-betwe
 .acts{display:flex;flex-wrap:wrap;gap:8px}.phone .acts{margin-top:auto}.acts button{background:light-dark(#e8eefc,#26324d);display:flex;flex-direction:column;justify-content:center;align-items:flex-start;line-height:1.25;text-align:start}.acts small{font-size:13px;color:var(--soft)}.acts button:disabled{background:none;box-shadow:inset 0 0 0 1px var(--line);color:var(--soft);cursor:not-allowed}
 .acts form{display:flex;flex-wrap:wrap;gap:4px 6px;align-items:stretch;flex-basis:100%}.acts input{font:inherit;width:6.5em;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:6px 10px}.acts output{flex-basis:100%;font-size:13px;color:var(--soft)}.acts output:empty{display:none}
 .acts .word{flex:1 1 9em;width:9em}.thing{border-top:1px solid var(--line);padding-top:12px;display:grid;gap:10px}h3{margin:0;font-size:15px}#all .thing{border-color:#ffffff55;flex-basis:100%}.thing dl:empty{display:none}.thing+.acts{border-top:1px solid var(--line);padding-top:12px}#all output{color:inherit}#all button{background:#fff;color:#1b2540}#all button:disabled{background:none;box-shadow:inset 0 0 0 1px #ffffff80;color:#fff}#all small{color:inherit}
+#play{display:grid;gap:14px;justify-items:center}#play[hidden]{display:none}#board{display:grid;gap:4px;width:min(100%,440px);padding:12px;border-radius:26px;background:var(--phone);touch-action:none}#board i{aspect-ratio:1;border-radius:22%;background:light-dark(#edf1fb,#222b41);display:grid;place-items:center}#board .one{background:var(--yes)}#board .head{border-radius:42%}#board svg{width:78%}#board .head svg{width:60%}
+#how{text-align:center;max-width:44ch}#keys{display:flex;gap:8px}#keys button{background:#fff;color:#1b2540;min-width:48px}
 #kept h2,#past h2{font-size:16px;margin-bottom:6px}#dots,#dots span{display:flex;flex-wrap:wrap;gap:6px}#dots{gap:12px 24px;margin-top:10px}#dots i{width:11px;height:11px;border-radius:50%;background:#ffffff4d}#dots i.on{background:var(--yes);scale:1.35}
 #past p{overflow-wrap:anywhere}#why-log{font-size:14px;margin-top:6px;color:#ffffffcc}#past div{display:flex;gap:8px;margin-top:10px}#past button{background:none;box-shadow:inset 0 0 0 1px #ffffff99}#past button:disabled{opacity:.5;cursor:default}
 @media(max-width:760px){body{display:block}}
@@ -37,6 +39,7 @@ dl{margin:0;display:grid;gap:8px}dl div{display:flex;justify-content:space-betwe
 </section>
 <section id="stage" aria-label="The program, running">
 <div id="people"></div>
+<div id="play" hidden><div id="board" role="img"></div><p id="how" role="status"></p><div id="keys"></div></div>
 <div id="all" class="acts"></div>
 <div id="kept"><h2>What Pomny remembers</h2><p id="where"></p><div id="dots" aria-hidden="true"></div></div>
 <div id="past"><h2>What really happened</h2><p id="log"></p><p id="why-log">The page keeps this list so you can take things back. Pomny does not need it.</p><div><button id="back">Take back</button><button id="again">Start over</button><button id="link">Copy link</button></div></div>
@@ -47,17 +50,20 @@ const examples=/*EXAMPLES*/, wasm="/*WASM*/"
 const $=i=>document.getElementById(i), el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e}
 // The engine runs aside, so a program that is too big can be stopped.
 const aside=URL.createObjectURL(new Blob([`
-let x,game,text
+let x,game,text,before=[],reached
 const put=s=>{const b=new TextEncoder().encode(s),lack=b.length-x.memory.buffer.byteLength;if(lack>0)x.__rt_memory_grow(Math.ceil(lack/65536));new Uint8Array(x.memory.buffer).set(b);return x.__rt_string_from_lm(b.length)}
 const get=s=>new TextDecoder().decode(new Uint8Array(x.memory.buffer,0,x.__rt_string_to_lm(s)))
 // Plays everything from the start. What can't happen any more ends it.
 onmessage=async ({data})=>{try{
   x??=(await WebAssembly.instantiate(await WebAssembly.compile(Uint8Array.from(atob(data.wasm),c=>c.charCodeAt(0))),{aver:{console_print(){},disk_read_text(){}}})).exports
   postMessage({id:data.id,ready:1})
-  if(text!==data.text){text=data.text;game=x.open(put(text))}
+  if(text!==data.text){text=data.text;game=x.open(put(text));before=[];reached=x.start(game)}
   const names=get(x.names(game)),buttons=names.split("\\n").filter(l=>l.startsWith("button ")).map(l=>l.split("|")[1]),past=[]
-  let m=x.start(game)
-  for(const [name,thing,given] of data.past){const i=buttons.indexOf(name),e=[i,...thing?[thing]:[],...given].join("\\t");if(i<0||!x.may(game,m,put(e)))break;m=x.happen(game,m,put(e));past.push([name,thing,given])}
+  // The same story with something added goes on from where it was.
+  const goesOn=before.length<=data.past.length&&before.every((e,i)=>e==JSON.stringify(data.past[i]));let m=goesOn?reached:x.start(game)
+  if(goesOn)past.push(...data.past.slice(0,before.length))
+  for(const [name,thing,given] of data.past.slice(past.length)){const i=buttons.indexOf(name),e=[i,...thing?[thing]:[],...given].join("\\t");if(i<0||!x.may(game,m,put(e)))break;m=x.happen(game,m,put(e));past.push([name,thing,given])}
+  before=past.map(e=>JSON.stringify(e));reached=m
   postMessage({id:data.id,names,first:get(x.view(game,x.start(game))),view:get(x.view(game,m)),past})
 }catch(e){postMessage({id:data.id,broken:String(e)})}}`],{type:"text/javascript"}))
 let worker,clock,id=0,now=null,past=[],asked="",focus=""
@@ -97,7 +103,8 @@ function button(b,i,thing){
   return form}
 let tried=null
 function draw(){
-  const own=w=>now.buttons.flatMap((b,i)=>b.who==w&&!b.name.split(" ").includes("@")&&now.never[i]!="x"?[button(b,i)]:[])
+  const field=drawBoard()
+  const own=w=>now.buttons.flatMap((b,i)=>b.who==w&&!(field&&playable())&&!b.name.split(" ").includes("@")&&now.never[i]!="x"?[button(b,i)]:[])
   // More than one answer: nobody there knows which. No answer: the question is over, or there is nothing to say.
   const answer=(who,text,short=text)=>{const can=now.told.get(who+"\t"+text);if(!can)return[];const r=el("div");r.append(el("dt",short),el("dd",can.join(" or "),can.length>1?"both":/^(no|none|hidden)$/.test(can[0])?"no":"yes"));return[r]}
   // A thing is shown to those who know something about it or can do something with it.
@@ -106,17 +113,53 @@ function draw(){
     const can=now.buttons.flatMap((b,i)=>b.who==w&&b.name.split(" ").includes("@")&&t.states[i]!="-"&&t.states[i]!="x"?[[b,i]]:[])
     if(!d.children.length&&!can.some(([,i])=>t.states[i]!="0"))return[]
     a.append(...can.map(([b,i])=>button(b,i,t)));f.append(el("h3",t.name),d,a);return[f]})
-  $("people").replaceChildren(...now.people.map(w=>{const f=el("article",null,"phone"),d=el("dl"),a=el("div",null,"acts")
+  $("people").replaceChildren(...now.people.filter(w=>!field||!now.asks.every(q=>q.who!=w||cell.test(q.text))).map(w=>{const f=el("article",null,"phone"),d=el("dl"),a=el("div",null,"acts")
     d.append(...now.asks.flatMap(q=>q.who==w&&!q.text.includes("@")?answer(w,q.text):[]))
     a.append(...own(w));f.append(el("h2",w),d,...cards(w));if(a.children.length)f.append(a);return f}))
   $("all").replaceChildren(...own(""),...cards(""))
   const parts=now.count.map((n,i)=>({n,at:now.at[i]})).filter(p=>p.n>1),count=(k,what)=>k==1?"one "+what:k+" "+what+"s",list=[]
-  if(past.length){if(parts.length==1)list.push(`which of the ${parts[0].n} situations this is`);if(parts.length>1)list.push(`which situation this is, for each of the ${parts.length} parts that have nothing to do with each other`);if(now.things.length)list.push(count(now.things.length,"thing"));if(now.numbers.length)list.push(`${count(now.numbers.length,"number")} (${now.numbers.join(", ")})`);if(now.texts.length)list.push(`${count(now.texts.length,"text")} (${now.texts.map(t=>`“${t}”`).join(", ")})`)}
+  if(past.length){if(parts.length==1)list.push(`which of the ${parts[0].n} situations this is`);if(parts.length>1)list.push(`which situation this is, for each of the ${parts.length} parts that have nothing to do with each other`);if(now.things.length)list.push(count(now.things.length,"thing"));if(now.numbers.length)list.push(count(now.numbers.length,"number")+(now.numbers.length>12?"":` (${now.numbers.join(", ")})`));if(now.texts.length)list.push(`${count(now.texts.length,"text")} (${now.texts.map(t=>`“${t}”`).join(", ")})`)}
   const said=list.join(", ");$("where").textContent=!past.length?"Nothing, it is all as at the start.":said?said[0].toUpperCase()+said.slice(1)+". Nothing else.":"Nothing."
   $("dots").replaceChildren(...(parts.reduce((a,p)=>a+p.n,0)>400?[]:parts.map(p=>{const e=el("span");e.append(...Array.from({length:p.n},(_,i)=>el("i",null,i==p.at?"on":"")));return e})))
-  $("log").textContent=past.map(told).join(", ")||"Nothing yet.";$("back").disabled=$("again").disabled=!past.length
+  $("log").textContent=(past.length>40?`${past.length-40} things, and then: `:"")+past.slice(-40).map(told).join(", ")||"Nothing yet.";$("back").disabled=$("again").disabled=!past.length
   if(focus)[...document.querySelectorAll("[data-i]")].find(e=>e.dataset.i==focus)?.focus();focus="";tried=null
+  if(field)goOn()
 }
+// Answers like word(3)-by(2) are places on a board. Which is the first word and which the second is all the page knows.
+const cell=/^(\S+?)\((\d+)\)-by\((\d+)\)$/,ways={ArrowUp:[0,-1,"↑"],ArrowLeft:[-1,0,"←"],ArrowDown:[0,1,"↓"],ArrowRight:[1,0,"→"]}
+const petals=`<svg viewBox="-10 -10 20 20" aria-hidden="true">${[0,72,144,216,288].map(a=>`<circle r="4.3" cy="-5" fill="#5b8def" transform="rotate(${a})"/>`).join("")}<circle r="2.4" fill="#ffc83d"/></svg>`
+const eyes=`<svg viewBox="-10 -10 20 20" aria-hidden="true"><circle cx="-4.5" r="2.6" fill="#1b2540"/><circle cx="4.5" r="2.6" fill="#1b2540"/></svg>`
+const can=e=>now.states[now.buttons.findIndex(b=>b.name==e)]=="1",playable=()=>["start","go 1 1","eat 1 1","flower 1 1"].every(e=>now.buttons.some(b=>b.name==e))
+const headAt=()=>{const e=past.findLast(([n])=>/^(go|eat) /.test(n));return e?e[0].split(" ").slice(1).map(Number):null}
+let game=null,size=[0,0]
+function drawBoard(){
+  const all=now.asks.map(q=>[q,cell.exec(q.text)]).filter(([,m])=>m);$("play").hidden=!all.length;if(!all.length)return false
+  const words=[...new Set(all.map(([,m])=>m[1]))],yes=new Map();size=[Math.max(...all.map(([,m])=>+m[2])),Math.max(...all.map(([,m])=>+m[3]))]
+  for(const [q,m] of all){const a=now.told.get(q.who+"\t"+q.text);if(a?.length==1&&a[0]=="yes")yes.set(m[2]+" "+m[3],words.indexOf(m[1]))}
+  const head=headAt()?.join(" ");$("board").style.gridTemplateColumns=`repeat(${size[0]},1fr)`
+  $("board").replaceChildren(...Array.from({length:size[0]*size[1]},(_,i)=>{const at=`${i%size[0]+1} ${Math.floor(i/size[0])+1}`,k=yes.get(at),c=el("i",null,k===0?"one"+(at==head?" head":""):"");if(k==1)c.innerHTML=petals;if(k===0&&at==head)c.innerHTML=eyes;return c}))
+  $("board").setAttribute("aria-label",words.map((w,i)=>`${w}: ${[...yes].filter(([,k])=>k==i).map(([at])=>at).join(", ")||"nowhere"}`).join("; "))
+  $("keys").hidden=!playable();if(playable()&&!game)$("how").textContent=past.length?"":"Use the arrow keys, or swipe. The page keeps the time and throws the flowers. Pomny does the rest."
+  return true}
+const places=()=>Array.from({length:size[0]*size[1]},(_,i)=>`${i%size[0]+1} ${Math.floor(i/size[0])+1}`)
+function steer(way){
+  if(!playable()||!now)return
+  if(!game){game={way,next:way,timer:0};$("how").textContent="";replay([["start",undefined,[]],[`go ${Math.ceil(size[0]/2)} ${Math.ceil(size[1]/2)}`,undefined,[]]]);return}
+  if(way[0]!=-game.way[0]||way[1]!=-game.way[1])game.next=way}
+// A flower when there is none, or else one step after a while.
+function goOn(){
+  if(!game)return;clearTimeout(game.timer)
+  const free=places().filter(p=>can("flower "+p));if(free.length)return replay([...past,["flower "+free[Math.floor(Math.random()*free.length)],undefined,[]]])
+  game.timer=setTimeout(()=>{if(document.hidden)return goOn();const [x,y]=headAt()??[0,0];game.way=game.next
+    const at=`${x+game.way[0]} ${y+game.way[1]}`,e=["eat "+at,"go "+at].find(can);if(e)return replay([...past,[e,undefined,[]]])
+    const n=past.filter(([n])=>n.startsWith("eat ")).length+1;stop(n==size[0]*size[1]?"It remembers the whole field. There is nowhere left to go.":`${places().includes(at)?"It ran into something it still remembered":"It ran off the field"}. It could remember ${n} step${n>1?"s":""}. An arrow starts again.`)},380)}
+function stop(why){if(!game)return;clearTimeout(game.timer);game=null;$("how").textContent=why}
+for(const [key,way] of Object.entries(ways)){const b=el("button",way[2]);b.setAttribute("aria-label",key.slice(5));b.onclick=()=>steer(way);$("keys").append(b)}
+addEventListener("keydown",e=>{if(ways[e.key]&&!$("play").hidden&&!/^(TEXTAREA|INPUT)$/.test(e.target.tagName)){e.preventDefault();steer(ways[e.key])}})
+let from=null
+$("board").onpointerdown=e=>{from=[e.clientX,e.clientY];$("board").setPointerCapture(e.pointerId)}
+$("board").onpointermove=e=>{if(!from)return;const x=e.clientX-from[0],y=e.clientY-from[1];if(Math.max(Math.abs(x),Math.abs(y))<24)return;from=[e.clientX,e.clientY];steer(Math.abs(x)>Math.abs(y)?x>0?ways.ArrowRight:ways.ArrowLeft:y>0?ways.ArrowDown:ways.ArrowUp)}
+$("board").onpointerup=$("board").onpointercancel=()=>{from=null}
 let bad=0
 function mark(line){bad=line;const t=$("text").value
   $("ink").replaceChildren(...t.split("\n").flatMap((l,i)=>{const row=el(i+1==bad?"mark":"span"),c=l.search(/(^|\s)--/),code=c<0?l:l.slice(0,c)
@@ -126,13 +169,13 @@ const follow=()=>{$("ink").scrollTop=$("text").scrollTop;$("ink").scrollLeft=$("
 const pack=t=>btoa(String.fromCharCode(...new TextEncoder().encode(t))).replaceAll("+","-").replaceAll("/","_").replace(/=+$/,"")
 const unpack=h=>new TextDecoder().decode(Uint8Array.from(atob(h.replaceAll("-","+").replaceAll("_","/")),c=>c.charCodeAt(0)))
 const address=h=>{try{history.replaceState(null,"","#"+h)}catch{}}
-function show(text,name){$("text").value=text;past=[];press(name);mark(0);run(text,[])}
+function show(text,name){stop("");$("text").value=text;past=[];press(name);mark(0);run(text,[])}
 function press(name){for(const b of $("nav").children)b.setAttribute("aria-pressed",b.textContent==name)}
 function load(){const h=location.hash.slice(1);if(h.startsWith("p="))try{return show(unpack(h.slice(2)),"")}catch{}const e=examples.find(x=>x.name==h)??examples[0];show(e.text,e.name)}
 let wait
 $("text").oninput=()=>{mark(0);press("");clearTimeout(wait);wait=setTimeout(()=>{address("p="+pack($("text").value));run($("text").value,past)},250)}
 $("text").onscroll=follow
-$("back").onclick=()=>replay(past.slice(0,-1));$("again").onclick=()=>replay([])
+$("back").onclick=()=>{stop("");replay(past.slice(0,-1))};$("again").onclick=()=>{stop("");replay([])}
 $("link").onclick=async()=>{try{await navigator.clipboard.writeText(location.href);$("link").textContent="Copied"}catch{$("link").textContent="It is in the address bar"}setTimeout(()=>$("link").textContent="Copy link",1800)}
 for(const e of examples){const b=el("button",e.name);b.onclick=()=>{address(e.name);show(e.text,e.name)};$("nav").append(b)}
 addEventListener("hashchange",load);load()
