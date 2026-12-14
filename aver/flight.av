@@ -2,8 +2,8 @@ module Flight
     intent =
         "Runs a program without a map. It keeps the facts, and looks ahead only from where it is."
         "When little can still happen, it looks to the very end, and forgets what can't matter any more."
-        "An experiment: only yes/no words and last values so far."
-    exposes [Flight, Place, open, begin, may, happen, answers, states, size]
+        "An experiment. With 'new' it works only when the whole map is small."
+    exposes [Flight, Place, open, begin, may, happen, answers, states, size, kept]
     depends [Find, Lives, Machine, Mix, Parts, Program, Reader]
     effects []
 
@@ -12,7 +12,8 @@ record Flight
     near: Int
 
 type Place
-    Far(Lives.World)
+    Far(Lives.World, Machine.Machine, Machine.Memory)
+    Stuck(String)
     Near(Machine.Machine, Machine.Memory)
 
 record Walk
@@ -30,78 +31,113 @@ verify open
 
 fn ready(page: Program.Page, near: Int) -> Result<Flight, String>
     ? "What can't fly yet."
-    match Bool.or(page.sums > 0, Bool.or(page.book.thing != "", carries(page.asked)))
-        true -> Result.Err("numbers, texts and new things can't fly yet")
-        false -> Result.Ok(Flight(page = page, near = near))
+    flight = Flight(page = page, near = near)
+    match begin(flight)
+        Place.Stuck(why) -> Result.Err(why)
+        Place.Near(_, _) -> Result.Ok(flight)
+        Place.Far(_, _, _) -> match page.book.thing
+            "" -> match Bool.and(page.aheads != [], limitedAny(page.moves))
+                true -> Result.Err("'still possible' together with limits on numbers can't fly yet")
+                false -> Result.Ok(flight)
+            _ -> Result.Err("new things can't fly yet when there is so much to see")
 
 verify ready
     ready(Program.empty(), 1) => Result.Ok(Flight(page = Program.empty(), near = 1))
 
-fn carries(asked: List<Program.Asked>) -> Bool
-    ? "Is there a question with something else than a word for an answer?"
-    match asked
+fn limitedAny(moves: List<Program.Move>) -> Bool
+    ? "Does anything hang on a number?"
+    match moves
         [] -> false
-        [first, ..rest] -> Bool.or(Bool.not(onlyWords(first.answers)), carries(rest))
+        [first, ..rest] -> Bool.or(first.limits != [], limitedAny(rest))
 
-verify carries
-    carries([]) => false
-
-fn onlyWords(all: List<Program.Said>) -> Bool
-    ? "Plain ones."
-    match all
-        [] -> true
-        [Program.Said.Word(_), ..rest] -> onlyWords(rest)
-        _ -> false
-
-verify onlyWords
-    onlyWords([Program.Said.Carried(0, true)]) => false
+verify limitedAny
+    limitedAny([]) => false
 
 fn begin(flight: Flight) -> Place
     ? "Nothing has happened."
-    landed(flight, Lives.begin(flight.page.program))
+    landed(flight, Lives.begin(flight.page.program), Machine.rawBegin(flight.page))
 
 verify begin
     size(begin(Flight(page = Program.empty(), near = 1))) => 1
 
-fn landed(flight: Flight, world: Lives.World) -> Place
+fn landed(flight: Flight, world: Lives.World, memory: Machine.Memory) -> Place
     ? "When there is little ahead, a small map is drawn, and from then on only the map is kept."
     match Find.from(Mix.mixed(flight.page.program, []), Mix.Spot.Alone(world), flight.near)
-        Option.None -> Place.Far(world)
-        Option.Some(rows) -> match Machine.build(flight.page, Parts.Small(rows = rows, start = 0))
-            Result.Err(_) -> Place.Far(world)
-            Result.Ok(machine) -> Place.Near(machine, Machine.begin(machine))
+        Option.None -> flying(flight, world, memory)
+        Option.Some(rows) -> match Machine.landing(flight.page, Parts.Small(rows = rows, start = 0), memory)
+            Result.Err(why) -> Place.Stuck(why)
+            Result.Ok(so) -> Place.Near(so.machine, so.memory)
 
 verify landed
-    landed(Flight(page = Program.empty(), near = 0), Lives.begin(Program.empty().program)) => Place.Far(Lives.begin(Program.empty().program))
+    size(landed(Flight(page = Program.empty(), near = 0), Lives.begin(Program.empty().program), Machine.rawBegin(Program.empty()))) => 0
+
+fn flying(flight: Flight, world: Lives.World, memory: Machine.Memory) -> Place
+    ? "Only the place we are in."
+    match Machine.glance(flight.page, Lives.shows(flight.page.program, world), future(flight, world))
+        Result.Err(why) -> Place.Stuck(why)
+        Result.Ok(machine) -> Place.Far(world, machine, memory)
+
+verify flying
+    size(flying(Flight(page = Program.empty(), near = 0), Lives.begin(Program.empty().program), Machine.rawBegin(Program.empty()))) => 0
+
+fn future(flight: Flight, world: Lives.World) -> List<Bool>
+    ? "What can still happen. Nobody looks when nobody asks, and then anything may."
+    match flight.page.aheads
+        [] -> seen(0, List.len(flight.page.moves), Walk(seen = {}, count = 0, can = 0, whole = false))
+        _ -> seen(0, List.len(flight.page.moves), walked(flight, world))
+
+verify future
+    future(Flight(page = Program.empty(), near = 0), Lives.begin(Program.empty().program)) => []
+
+fn seen(event: Int, events: Int, so: Walk) -> List<Bool>
+    ? "Event by event. What nobody looked for may still come."
+    match event >= events
+        true -> []
+        false -> List.prepend(Bool.or(Bool.not(so.whole), has(so.can, event)), seen(event + 1, events, so))
+
+verify seen
+    seen(0, 2, Walk(seen = {}, count = 0, can = 2, whole = true)) => [false, true]
 
 fn size(place: Place) -> Int
     ? "How many situations are on the map. 0 without a map."
     match place
-        Place.Far(_) -> 0
         Place.Near(machine, _) -> Vector.len(machine.world.spots)
+        _ -> 0
 
 verify size
-    size(Place.Far(Lives.begin(Program.empty().program))) => 0
+    size(Place.Stuck("")) => 0
 
-fn may(flight: Flight, place: Place, event: Int) -> Bool
+fn kept(place: Place) -> List<Int>
+    ? "Numbers and texts kept."
+    match place
+        Place.Near(_, memory) -> [List.len(Machine.numbersKept(memory)), List.len(Machine.textsKept(memory))]
+        Place.Far(_, _, memory) -> [List.len(Machine.numbersKept(memory)), List.len(Machine.textsKept(memory))]
+        Place.Stuck(_) -> []
+
+verify kept
+    kept(Place.Stuck("")) => []
+
+fn may(place: Place, event: Int, args: List<String>) -> Bool
     ? "Can it happen now?"
     match place
-        Place.Far(world) -> Lives.may(flight.page.program, world, event)
-        Place.Near(machine, memory) -> Machine.may(machine, memory, event, [])
+        Place.Far(_, machine, memory) -> Machine.may(machine, memory, event, args)
+        Place.Near(machine, memory) -> Machine.may(machine, memory, event, args)
+        Place.Stuck(_) -> false
 
 verify may
-    may(Flight(page = Program.empty(), near = 0), Place.Far(Lives.begin(Program.empty().program)), 0) => false
+    may(Place.Stuck(""), 0, []) => false
 
-fn happen(flight: Flight, place: Place, event: Int) -> Place
+fn happen(flight: Flight, place: Place, event: Int, args: List<String>) -> Place
     ? "One step. What can't happen changes nothing."
     match place
-        Place.Near(machine, memory) -> Place.Near(machine, Machine.happen(machine, memory, event, []))
-        Place.Far(world) -> match Lives.may(flight.page.program, world, event)
+        Place.Stuck(_) -> place
+        Place.Near(machine, memory) -> Place.Near(machine, Machine.happen(machine, memory, event, args))
+        Place.Far(world, machine, memory) -> match Machine.may(machine, memory, event, args)
             false -> place
-            true -> landed(flight, Lives.step(flight.page.program, world, event))
+            true -> landed(flight, Lives.step(flight.page.program, world, event), Machine.happen(machine, memory, event, args))
 
 verify happen
-    happen(Flight(page = Program.empty(), near = 0), Place.Far(Lives.begin(Program.empty().program)), 0) => Place.Far(Lives.begin(Program.empty().program))
+    happen(Flight(page = Program.empty(), near = 0), Place.Stuck("a"), 0, []) => Place.Stuck("a")
 
 fn walked(flight: Flight, world: Lives.World) -> Walk
     ? "Looks ahead until everything asked about is known."
@@ -190,83 +226,22 @@ fn met(flight: Flight, world: Lives.World, new: Lives.World, event: Int, acts: L
 verify met
     met(Flight(page = Program.empty(), near = 0), Lives.begin(Program.empty().program), Lives.begin(Program.empty().program), 0, [], [], [], Walk(seen = {}, count = 0, can = 5, whole = false)).can => 5
 
-fn answers(flight: Flight, place: Place) -> List<Machine.Seen>
+fn answers(place: Place) -> List<Machine.Seen>
     ? "Every question."
     match place
         Place.Near(machine, memory) -> Machine.answers(machine, memory)
-        Place.Far(world) -> spoken(Machine.picked(flight.page.asked, Lives.shows(flight.page.program, world), facts(flight, world)), flight.page.asked)
+        Place.Far(_, machine, memory) -> Machine.answers(machine, memory)
+        Place.Stuck(why) -> [Machine.Seen(who = "", label = "stuck", answers = [why])]
 
 verify answers
-    answers(Flight(page = Program.empty(), near = 0), Place.Far(Lives.begin(Program.empty().program))) => []
+    answers(begin(Flight(page = Program.empty(), near = 0))) => []
 
-fn facts(flight: Flight, world: Lives.World) -> List<Bool>
-    ? "Can one of these still happen? Nobody looks when nobody asks."
-    match flight.page.aheads
-        [] -> []
-        sets -> eachSet(sets, walked(flight, world).can)
-
-verify facts
-    facts(Flight(page = Program.empty(), near = 0), Lives.begin(Program.empty().program)) => []
-
-fn eachSet(sets: List<List<Int>>, can: Int) -> List<Bool>
-    ? "One after another."
-    match sets
-        [] -> []
-        [first, ..rest] -> List.prepend(anyOf(first, can), eachSet(rest, can))
-
-verify eachSet
-    eachSet([[0], [1]], 2) => [false, true]
-
-fn spoken(all: List<List<Program.Said>>, asked: List<Program.Asked>) -> List<Machine.Seen>
-    ? "Questions that are over are left out."
-    match all
-        [] -> []
-        [first, ..rest] -> match asked
-            [] -> []
-            [one, ..others] -> match first
-                [] -> spoken(rest, others)
-                _ -> List.prepend(Machine.Seen(who = one.who, label = one.text, answers = plain(first, [])), spoken(rest, others))
-
-verify spoken
-    spoken([], []) => []
-
-fn plain(all: List<Program.Said>, done: List<String>) -> List<String>
-    ? "Nothing twice."
-    match all
-        [] -> List.reverse(done)
-        [Program.Said.Word(word), ..rest] -> match List.contains(done, word)
-            true -> plain(rest, done)
-            false -> plain(rest, List.prepend(word, done))
-        [_, ..rest] -> plain(rest, done)
-
-verify plain
-    plain([Program.Said.Word("a"), Program.Said.Word("a")], []) => ["a"]
-
-fn states(flight: Flight, place: Place) -> String
-    ? "1 it can happen, 0 not now, x never again. Far from the end 0 may stand for x: nobody looked that far."
+fn states(place: Place) -> String
+    ? "1 it can happen, 0 not now, x never again, ? it depends on the number. Far from the end 0 may stand for x: nobody looked that far."
     match place
         Place.Near(machine, memory) -> Machine.states(machine, memory)
-        Place.Far(world) -> String.join(letters(flight, world, 0, List.len(flight.page.moves), walked(flight, world)), "")
+        Place.Far(_, machine, memory) -> Machine.states(machine, memory)
+        Place.Stuck(_) -> ""
 
 verify states
-    states(Flight(page = Program.empty(), near = 0), Place.Far(Lives.begin(Program.empty().program))) => ""
-
-fn letters(flight: Flight, world: Lives.World, event: Int, events: Int, ahead: Walk) -> List<String>
-    ? "Event by event."
-    match event >= events
-        true -> []
-        false -> List.prepend(letter(Lives.may(flight.page.program, world, event), has(ahead.can, event), ahead.whole), letters(flight, world, event + 1, events, ahead))
-
-verify letters
-    letters(Flight(page = Program.empty(), near = 0), Lives.begin(Program.empty().program), 0, 0, Walk(seen = {}, count = 0, can = 0, whole = false)) => []
-
-fn letter(now: Bool, later: Bool, whole: Bool) -> String
-    ? "One of them."
-    match now
-        true -> "1"
-        false -> match Bool.and(whole, Bool.not(later))
-            true -> "x"
-            false -> "0"
-
-verify letter
-    letter(false, false, false) => "0"
+    states(Place.Stuck("")) => ""

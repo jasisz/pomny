@@ -3,7 +3,7 @@ module Machine
         "A program ready to run: its situations, and for each of them the numbers and texts worth keeping there."
         "The engine answers yes or no. Here the marks are read back as answers, limits and amounts."
         "What all things share is one situation. Every thing made with 'new' has a small one of its own."
-    exposes [picked, factsOf, lineMark, whyNot, allDead, isDead, Machine, Memory, One, Spot, Step, Add, build, none, begin, may, happen, answers, states, thingStates, Seen, textsKept, numbersKept]
+    exposes [Landed, glance, rawBegin, landing, lineMark, whyNot, allDead, isDead, Machine, Memory, One, Spot, Step, Add, build, none, begin, may, happen, answers, states, thingStates, Seen, textsKept, numbersKept]
     depends [Mark, Parts, Program, Rows, Text, Worth]
     effects []
 
@@ -72,6 +72,18 @@ record Read
     steps: List<Step>
     trouble: String
 
+record Built
+    machine: Machine
+    first: List<Int>
+
+record Landed
+    machine: Machine
+    memory: Memory
+
+record Numbered
+    spots: List<Spot>
+    first: List<Int>
+
 record Merged
     spots: List<Spot>
     places: List<Int>
@@ -106,6 +118,13 @@ verify working
 
 fn build(page: Program.Page, small: Parts.Small) -> Result<Machine, String>
     ? "Read every situation back, find what lies ahead, make one of those that are the same, and see what they need to keep."
+    Result.Ok(built(page, small, -1)?.machine)
+
+verify build
+    build(purse(), Parts.Small(rows = [], start = 0)) => Result.Ok(finished(Program.lean(purse()), [Spot(made = false, answers = [[Program.Said.Count([Program.Part(what = Program.Thing.Sum(0), times = 1)], 0)]], steps = [], flags = [])], 0))
+
+fn built(page: Program.Page, small: Parts.Small, since: Int) -> Result<Built, String>
+    ? "When something was written before the start, 0, no two texts are taken for the same one there. Says as well which texts the start keeps. Otherwise -1."
     rows = Vector.fromList(small.rows)
     moves = Vector.fromList(page.moves)
     keys = List.reverse(reached([small.start * 2], rows, moves, {}, []))
@@ -114,11 +133,165 @@ fn build(page: Program.Page, small: Parts.Small) -> Result<Machine, String>
     _safe = settled(page, moves, keys, steps)?
     spots = answered(keys, rows, steps, futures(steps, keys, moves, false), page, [])?
     found = settle(spots, zeros(spots, []))
-    again = settle(numbering(found.spots, moves, page.apart), zeros(found.spots, []))
-    Result.Ok(finished(Program.lean(page), again.spots, placeIn(again.places, placeIn(found.places, 0))))
+    start = placeIn(found.places, 0)
+    texts = numbering(found.spots, moves, page.apart, start, since >= 0)
+    again = settle(texts.spots, zeros(found.spots, []))
+    Result.Ok(Built(machine = finished(Program.lean(page), again.spots, placeIn(again.places, start)), first = texts.first))
 
-verify build
-    build(purse(), Parts.Small(rows = [], start = 0)) => Result.Ok(finished(Program.lean(purse()), [Spot(made = false, answers = [[Program.Said.Count([Program.Part(what = Program.Thing.Sum(0), times = 1)], 0)]], steps = [], flags = [])], 0))
+verify built
+    built(purse(), Parts.Small(rows = [], start = 0), -1) => Result.Ok(Built(machine = Result.withDefault(build(purse(), Parts.Small(rows = [], start = 0)), none()), first = []))
+
+fn landing(page: Program.Page, small: Parts.Small, memory: Memory) -> Result<Landed, String>
+    ? "From everything that was kept to a map, and only what the map needs."
+    map = built(page, small, 0)?
+    Result.Ok(Landed(machine = map.machine, memory = Memory(at = map.machine.start, numbers = recounted(linesAt(map.machine, map.machine.start), rawLines(page), memory.numbers), texts = chosenTexts(map.first, memory.texts), things = [], made = 0)))
+
+verify landing
+    landing(purse(), onePurse(), Memory.update(rawBegin(purse()), numbers = [7])) => Result.Ok(Landed(machine = working(), memory = Memory.update(begin(working()), numbers = [7])))
+
+fn recounted(lines: List<List<Cell>>, old: List<List<Cell>>, numbers: List<Int>) -> List<Int>
+    ? "Each number the map wants, from those that were kept."
+    match lines
+        [] -> []
+        [first, ..rest] -> List.prepend(value(first, old, numbers), recounted(rest, old, numbers))
+
+verify recounted
+    recounted([[Cell(sum = 0, part = 0, times = 2)]], [[Cell(sum = 0, part = 0, times = 1)]], [4]) => [8]
+
+fn chosenTexts(places: List<Int>, texts: List<String>) -> List<String>
+    ? "These, in this order."
+    match places
+        [] -> []
+        [first, ..rest] -> List.prepend(argAt(texts, first), chosenTexts(rest, texts))
+
+verify chosenTexts
+    chosenTexts([1], ["a", "b"]) => ["b"]
+
+fn rawBegin(page: Program.Page) -> Memory
+    ? "Without a map every sum is kept, and every last text."
+    Memory(at = 0, numbers = nothing(rawLines(page)), texts = blank(rawKeeps(page)), things = [], made = 0)
+
+verify rawBegin
+    rawBegin(purse()).numbers => [0]
+
+fn blank(keeps: List<Keep>) -> List<String>
+    ? "Nothing written yet."
+    match keeps
+        [] -> []
+        [_, ..rest] -> List.prepend("", blank(rest))
+
+verify blank
+    blank([Keep(slot = 0, fresh = true)]) => [""]
+
+fn rawLines(page: Program.Page) -> List<List<Cell>>
+    ? "Every sum on its own. When people can be apart, also what each of them added since."
+    match page.apart
+        true -> rawSums(page.sums - 1, page.program.people, [])
+        false -> rawSums(page.sums - 1, 0, [])
+
+verify rawLines
+    rawLines(purse()) => [[Cell(sum = 0, part = 0, times = 1)]]
+
+fn rawSums(sum: Int, people: Int, done: List<List<Cell>>) -> List<List<Cell>>
+    ? "From the last one."
+    match sum < 0
+        true -> done
+        false -> rawSums(sum - 1, people, rawParts(sum, people, done))
+
+verify rawSums
+    rawSums(-1, 0, []) => []
+
+fn rawParts(sum: Int, part: Int, done: List<List<Cell>>) -> List<List<Cell>>
+    ? "Part 0 is what everybody knows."
+    match part < 0
+        true -> done
+        false -> rawParts(sum, part - 1, List.prepend([Cell(sum = sum, part = part, times = 1)], done))
+
+verify rawParts
+    rawParts(0, 0, []) => [[Cell(sum = 0, part = 0, times = 1)]]
+
+fn rawKeeps(page: Program.Page) -> List<Keep>
+    ? "Every last text, twice: as its writer has it and as the others do."
+    bothKeeps(0, textSlots(page.moves, 0))
+
+verify rawKeeps
+    rawKeeps(purse()) => []
+
+fn bothKeeps(slot: Int, slots: Int) -> List<Keep>
+    ? "In order of their numbers."
+    match slot >= slots
+        true -> []
+        false -> List.prepend(Keep(slot = slot, fresh = true), List.prepend(Keep(slot = slot, fresh = false), bothKeeps(slot + 1, slots)))
+
+verify bothKeeps
+    bothKeeps(0, 1) => [Keep(slot = 0, fresh = true), Keep(slot = 0, fresh = false)]
+
+fn textSlots(moves: List<Program.Move>, most: Int) -> Int
+    ? "How many there are. One that no event brings can't be shown."
+    match moves
+        [] -> most
+        [first, ..rest] -> textSlots(rest, topSlot(first.carries, most))
+
+verify textSlots
+    textSlots([], 2) => 2
+
+fn topSlot(carries: List<Tuple<Int, Int>>, most: Int) -> Int
+    ? "One more than the highest."
+    match carries
+        [] -> most
+        [(slot, _), ..rest] -> topSlot(rest, Int.max(most, slot + 1))
+
+verify topSlot
+    topSlot([(3, 0)], 1) => 4
+
+fn upTo(count: Int, done: List<Int>) -> List<Int>
+    ? "0, 1, 2"
+    match count <= 0
+        true -> done
+        false -> upTo(count - 1, List.prepend(count - 1, done))
+
+verify upTo
+    upTo(3, []) => [0, 1, 2]
+
+fn glance(page: Program.Page, marks: List<Bool>, future: List<Bool>) -> Result<Machine, String>
+    ? "A map of one place, the one we are in. Every step leads back to it, and everything is kept."
+    moves = Vector.fromList(page.moves)
+    keeps = rawKeeps(page)
+    steps = stepsHere(Rows.Row(shows = marks, ways = []), false, page, {})?
+    plain = spotOf(false, marks, rawSteps(steps, moves, page.apart, keeps, upTo(List.len(keeps), [])), factsOf(page.aheads, future), page)?
+    world = World(page = Program.lean(page), moves = moves, spots = Vector.fromList([Spot.update(plain, answers = rawTexts(plain.answers, keeps, inAnswers(plain.answers, keeps, upTo(List.len(keeps), []), [])))]), gone = Vector.fromList([goneIn(none().world, 0)]), dead = Vector.fromList([false]))
+    Result.Ok(Machine(world = world, lines = Vector.fromList([rawLines(page)]), futures = Vector.fromList([future]), start = 0))
+
+verify glance
+    Result.withDefault(glance(purse(), [true, true, true, true, true, true, true], [true]), none()).lines => Vector.fromList([rawLines(purse())])
+
+fn rawSteps(steps: List<Step>, moves: Vector<Program.Move>, apart: Bool, keeps: List<Keep>, labels: List<Int>) -> List<Step>
+    ? "Every text comes from the event or stays where it was."
+    match steps
+        [] -> []
+        [first, ..rest] -> List.prepend(Step.update(first, names = sources(keeps, moveAt(moves, first.event), apart, keeps, labels)), rawSteps(rest, moves, apart, keeps, labels))
+
+verify rawSteps
+    rawSteps([], Vector.fromList([]), false, [], []) => []
+
+fn rawTexts(all: List<List<Program.Said>>, keeps: List<Keep>, order: List<Int>) -> List<List<Program.Said>>
+    ? "In the order a map would show them."
+    match all
+        [] -> []
+        [first, ..rest] -> List.prepend(backTo(byNumber(first, keeps, upTo(List.len(keeps), []), order, []), order), rawTexts(rest, keeps, order))
+
+verify rawTexts
+    rawTexts([], [], []) => []
+
+fn backTo(all: List<Program.Said>, order: List<Int>) -> List<Program.Said>
+    ? "The place where it is kept."
+    match all
+        [] -> []
+        [Program.Said.Carried(number, fresh), ..rest] -> List.prepend(Program.Said.Carried(nth(order, number), fresh), backTo(rest, order))
+        [first, ..rest] -> List.prepend(first, backTo(rest, order))
+
+verify backTo
+    backTo([Program.Said.Carried(0, true)], [3]) => [Program.Said.Carried(3, true)]
 
 fn placeIn(places: List<Int>, at: Int) -> Int
     ? "Where it went."
@@ -1590,15 +1763,49 @@ fn broughtPlace(carries: List<Tuple<Int, Int>>, slot: Int) -> Int
 verify broughtPlace
     broughtPlace([(2, 0)], 2) => 0
 
-fn numbering(spots: List<Spot>, moves: Vector<Program.Move>, apart: Bool) -> List<Spot>
+fn numbering(spots: List<Spot>, moves: Vector<Program.Move>, apart: Bool, start: Int, since: Bool) -> Numbered
     ? "Texts get numbers of their own in every situation, and a step says where each comes from. Who wrote it stays only if somebody can ask."
     live = kept(spots, moves, apart, shownTexts(spots, []))
     at = Vector.fromList(live)
-    labels = sameTexts(spots, moves, apart, at, zeroed(live, []))
-    numberedTexts(spots, 0, moves, apart, at, Vector.fromList(labels), Vector.fromList(ordered(spots, live, labels, [])), [])
+    labels = sameTexts(spots, moves, apart, at, startLabels(zeroed(live, []), start, since))
+    orders = Vector.fromList(ordered(spots, live, labels, []))
+    Numbered(spots = numberedTexts(spots, 0, moves, apart, at, Vector.fromList(labels), orders, []), first = keptFirst(listAt(orders, start), keepsIn(at, start), listAt(Vector.fromList(labels), start)))
 
 verify numbering
-    numbering([], Vector.fromList([]), false) => []
+    numbering([], Vector.fromList([]), false, 0, false) => Numbered(spots = [], first = [])
+
+fn startLabels(labels: List<List<Int>>, start: Int, since: Bool) -> List<List<Int>>
+    ? "When something was written before, all texts at the start are different ones."
+    match since
+        false -> labels
+        true -> match labels
+            [] -> []
+            [first, ..rest] -> match start
+                0 -> List.prepend(upTo(List.len(first), []), rest)
+                _ -> List.prepend(first, startLabels(rest, start - 1, true))
+
+verify startLabels
+    startLabels([[0], [0, 0]], 1, true) => [[0], [0, 1]]
+
+fn keptFirst(order: List<Int>, keeps: List<Keep>, labels: List<Int>) -> List<Int>
+    ? "For every text of the start, its number among all of them."
+    match order
+        [] -> []
+        [first, ..rest] -> List.prepend(keptAs(first, keeps, labels), keptFirst(rest, keeps, labels))
+
+verify keptFirst
+    keptFirst([1], [Keep(slot = 0, fresh = true), Keep(slot = 2, fresh = true)], [0, 1]) => [4]
+
+fn keptAs(label: Int, keeps: List<Keep>, labels: List<Int>) -> Int
+    ? "The one with this label."
+    match keeps
+        [] -> 0
+        [first, ..rest] -> match nth(labels, 0) == label
+            true -> keepNumber(first)
+            false -> keptAs(label, rest, List.drop(labels, 1))
+
+verify keptAs
+    keptAs(0, [Keep(slot = 0, fresh = false)], [0]) => 1
 
 fn zeroed(live: List<List<Keep>>, done: List<List<Int>>) -> List<List<Int>>
     ? "As if all texts were the same one."
