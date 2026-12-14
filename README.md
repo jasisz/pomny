@@ -321,6 +321,8 @@ still remembered: situation 2 of 2 in part 1, situation 10 of 12 in part 2, situ
 | `E still possible` | `E` can happen, now or after something else. Only in questions, and not yet with `apart`. |
 | `surely` / `maybe` | A condition holds in every possible situation / at least one possible situation. |
 | `so far` | Accepts a numeric check against the local view before synchronization. |
+| `free(X + 1)` | Asks a word about the place next to X, for a kind like `1..9`; the spaces matter. Where there is no such place, nothing has ever happened there. |
+| `is there X + 1` | Is there such a place at all? |
 | `visible while` | Shows an answer only while its visibility condition holds. |
 | `none` / `hidden` | There is nothing there / there may be something, but you can't see it. The demos print both as `is gone`, and a text that says `none` in quotes. |
 
