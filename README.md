@@ -332,7 +332,7 @@ What binds first: `is` and comparisons, then `not`, `and`, `or`, and `, while` l
 
 Underneath, a Pomny program is a finite automaton that carries a few numbers and texts, and a small memory for each thing made with `new`, and for every two of them when they can meet. Anything with a listed set of values ends up in a finite number of situations, which can grow quickly. Questions that have nothing to do with each other don't multiply, each such part has its own situations. Numbers can be added up, counted and compared. A comparison can go inside `or` and `not` too, but not yet in a program with `apart`, and not after `while`. Texts are only carried. There can be any number of things made with `new`, of any number of kinds. An event or a question can be about two of them, not three. When they can meet, `apart` and `still possible` are refused, and so is counting them in a condition.
 
-A program with more than 6,000 situations runs without looking for all of them. It keeps the facts that may still matter, looks ahead only from where it is, and goes back to a list of situations once few are left. `examples/meadow.pomny` runs this way. Such a program keeps more than it has to, and the page can't save it. Things made with `new`, and `still possible` together with conditions on numbers, don't work this way yet: there all the situations have to be found first, and the engine gives up at 200,000.
+A program with more than a few thousand situations (fewer when it has many events) runs without looking for all of them. It keeps the facts that may still matter, looks ahead only from where it is, and goes back to a list of situations once few are left. `examples/meadow.pomny` and `examples/checkers.pomny` run this way. Such a program keeps more than it has to, and the page can't save it. Things made with `new`, and `still possible` together with conditions on numbers, don't work this way yet: there all the situations have to be found first, and the engine gives up at 200,000.
 
 So permissions, reservations, simple games and workflows fit. "The five newest letters", searching in a text or connecting three things do not.
 
@@ -347,7 +347,7 @@ You need [Aver](https://github.com/jasisz/aver) 0.39 or later. Run these from th
 ./pomny situations program.pomny
 ```
 
-Bigger programs take a while to start this way: about twelve seconds for the love story and twenty for `chat_offline`. In the browser the same engine is much faster.
+Bigger programs take a while to start this way: about fifteen seconds for checkers and half a minute for `chat_offline`. An Aver built without WebAssembly works too, but most of them start a few times slower. In the browser the same engine is much faster.
 
 A second, slow implementation in `aver/judge.av` keeps every event and tries every order. The tests compare the engine's answers with it, on random programs and on the examples. The judge does not know how to keep a pair. When things made with `new` can meet, it gets the same text with three names written out for each such kind, and the two must allow the same events and give the same answers. The random programs have no such pairs, only the examples do:
 
