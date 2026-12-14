@@ -98,7 +98,7 @@ fn program(text: String, seed: Int, stories: Int, most: Int, so: Score) -> Score
     ? "The same stories told to both."
     game = Web.openUpTo(text, most)
     match game.why
-        "" -> match Reader.read(listed(text, guestsIn(game)))
+        "" -> match byName(text, guestsIn(game))
             Result.Err(why) -> Score.update(so, trouble = why)
             Result.Ok(found) -> many(game, found, Dice.child(seed, 99), stories, Score.update(so, played = so.played + 1))
         _ -> Score.update(so, refused = so.refused + 1)
@@ -106,6 +106,15 @@ fn program(text: String, seed: Int, stories: Int, most: Int, so: Score) -> Score
 verify program
     program("happen a\nhappen b if a ever\nask you : b since last a", 1, 2, 100, score()).trouble => ""
     program("happen a", 1, 2, 100, score()).refused => 1
+
+fn byName(text: String, guests: List<Grammar.Kind>) -> Result<Reader.Found, String>
+    ? "With everyone who will come known from the start."
+    match guests
+        [] -> Reader.read(text)
+        _ -> Reader.readByName(text, guests)
+
+verify byName
+    byName("happen a", []) => Reader.read("happen a")
 
 fn guestsIn(game: Web.Game) -> List<Grammar.Kind>
     ? "Three names for each kind of those who can meet. Nothing when nobody can."
@@ -126,54 +135,6 @@ fn threeEach(views: List<Company.View>, order: Int) -> List<Grammar.Kind>
 
 verify threeEach
     threeEach([], 1) => []
-
-fn listed(text: String, guests: List<Grammar.Kind>) -> String
-    ? "The same text with everyone who will come written out. Whoever is counted is asked about one by one."
-    match guests
-        [] -> text
-        _ -> String.join(listedLines(String.split(text, "\n"), guests), "\n")
-
-verify listed
-    listed("kind U -- guests\nhappen come new U\nask you : number of U with come U ever", [Grammar.Kind(name = "U", values = ["a", "b"], least = Option.None)]) => "kind U = a, b\nhappen come U\nask you : each U: come U ever"
-
-fn listedLines(lines: List<String>, guests: List<Grammar.Kind>) -> List<String>
-    ? "Line by line."
-    match lines
-        [] -> []
-        [first, ..rest] -> List.prepend(withEach(withList(Text.firstOf(String.split(first, "--")), guests)), listedLines(rest, guests))
-
-verify listedLines
-    listedLines(["a new U"], []) => ["a U"]
-
-fn withList(line: String, guests: List<Grammar.Kind>) -> String
-    ? "Where the kind is said to have no list."
-    match guests
-        [] -> String.replace(line, " new ", " ")
-        [first, ..rest] -> match List.contains([first.name, "kind " + first.name], String.trim(line))
-            true -> "{indent(line)}{String.trim(line)} = {String.join(first.values, ", ")}"
-            false -> withList(line, rest)
-
-verify withList
-    withList("    U", [Grammar.Kind(name = "U", values = ["a", "b"], least = Option.None)]) => "    U = a, b"
-
-fn withEach(line: String) -> String
-    ? "number of other:U with ... becomes each other:U: ..."
-    match Text.split(line, "number of ")
-        (_, "") -> line
-        (before, count) -> match Text.split(count, " with ")
-            (who, what) -> "{indent(line)}{before} each {who}: {withEach(what)}"
-
-verify withEach
-    withEach("a : number of U with x, number of other:U with y") => "a : each U: x, each other:U: y"
-
-fn indent(line: String) -> String
-    ? "A line under a heading stays under it."
-    match String.startsWith(line, " ")
-        true -> "    "
-        false -> ""
-
-verify indent
-    indent("  a") => "    "
 
 fn many(game: Web.Game, found: Reader.Found, seed: Int, left: Int, so: Score) -> Score
     ? "Story by story."
@@ -432,21 +393,21 @@ verify tried
 fn moved(tale: Tale, seed: Int, left: Int, so: Score) -> Score
     ? "And the answers after it?"
     mine = Web.answers(tale.game, tale.memory)
-    match differ(mine, rightly(mine, Judge.answers(tale.world), everybody(guestsIn(tale.game)), tale.names))
+    match differ(mine, rightly(Judge.answers(tale.world), everybody(guestsIn(tale.game)), tale.names))
         "" -> story(tale, Dice.child(seed, 5), left - 1, Score.update(so, checked = so.checked + 1))
         why -> Score.update(so, trouble = "{after(tale)}\n{why}")
 
 verify moved
     moved(Tale(game = Web.open(""), memory = Web.start(Web.open("")), world = Judge.world(noone(), 1), told = [], names = []), 1, 1, score()).checked => 1
 
-fn rightly(mine: List<Machine.Seen>, right: List<Judge.Heard>, all: List<String>, names: List<String>) -> List<Judge.Heard>
-    ? "What the history says about those who have come, with the counts added up."
+fn rightly(right: List<Judge.Heard>, all: List<String>, names: List<String>) -> List<Judge.Heard>
+    ? "What the history says about those who have come."
     match all
         [] -> right
-        _ -> counted(mine, mine, aboutThem(right, strangers(all, names)), names)
+        _ -> aboutThem(right, strangers(all, names))
 
 verify rightly
-    rightly([], [], [], []) => []
+    rightly([], [], []) => []
 
 fn strangers(all: List<String>, names: List<String>) -> List<String>
     ? "Those who have not come."
@@ -478,53 +439,6 @@ fn anyIn(text: String, names: List<String>) -> Bool
 
 verify anyIn
     anyIn("a g11", ["g11"]) => true
-
-fn counted(left: List<Machine.Seen>, mine: List<Machine.Seen>, right: List<Judge.Heard>, names: List<String>) -> List<Judge.Heard>
-    ? "Instead of an answer about each, how many times it was yes."
-    match left
-        [] -> right
-        [first, ..rest] -> match Text.split(first.label, " with ")
-            (kind, what) -> match String.startsWith(kind, "number of ")
-                false -> counted(rest, mine, right, names)
-                true -> counted(rest, mine, summed(first, Text.firstOf(String.split(String.replace(kind, "number of ", ""), ":")), what, names, mine, right, 0), names)
-
-verify counted
-    counted([], [], [], []) => []
-
-fn summed(one: Machine.Seen, role: String, what: String, names: List<String>, mine: List<Machine.Seen>, right: List<Judge.Heard>, so: Int) -> List<Judge.Heard>
-    ? "One after another. What nobody asked for itself is taken away."
-    match names
-        [] -> List.prepend(Judge.Heard(who = one.who, label = one.label, answers = [Judge.Value.Word(String.fromInt(so))]), right)
-        [first, ..rest] -> match saidTo(right, one.who, Text.fill(what, [(role, first)]))
-            Option.None -> summed(one, role, what, rest, mine, right, so)
-            Option.Some(heard) -> match heard.answers == [Judge.Value.Yes]
-                true -> summed(one, role, what, rest, mine, leftOut(right, heard, mine), so + 1)
-                false -> summed(one, role, what, rest, mine, leftOut(right, heard, mine), so)
-
-verify summed
-    summed(Machine.Seen(who = "a", label = "number of U with x(U)", answers = []), "U", "x(U)", ["b"], [], [Judge.Heard(who = "a", label = "x(b)", answers = [Judge.Value.Yes])], 0) => [Judge.Heard(who = "a", label = "number of U with x(U)", answers = [Judge.Value.Word("1")])]
-
-fn saidTo(all: List<Judge.Heard>, who: String, label: String) -> Option<Judge.Heard>
-    ? "This answer, if there is one."
-    match all
-        [] -> Option.None
-        [first, ..rest] -> match Bool.and(first.who == who, first.label == label)
-            true -> Option.Some(first)
-            false -> saidTo(rest, who, label)
-
-verify saidTo
-    saidTo([], "a", "b") => Option.None
-
-fn leftOut(all: List<Judge.Heard>, one: Judge.Heard, mine: List<Machine.Seen>) -> List<Judge.Heard>
-    ? "All the others, unless somebody asks this as well."
-    match all
-        [] -> []
-        [first, ..rest] -> match Bool.and(first == one, answerTo(mine, one) == Option.None)
-            true -> rest
-            false -> List.prepend(first, leftOut(rest, one, mine))
-
-verify leftOut
-    leftOut([], Judge.Heard(who = "a", label = "b", answers = []), []) => []
 
 fn after(tale: Tale) -> String
     ? "What happened so far."

@@ -45,6 +45,7 @@ record Call
     names: List<String>
     given: List<String>
     called: String
+    counts: List<String>
 
 record Deciding
     board: Board.Board
@@ -407,10 +408,10 @@ verify plainly
 
 fn nicer(button: Program.Button, one: Reader.Happening, new: Int) -> Program.Button
     ? "The one who comes can have a name, unless a text comes along."
-    Program.Button.update(button, name = String.join(List.prepend(one.event.name, places(one.values, new, [])), " "), named = Bool.and(new >= 0, Bool.not(List.contains(button.least, Option.None))), words = String.split(one.event.needs, "\n"), who = doing(places(one.values, new, [])))
+    Program.Button.update(button, least = List.take(button.least, List.len(button.least) - List.len(button.counts)), counts = [], name = String.join(List.prepend(one.event.name, places(one.values, new, [])), " "), named = Bool.and(new >= 0, Bool.not(List.contains(button.least, Option.None))), words = String.split(one.event.needs, "\n"), who = doing(places(one.values, new, [])))
 
 verify nicer
-    nicer(Program.Button(name = "wave else__U else__U", who = "", needs = "", words = [], limits = [], least = [], named = false), Reader.Happening(event = Grammar.Event(name = "wave", args = [], needs = "", phase = "", line = 1), values = ["else__U", "else__U"]), -1).name => "wave @ @"
+    nicer(Program.Button(name = "wave else__U else__U", who = "", needs = "", words = [], limits = [], least = [], counts = [], named = false), Reader.Happening(event = Grammar.Event(name = "wave", args = [], needs = "", phase = "", line = 1), values = ["else__U", "else__U"]), -1).name => "wave @ @"
 
 fn doing(values: List<String>) -> String
     ? "Whoever it is about does it."
@@ -438,10 +439,21 @@ fn askedIn(views: List<View>, done: List<Program.Asked>) -> List<Program.Asked>
     ? "All the questions, with @ for one and @2 for another."
     match views
         [] -> done
-        [first, ..rest] -> askedIn(rest, veiled(first.board.page.asked, done))
+        [first, ..rest] -> askedIn(rest, veiled(audible(first.board.page.asked), done))
 
 verify askedIn
     askedIn([], []) => []
+
+fn audible(all: List<Program.Asked>) -> List<Program.Asked>
+    ? "What is only counted before something happens is nobody's question."
+    match all
+        [] -> []
+        [first, ..rest] -> match first.who == "#~"
+            true -> audible(rest)
+            false -> List.prepend(first, audible(rest))
+
+verify audible
+    audible([]) => []
 
 fn veiled(all: List<Program.Asked>, done: List<Program.Asked>) -> List<Program.Asked>
     ? "One by one. The one who asks is always @, so two of the same kind ask the same."
@@ -516,10 +528,41 @@ fn whyNot(company: Company, now: Now, event: Int, args: List<String>) -> String
             Result.Err(why) -> why
             Result.Ok(call) -> match deciding(company, now, call)
                 Option.None -> unmet(company.page.buttons, event)
-                Option.Some(one) -> withNames(Board.whyNot(one.board, one.memory, one.event, call.given), one.me, one.you)
+                Option.Some(one) -> withNames(Board.whyNot(one.board, one.memory, one.event, List.concat(call.given, howMany(company, now, call))), one.me, one.you)
 
 verify whyNot
     whyNot(none(), begin(none()), 0, []) => "not now"
+
+fn howMany(company: Company, now: Now, call: Call) -> List<String>
+    ? "Everything that has to be counted before this happens, counted."
+    match deciding(company, now, call)
+        Option.None -> []
+        Option.Some(one) -> match countsOf(one.board.page.buttons, one.event)
+            [] -> []
+            labels -> countedNow(labels, one, counted(everything(company, now), {}), [])
+
+verify howMany
+    howMany(none(), begin(none()), Call(act = Act(event = "a", values = [], new = -1), names = [], given = [], called = "", counts = [])) => []
+
+fn countsOf(buttons: List<Program.Button>, event: Int) -> List<String>
+    ? "What to ask first."
+    match event < 0
+        true -> []
+        false -> match List.drop(buttons, event)
+            [] -> []
+            [first, .._] -> first.counts
+
+verify countsOf
+    countsOf([], 0) => []
+
+fn countedNow(labels: List<String>, one: Deciding, counts: Map<String, Int>, done: List<String>) -> List<String>
+    ? "One after another. What nobody said yes to is 0."
+    match labels
+        [] -> List.reverse(done)
+        [first, ..rest] -> countedNow(rest, one, counts, List.prepend(String.fromInt(Option.withDefault(Map.get(counts, keyOf(Machine.Seen(who = "#~", label = withNames(first, one.me, one.you), answers = []))), 0)), done))
+
+verify countedNow
+    countedNow(["a", "b"], Deciding(board = Board.none(), memory = [], event = 0, me = "", you = ""), {"#~|a" => 2}, []) => ["2", "0"]
 
 fn unmet(buttons: List<Program.Button>, event: Int) -> String
     ? "These two have nothing more to do with each other."
@@ -552,7 +595,7 @@ fn sorted(page: Program.Page, act: Act, now: Now, args: List<String>, people: In
     given = List.take(List.drop(args, people), opens)
     match List.len(given) == opens
         false -> Result.Err("not now")
-        true -> Result.Ok(Call(act = act, names = List.take(args, people), given = given, called = nameFor(page, act.new, now, List.drop(args, people + opens))?))
+        true -> Result.Ok(Call(act = act, names = List.take(args, people), given = given, called = nameFor(page, act.new, now, List.drop(args, people + opens))?, counts = []))
 
 verify sorted
     sorted(none().page, Act(event = "a", values = ["else__U"], new = -1), begin(none()), ["Ola"], 1, 0) => Result.Err("there is no Ola")
@@ -633,7 +676,7 @@ fn deciding(company: Company, now: Now, call: Call) -> Option<Deciding>
         _ -> decidingIn(company.views, now.cells, names, call.act)
 
 verify deciding
-    deciding(none(), begin(none()), Call(act = Act(event = "hi", values = ["else__U", "else__U"], new = -1), names = ["Ola", "Jan"], given = [], called = "")) => Option.None
+    deciding(none(), begin(none()), Call(act = Act(event = "hi", values = ["else__U", "else__U"], new = -1), names = ["Ola", "Jan"], given = [], called = "", counts = [])) => Option.None
 
 fn eventAt(buttons: List<Program.Button>, name: String, number: Int) -> Int
     ? "Its number."
@@ -726,7 +769,7 @@ fn happen(company: Company, now: Now, event: Int, args: List<String>) -> Now
         _ -> match whyNot(company, now, event, args)
             "" -> match calledFor(company, now, event, args)
                 Result.Err(_) -> now
-                Result.Ok(call) -> forgetting(company.views, lived(company, joined(company, now, call), call))
+                Result.Ok(call) -> forgetting(company.views, lived(company, joined(company, now, call), Call.update(call, counts = howMany(company, now, call))))
             _ -> now
 
 verify happen
@@ -739,7 +782,7 @@ fn joined(company: Company, now: Now, call: Call) -> Now
         false -> withOne(company, now, Person(name = call.called, kind = newKind(call.act.values, call.act.new)), call.called == "n{freeFrom(company.page, now.people, now.made + 1)}")
 
 verify joined
-    joined(none(), begin(none()), Call(act = Act(event = "a", values = [], new = -1), names = [], given = [], called = "")) => begin(none())
+    joined(none(), begin(none()), Call(act = Act(event = "a", values = [], new = -1), names = [], given = [], called = "", counts = [])) => begin(none())
 
 fn newKind(values: List<String>, new: Int) -> String
     ? "What is made here."
@@ -797,10 +840,19 @@ verify seatedAs
 fn lived(company: Company, now: Now, call: Call) -> Now
     ? "The same event, seen from everywhere."
     names = allNames(call.names, call.act.values, call.act.new, call.called, [])
-    Now.update(now, memory = Board.happen(company.board, now.memory, eventAt(company.board.page.buttons, spelled(call.act.event, call.act.values), 0), call.given), cells = eachLived(company.views, now.cells, call, names, []))
+    Now.update(now, memory = lives(company.board, now.memory, eventAt(company.board.page.buttons, spelled(call.act.event, call.act.values), 0), call), cells = eachLived(company.views, now.cells, call, names, []))
 
 verify lived
-    lived(none(), begin(none()), Call(act = Act(event = "a", values = [], new = -1), names = [], given = [], called = "")).cells => []
+    lived(none(), begin(none()), Call(act = Act(event = "a", values = [], new = -1), names = [], given = [], called = "", counts = [])).cells => []
+
+fn lives(board: Board.Board, memory: List<Machine.Memory>, event: Int, call: Call) -> List<Machine.Memory>
+    ? "Whoever checks the condition gets the counts as well."
+    match countsOf(board.page.buttons, event)
+        [] -> Board.happen(board, memory, event, call.given)
+        _ -> Board.happen(board, memory, event, List.concat(call.given, call.counts))
+
+verify lives
+    lives(Board.none(), Board.begin(Board.none()), 0, Call(act = Act(event = "a", values = [], new = -1), names = [], given = [], called = "", counts = [])) => Board.begin(Board.none())
 
 fn allNames(names: List<String>, values: List<String>, new: Int, called: String, done: List<String>) -> List<String>
     ? "Everyone in their place, the new one too."
@@ -821,10 +873,10 @@ fn eachLived(views: List<View>, cells: List<Cell>, call: Call, names: List<Strin
         [] -> List.reverse(done)
         [first, ..rest] -> match viewAt(views, first.view)
             Option.None -> List.reverse(done)
-            Option.Some(view) -> eachLived(views, rest, call, names, List.prepend(Cell.update(first, memory = Board.happen(view.board, first.memory, Option.withDefault(Map.get(view.at, spelled(call.act.event, inRoles(call.act.values, names, first, []))), -1), call.given)), done))
+            Option.Some(view) -> eachLived(views, rest, call, names, List.prepend(Cell.update(first, memory = lives(view.board, first.memory, Option.withDefault(Map.get(view.at, spelled(call.act.event, inRoles(call.act.values, names, first, []))), -1), call)), done))
 
 verify eachLived
-    eachLived([], [], Call(act = Act(event = "a", values = [], new = -1), names = [], given = [], called = ""), [], []) => []
+    eachLived([], [], Call(act = Act(event = "a", values = [], new = -1), names = [], given = [], called = "", counts = []), [], []) => []
 
 fn forgetting(views: List<View>, now: Now) -> Now
     ? "Two who can't matter to each other any more are forgotten as two, and whoever can't matter to anyone is forgotten."
@@ -912,10 +964,17 @@ fn answers(company: Company, now: Now) -> List<Machine.Seen>
     ? "What all see, then each of them, then every two. How many there are is added up here."
     match company.views
         [] -> Board.answers(company.board, now.memory)
-        _ -> added(List.concat(Board.answers(company.board, now.memory), saidBy(company.views, now.cells, [])))
+        _ -> added(everything(company, now))
 
 verify answers
     answers(none(), begin(none())) => []
+
+fn everything(company: Company, now: Now) -> List<Machine.Seen>
+    ? "Every answer from every memory, before anything is added up."
+    List.concat(Board.answers(company.board, now.memory), saidBy(company.views, now.cells, []))
+
+verify everything
+    everything(none(), begin(none())) => []
 
 fn saidBy(views: List<View>, cells: List<Cell>, done: List<Machine.Seen>) -> List<Machine.Seen>
     ? "Cell by cell."
@@ -963,12 +1022,15 @@ verify added
     added([Machine.Seen(who = "#host", label = "a", answers = ["yes"]), Machine.Seen(who = "#host", label = "a", answers = ["yes"])]) => [Machine.Seen(who = "host", label = "a", answers = ["2"])]
 
 fn counted(all: List<Machine.Seen>, done: Map<String, Int>) -> Map<String, Int>
-    ? "How often yes."
+    ? "How often yes. What has no answer anywhere is not counted at all."
     match all
         [] -> done
-        [first, ..rest] -> match Bool.and(String.startsWith(first.who, "#"), first.answers == ["yes"])
-            true -> counted(rest, Map.set(done, keyOf(first), Option.withDefault(Map.get(done, keyOf(first)), 0) + 1))
+        [first, ..rest] -> match String.startsWith(first.who, "#")
             false -> counted(rest, done)
+            true -> match first.answers
+                ["yes"] -> counted(rest, Map.set(done, keyOf(first), Option.withDefault(Map.get(done, keyOf(first)), 0) + 1))
+                ["no"] -> counted(rest, Map.set(done, keyOf(first), Option.withDefault(Map.get(done, keyOf(first)), 0)))
+                _ -> counted(rest, done)
 
 verify counted
     counted([], {}) => {}
@@ -986,12 +1048,22 @@ fn inOrder(all: List<Machine.Seen>, counts: Map<String, Int>, seen: List<String>
         [] -> List.reverse(done)
         [first, ..rest] -> match String.startsWith(first.who, "#")
             false -> inOrder(rest, counts, seen, List.prepend(first, done))
-            true -> match List.contains(seen, keyOf(first))
+            true -> match Bool.or(first.who == "#~", List.contains(seen, keyOf(first)))
                 true -> inOrder(rest, counts, seen, done)
-                false -> inOrder(rest, counts, List.prepend(keyOf(first), seen), List.prepend(Machine.Seen(who = String.replace(first.who, "#", ""), label = first.label, answers = [String.fromInt(Option.withDefault(Map.get(counts, keyOf(first)), 0))]), done))
+                false -> inOrder(rest, counts, List.prepend(keyOf(first), seen), List.prepend(Machine.Seen(who = String.replace(first.who, "#", ""), label = first.label, answers = [howOften(Map.get(counts, keyOf(first)))]), done))
 
 verify inOrder
     inOrder([], {}, [], []) => []
+
+fn howOften(count: Option<Int>) -> String
+    ? "None when it is not the time to count."
+    match count
+        Option.Some(many) -> String.fromInt(many)
+        Option.None -> "none"
+
+verify howOften
+    howOften(Option.Some(0)) => "0"
+    howOften(Option.None) => "none"
 
 fn things(company: Company, now: Now) -> List<Machine.One>
     ? "Everyone who is remembered."
@@ -1081,6 +1153,26 @@ fn letters(company: Company, now: Now, names: List<String>) -> String
 verify letters
     letters(none(), begin(none()), []) => ""
 
+fn surer(sign: String, one: Deciding, counts: List<String>) -> String
+    ? "When only a count was missing, there is nothing to wait for."
+    match Bool.and(sign == "?", Bool.and(counts != [], List.len(counts) == opensAt(one.board.page.buttons, one.event)))
+        false -> sign
+        true -> match Board.may(one.board, one.memory, one.event, counts)
+            true -> "1"
+            false -> "0"
+
+verify surer
+    surer("1", Deciding(board = Board.none(), memory = [], event = 0, me = "", you = ""), []) => "1"
+
+fn opensAt(buttons: List<Program.Button>, event: Int) -> Int
+    ? "How many things it takes."
+    match List.drop(buttons, event)
+        [] -> 0
+        [first, .._] -> List.len(first.least)
+
+verify opensAt
+    opensAt([], 0) => 0
+
 fn lit(scene: Scene, names: List<String>) -> String
     ? "What these can do now."
     letters(scene.company, scene.now, names)
@@ -1105,9 +1197,9 @@ fn letter(company: Company, now: Now, names: List<String>, act: Act) -> String
         false -> "-"
         true -> match known(now.people, atPlaces(act.values, act.new, []), names)
             Result.Err(_) -> "-"
-            Result.Ok(_) -> match deciding(company, now, Call(act = act, names = names, given = [], called = ""))
+            Result.Ok(_) -> match deciding(company, now, Call(act = act, names = names, given = [], called = "", counts = []))
                 Option.None -> "0"
-                Option.Some(one) -> Text.firstOf(List.drop(String.chars(Board.states(one.board, one.memory)), one.event))
+                Option.Some(one) -> surer(Text.firstOf(List.drop(String.chars(Board.states(one.board, one.memory)), one.event)), one, howMany(company, now, Call(act = act, names = names, given = [], called = "", counts = [])))
 
 verify letter
     letter(none(), begin(none()), ["Ola"], Act(event = "come", values = ["else__U"], new = 0)) => "-"

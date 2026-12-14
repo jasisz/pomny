@@ -2,7 +2,7 @@ module Reader
     intent =
         "A .pomny file in, checked events, conditions and questions out. Nothing here knows about memory."
         "What the engine can't do yet is refused."
-    exposes [bindsThing, aboutThing, openPick, Draft, Happening, Query, Need, Check, Found, read, readAs, meets, anyOther, allIn, nothing, inLine, named, walk, firstOf, numbery]
+    exposes [readByName, countLabel, bindsThing, aboutThing, openPick, Draft, Happening, Query, Need, Check, Found, read, readAs, meets, anyOther, allIn, nothing, inLine, named, walk, firstOf, numbery]
     depends [Text, Grammar, Worth]
     effects []
 
@@ -31,6 +31,7 @@ record Need
     plain: Grammar.Expr
     checks: List<Check>
     words: List<String>
+    counts: List<Grammar.Expr>
 
 record Found
     draft: Draft
@@ -48,16 +49,30 @@ verify read
     read("kind A") => Result.Err("nobody asks anything, so there is nothing to remember; add an 'ask'")
 
 fn readAs(source: String, cast: List<Grammar.Kind>) -> Result<Found, String>
-    ? "Kinds first, then events, then everything else. Cast: who plays those who can come, when they can meet."
+    ? "Cast: who plays those who can come, when they can meet."
+    readWith(source, cast, false)
+
+fn readByName(source: String, all: List<Grammar.Kind>) -> Result<Found, String>
+    ? "The same, when these are all who will ever come. For the judge."
+    readWith(source, all, true)
+
+verify readByName
+    readByName("happen a", []) => readAs("happen a", [])
+
+fn readWith(source: String, cast: List<Grammar.Kind>, byName: Bool) -> Result<Found, String>
+    ? "Kinds first, then events, then everything else."
     all = Text.lines(source)?
     kinds = declare(all, "kind", nothing())?
     events = playedBy(together(declare(all, "happen", kinds)?), cast)?
-    draft = declare(all, "", events)?
+    draft = declare(all, "", Draft.update(events, book = Grammar.Book.update(events.book, everyone = byName)))?
     so = checked(draft)?
     happenings = everything(so.book.kinds, so.book.events, [])
     needs = guards(so, happenings, [])?
-    queries = questions(so, so.asks, [])?
+    queries = countsAsked(so, happenings, questions(so, so.asks, [])?)?
     Result.Ok(Found(draft = so, happenings = happenings, needs = needs, queries = queries))
+
+verify readWith
+    readWith("happen a", [], false) => readAs("happen a", [])
 
 verify readAs
     readAs("kind U\nhappen\n    come new U\n    wave U to:U\nask you : wave ever", []) => Result.Err("somebody has to play those who come")
@@ -112,7 +127,7 @@ verify castIn
 
 fn nothing() -> Draft
     ? "Before the first line."
-    Draft(book = Grammar.Book(kinds = [], events = [], words = [], endings = [], people = [], thing = "", maker = "", comers = []), apart = "", sync = "", asks = [])
+    Draft(book = Grammar.Book(kinds = [], events = [], words = [], endings = [], people = [], thing = "", maker = "", comers = [], everyone = false), apart = "", sync = "", asks = [])
 
 verify nothing
     nothing().asks => []
@@ -697,11 +712,11 @@ verify guards
 fn guard(draft: Draft, one: Happening) -> Result<Need, String>
     ? "Somebody else's is not ours to know."
     match Bool.and(Grammar.meeting(draft.book), anyOther(one.values))
-        true -> Result.Ok(Need(plain = Grammar.Expr.Known(true), checks = [], words = []))
+        true -> Result.Ok(Need(plain = Grammar.Expr.Known(true), checks = [], words = [], counts = []))
         false -> guarded(draft, one)
 
 verify guard
-    guard(nothing(), Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = [])) => Result.Ok(Need(plain = Grammar.Expr.Known(true), checks = [], words = []))
+    guard(nothing(), Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = [])) => Result.Ok(Need(plain = Grammar.Expr.Known(true), checks = [], words = [], counts = []))
 
 fn anyOther(values: List<String>) -> Bool
     ? "Somebody else takes part. They know themselves whether they may."
@@ -715,11 +730,11 @@ verify anyOther
 fn guarded(draft: Draft, one: Happening) -> Result<Need, String>
     ? "With everyone in it known."
     match one.event.needs
-        "" -> ending(draft, one.event, existing(draft, one, Need(plain = Grammar.Expr.Known(true), checks = [], words = [])))
+        "" -> ending(draft, one.event, existing(draft, one, Need(plain = Grammar.Expr.Known(true), checks = [], words = [], counts = [])))
         text -> ending(draft, one.event, existing(draft, one, decided(draft, one, Grammar.parse(text, draft.book, named(one.event.args, one.values)), Text.joinedWith(text))?))
 
 verify guarded
-    guarded(nothing(), Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = [])) => Result.Ok(Need(plain = Grammar.Expr.Known(true), checks = [], words = []))
+    guarded(nothing(), Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = [])) => Result.Ok(Need(plain = Grammar.Expr.Known(true), checks = [], words = [], counts = []))
 
 fn existing(draft: Draft, one: Happening, own: Need) -> Need
     ? "A thing is made once, and before that nothing happens to it. While people are apart, you can't touch what you have not heard of."
@@ -732,7 +747,7 @@ fn existing(draft: Draft, one: Happening, own: Need) -> Need
                 false -> own
 
 verify existing
-    existing(nothing(), Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = ["Ola"]), Need(plain = Grammar.Expr.Known(true), checks = [], words = [])).plain => Grammar.Expr.Known(true)
+    existing(nothing(), Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = ["Ola"]), Need(plain = Grammar.Expr.Known(true), checks = [], words = [], counts = [])).plain => Grammar.Expr.Known(true)
 
 fn allCame(book: Grammar.Book, new: Int, args: List<Grammar.Arg>, values: List<String>, own: Need) -> Need
     ? "Everyone in it has come, and whoever comes now has not."
@@ -743,7 +758,7 @@ fn allCame(book: Grammar.Book, new: Int, args: List<Grammar.Arg>, values: List<S
             true -> allCame(book, new - 1, rest, List.drop(values, 1), Need.update(own, plain = both(own.plain, Grammar.came(book.comers, first.kind, Text.firstOf(values), new == 0))))
 
 verify allCame
-    allCame(Grammar.marriage(), 0, [], [], Need(plain = Grammar.Expr.Known(true), checks = [], words = [])).words => []
+    allCame(Grammar.marriage(), 0, [], [], Need(plain = Grammar.Expr.Known(true), checks = [], words = [], counts = [])).words => []
 
 fn heard(draft: Draft) -> Grammar.Expr
     ? "I know that it was made."
@@ -769,7 +784,7 @@ fn decided(draft: Draft, one: Happening, entire: Result<Grammar.Expr, String>, t
     ? "A condition is yes or no, and whoever acts can tell which."
     match entire
         Result.Err(why) -> Result.Err(inLine(one.event.line, why))
-        Result.Ok(_) -> partly(draft, one, texts, Need(plain = Grammar.Expr.Known(true), checks = [], words = []))
+        Result.Ok(x) -> partly(draft, one, texts, Need(plain = Grammar.Expr.Known(true), checks = [], words = [], counts = countsIn(draft.book, x)))
 
 verify decided
     decided(nothing(), Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 4), values = []), Result.Err("no"), []) => Result.Err("line 4: no")
@@ -781,7 +796,7 @@ fn partly(draft: Draft, one: Happening, texts: List<String>, done: Need) -> Resu
         [first, ..rest] -> partly(draft, one, rest, spoken(split(draft, one.event, conjuncts(Grammar.parse(first, draft.book, named(one.event.args, one.values))?, []), first, done)?, List.len(done.checks), first))
 
 verify partly
-    partly(nothing(), Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 4), values = []), [], Need(plain = Grammar.Expr.Known(true), checks = [], words = [])) => Result.Ok(Need(plain = Grammar.Expr.Known(true), checks = [], words = []))
+    partly(nothing(), Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 4), values = []), [], Need(plain = Grammar.Expr.Known(true), checks = [], words = [], counts = [])) => Result.Ok(Need(plain = Grammar.Expr.Known(true), checks = [], words = [], counts = []))
 
 fn spoken(now: Need, before: Int, text: String) -> Need
     ? "A limit carries its own words."
@@ -790,7 +805,7 @@ fn spoken(now: Need, before: Int, text: String) -> Need
         false -> now
 
 verify spoken
-    spoken(Need(plain = Grammar.Expr.Known(true), checks = [], words = []), 0, "a").words => ["a"]
+    spoken(Need(plain = Grammar.Expr.Known(true), checks = [], words = [], counts = []), 0, "a").words => ["a"]
 
 fn conjuncts(x: Grammar.Expr, done: List<Grammar.Expr>) -> List<Grammar.Expr>
     ? "A and B and C, one by one."
@@ -808,27 +823,246 @@ fn split(draft: Draft, one: Grammar.Event, left: List<Grammar.Expr>, text: Strin
         [first, ..rest] -> split(draft, one, rest, text, judged(draft, one, first, text, done)?)
 
 verify split
-    split(nothing(), Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 4), [], "", Need(plain = Grammar.Expr.Known(true), checks = [], words = [])) => Result.Ok(Need(plain = Grammar.Expr.Known(true), checks = [], words = []))
+    split(nothing(), Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 4), [], "", Need(plain = Grammar.Expr.Known(true), checks = [], words = [], counts = [])) => Result.Ok(Need(plain = Grammar.Expr.Known(true), checks = [], words = [], counts = []))
 
 fn judged(draft: Draft, one: Grammar.Event, x: Grammar.Expr, text: String, done: Need) -> Result<Need, String>
     ? "One thing to meet."
-    match firstOf([uncounted(draft.book, x), trouble(draft, x, false), known(draft, x, "may '{one.name}' happen?")])
+    match firstOf([uncounted(draft.book, done.counts), trouble(draft, x, false), known(draft, x, "may '{one.name}' happen?")])
         "" -> match Grammar.yesNo(x)
-            true -> kept(draft, one, x, text, done)
+            true -> kept(draft, one, toldCounts(x, done.counts), text, done)
             false -> Result.Err("the condition of '{one.name}' must be yes or no; compare it with 'is' first")
         why -> Result.Err(why)
 
 verify judged
-    judged(nothing(), Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 4), Grammar.Expr.Known(false), "", Need(plain = Grammar.Expr.Known(true), checks = [], words = [])) => Result.Ok(Need(plain = Grammar.Expr.Known(false), checks = [], words = []))
+    judged(nothing(), Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 4), Grammar.Expr.Known(false), "", Need(plain = Grammar.Expr.Known(true), checks = [], words = [], counts = [])) => Result.Ok(Need(plain = Grammar.Expr.Known(false), checks = [], words = [], counts = []))
 
-fn uncounted(book: Grammar.Book, x: Grammar.Expr) -> String
-    ? "Nobody but the one who counts knows how many there are."
-    match Grammar.meeting(book)
-        true -> onlyCounted(walk([x], []))
-        false -> ""
+fn countsIn(book: Grammar.Book, x: Grammar.Expr) -> List<Grammar.Expr>
+    ? "Everything that has to be counted among those who come, in the order it is written."
+    match Bool.and(Grammar.meeting(book), Bool.not(book.everyone))
+        true -> onlyCounts(walk([x], []), [])
+        false -> []
+
+verify countsIn
+    countsIn(Grammar.marriage(), Grammar.Expr.Known(true)) => []
+
+fn onlyCounts(all: List<Grammar.Expr>, done: List<Grammar.Expr>) -> List<Grammar.Expr>
+    ? "Every 'number of'."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> match first
+            Grammar.Expr.Number(_) -> onlyCounts(rest, List.prepend(first, done))
+            _ -> onlyCounts(rest, done)
+
+verify onlyCounts
+    onlyCounts([Grammar.Expr.Number(Grammar.Expr.Known(true)), Grammar.Expr.Known(true)], []) => [Grammar.Expr.Number(Grammar.Expr.Known(true))]
+
+fn uncounted(book: Grammar.Book, all: List<Grammar.Expr>) -> String
+    ? "What can't be counted before something happens."
+    match all
+        [] -> ""
+        [first, ..rest] -> match firstOf([simply(walk(withoutCount(first), [])), tooManyIn(List.len(namesIn(book, walk([first], []), [])))])
+            "" -> uncounted(book, rest)
+            why -> why
 
 verify uncounted
-    uncounted(Grammar.marriage(), Grammar.Expr.Known(true)) => ""
+    uncounted(Grammar.marriage(), [Grammar.Expr.Number(Grammar.Expr.Known(true))]) => ""
+
+fn simply(all: List<Grammar.Expr>) -> String
+    ? "Counting goes once around, and nobody knows yet what comes with the event."
+    match all
+        [] -> ""
+        [first, ..rest] -> match first
+            Grammar.Expr.Number(_) -> "in a program where those who come can meet, 'number of' can't be used inside another 'number of'"
+            Grammar.Expr.Given(_) -> "in a program where those who come can meet, 'number of' can't look at a number that comes with the event"
+            _ -> simply(rest)
+
+verify simply
+    simply([Grammar.Expr.Known(true)]) => ""
+
+fn tooManyIn(many: Int) -> String
+    ? "A memory for every two, not for every three."
+    match many > 2
+        true -> "'number of' in a condition can be about two of those who come, not more"
+        false -> ""
+
+verify tooManyIn
+    tooManyIn(2) => ""
+
+fn namesIn(book: Grammar.Book, all: List<Grammar.Expr>, done: List<String>) -> List<String>
+    ? "Who of those who come it is about, each once."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> namesIn(book, rest, eachOnce(book, namesHere(first), done))
+
+verify namesIn
+    namesIn(Grammar.marriage(), [], ["Ola"]) => ["Ola"]
+
+fn eachOnce(book: Grammar.Book, names: List<String>, done: List<String>) -> List<String>
+    ? "Only those who come."
+    match names
+        [] -> done
+        [first, ..rest] -> match Bool.and(anyOfComers(book, book.comers, first), Bool.not(List.contains(done, first)))
+            true -> eachOnce(book, rest, List.prepend(first, done))
+            false -> eachOnce(book, rest, done)
+
+verify eachOnce
+    eachOnce(Grammar.marriage(), ["Ola"], []) => []
+
+fn namesHere(x: Grammar.Expr) -> List<String>
+    ? "Everything named in this piece, not deeper."
+    match x
+        Grammar.Expr.Since(all, resets) -> List.concat(boundIn(all), boundIn(resets))
+        Grammar.Expr.Still(all) -> boundIn(all)
+        Grammar.Expr.Last(picks) -> boundIn(picked(picks))
+        Grammar.Expr.Sum(_, wanted, resets, vars) -> List.concat(boundIn(List.prepend(wanted, resets)), standingFor(vars))
+        Grammar.Expr.Is(_, value) -> [value]
+        Grammar.Expr.Const(value) -> [value]
+        _ -> []
+
+verify namesHere
+    namesHere(Grammar.Expr.Const("Ola")) => ["Ola"]
+
+fn boundIn(all: List<Grammar.Match>) -> List<String>
+    ? "Whoever these events are about."
+    match all
+        [] -> []
+        [first, ..rest] -> List.concat(boundHere(first.binds), boundIn(rest))
+
+verify boundIn
+    boundIn([Grammar.Match(event = "a", binds = [(0, "Ola")])]) => ["Ola"]
+
+fn boundHere(binds: List<Tuple<Int, String>>) -> List<String>
+    ? "Place by place."
+    match binds
+        [] -> []
+        [(_, value), ..rest] -> List.prepend(value, boundHere(rest))
+
+verify boundHere
+    boundHere([(0, "Ola")]) => ["Ola"]
+
+fn standingFor(vars: List<Tuple<String, String>>) -> List<String>
+    ? "What they stand for."
+    match vars
+        [] -> []
+        [(_, value), ..rest] -> List.prepend(value, standingFor(rest))
+
+verify standingFor
+    standingFor([("U", "Ola")]) => ["Ola"]
+
+fn toldCounts(x: Grammar.Expr, counts: List<Grammar.Expr>) -> Grammar.Expr
+    ? "Whoever lets it happen counts first, and tells how many there are."
+    match counts
+        [] -> x
+        _ -> toldHere(x, counts)
+
+verify toldCounts
+    toldCounts(Grammar.Expr.Known(true), []) => Grammar.Expr.Known(true)
+
+fn toldHere(x: Grammar.Expr, counts: List<Grammar.Expr>) -> Grammar.Expr
+    ? "~0 for the first of them, ~1 for the second."
+    match x
+        Grammar.Expr.Number(_) -> Grammar.Expr.Given("~{placeIn(counts, x, 0)}")
+        Grammar.Expr.Not(one) -> Grammar.Expr.Not(toldHere(one, counts))
+        Grammar.Expr.And(one, two) -> Grammar.Expr.And(toldHere(one, counts), toldHere(two, counts))
+        Grammar.Expr.Or(one, two) -> Grammar.Expr.Or(toldHere(one, counts), toldHere(two, counts))
+        Grammar.Expr.While(one, two) -> Grammar.Expr.While(toldHere(one, counts), toldHere(two, counts))
+        Grammar.Expr.Visible(one, two) -> Grammar.Expr.Visible(toldHere(one, counts), toldHere(two, counts))
+        Grammar.Expr.Plus(one, two) -> Grammar.Expr.Plus(toldHere(one, counts), toldHere(two, counts))
+        Grammar.Expr.Minus(one, two) -> Grammar.Expr.Minus(toldHere(one, counts), toldHere(two, counts))
+        Grammar.Expr.Compare(sign, one, two, soFar) -> Grammar.Expr.Compare(sign, toldHere(one, counts), toldHere(two, counts), soFar)
+        _ -> x
+
+verify toldHere
+    toldHere(Grammar.Expr.Not(Grammar.Expr.Number(Grammar.Expr.Known(true))), [Grammar.Expr.Number(Grammar.Expr.Known(true))]) => Grammar.Expr.Not(Grammar.Expr.Given("~0"))
+
+fn placeIn(all: List<Grammar.Expr>, x: Grammar.Expr, at: Int) -> Int
+    ? "The first one like it."
+    match all
+        [] -> at
+        [first, ..rest] -> match first == x
+            true -> at
+            false -> placeIn(rest, x, at + 1)
+
+verify placeIn
+    placeIn([Grammar.Expr.Known(true), Grammar.Expr.Known(false)], Grammar.Expr.Known(false), 0) => 1
+
+fn countLabel(book: Grammar.Book, one: Happening, count: Grammar.Expr, at: Int) -> String
+    ? "Nobody sees this question. It is called by the line of the condition, which one it is there, and who it is about."
+    "{one.event.line}.{at}|{String.join(plainValues(book, one.values), ",")}|{String.join(othersThan(namesIn(book, walk([count], []), []), countedIn(count)), ",")}"
+
+verify countLabel
+    countLabel(Grammar.marriage(), Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 4), values = ["red"]), Grammar.Expr.Number(Grammar.Expr.Known(true)), 0) => "4.0|red|"
+
+fn othersThan(names: List<String>, one: String) -> List<String>
+    ? "Everyone else."
+    match names
+        [] -> []
+        [first, ..rest] -> match first == one
+            true -> othersThan(rest, one)
+            false -> List.prepend(first, othersThan(rest, one))
+
+verify othersThan
+    othersThan(["a", "b"], "a") => ["b"]
+
+fn theOne(count: Grammar.Expr) -> Grammar.Expr
+    ? "What is asked about each."
+    match count
+        Grammar.Expr.Number(inner) -> inner
+        _ -> count
+
+verify theOne
+    theOne(Grammar.Expr.Number(Grammar.Expr.Known(true))) => Grammar.Expr.Known(true)
+
+fn countedIn(count: Grammar.Expr) -> String
+    ? "Who stands for those who are counted."
+    match count
+        Grammar.Expr.Number(inner) -> Grammar.countedOne(inner)
+        _ -> ""
+
+verify countedIn
+    countedIn(Grammar.Expr.Known(true)) => ""
+
+fn plainValues(book: Grammar.Book, values: List<String>) -> List<String>
+    ? "Without those who come."
+    match values
+        [] -> []
+        [first, ..rest] -> match anyOfComers(book, book.comers, first)
+            true -> plainValues(book, rest)
+            false -> List.prepend(first, plainValues(book, rest))
+
+verify plainValues
+    plainValues(Grammar.marriage(), ["red"]) => ["red"]
+
+fn countsAsked(draft: Draft, all: List<Happening>, done: List<Query>) -> Result<List<Query>, String>
+    ? "What has to be counted before something happens is a question of its own, only that nobody hears the answer."
+    match Bool.and(Grammar.meeting(draft.book), Bool.not(draft.book.everyone))
+        false -> Result.Ok(done)
+        true -> countsOfAll(draft, all, done)
+
+verify countsAsked
+    countsAsked(nothing(), [], []) => Result.Ok([])
+
+fn countsOfAll(draft: Draft, all: List<Happening>, done: List<Query>) -> Result<List<Query>, String>
+    ? "Event by event."
+    match all
+        [] -> Result.Ok(done)
+        [first, ..rest] -> match first.event.needs
+            "" -> countsOfAll(draft, rest, done)
+            text -> countsOfAll(draft, rest, countsOf(draft, first, countsIn(draft.book, Grammar.parse(text, draft.book, named(first.event.args, first.values))?), 0, done)?)
+
+verify countsOfAll
+    countsOfAll(nothing(), [], []) => Result.Ok([])
+
+fn countsOf(draft: Draft, one: Happening, counts: List<Grammar.Expr>, at: Int, done: List<Query>) -> Result<List<Query>, String>
+    ? "Asked by the smallest cast that has everyone it is about."
+    match counts
+        [] -> Result.Ok(done)
+        [first, ..rest] -> match sameOnes(namesIn(draft.book, walk([first], []), []), playing(draft.book, draft.book.comers))
+            false -> countsOf(draft, one, rest, at + 1, done)
+            true -> countsOf(draft, one, rest, at + 1, added(Query(who = "#~", label = countLabel(draft.book, one, first, at), meaning = theOne(first), closed = Option.None), done)?)
+
+verify countsOf
+    countsOf(nothing(), Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = []), [], 0, []) => Result.Ok([])
 
 fn kept(draft: Draft, one: Grammar.Event, x: Grammar.Expr, text: String, done: Need) -> Result<Need, String>
     ? "With a number or without."
@@ -841,7 +1075,7 @@ fn kept(draft: Draft, one: Grammar.Event, x: Grammar.Expr, text: String, done: N
             false -> Result.Ok(Need.update(done, plain = both(done.plain, Worth.yes(Worth.cases(draft.book, x)))))
 
 verify kept
-    kept(nothing(), Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 4), Grammar.Expr.Known(false), "", Need(plain = Grammar.Expr.Known(true), checks = [], words = [])) => Result.Ok(Need(plain = Grammar.Expr.Known(false), checks = [], words = []))
+    kept(nothing(), Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 4), Grammar.Expr.Known(false), "", Need(plain = Grammar.Expr.Known(true), checks = [], words = [], counts = [])) => Result.Ok(Need(plain = Grammar.Expr.Known(false), checks = [], words = [], counts = []))
 
 fn compared(all: List<Worth.Case>, soFar: Bool, text: String, done: Need) -> Need
     ? "It can be settled now, or it waits for the numbers."
@@ -851,7 +1085,7 @@ fn compared(all: List<Worth.Case>, soFar: Bool, text: String, done: Need) -> Nee
         _ -> Need.update(done, plain = both(done.plain, possible(all, Grammar.Expr.Known(false))), checks = List.prepend(Check(cases = all, soFar = soFar, text = text), done.checks))
 
 verify compared
-    compared([], false, "", Need(plain = Grammar.Expr.Known(true), checks = [], words = [])).plain => Grammar.Expr.Known(false)
+    compared([], false, "", Need(plain = Grammar.Expr.Known(true), checks = [], words = [], counts = [])).plain => Grammar.Expr.Known(false)
 
 fn openOnes(all: List<Worth.Case>, done: List<Worth.Case>) -> List<Worth.Case>
     ? "The ones nobody can settle before the program runs."
@@ -1330,7 +1564,7 @@ fn ending(draft: Draft, one: Grammar.Event, own: Need) -> Result<Need, String>
             true -> Result.Ok(Need.update(own, plain = both(own.plain, Grammar.Expr.Not(Grammar.Expr.Since([Grammar.Match(event = phase, binds = [])], []))), words = List.concat(own.words, ["not {phase} ever"])))
 
 verify ending
-    ending(nothing(), Grammar.Event(name = "a", args = [], needs = "", phase = "b", line = 2), Need(plain = Grammar.Expr.Known(true), checks = [], words = [])) => Result.Err("line 2: until b: there is no such event")
+    ending(nothing(), Grammar.Event(name = "a", args = [], needs = "", phase = "b", line = 2), Need(plain = Grammar.Expr.Known(true), checks = [], words = [], counts = [])) => Result.Err("line 2: until b: there is no such event")
 
 fn questions(draft: Draft, asks: List<Text.Line>, done: List<Query>) -> Result<List<Query>, String>
     ? "Every question of every person."
@@ -1494,18 +1728,42 @@ fn askedHere(draft: Draft, new: Query, vars: List<Tuple<String, String>>, done: 
     ? "Each question belongs to the smallest cast that has everyone it is about. How many there are is asked of each of them."
     cast = playing(draft.book, draft.book.comers)
     all = everyone(draft.book, vars)
-    match firstOf([tooMany(all), onlyCounted(walk(withoutCount(new.meaning), [])), somebody(draft.book, new.meaning)])
-        "" -> match new.meaning
-            Grammar.Expr.Number(inner) -> match sameOnes(List.prepend(Grammar.countedOne(inner), all), cast)
-                true -> added(Query.update(new, who = "#" + new.who, meaning = inner), done)
-                false -> Result.Ok(done)
-            _ -> match sameOnes(all, cast)
-                true -> added(new, done)
-                false -> Result.Ok(done)
-        why -> Result.Err(why)
+    x = countLast(new.meaning)
+    match draft.book.everyone
+        true -> added(new, done)
+        false -> match firstOf([tooMany(all), onlyCounted(walk(withoutCount(x), [])), somebody(draft.book, x)])
+            "" -> match x
+                Grammar.Expr.Number(inner) -> match sameOnes(List.prepend(whoCounts(inner), all), cast)
+                    true -> added(Query.update(new, who = "#" + new.who, meaning = inner), done)
+                    false -> Result.Ok(done)
+                _ -> match sameOnes(all, cast)
+                    true -> added(new, done)
+                    false -> Result.Ok(done)
+            why -> Result.Err(why)
 
 verify askedHere
     askedHere(nothing(), Query(who = "a", label = "b", meaning = Grammar.Expr.Known(true), closed = Option.None), [], []) => added(Query(who = "a", label = "b", meaning = Grammar.Expr.Known(true), closed = Option.None), [])
+
+fn countLast(x: Grammar.Expr) -> Grammar.Expr
+    ? "Counting only while something is so: whoever is counted can look at that first."
+    match x
+        Grammar.Expr.While(inner, condition) -> match countLast(inner)
+            Grammar.Expr.Number(one) -> Grammar.Expr.Number(Grammar.Expr.While(one, condition))
+            _ -> x
+        _ -> x
+
+verify countLast
+    countLast(Grammar.Expr.While(Grammar.Expr.Number(Grammar.Expr.Known(true)), Grammar.Expr.Known(false))) => Grammar.Expr.Number(Grammar.Expr.While(Grammar.Expr.Known(true), Grammar.Expr.Known(false)))
+    countLast(Grammar.Expr.Known(true)) => Grammar.Expr.Known(true)
+
+fn whoCounts(x: Grammar.Expr) -> String
+    ? "Who stands for them, under any 'while'."
+    match x
+        Grammar.Expr.While(inner, _) -> whoCounts(inner)
+        _ -> Grammar.countedOne(x)
+
+verify whoCounts
+    whoCounts(Grammar.Expr.Known(true)) => ""
 
 fn withoutCount(x: Grammar.Expr) -> List<Grammar.Expr>
     ? "What is left when the counting at the very end is taken off."

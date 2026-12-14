@@ -30,6 +30,7 @@ record Button
     words: List<String>
     limits: List<String>
     least: List<Option<Int>>
+    counts: List<String>
     named: Bool
 
 record Asked
@@ -321,7 +322,7 @@ fn plains(needs: List<Reader.Need>, done: List<Grammar.Expr>) -> List<Grammar.Ex
         [first, ..rest] -> plains(rest, List.prepend(first.plain, done))
 
 verify plains
-    plains([Reader.Need(plain = Grammar.Expr.Known(true), checks = [], words = [])], []) => [Grammar.Expr.Known(true)]
+    plains([Reader.Need(plain = Grammar.Expr.Known(true), checks = [], words = [], counts = [])], []) => [Grammar.Expr.Known(true)]
 
 fn limitsOf(needs: List<Reader.Need>, done: List<Grammar.Expr>) -> List<Grammar.Expr>
     ? "What the limits are counted from."
@@ -686,12 +687,22 @@ verify partsOf
 fn thing(x: Grammar.Expr, sums: List<Grammar.Expr>, args: List<String>) -> Thing
     ? "Which sum, or which of the numbers given."
     match x
-        Grammar.Expr.Given(role) -> Thing.Given(placeOf(onlyOpen(args), "#" + role, 0))
+        Grammar.Expr.Given(role) -> Thing.Given(givenAt(onlyOpen(args), role))
         Grammar.Expr.Number(_) -> Thing.Number(indexOf(sums, x, 0))
         _ -> Thing.Sum(indexOf(sums, x, 0))
 
 verify thing
     thing(Grammar.Expr.Given("N"), [], ["Ola", "#N"]) => Thing.Given(0)
+
+fn givenAt(open: List<String>, role: String) -> Int
+    ? "What comes with the event is first, then what was counted."
+    match String.startsWith(role, "~")
+        true -> List.len(open) + Result.withDefault(Int.fromString(String.replace(role, "~", "")), 0)
+        false -> placeOf(open, "#" + role, 0)
+
+verify givenAt
+    givenAt(["#N"], "N") => 0
+    givenAt(["#N"], "~1") => 2
 
 fn onlyOpen(values: List<String>) -> List<String>
     ? "Only the numbers nobody knows yet."
@@ -1222,10 +1233,28 @@ fn buttons(draft: Reader.Draft, all: List<Reader.Happening>, needs: List<Reader.
         [] -> List.reverse(done)
         [first, ..rest] -> match needs
             [] -> List.reverse(done)
-            [need, ..others] -> buttons(draft, rest, others, List.prepend(Button(name = String.join(List.prepend(first.event.name, withoutNew(draft, first)), " "), who = doer(draft, first), needs = first.event.needs, words = need.words, limits = limitTexts(need.checks), least = smallest(draft, first.event.args), named = canName(draft, first, smallest(draft, first.event.args))), done))
+            [need, ..others] -> buttons(draft, rest, others, List.prepend(Button(name = String.join(List.prepend(first.event.name, withoutNew(draft, first)), " "), who = doer(draft, first), needs = first.event.needs, words = need.words, limits = limitTexts(need.checks), least = List.concat(smallest(draft, first.event.args), anyNumber(need.counts)), counts = countsTold(draft.book, first, need.counts, 0), named = canName(draft, first, smallest(draft, first.event.args))), done))
 
 verify buttons
     buttons(Reader.nothing(), [], [], []) => []
+
+fn anyNumber(counts: List<Grammar.Expr>) -> List<Option<Int>>
+    ? "How many there are comes after everything else, and can be 0."
+    match counts
+        [] -> []
+        [_, ..rest] -> List.prepend(Option.Some(0), anyNumber(rest))
+
+verify anyNumber
+    anyNumber([Grammar.Expr.Known(true)]) => [Option.Some(0)]
+
+fn countsTold(book: Grammar.Book, one: Reader.Happening, counts: List<Grammar.Expr>, at: Int) -> List<String>
+    ? "What to ask before it happens."
+    match counts
+        [] -> []
+        [first, ..rest] -> List.prepend(Reader.countLabel(book, one, first, at), countsTold(book, one, rest, at + 1))
+
+verify countsTold
+    countsTold(Reader.nothing().book, Reader.Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = []), [], 0) => []
 
 fn canName(draft: Reader.Draft, one: Reader.Happening, least: List<Option<Int>>) -> Bool
     ? "Whoever is made here can be given a name, unless a text comes along: nobody could tell the two apart."
