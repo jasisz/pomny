@@ -27,6 +27,7 @@ dl{margin:0;display:grid;gap:8px}dl div{display:flex;justify-content:space-betwe
 #board.rows{width:min(100%,330px);gap:2px;padding:10px;border-radius:20px}#board .full{background:light-dark(#dbe6fd,#2b3d66)}#board .pI{background:#35b8c9}#board .pO{background:var(--yes)}#board .pT{background:#9b6bdf}#board .pS{background:#4cb571}#board .pZ{background:#e2605e}#board .pJ{background:#e98fc0}#board .pL{background:#f09a42}
 #how{text-align:center;max-width:44ch}#keys{display:flex;gap:8px}#keys button{background:#fff;color:#1b2540;min-width:48px}
 #kept h2,#past h2{font-size:16px;margin-bottom:6px}#dots,#dots span{display:flex;flex-wrap:wrap;gap:6px}#dots{gap:12px 24px;margin-top:10px}#dots i{width:11px;height:11px;border-radius:50%;background:#ffffff4d}#dots i.on{background:var(--yes);scale:1.35}
+#steps{list-style:none;margin:0;padding:0;font-size:15px}#steps li{display:grid;grid-template-columns:minmax(6em,2fr) 5fr;gap:4px 14px;padding:5px 0;border-top:1px solid #ffffff30;overflow-wrap:anywhere}#steps li.soft{display:block;color:#ffffffcc}#steps b{font-weight:600}#steps span.soft{color:#ffffffb0}#steps li>span{display:flex;flex-wrap:wrap;gap:2px 16px}#steps[hidden]{display:none}
 #past p{overflow-wrap:anywhere}#why-log{font-size:14px;margin-top:6px;color:#ffffffcc}#past div{display:flex;gap:8px;margin-top:10px}#past button{background:none;box-shadow:inset 0 0 0 1px #ffffff99}#past button:disabled{opacity:.5;cursor:default}
 @media(max-width:760px){body{display:block}}
 </style></head>
@@ -44,7 +45,7 @@ dl{margin:0;display:grid;gap:8px}dl div{display:flex;justify-content:space-betwe
 <div id="play" hidden><div id="board" role="img"></div><p id="how" role="status"></p><div id="keys"></div></div>
 <div id="all" class="acts"></div>
 <div id="kept"><h2>What Pomny remembers</h2><p id="where"></p><div id="dots" aria-hidden="true"></div></div>
-<div id="past"><h2>What really happened</h2><p id="log"></p><p id="why-log">The page keeps this list so you can take things back. Pomny does not need it.</p><div><button id="back">Take back</button><button id="again">Start over</button><button id="link">Copy link</button></div></div>
+<div id="past"><h2>What really happened</h2><p id="log"></p><ol id="steps" hidden></ol><p id="why-log">The page keeps this list so you can take things back. Pomny does not need it.</p><div><button id="back">Take back</button><button id="again">Start over</button><button id="link">Copy link</button></div></div>
 </section>
 <script>
 {
@@ -52,23 +53,27 @@ const examples=/*EXAMPLES*/, wasm="/*WASM*/"
 const $=i=>document.getElementById(i), el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e}
 // The engine runs aside, so a program that is too big can be stopped.
 const aside=URL.createObjectURL(new Blob([`
-let x,game,text,before=[],reached
+let x,game,text,before=[],reached,steps=[],last
 const put=s=>{const b=new TextEncoder().encode(s),lack=b.length-x.memory.buffer.byteLength;if(lack>0)x.__rt_memory_grow(Math.ceil(lack/65536));new Uint8Array(x.memory.buffer).set(b);return x.__rt_string_from_lm(b.length)}
 const get=s=>{const n=x.__rt_string_to_lm(s);return new TextDecoder().decode(new Uint8Array(x.memory.buffer,0,n))}
+// What each of the last things changed: who can be told something else than before.
+const answers=view=>{const [,,,,sizes,...rest]=view.split("\\n");return new Map(rest.slice(+sizes.split(" ")[0]).map(l=>{const [who,text,...can]=l.split("\\t");return[who+"\\t"+text,can.join(" or ")]}))}
+const empty=a=>!a||/^(no|none|0)$/.test(a),changed=(a,b)=>[...new Set([...a.keys(),...b.keys()])].filter(k=>a.get(k)!=b.get(k)&&!(empty(a.get(k))&&empty(b.get(k))&&(!a.has(k)||!b.has(k)))).map(k=>[...k.split("\\t"),b.get(k)??"none"])
 // Plays everything from the start. What can't happen any more ends it.
 onmessage=async ({data})=>{try{
   x??=(await WebAssembly.instantiate(await WebAssembly.compile(Uint8Array.from(atob(data.wasm),c=>c.charCodeAt(0))),{aver:{console_print(){},disk_read_text(){}}})).exports
   postMessage({id:data.id,ready:1})
-  if(text!==data.text){text=data.text;game=x.open(put(text));before=[];reached=x.start(game)}
+  if(text!==data.text){text=data.text;game=x.open(put(text));before=[];reached=x.start(game);last=answers(get(x.view(game,reached)));steps=[]}
   const names=get(x.names(game)),buttons=names.split("\\n").filter(l=>l.startsWith("button ")).map(l=>l.split("|")[1]),past=[]
   // The same story with something added goes on from where it was.
   const goesOn=before.length<=data.past.length&&before.every((e,i)=>e==JSON.stringify(data.past[i]));let m=goesOn?reached:x.start(game)
+  if(!goesOn){steps=[];last=answers(get(x.view(game,m)))}
   if(goesOn)past.push(...data.past.slice(0,before.length))
-  for(const [name,thing,given] of data.past.slice(past.length)){const i=buttons.indexOf(name),e=[i,...thing?[thing]:[],...given].join("\\t");if(i<0||!x.may(game,m,put(e)))break;m=x.happen(game,m,put(e));past.push([name,thing,given])}
+  for(const [name,thing,given] of data.past.slice(past.length)){const i=buttons.indexOf(name),e=[i,...thing?[thing]:[],...given].join("\\t");if(i<0||!x.may(game,m,put(e)))break;m=x.happen(game,m,put(e));past.push([name,thing,given]);if(past.length<data.past.length-12)steps.push(null);else{const next=answers(get(x.view(game,m)));steps.push(past.length<data.past.length-11?null:changed(last,next));last=next}}
   before=past.map(e=>JSON.stringify(e));reached=m
-  postMessage({id:data.id,names,first:get(x.view(game,x.start(game))),view:get(x.view(game,m)),past})
+  postMessage({id:data.id,names,first:get(x.view(game,x.start(game))),view:get(x.view(game,m)),past,steps:steps.slice(-12)})
 }catch(e){postMessage({id:data.id,broken:String(e)})}}`],{type:"text/javascript"}))
-let worker,clock,id=0,now=null,past=[],asked="",focus=""
+let worker,clock,id=0,now=null,past=[],steps=[],asked="",focus=""
 // A changed program gets the same events again, as far as they can still happen.
 function run(text,story){
   id++;asked=text;clearTimeout(clock);if(worker?.busy){worker.terminate();worker=null}
@@ -86,7 +91,7 @@ function answer(m){
     if(k=="person")p.people.push(v);if(k=="ask")p.asks.push({who:a,text:v.slice(a.length+1)});if(k=="button")p.buttons.push({who:a||p.people.find(w=>w==b.split(" ")[1])||"",name:b,least:c?c.split(" "):[],needs:d.join("|")});if(k=="situations")p.count=v.split(" ").map(Number)}
   now={...p,never:m.first.split("\n")[3],at:at.split(" ").map(Number),numbers:numbers?numbers.split(" "):[],texts:texts?texts.split("\t"):[],states,
     pairs,later,things:rest.slice(0,count).map(x=>{const [name,,states,...more]=x.split("\t");return{name,states,others:more.flatMap((w,i)=>i%2?[]:[{name:w,states:more[i+1]}])}}),told:new Map(rest.slice(count).map(x=>{const [who,text,...can]=x.split("\t");return[who+"\t"+text,can]}))}
-  past=m.past;$("why").textContent="";$("why").className="";$("stage").className="";mark(0);draw()
+  past=m.past;steps=m.steps;$("why").textContent="";$("why").className="";$("stage").className="";mark(0);draw()
 }
 function wrong(why){$("why").className="";$("why").textContent=why[0].toUpperCase()+why.slice(1);$("stage").className=now?"old":"";mark(+(/^line (\d+)/.exec(why)?.[1]??0))}
 const replay=story=>run(asked,story)
@@ -131,7 +136,12 @@ function draw(){
   if(past.length){if(parts.length==1)list.push(`which of the ${parts[0].n} situations this is`);if(parts.length>1)list.push(`which situation this is, for each of the ${parts.length} parts that have nothing to do with each other`);if(now.things.length)list.push(count(now.things.length,"thing"));if(now.pairs)list.push(count(now.pairs,"pair"));if(now.later)list.push("something for those yet to come");if(now.numbers.length)list.push(count(now.numbers.length,"number")+(now.numbers.length>12?"":` (${now.numbers.join(", ")})`));if(now.texts.length)list.push(`${count(now.texts.length,"text")} (${now.texts.map(t=>`“${t}”`).join(", ")})`)}
   const said=list.join(", ");$("where").textContent=!past.length?"Nothing, it is all as at the start.":said?said[0].toUpperCase()+said.slice(1)+". Nothing else.":"Nothing."
   $("dots").replaceChildren(...(parts.reduce((a,p)=>a+p.n,0)>400?[]:parts.map(p=>{const e=el("span");e.append(...Array.from({length:p.n},(_,i)=>el("i",null,i==p.at?"on":"")));return e})))
-  $("log").textContent=(past.length>40?`${past.length-40} things, and then: `:"")+past.slice(-40).map(told).join(", ")||"Nothing yet.";$("back").disabled=$("again").disabled=!past.length
+  const game=field||!past.length;$("log").hidden=!game;$("steps").hidden=game
+  if(game)$("log").textContent=(past.length>40?`${past.length-40} things, and then: `:"")+past.slice(-40).map(told).join(", ")||"Nothing yet."
+  else{const from=past.length-steps.length,many=now.people.filter(w=>w!="@").length+now.things.length>1
+    $("steps").replaceChildren(...from?[el("li",`${from} thing${from>1?"s":""}, and then:`,"soft")]:[],...steps.map((all,i)=>{const r=el("li"),c=el("span");r.append(el("b",told(past[from+i])),c)
+      c.append(...(all??[]).slice(0,5).map(([who,text,a])=>el("span",`${many&&who?who+": ":""}${text} = ${a=="none"?"gone":a}`)));if(all?.length>5)c.append(el("span",`and ${all.length-5} more`));if(all&&!all.length)c.append(el("span","no answer changed","soft"));return r}))}
+  $("back").disabled=$("again").disabled=!past.length
   if(focus)[...document.querySelectorAll("[data-i]")].find(e=>e.dataset.i==focus)?.focus();focus="";tried=null
   if(field)goOn()
 }
