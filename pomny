@@ -1,10 +1,16 @@
 #!/bin/sh
 # ./pomny demo robot. Needs aver in PATH, or AVER=path/to/aver.
-cd "$(dirname "$0")" || exit 1
+# ./pomny build makes a native program first, through Rust. It is many times faster, and needs cargo.
+set -e
+cd "$(dirname "$0")"
 aver=${AVER:-aver}
-# WebAssembly is a few times faster, but not every aver is built with it.
-case $("$aver" run nothing.av --wasm-gc </dev/null 2>&1) in
-  *"features wasm"*) fast= ;;
-  *) fast=--wasm-gc ;;
-esac
-exec "$aver" run aver/pomny.av --module-root aver $fast -- "$@"
+native=build/native/target/release/pomny
+if [ "$*" = build ]; then
+  "$aver" compile aver/pomny.av --module-root aver --target rust --name pomny -o build/native
+  exec cargo build --release --manifest-path build/native/Cargo.toml --target-dir build/native/target
+fi
+# An old one is not used after the engine has changed.
+if [ -x "$native" ] && [ -z "$(find aver -name '*.av' -newer "$native")" ]; then
+  exec "$native" "$@"
+fi
+exec "$aver" run aver/pomny.av --module-root aver -- "$@"

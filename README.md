@@ -347,7 +347,7 @@ You need [Aver](https://github.com/jasisz/aver) 0.39 or later. Run these from th
 ./pomny situations program.pomny
 ```
 
-Bigger programs take a while to start this way: about fifteen seconds for checkers and half a minute for `chat_offline`. An Aver built without WebAssembly works too, but most of them start a few times slower. In the browser the same engine is much faster.
+Bigger programs take a while to start this way. With Rust installed, `./pomny build` turns the engine into a native program in about a minute, and from then on the same commands use it. Checkers start in three seconds then instead of eighty, and `chat_offline` in one instead of twenty.
 
 A second, slow implementation in `aver/judge.av` keeps every event and tries every order. The tests compare the engine's answers with it, on random programs and on the examples. The judge does not know how to keep a pair. When things made with `new` can meet, it gets the same text with three names written out for each such kind, and the two must allow the same events and give the same answers. The random programs have no such pairs, only the examples do:
 
