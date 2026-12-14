@@ -2,13 +2,13 @@ module Web
     intent =
         "What the page talks to: open a program, let things happen, look at what everyone sees."
         "The page holds the program and the memory, and never looks inside."
-    exposes [Game, main, open, openUpTo, start, happen, may, names, view]
-    depends [Board, Machine, Program]
+    exposes [texts, Game, main, open, openUpTo, start, happen, may, names, view]
+    depends [Board, Company, Machine, Program]
     effects [Console.print, Disk.readText]
 
 record Game
     why: String
-    board: Board.Board
+    board: Company.Company
 
 fn main() -> Unit
     ? "Not used by the page. It says what is in program.pomny."
@@ -24,35 +24,35 @@ verify open
 
 fn openUpTo(text: String, most: Int) -> Game
     ? "The same, giving up when a part has too many situations to look through."
-    match Board.open(text, most)
-        Result.Err(why) -> Game(why = why, board = Board.none())
+    match Company.open(text, most)
+        Result.Err(why) -> Game(why = why, board = Company.none())
         Result.Ok(board) -> Game(why = "", board = board)
 
 verify openUpTo
     openUpTo("happen a\nask you : a ever", 1).why => "this program has more than 1 different situations; that is too many for this version"
     openUpTo("happen a\nask you : a ever", 2).why => ""
 
-fn start(game: Game) -> List<Machine.Memory>
+fn start(game: Game) -> Company.Now
     ? "Before anything happened."
-    Board.begin(game.board)
+    Company.begin(game.board)
 
 verify start
-    Board.places(start(open(""))) => [0]
+    start(open("")) => Company.begin(Company.none())
 
-fn happen(game: Game, memory: List<Machine.Memory>, event: String) -> List<Machine.Memory>
+fn happen(game: Game, memory: Company.Now, event: String) -> Company.Now
     ? "The number of the event, then the name of the thing it happens to, then what comes with it. Tabs in between."
     match String.split(event, "\t")
         [] -> memory
-        [first, ..rest] -> Board.happen(game.board, memory, number(first), rest)
+        [first, ..rest] -> Company.happen(game.board, memory, number(first), rest)
 
 verify happen
     happen(open(""), start(open("")), "0") => start(open(""))
 
-fn may(game: Game, memory: List<Machine.Memory>, event: String) -> Bool
+fn may(game: Game, memory: Company.Now, event: String) -> Bool
     ? "Written the same way."
     match String.split(event, "\t")
         [] -> false
-        [first, ..rest] -> Board.may(game.board, memory, number(first), rest)
+        [first, ..rest] -> Company.may(game.board, memory, number(first), rest)
 
 verify may
     may(open(""), start(open("")), "0") => false
@@ -67,7 +67,7 @@ verify number
 fn names(game: Game) -> String
     ? "Everything that stays the same: people, questions and buttons, one on a line."
     match game.why
-        "" -> String.join(List.concat(people(game.board.page.people), List.concat(asks(game.board.page.asked), List.concat(buttons(game.board.page.buttons), ["situations {spaced(Board.sizes(game.board))}"]))), "\n")
+        "" -> String.join(List.concat(people(game.board.page.people), List.concat(asks(game.board.page.asked), List.concat(buttons(game.board.page.buttons), ["situations {spaced(Board.sizes(game.board.board))}"]))), "\n")
         why -> "error " + why
 
 verify names
@@ -135,21 +135,53 @@ fn texts(all: List<Int>) -> List<String>
 verify texts
     texts([1]) => ["1"]
 
-fn view(game: Game, memory: List<Machine.Memory>) -> String
+fn view(game: Game, memory: Company.Now) -> String
     ? "Which situation it is, the numbers and the texts kept, what may happen, every thing on a line of its own, and the answers. Tabs in between."
-    String.join(List.concat([spaced(Board.places(memory)), spaced(Board.numbersKept(memory)), String.join(Board.textsKept(memory), "\t"), Board.states(game.board, memory), String.fromInt(List.len(Board.things(memory)))], List.concat(things(game, memory, Board.things(memory)), told(Board.answers(game.board, memory)))), "\n")
+    String.join(List.concat([spaced(Board.places(memory.memory)), spaced(Board.numbersKept(Company.allMemories(memory))), String.join(Board.textsKept(Company.allMemories(memory)), "\t"), Company.letters(game.board, memory, []), counts(game, memory)], List.concat(things(game, memory, Company.things(game.board, memory)), told(Company.answers(game.board, memory)))), "\n")
 
 verify view
     view(open(""), start(open(""))) => "0\n\n\n\n0"
 
-fn things(game: Game, memory: List<Machine.Memory>, left: List<Machine.One>) -> List<String>
+fn things(game: Game, memory: Company.Now, left: List<Machine.One>) -> List<String>
     ? "Its name, its situation and what may happen to it."
     match left
         [] -> []
-        [first, ..rest] -> List.prepend("{first.name}\t{first.at}\t{Board.thingStates(game.board, memory, first)}", things(game, memory, rest))
+        [first, ..rest] -> List.prepend("{first.name}\t{first.at}\t{lettersFor(game, memory, first)}", things(game, memory, rest))
 
 verify things
     things(open(""), start(open("")), []) => []
+
+fn counts(game: Game, memory: Company.Now) -> String
+    ? "How many things there are. When they can meet, how many pairs as well, and 1 if those yet to come will have to know something."
+    count = List.len(Company.things(game.board, memory))
+    match game.board.views
+        [] -> "{count}"
+        _ -> match Company.waiting(game.board, memory)
+            true -> "{count} {Company.pairs(memory)} 1"
+            false -> "{count} {Company.pairs(memory)} 0"
+
+verify counts
+    counts(open(""), start(open(""))) => "0"
+
+fn lettersFor(game: Game, memory: Company.Now, one: Machine.One) -> String
+    ? "What may happen to it, and after that to it and each of the others."
+    match game.board.views
+        [] -> Board.thingStates(game.board.board, memory.memory, one)
+        _ -> String.join(List.prepend(Company.letters(game.board, memory, [one.name]), withOthers(game.board, memory, one.name, memory.people)), "\t")
+
+verify lettersFor
+    lettersFor(open(""), start(open("")), Machine.One(name = "n1", at = 0, numbers = [], texts = [])) => ""
+
+fn withOthers(company: Company.Company, memory: Company.Now, name: String, left: List<Company.Person>) -> List<String>
+    ? "Their name, and the letters."
+    match left
+        [] -> []
+        [first, ..rest] -> match first.name == name
+            true -> withOthers(company, memory, name, rest)
+            false -> List.prepend(first.name, List.prepend(Company.letters(company, memory, [name, first.name]), withOthers(company, memory, name, rest)))
+
+verify withOthers
+    withOthers(Company.none(), Company.begin(Company.none()), "Ola", [Company.Person(name = "Ola", kind = "U")]) => []
 
 fn told(all: List<Machine.Seen>) -> List<String>
     ? "Who asks, what, and everything the answer can be."

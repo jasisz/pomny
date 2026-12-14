@@ -2,7 +2,7 @@ module Grammar
     intent =
         "What an expression means: words are replaced by what they stand for, endings too."
         "What is left speaks of events only."
-    exposes [Comer, isComer, isOther, countedOne, madeBy, meeting, cameHere, wasMade, aware, argsOf, kindAt, leastOf, Kind, Arg, Event, Held, Piece, Meaning, Book, Match, Pick, Expr, Here, parse, whole, possible, numeric, definition, eventNamed, kindNamed, position, sameShape, show, yesNo, isKind, marriage]
+    exposes [Comer, isComer, isOther, countedOne, madeBy, meeting, came, wasMade, aware, argsOf, kindAt, leastOf, Kind, Arg, Event, Held, Piece, Meaning, Book, Match, Pick, Expr, Here, parse, whole, possible, numeric, definition, eventNamed, kindNamed, position, sameShape, show, yesNo, isKind, marriage]
     depends [Text]
     effects []
 
@@ -484,7 +484,7 @@ verify roleNames
 fn cameAnd(at: Here, role: String, kind: String, one: String, rest: List<String>) -> Result<Got, String>
     ? "Whoever is counted has come."
     got = either(Here.update(at, counting = true, vars = List.prepend((role, one), at.vars)), rest)?
-    Result.Ok(Got(found = Expr.Number(Expr.And(cameHere(at.book, kind, one), condition(got.found)?)), rest = got.rest))
+    Result.Ok(Got(found = Expr.Number(Expr.And(came(at.book.comers, kind, one, false), condition(got.found)?)), rest = got.rest))
 
 verify cameAnd
     cameAnd(here("a"), "U", "U", "Ola", ["marry", "ever"]) => Result.Ok(Got(found = Expr.Number(Expr.And(Expr.Known(false), Expr.Since([Match(event = "marry", binds = [])], []))), rest = []))
@@ -539,23 +539,18 @@ fn makerOf(all: List<Comer>, kind: String) -> String
 verify makerOf
     makerOf([Comer(kind = "U", maker = "come", place = 0)], "U") => "come"
 
-fn cameHere(book: Book, kind: String, name: String) -> Expr
-    ? "This one has come."
-    came(book.comers, kind, name)
-
-verify cameHere
-    cameHere(marriage(), "U", "Ola") => Expr.Known(false)
-
-fn came(all: List<Comer>, kind: String, name: String) -> Expr
-    ? "Their event has been."
+fn came(all: List<Comer>, kind: String, name: String, yet: Bool) -> Expr
+    ? "This one has come, or has yet to."
     match all
         [] -> Expr.Known(false)
         [first, ..rest] -> match first.kind == kind
-            true -> Expr.Since([Match(event = first.maker, binds = [(first.place, name)])], [])
-            false -> came(rest, kind, name)
+            false -> came(rest, kind, name, yet)
+            true -> match yet
+                true -> Expr.Not(came(all, kind, name, false))
+                false -> Expr.Since([Match(event = first.maker, binds = [(first.place, name)])], [])
 
 verify came
-    came([Comer(kind = "U", maker = "come", place = 0)], "U", "Ola") => Expr.Since([Match(event = "come", binds = [(0, "Ola")])], [])
+    came([Comer(kind = "U", maker = "come", place = 0)], "U", "Ola", false) => Expr.Since([Match(event = "come", binds = [(0, "Ola")])], [])
 
 fn madeBy(all: List<Comer>, event: String) -> Int
     ? "Which argument of this event is the new one; -1 when nobody is new."
