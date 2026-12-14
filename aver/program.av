@@ -126,7 +126,7 @@ fn pageWith(found: Reader.Found, places: Places) -> Result<Page, String>
     ? "Find what is added up and what lies ahead, then ask about all of it. Facts that already have a place keep it."
     sums = atoms(Reader.walk(List.concat(meanings(found.queries), limitsOf(found.needs)), []), true, [])
     aheads = atoms(Reader.walk(meanings(found.queries), []), false, [])
-    all = efforts(found.draft, found.happenings, found.needs, sums)?
+    all = efforts(found.draft, found.happenings, found.needs, sums, [])?
     _sure = watched(found.draft, all, all)?
     written(found, sums, aheads, all, places)
 
@@ -144,7 +144,7 @@ fn written(found: Reader.Found, sums: List<Grammar.Expr>, aheads: List<Grammar.E
     words = built(wordsOf(extra), known, [])?
     conditions = built(plains(found.needs), words.places, [])?
     done = acts(draft, found.happenings, conditions.words, conditions.places.at, conditions.places.names, [])
-    Result.Ok(Page(program = Lives.Program(people = people, places = List.len(conditions.places.at), acts = done.acts, asked = posing(extra, words.words)), buttons = buttons(draft, found.happenings, found.needs), asked = labels(draft, tasks), moves = moves(all, sight), people = shown(draft, found.queries), aheads = eventsOf(aheads, found.happenings), apart = draft.apart != "", own = ownSums(sums, 0), sums = List.len(sums), flags = flags, book = draft.book, places = conditions.places, added = sums))
+    Result.Ok(Page(program = Lives.Program(people = people, places = List.len(conditions.places.at), acts = done.acts, asked = posing(extra, words.words, [])), buttons = buttons(draft, found.happenings, found.needs), asked = labels(draft, tasks), moves = moves(all, sight), people = shown(draft, found.queries), aheads = eventsOf(aheads, found.happenings), apart = draft.apart != "", own = ownSums(sums, 0), sums = List.len(sums), flags = flags, book = draft.book, places = conditions.places, added = sums))
 
 verify written
     written(Reader.Found(draft = Reader.nothing(), happenings = [], needs = [], queries = []), [], [], [], Places(at = [], names = [])) => page(Reader.Found(draft = Reader.nothing(), happenings = [], needs = [], queries = []))
@@ -283,36 +283,36 @@ fn inTerms(terms: List<Worth.Term>) -> List<Grammar.Expr>
 verify inTerms
     inTerms([]) => []
 
-fn efforts(draft: Reader.Draft, all: List<Reader.Happening>, needs: List<Reader.Need>, sums: List<Grammar.Expr>) -> Result<List<Effort>, String>
+fn efforts(draft: Reader.Draft, all: List<Reader.Happening>, needs: List<Reader.Need>, sums: List<Grammar.Expr>, done: List<Effort>) -> Result<List<Effort>, String>
     ? "For every event: its limits, and what it adds to each sum."
     match all
-        [] -> Result.Ok([])
+        [] -> Result.Ok(List.reverse(done))
         [first, ..rest] -> match needs
-            [] -> Result.Ok([])
-            [need, ..others] -> Result.Ok(List.prepend(Effort(happening = first, checks = need.checks, weights = weights(draft, first, sums, 0)?), efforts(draft, rest, others, sums)?))
+            [] -> Result.Ok(List.reverse(done))
+            [need, ..others] -> efforts(draft, rest, others, sums, List.prepend(Effort(happening = first, checks = need.checks, weights = weights(draft, first, sums, 0, [])?), done))
 
 verify efforts
-    efforts(Reader.nothing(), [], [], []) => Result.Ok([])
+    efforts(Reader.nothing(), [], [], [], []) => Result.Ok([])
 
-fn weights(draft: Reader.Draft, one: Reader.Happening, sums: List<Grammar.Expr>, at: Int) -> Result<List<Weight>, String>
+fn weights(draft: Reader.Draft, one: Reader.Happening, sums: List<Grammar.Expr>, at: Int, done: List<Weight>) -> Result<List<Weight>, String>
     ? "Only the sums this event belongs to."
     match sums
-        [] -> Result.Ok([])
+        [] -> Result.Ok(List.reverse(done))
         [first, ..rest] -> match first
-            Grammar.Expr.Sum(text, wanted, _, vars) -> weighed(weight(draft, one, text, wanted, vars)?, at, text, weights(draft, one, rest, at + 1)?)
-            _ -> weights(draft, one, rest, at + 1)
+            Grammar.Expr.Sum(text, wanted, _, vars) -> weights(draft, one, rest, at + 1, weighed(weight(draft, one, text, wanted, vars)?, at, text, done))
+            _ -> weights(draft, one, rest, at + 1, done)
 
 verify weights
-    weights(Reader.nothing(), Reader.Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = []), [], 0) => Result.Ok([])
+    weights(Reader.nothing(), Reader.Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = []), [], 0, []) => Result.Ok([])
 
-fn weighed(cases: List<Worth.Case>, at: Int, text: String, rest: List<Weight>) -> Result<List<Weight>, String>
+fn weighed(cases: List<Worth.Case>, at: Int, text: String, done: List<Weight>) -> List<Weight>
     ? "Nothing to add, nothing to write down."
     match cases
-        [] -> Result.Ok(rest)
-        _ -> Result.Ok(List.prepend(Weight(sum = at, text = text, cases = cases), rest))
+        [] -> done
+        _ -> List.prepend(Weight(sum = at, text = text, cases = cases), done)
 
 verify weighed
-    weighed([], 0, "", []) => Result.Ok([])
+    weighed([], 0, "", []) => []
 
 fn weight(draft: Reader.Draft, one: Reader.Happening, text: String, wanted: Grammar.Match, vars: List<Tuple<String, String>>) -> Result<List<Worth.Case>, String>
     ? "How much this one event adds."
@@ -1122,23 +1122,23 @@ fn picked(one: Reader.Happening, picks: List<Grammar.Pick>) -> String
 verify picked
     picked(Reader.Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = ["x"]), [Grammar.Pick(event = "a", binds = [], place = 0)]) => "x"
 
-fn posing(tasks: List<Task>, words: List<Lives.Word>) -> List<Lives.Question>
+fn posing(tasks: List<Task>, words: List<Lives.Word>, done: List<Lives.Question>) -> List<Lives.Question>
     ? "The questions for the engine."
     match tasks
-        [] -> []
-        [one, ..rest] -> List.concat(posed(one.who, List.take(words, List.len(one.words))), posing(rest, List.drop(words, List.len(one.words))))
+        [] -> List.reverse(done)
+        [one, ..rest] -> posing(rest, List.drop(words, List.len(one.words)), posed(one.who, List.take(words, List.len(one.words)), done))
 
 verify posing
-    posing([], []) => []
+    posing([], [], []) => []
 
-fn posed(who: Lives.Who, words: List<Lives.Word>) -> List<Lives.Question>
+fn posed(who: Lives.Who, words: List<Lives.Word>, done: List<Lives.Question>) -> List<Lives.Question>
     ? "All by the same person."
     match words
-        [] -> []
-        [one, ..rest] -> List.prepend(Lives.Question(who = who, word = one), posed(who, rest))
+        [] -> done
+        [one, ..rest] -> posed(who, rest, List.prepend(Lives.Question(who = who, word = one), done))
 
 verify posed
-    posed(Lives.Who.Person(0), [Lives.Word.Known(true)]) => [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Known(true))]
+    posed(Lives.Who.Person(0), [Lives.Word.Known(true)], []) => [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Known(true))]
 
 fn buttons(draft: Reader.Draft, all: List<Reader.Happening>, needs: List<Reader.Need>) -> List<Button>
     ? "What can be done, by whom, what it needs, and how small the numbers given with it can be."
