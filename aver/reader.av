@@ -706,7 +706,7 @@ verify split
 
 fn judged(draft: Draft, one: Grammar.Event, x: Grammar.Expr, text: String, done: Need) -> Result<Need, String>
     ? "One thing to meet."
-    match firstOf([trouble(draft, x, false), deciding(draft, x, "may '{one.name}' happen?")])
+    match firstOf([trouble(draft, x, false), known(draft, x, "may '{one.name}' happen?")])
         "" -> match Grammar.yesNo(x)
             true -> kept(draft, one, x, text, done)
             false -> Result.Err("the condition of '{one.name}' must be yes or no; compare it with 'is' first")
@@ -720,11 +720,13 @@ fn kept(draft: Draft, one: Grammar.Event, x: Grammar.Expr, text: String, done: N
     match x
         Grammar.Expr.Compare(_, _, _, soFar) -> Result.Ok(compared(Worth.cases(draft.book, x), soFar, text, done))
         _ -> match numbery(x)
-            true -> Result.Err("line {one.line}: a condition on a number must stand on its own, joined with 'and'")
+            true -> match draft.apart
+                "" -> Result.Ok(compared(Worth.cases(draft.book, x), false, text, done))
+                _ -> Result.Err("line {one.line}: together with 'apart' a condition on a number must stand on its own, joined with 'and'")
             false -> Result.Ok(Need.update(done, plain = both(done.plain, Worth.yes(Worth.cases(draft.book, x)))))
 
 verify kept
-    kept(nothing(), Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 4), Grammar.Expr.Given("N"), "", Need(plain = Grammar.Expr.Known(true), checks = [], words = [])) => Result.Err("line 4: a condition on a number must stand on its own, joined with 'and'")
+    kept(nothing(), Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 4), Grammar.Expr.Known(false), "", Need(plain = Grammar.Expr.Known(true), checks = [], words = [])) => Result.Ok(Need(plain = Grammar.Expr.Known(false), checks = [], words = []))
 
 fn compared(all: List<Worth.Case>, soFar: Bool, text: String, done: Need) -> Need
     ? "It can be settled now, or it waits for the numbers."
@@ -740,9 +742,9 @@ fn openOnes(all: List<Worth.Case>, done: List<Worth.Case>) -> List<Worth.Case>
     ? "The ones nobody can settle before the program runs."
     match all
         [] -> done
-        [first, ..rest] -> match first.answer
-            Worth.Answer.Check(_, _, _) -> openOnes(rest, List.prepend(first, done))
-            _ -> openOnes(rest, done)
+        [first, ..rest] -> match Worth.hangs(first.answer)
+            true -> openOnes(rest, List.prepend(first, done))
+            false -> openOnes(rest, done)
 
 verify openOnes
     openOnes([Worth.Case(answer = Worth.Answer.Yes, when = Grammar.Expr.Known(true))], []) => []
@@ -876,11 +878,11 @@ fn troubleHere(draft: Draft, x: Grammar.Expr, asking: Bool) -> String
         Grammar.Expr.Is(_, _) -> firstOf([closedBook(draft.book, x, "looked into"), noNumber(x)])
         Grammar.Expr.Gap(_, _) -> firstOf([closedBook(draft.book, x, "looked into"), noNumber(x)])
         Grammar.Expr.Compare(_, _, _, _) -> closedBook(draft.book, x, "compared")
-        Grammar.Expr.Not(_) -> noNumber(x)
+        Grammar.Expr.Not(_) -> joinable(draft, x)
         Grammar.Expr.Surely(_) -> noNumber(x)
         Grammar.Expr.Maybe(_) -> noNumber(x)
-        Grammar.Expr.And(_, _) -> noNumber(x)
-        Grammar.Expr.Or(_, _) -> noNumber(x)
+        Grammar.Expr.And(_, _) -> joinable(draft, x)
+        Grammar.Expr.Or(_, _) -> joinable(draft, x)
         Grammar.Expr.Number(inner) -> firstOf([deciding(draft, inner, "'number of'"), noFuture(walk([inner], []))])
         Grammar.Expr.Const(value) -> notThing(draft.book, value == "@")
         Grammar.Expr.Last(all) -> firstOf([notThing(draft.book, picksThing(draft.book, all)), whichOne(draft.book, picked(all))])
@@ -1043,10 +1045,35 @@ fn noNumber(x: Grammar.Expr) -> String
     ? "What is added up can be shown or compared, and nothing more."
     match numbery(x)
         false -> ""
-        true -> "a number that is counted or added up can be shown, or compared in the condition of an event, but not used inside and, or, not, is, gap, highest, surely or maybe"
+        true -> "a number that is counted or added up can be shown or compared, but not used inside is, gap, highest, surely or maybe"
 
 verify noNumber
     noNumber(Grammar.Expr.Known(true)) => ""
+
+fn joinable(draft: Draft, x: Grammar.Expr) -> String
+    ? "A comparison is a yes or no like any other, as long as everyone sees the same number."
+    match numbery(x)
+        false -> ""
+        true -> match draft.apart
+            "" -> match hides(walk([x], []))
+                true -> "a number can't be joined with something hidden yet"
+                false -> ""
+            _ -> "a number can't be used inside and, or, not together with 'apart' yet"
+
+verify joinable
+    joinable(nothing(), Grammar.Expr.Not(Grammar.Expr.Given("N"))) => ""
+    joinable(nothing(), Grammar.Expr.Not(Grammar.Expr.Visible(Grammar.Expr.Given("N"), Grammar.Expr.Known(true)))) => "a number can't be joined with something hidden yet"
+
+fn hides(all: List<Grammar.Expr>) -> Bool
+    ? "Is there something one may not see?"
+    match all
+        [] -> false
+        [first, ..rest] -> match first
+            Grammar.Expr.Visible(_, _) -> true
+            _ -> hides(rest)
+
+verify hides
+    hides([]) => false
 
 fn tooFar(apart: String, resets: List<Grammar.Match>) -> String
     ? "Nobody who is apart can tell when the sum starts again."
@@ -1080,23 +1107,21 @@ verify firstOf
 
 fn deciding(draft: Draft, x: Grammar.Expr, what: String) -> String
     ? "Something is decided by this, so it has to be known."
-    match numberInside(x)
-        true -> "{what} depends on a number here; numbers can only be compared in the condition of an event"
-        false -> match unsure(draft, x)
-            true -> dontKnow(what)
-            false -> ""
+    match numbery(x)
+        true -> "{what} depends on a number here, and that does not work yet; compare numbers in a question or in the condition of an event"
+        false -> known(draft, x, what)
 
 verify deciding
     deciding(nothing(), Grammar.Expr.Known(true), "a") => ""
 
-fn numberInside(x: Grammar.Expr) -> Bool
-    ? "A comparison is the one place for it."
-    match x
-        Grammar.Expr.Compare(_, _, _, _) -> false
-        _ -> numbery(x)
+fn known(draft: Draft, x: Grammar.Expr, what: String) -> String
+    ? "Whoever decides can tell."
+    match unsure(draft, x)
+        true -> dontKnow(what)
+        false -> ""
 
-verify numberInside
-    numberInside(Grammar.Expr.Known(true)) => false
+verify known
+    known(nothing(), Grammar.Expr.Known(true), "a") => ""
 
 fn inScores(draft: Draft, all: List<Tuple<String, Grammar.Expr>>) -> String
     ? "Every score has to be known too."

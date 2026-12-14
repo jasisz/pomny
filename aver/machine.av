@@ -382,6 +382,8 @@ fn open(all: List<List<Program.Said>>) -> List<Program.Said>
     match all
         [] -> []
         [[Program.Said.Check(sign, parts, known)], ..rest] -> List.prepend(Program.Said.Check(sign, parts, known), open(rest))
+        [[Program.Said.All(more)], ..rest] -> List.prepend(Program.Said.All(more), open(rest))
+        [[Program.Said.Any(more)], ..rest] -> List.prepend(Program.Said.Any(more), open(rest))
         [_, ..rest] -> open(rest)
 
 verify open
@@ -1056,6 +1058,8 @@ fn saidLines(all: List<Program.Said>, side: Int, world: World, at: Int, mine: Bo
     ? "One line for each number, seen from this side."
     match all
         [] -> done
+        [Program.Said.All(more), ..rest] -> saidLines(List.concat(more, rest), side, world, at, mine, done)
+        [Program.Said.Any(more), ..rest] -> saidLines(List.concat(more, rest), side, world, at, mine, done)
         [first, ..rest] -> match mine
             true -> saidLines(rest, side, world, at, mine, once(ownCells(partsOf(first), side, world), done))
             false -> saidLines(rest, side, world, at, mine, once(cells(partsOf(first), side, world, at), done))
@@ -1805,11 +1809,25 @@ fn met(limits: List<Program.Said>, side: Int, machine: Machine, memory: Memory, 
         [] -> true
         [first, ..rest] -> match first
             Program.Said.Check(sign, parts, known) -> Bool.and(Worth.met(sign, known + counted(parts, side, machine, memory, thing, args)), met(rest, side, machine, memory, thing, args))
+            Program.Said.All(more) -> met(List.concat(more, rest), side, machine, memory, thing, args)
+            Program.Said.Any(more) -> Bool.and(oneMet(more, side, machine, memory, thing, args), met(rest, side, machine, memory, thing, args))
             _ -> met(rest, side, machine, memory, thing, args)
 
 verify met
     met([Program.Said.Check(">=", [Program.Part(what = Program.Thing.Given(0), times = -1)], 3)], 0, none(), begin(none()), Option.None, ["3"]) => true
     met([Program.Said.Check(">=", [Program.Part(what = Program.Thing.Given(0), times = -1)], 3)], 0, none(), begin(none()), Option.None, ["4"]) => false
+
+fn oneMet(limits: List<Program.Said>, side: Int, machine: Machine, memory: Memory, thing: Option<One>, args: List<String>) -> Bool
+    ? "Is one of them enough?"
+    match limits
+        [] -> false
+        [first, ..rest] -> match met([first], side, machine, memory, thing, args)
+            true -> true
+            false -> oneMet(rest, side, machine, memory, thing, args)
+
+verify oneMet
+    oneMet([], 0, none(), begin(none()), Option.None, []) => false
+    oneMet([Program.Said.Check(">", [], 0), Program.Said.Check(">", [], 1)], 0, none(), begin(none()), Option.None, []) => true
 
 fn named(things: List<One>, name: String) -> Option<One>
     ? "The thing with this name."
@@ -2168,6 +2186,8 @@ fn spoken(said: Program.Said, side: Int, machine: Machine, memory: Memory, thing
         Program.Said.Word(plain) -> plain
         Program.Said.Count(parts, known) -> String.fromInt(known + counted(parts, side, machine, memory, thing, []))
         Program.Said.Check(_, _, _) -> yesNo(met([said], side, machine, memory, thing, []))
+        Program.Said.All(_) -> yesNo(met([said], side, machine, memory, thing, []))
+        Program.Said.Any(_) -> yesNo(met([said], side, machine, memory, thing, []))
         Program.Said.Carried(slot, _) -> Program.quoted(written(slot, memory, thing))
 
 verify spoken
@@ -2244,6 +2264,8 @@ fn asksForNumber(limits: List<Program.Said>) -> Bool
     ? "Does it matter how much?"
     match limits
         [] -> false
+        [Program.Said.All(more), ..rest] -> asksForNumber(List.concat(more, rest))
+        [Program.Said.Any(more), ..rest] -> asksForNumber(List.concat(more, rest))
         [first, ..rest] -> Bool.or(hasGiven(partsOf(first)), asksForNumber(rest))
 
 verify asksForNumber

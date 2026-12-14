@@ -2,7 +2,7 @@ module Worth
     intent =
         "The engine knows only yes and no. Any other question becomes a few of those, one for each answer there can be."
         "Exactly one of them is yes in every possible past. A sum stays a name, because nobody knows it before the program runs."
-    exposes [Answer, Case, Term, cases, yes, shown, met]
+    exposes [Answer, Case, Term, cases, yes, shown, met, hangs, inside]
     depends [Grammar]
     effects []
 
@@ -15,6 +15,8 @@ type Answer
     No
     Count(List<Term>, Int)
     Check(String, List<Term>, Int)
+    All(List<Answer>)
+    Any(List<Answer>)
     Carried(Grammar.Expr, String)
 
 record Term
@@ -70,8 +72,8 @@ fn cases(book: Grammar.Book, x: Grammar.Expr) -> List<Case>
         Grammar.Expr.Last(all) -> lasts(x, Grammar.possible(book, all), [])
         Grammar.Expr.Is(inner, value) -> matching(inner, value, cases(book, inner))
         Grammar.Expr.Not(inner) -> opposite(cases(book, inner))
-        Grammar.Expr.And(one, two) -> both(cases(book, one), cases(book, two))
-        Grammar.Expr.Or(one, two) -> either(cases(book, one), cases(book, two))
+        Grammar.Expr.And(one, two) -> joinedBy("and", cases(book, one), cases(book, two))
+        Grammar.Expr.Or(one, two) -> joinedBy("or", cases(book, one), cases(book, two))
         Grammar.Expr.Surely(inner) -> truth(Grammar.Expr.Surely(yes(cases(book, inner))))
         Grammar.Expr.Maybe(inner) -> truth(Grammar.Expr.Maybe(orHidden(cases(book, inner))))
         Grammar.Expr.While(inner, condition) -> during(cases(book, inner), yes(cases(book, condition)), Answer.Nothing)
@@ -128,6 +130,17 @@ verify added
     List.len(added(truth(fact()), Case(answer = Answer.Yes, when = fact()), [])) => 2
 
 fn result(how: String, one: Answer, two: Answer) -> Answer
+    ? "Two yes or no answers are joined, two numbers are counted."
+    match how
+        "and" -> andThen(one, two)
+        "or" -> orElse(one, two)
+        _ -> calculated(how, one, two)
+
+verify result
+    result("gap", Answer.Text("7"), Answer.Text("9")) => Answer.Text("2")
+    result("or", Answer.No, Answer.Yes) => Answer.Yes
+
+fn calculated(how: String, one: Answer, two: Answer) -> Answer
     ? "What is hidden stays hidden, and with nothing there is nothing to count."
     match Bool.or(one == Answer.Hidden, two == Answer.Hidden)
         true -> Answer.Hidden
@@ -135,10 +148,191 @@ fn result(how: String, one: Answer, two: Answer) -> Answer
             true -> Answer.Nothing
             false -> computed(how, terms(one), knownPart(one), terms(two), knownPart(two))
 
-verify result
-    result("gap", Answer.Text("7"), Answer.Text("9")) => Answer.Text("2")
-    result("+", Answer.Nothing, Answer.Text("9")) => Answer.Nothing
-    result(">=", Answer.Text("7"), Answer.Text("9")) => Answer.No
+verify calculated
+    calculated("gap", Answer.Text("7"), Answer.Text("9")) => Answer.Text("2")
+    calculated("+", Answer.Nothing, Answer.Text("9")) => Answer.Nothing
+    calculated(">=", Answer.Text("7"), Answer.Text("9")) => Answer.No
+
+fn hangs(answer: Answer) -> Bool
+    ? "Does yes or no still depend on a number?"
+    match answer
+        Answer.Check(_, _, _) -> true
+        Answer.All(_) -> true
+        Answer.Any(_) -> true
+        _ -> false
+
+verify hangs
+    hangs(Answer.Yes) => false
+    hangs(Answer.Check(">", [], 0)) => true
+
+fn hanging(all: List<Case>) -> Bool
+    ? "Does one of them?"
+    match all
+        [] -> false
+        [first, ..rest] -> Bool.or(hangs(first.answer), hanging(rest))
+
+verify hanging
+    hanging(truth(fact())) => false
+    hanging([low(fact())]) => true
+
+fn low(so: Grammar.Expr) -> Case
+    ? "It depends on a number. For the examples below."
+    Case(answer = Answer.Check("<", [Term(what = fact(), times = 1)], -3), when = so)
+
+verify low
+    low(fact()).when => fact()
+
+fn inside(answer: Answer) -> List<Term>
+    ? "Everything it is counted from."
+    match answer
+        Answer.Count(all, _) -> all
+        Answer.Check(_, all, _) -> all
+        Answer.All(all) -> insideAll(all)
+        Answer.Any(all) -> insideAll(all)
+        _ -> []
+
+verify inside
+    inside(Answer.Any([low(fact()).answer])) => [Term(what = fact(), times = 1)]
+
+fn insideAll(all: List<Answer>) -> List<Term>
+    ? "One after another."
+    match all
+        [] -> []
+        [first, ..rest] -> List.concat(inside(first), insideAll(rest))
+
+verify insideAll
+    insideAll([]) => []
+
+fn andThen(one: Answer, two: Answer) -> Answer
+    ? "A yes adds nothing, and whatever can't be yes is a no."
+    match one
+        Answer.Yes -> settled(two)
+        _ -> match two
+            Answer.Yes -> settled(one)
+            _ -> match Bool.and(hangs(one), hangs(two))
+                true -> every(List.concat(everyOf(one), everyOf(two)))
+                false -> Answer.No
+
+verify andThen
+    andThen(Answer.Yes, Answer.Nothing) => Answer.No
+    andThen(low(fact()).answer, Answer.Yes) => low(fact()).answer
+    andThen(low(fact()).answer, Answer.No) => Answer.No
+    andThen(low(fact()).answer, Answer.Check(">", [], 1)) => Answer.All([low(fact()).answer, Answer.Check(">", [], 1)])
+
+fn orElse(one: Answer, two: Answer) -> Answer
+    ? "A yes is enough, and whatever can't be yes adds nothing."
+    match Bool.or(one == Answer.Yes, two == Answer.Yes)
+        true -> Answer.Yes
+        false -> match hangs(one)
+            false -> settled(two)
+            true -> match hangs(two)
+                false -> one
+                true -> some(List.concat(someOf(one), someOf(two)))
+
+verify orElse
+    orElse(low(fact()).answer, Answer.Yes) => Answer.Yes
+    orElse(Answer.Nothing, low(fact()).answer) => low(fact()).answer
+    orElse(Answer.Nothing, Answer.No) => Answer.No
+    orElse(low(fact()).answer, low(fact()).answer) => low(fact()).answer
+
+fn settled(answer: Answer) -> Answer
+    ? "Yes, no, or it depends."
+    match Bool.or(answer == Answer.Yes, hangs(answer))
+        true -> answer
+        false -> Answer.No
+
+verify settled
+    settled(Answer.Nothing) => Answer.No
+
+fn everyOf(answer: Answer) -> List<Answer>
+    ? "Opened up when it is a list like this already."
+    match answer
+        Answer.All(all) -> all
+        _ -> [answer]
+
+verify everyOf
+    everyOf(Answer.Yes) => [Answer.Yes]
+
+fn someOf(answer: Answer) -> List<Answer>
+    ? "Opened up when it is a list like this already."
+    match answer
+        Answer.Any(all) -> all
+        _ -> [answer]
+
+verify someOf
+    someOf(Answer.Yes) => [Answer.Yes]
+
+fn every(all: List<Answer>) -> Answer
+    ? "All of them have to be yes."
+    match distinct(all, [])
+        [only] -> only
+        more -> Answer.All(more)
+
+verify every
+    every([Answer.Yes, Answer.Yes]) => Answer.Yes
+
+fn some(all: List<Answer>) -> Answer
+    ? "One yes is enough."
+    match distinct(all, [])
+        [only] -> only
+        more -> Answer.Any(more)
+
+verify some
+    some([Answer.Yes, Answer.No]) => Answer.Any([Answer.Yes, Answer.No])
+
+fn distinct(all: List<Answer>, done: List<Answer>) -> List<Answer>
+    ? "Nothing twice."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> match List.contains(done, first)
+            true -> distinct(rest, done)
+            false -> distinct(rest, List.prepend(first, done))
+
+verify distinct
+    distinct([Answer.Yes, Answer.Yes], []) => [Answer.Yes]
+
+fn turned(all: List<Case>, done: List<Case>) -> List<Case>
+    ? "The other way round, case by case."
+    match all
+        [] -> done
+        [first, ..rest] -> turned(rest, added(done, Case(answer = reversed(first.answer), when = first.when), []))
+
+verify turned
+    turned(truth(fact()), []) => [Case(answer = Answer.Yes, when = Grammar.Expr.Not(fact())), Case(answer = Answer.No, when = fact())]
+
+fn reversed(answer: Answer) -> Answer
+    ? "Not more means at most. Not all of them means that one is missing."
+    match answer
+        Answer.Yes -> Answer.No
+        Answer.Check(sign, all, known) -> Answer.Check(otherSign(sign), all, known)
+        Answer.All(all) -> Answer.Any(reversedAll(all))
+        Answer.Any(all) -> Answer.All(reversedAll(all))
+        _ -> Answer.Yes
+
+verify reversed
+    reversed(Answer.Nothing) => Answer.Yes
+    reversed(Answer.All([Answer.Check(">", [], 1), Answer.Check("<=", [], 2)])) => Answer.Any([Answer.Check("<=", [], 1), Answer.Check(">", [], 2)])
+
+fn reversedAll(all: List<Answer>) -> List<Answer>
+    ? "Each of them."
+    match all
+        [] -> []
+        [first, ..rest] -> List.prepend(reversed(first), reversedAll(rest))
+
+verify reversedAll
+    reversedAll([Answer.Yes]) => [Answer.No]
+
+fn otherSign(sign: String) -> String
+    ? "What holds exactly when this does not."
+    match sign
+        ">=" -> "<"
+        "<" -> ">="
+        ">" -> "<="
+        _ -> ">"
+
+verify otherSign
+    otherSign(">=") => "<"
+    otherSign("<=") => ">"
 
 fn terms(answer: Answer) -> List<Term>
     ? "The part nobody knows yet."
@@ -280,13 +474,23 @@ verify matching
     matching(Grammar.Expr.Const("a"), "b", [Case(answer = Answer.Text("a"), when = fact())]) => truth(Grammar.Expr.Known(false))
 
 fn opposite(all: List<Case>) -> List<Case>
+    ? "When it depends on a number, every case is turned on its own."
+    match hanging(all)
+        true -> turned(all, [])
+        false -> opposed(all)
+
+verify opposite
+    opposite(truth(fact())) => truth(Grammar.Expr.Not(fact()))
+    opposite([low(fact())]) => [Case(answer = Answer.Check(">=", [Term(what = fact(), times = 1)], -3), when = fact())]
+
+fn opposed(all: List<Case>) -> List<Case>
     ? "Everything but yes becomes yes, and what is hidden stays hidden."
     match when(all, Answer.Hidden)
         Option.None -> truth(Grammar.Expr.Not(yes(all)))
         Option.Some(gone) -> [Case(answer = Answer.Yes, when = Grammar.Expr.And(Grammar.Expr.Not(yes(all)), Grammar.Expr.Not(gone))), Case(answer = Answer.No, when = yes(all)), Case(answer = Answer.Hidden, when = gone)]
 
-verify opposite
-    opposite(truth(fact())) => truth(Grammar.Expr.Not(fact()))
+verify opposed
+    opposed(truth(fact())) => truth(Grammar.Expr.Not(fact()))
 
 fn orHidden(all: List<Case>) -> Grammar.Expr
     ? "Yes, or it could be."
@@ -303,6 +507,18 @@ fn anyHidden(one: List<Case>, two: List<Case>) -> Bool
 
 verify anyHidden
     anyHidden([], []) => false
+
+fn joinedBy(how: String, one: List<Case>, two: List<Case>) -> List<Case>
+    ? "The table settles it, unless it depends on a number. Then every case here meets every case there."
+    match Bool.or(hanging(one), hanging(two))
+        true -> paired(how, one, two, [])
+        false -> match how
+            "and" -> both(one, two)
+            _ -> either(one, two)
+
+verify joinedBy
+    joinedBy("or", truth(fact()), truth(fact())) => truth(Grammar.Expr.Or(fact(), fact()))
+    joinedBy("or", truth(fact()), [low(Grammar.Expr.Known(true))]) => [Case(answer = Answer.Yes, when = fact()), low(Grammar.Expr.Not(fact()))]
 
 fn both(one: List<Case>, two: List<Case>) -> List<Case>
     ? "A plain no decides, whatever is hidden."
@@ -462,6 +678,8 @@ fn shown(answer: Answer) -> String
         Answer.No -> "no"
         Answer.Count(_, known) -> String.fromInt(known)
         Answer.Check(sign, _, known) -> "{sign} {known}"
+        Answer.All(_) -> "it depends"
+        Answer.Any(_) -> "it depends"
         Answer.Carried(_, _) -> ""
 
 verify shown
