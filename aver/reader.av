@@ -63,7 +63,7 @@ fn readWith(source: String, cast: List<Grammar.Kind>, byName: Bool) -> Result<Fo
     ? "Kinds first, then events, then everything else."
     all = Text.lines(source)?
     kinds = declare(all, "kind", nothing())?
-    events = playedBy(mayMeet(declare(all, "happen", kinds)?, cast), cast)?
+    events = playedBy(mayMeet(declare(all, "happen", kinds)?, cast, others(all)), cast)?
     draft = declare(all, "", Draft.update(events, book = Grammar.Book.update(events.book, everyone = byName)))?
     so = checked(draft)?
     happenings = everything(so.book.kinds, so.book.events, [])
@@ -80,19 +80,19 @@ verify readAs
 fn meets(source: String) -> Result<Draft, String>
     ? "Who can come, and whether they can meet. Kinds and events only."
     all = Text.lines(source)?
-    Result.Ok(together(declare(all, "happen", declare(all, "kind", nothing())?)?))
+    Result.Ok(together(declare(all, "happen", declare(all, "kind", nothing())?)?, others(all)))
 
 verify meets
     meets("kind A") => Result.Ok(withKind(nothing(), Grammar.Kind(name = "A", values = [], least = Option.None)))
 
-fn mayMeet(draft: Draft, cast: List<Grammar.Kind>) -> Draft
+fn mayMeet(draft: Draft, cast: List<Grammar.Kind>, mind: Bool) -> Draft
     ? "With a cast they can, even when no event is about two of them."
     match cast
-        [] -> together(draft)
+        [] -> together(draft, mind)
         _ -> crowded(draft)
 
 verify mayMeet
-    mayMeet(nothing(), []) => nothing()
+    mayMeet(nothing(), [], false) => nothing()
 
 fn crowded(draft: Draft) -> Draft
     ? "Each of those who come has a memory of their own."
@@ -101,14 +101,35 @@ fn crowded(draft: Draft) -> Draft
 verify crowded
     crowded(nothing()) => nothing()
 
-fn together(draft: Draft) -> Draft
-    ? "Two in one event: then it takes a memory for every two."
-    match anyTwo(draft.book.events, draft.book.thing)
+fn together(draft: Draft, mind: Bool) -> Draft
+    ? "Two in one event, or one who minds the others: then it takes a memory for every two."
+    match Bool.and(draft.book.thing != "", Bool.or(mind, anyTwo(draft.book.events, draft.book.thing)))
         true -> Draft.update(draft, book = Grammar.Book.update(draft.book, thing = "", maker = ""))
         false -> draft
 
 verify together
-    together(nothing()) => nothing()
+    together(nothing(), true) => nothing()
+
+fn others(all: List<Text.Line>) -> Bool
+    ? "Does anybody ask about the others, like: number of other:U?"
+    match all
+        [] -> false
+        [first, ..rest] -> Bool.or(othersIn(Result.withDefault(Text.words(first.text), [])), others(rest))
+
+verify others
+    others([]) => false
+
+fn othersIn(words: List<String>) -> Bool
+    ? "In one line."
+    match words
+        [] -> false
+        ["number", "of", _, ":", .._] -> true
+        ["each", _, ":", _, ":", .._] -> true
+        [_, ..rest] -> othersIn(rest)
+
+verify othersIn
+    othersIn(["U", ":", "number", "of", "other", ":", "U"]) => true
+    othersIn(["number", "of", "U", "with"]) => false
 
 fn anyTwo(events: List<Grammar.Event>, thing: String) -> Bool
     ? "Is one of them about two things?"

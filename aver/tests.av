@@ -28,7 +28,7 @@ verify refused
     refused("kind U = Ola, Jan\nhappen pay U U\nask user : pay ever", "two arguments called the same") => true
     refused("kind M\nkind D = 1, 2\nhappen make new M\nhappen set M D\nhappen tick\nask user : each M: sum of (D of last set M) over tick, while make M ever", "say so after 'over' too") => true
     refused("kind U\nhappen come new U\nhappen trio U a:U b:U\nask host : trio ever", "an event can be about two") => true
-    refused("kind U\nhappen come new U\nhappen hi U to:U if number of other:U with come U:other ever > 2\nask host : hi ever", "has to be a whole question") => true
+    refused("kind U\nhappen\n  come new U\n  hi U to:U if both-know(U)-and(to) > 2\nword knows(U)-who(V:U) = hi U to:V ever\nword both(U)-and(V:U)-know(C:U) = knows(U)-who(C) and knows(V)-who(C)\nword both-know(U)-and(V:U) = number of c:U with both(U)-and(V)-know(c)\nask host : hi ever", "can be about two of those who come, not more") => true
     refused("kind P\nhappen come new P if days(P) < 3\nhappen dose P\nhappen day\nword days(P) = sum of 1 over day since last dose P\nask host : day ever", "that is only coming") => true
     refused("kind P\nhappen come new P\nhappen dose P\nask P : sum of 1 over dose since last dose P", "can't be counted by another yet") => true
     refused("kind U\nhappen come new U\nhappen hi U to:U\nask host : U of last hi", "can't be an answer yet") => true
@@ -250,6 +250,25 @@ fn letters() -> String
 verify letters
     Web.open(letters()).why => ""
 
+fn doctors() -> String
+    ? "Any number of doctors and patients. It is locked when nobody is left open, and who leaves is not counted."
+    "kind P\nkind D\nhappen\n    hire new D\n    screen new P\n    measure D P    if here(P) and not measure P ever\n    confirm D P    if here(P) and measure P ever and not confirm P ever and not measure D P ever\n    leave P        if here(P)\n    lock           if open <= 0\nword\n    here(P) = screen P since last leave P\n    open = number of P with here(P) and not confirm P ever\nask\n    D : number of P with measure D P ever\n    board : open, lock ever\n"
+
+verify doctors
+    Web.open(doctors()).why => ""
+    says(doctors(), ["hire Adam", "screen Ola", "measure Adam Ola"], "lock") => "    refused: needs open <= 0"
+    says(doctors(), ["hire Adam", "screen Ola", "measure Adam Ola", "leave Ola"], "lock") => "    board: lock ever = yes"
+
+fn crowd() -> String
+    ? "Counting the others, who may be nobody."
+    "kind U\nhappen\n    come new U\n    hi U if number of other:U with here(other) > 1\n    vote U if here(U)\n    leave U if here(U) and number of other:U with waiting(other) <= 0\nword\n    here(U) = come U since last leave U\n    waiting(U) = here(U) and not vote U ever\nask\n    host : hi ever, number of U with vote U ever\n"
+
+verify crowd
+    says(crowd(), [], "come Ola") => ""
+    says(crowd(), ["come Ola", "come Jan"], "leave Ola") => "    refused: needs number of other:U with waiting(other) <= 0"
+    says(crowd(), ["come Ola", "come Jan"], "hi Ola") => "    refused: needs number of other:U with here(other) > 1"
+    says(crowd(), ["come Ola", "come Jan", "come Ewa"], "hi Ola") => "    host: hi ever = yes"
+
 fn boxes() -> String
     ? "A box takes its numbers with it."
     "kind B                         -- boxes, as many as you like\nkind N = 1..\n\nhappen\n    make new B\n    fill B N     if whole(B)\n    take B N     if whole(B) and inside(B) >= N\n    scrap B      if whole(B)\n\nword\n    whole(B)  = make B since last scrap B\n    inside(B) = sum of N over fill B - sum of N over take B, while whole(B)\n    taken     = sum of N over take\n\nask\n    robot : each B: inside(B), taken\n"
@@ -310,17 +329,56 @@ verify bare
 
 fn agreed(source: String) -> String
     ? "Does the judge say the same?"
-    Hunt.program(source, 5, 6, 5000, Hunt.score()).trouble
+    heardOut(Hunt.program(source, 5, 6, 5000, Hunt.score()))
 
 verify agreed
     agreed("happen a\nask you : a ever") => ""
 
+fn heardOut(score: Hunt.Score) -> String
+    ? "A program that was never played says nothing about the judge."
+    match score.checked
+        0 -> score.trouble + "nothing was checked"
+        _ -> score.trouble
+
+verify heardOut
+    heardOut(Hunt.score()) => "nothing was checked"
+
 fn played() -> List<Tuple<String, String>>
     ? "Programs to play against the judge."
-    [("phase", phase()), ("three", three()), ("adding", adding()), ("counting", counting()), ("heard", heard()), ("twoPhases", twoPhases()), ("reasons", reasons()), ("votes", votes()), ("says2", says2()), ("shops", shops()), ("letters", letters()), ("boxes", boxes()), ("endings", affairs() + endings() + "ask user : love(Ola)-ed, love-ing(Jan), love-er, pay(from:Ola)-what")]
+    [("phase", phase()), ("three", three()), ("adding", adding()), ("counting", counting()), ("heard", heard()), ("twoPhases", twoPhases()), ("reasons", reasons()), ("votes", votes()), ("says2", says2()), ("shops", shops()), ("letters", letters()), ("boxes", boxes()), ("doctors", doctors()), ("crowd", crowd()), ("days", days("dose P")), ("endings", affairs() + endings() + "ask user : love(Ola)-ed, love-ing(Jan), love-er, pay(from:Ola)-what")]
 
 verify played
-    List.len(played()) => 13
+    List.len(played()) => 16
+
+fn flown(source: String, near: Int) -> String
+    ? "Does the judge say the same when there is no map?"
+    heardOut(Hunt.program(source, 5, 6, -1 - near, Hunt.score()))
+
+verify flown
+    flown(doctors(), 0) => ""
+
+fn aloft(source: String, events: List<String>) -> String
+    ? "How much is remembered after them when there is no map."
+    Talk.kept(from(Talk.begin(Web.flying(source, 0)), events))
+
+verify aloft
+    String.contains(aloft(doctors(), ["screen Ola", "screen Jan"]), "2 things") => true
+    String.contains(aloft(doctors(), ["screen Ola", "screen Jan", "leave Ola"]), "1 thing") => true
+
+fn inFlight(all: List<Tuple<String, String>>) -> Result<Unit, String>
+    ? "Once always looking only at what is here, and once with a small map near the end."
+    ! [Console.print]
+    match all
+        [] -> Result.Ok(Unit)
+        [(name, source), ..rest] -> match flown(source, 0) + flown(source, 5)
+            "" -> landed(name, rest)
+            why -> Result.Err("{name}, in flight: {why}")
+
+fn landed(name: String, rest: List<Tuple<String, String>>) -> Result<Unit, String>
+    ? "The judge says the same."
+    ! [Console.print]
+    Console.print("{name}, in flight: the judge says the same")
+    inFlight(rest)
 
 fn judged(all: List<Tuple<String, String>>) -> Result<Unit, String>
     ? "One by one."
@@ -359,6 +417,7 @@ fn main() -> Result<Unit, String>
     ? "Does the judge agree, and is everything in the README real? Run it from the main folder."
     ! [Console.print, Disk.readText]
     judged(played())?
+    inFlight([("doctors", doctors()), ("crowd", crowd()), ("days", days("dose P")), ("lovers", lovers()), ("boxes", boxes())])?
     ahead(1, 150)?
     limits(1, 60)?
     readme = Disk.readText("README.md")?
