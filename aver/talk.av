@@ -97,10 +97,65 @@ fn understood(page: Program.Page, line: String) -> Result<Call, String>
         [] -> Result.Err("there is no event ''")
         [name, ..args] -> match Grammar.eventNamed(page.book.events, name)
             Option.None -> Result.Err("there is no event '{name}'")
-            Option.Some(event) -> matched(page, event, wanted(event.args, page.book, name), args)
+            Option.Some(event) -> callingIt(matched(page, event, wanted(event.args, page.book, name), unnamed(page.book, event, args)), calledHere(page.book, event, args))
 
 verify understood
     understood(pots().game.board.page, "put  5") => Result.Ok(Call(event = 0, args = ["5"]))
+
+fn calledHere(book: Grammar.Book, event: Grammar.Event, words: List<String>) -> List<String>
+    ? "The name of the new one, in its place among the arguments. With a text around nobody could tell."
+    match Bool.and(event.name == book.maker, Bool.and(List.len(words) == List.len(event.args), Bool.not(anyText(book, event.args))))
+        false -> []
+        true -> about(book, event.args, words)
+
+verify calledHere
+    calledHere(guests(), Grammar.Event(name = "come", args = [Grammar.Arg(role = "L", kind = "L")], needs = "", phase = "", line = 1), ["Ola"]) => ["Ola"]
+    calledHere(guests(), Grammar.Event(name = "come", args = [Grammar.Arg(role = "L", kind = "L")], needs = "", phase = "", line = 1), []) => []
+
+fn guests() -> Grammar.Book
+    ? "Somebody can come. For the examples below."
+    Grammar.Book.update(Grammar.marriage(), thing = "L", maker = "come", kinds = [Grammar.Kind(name = "L", values = ["@"], least = Option.None)])
+
+verify guests
+    guests().maker => "come"
+
+fn anyText(book: Grammar.Book, args: List<Grammar.Arg>) -> Bool
+    ? "Does a text come with it?"
+    match args
+        [] -> false
+        [first, ..rest] -> Bool.or(isText(book, first.kind), anyText(book, rest))
+
+verify anyText
+    anyText(guests(), [Grammar.Arg(role = "T", kind = "T")]) => true
+
+fn unnamed(book: Grammar.Book, event: Grammar.Event, words: List<String>) -> List<String>
+    ? "The other words."
+    match calledHere(book, event, words)
+        [] -> words
+        _ -> besides(book, event.args, words)
+
+verify unnamed
+    unnamed(guests(), Grammar.Event(name = "come", args = [Grammar.Arg(role = "L", kind = "L")], needs = "", phase = "", line = 1), ["Ola"]) => []
+
+fn besides(book: Grammar.Book, args: List<Grammar.Arg>, words: List<String>) -> List<String>
+    ? "Everything but the thing."
+    match args
+        [] -> []
+        [first, ..rest] -> match first.kind == book.thing
+            true -> List.drop(words, 1)
+            false -> List.concat(List.take(words, 1), besides(book, rest, List.drop(words, 1)))
+
+verify besides
+    besides(guests(), [Grammar.Arg(role = "U", kind = "U"), Grammar.Arg(role = "L", kind = "L")], ["a", "b"]) => ["a"]
+
+fn callingIt(call: Result<Call, String>, name: List<String>) -> Result<Call, String>
+    ? "The name comes last."
+    match call
+        Result.Err(_) -> call
+        Result.Ok(one) -> Result.Ok(Call.update(one, args = List.concat(one.args, name)))
+
+verify callingIt
+    callingIt(Result.Ok(Call(event = 0, args = ["5"])), ["Ola"]) => Result.Ok(Call(event = 0, args = ["5", "Ola"]))
 
 fn wordsOf(parts: List<String>) -> List<String>
     ? "Without the empty ones."

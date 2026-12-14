@@ -158,7 +158,7 @@ Running `./pomny demo servers` ends with:
 still remembered: situation 5 of 10, 1 text, 1 number
 ```
 
-More small programs are in `examples/`. In `boxes.pomny` every box carries its own count, and scrapping a box removes the count with it. In `party.pomny` guests arrive while the program runs, as many as come, and each one gets answers about themselves. In `snake.pomny` a snake has no body, only a memory of where it has just been, and you can [play it](https://jasisz.github.io/pomny/#snake). The page keeps the time and throws the flowers, Pomny does the rest.
+More small programs are in `examples/`. In `boxes.pomny` every box carries its own count, and scrapping a box removes the count with it. In `party.pomny` guests arrive while the program runs, as many as come, and each one gets answers about themselves. They can bring a name: `arrive Ola`. Without one they are n1, n2 and so on. In `snake.pomny` a snake has no body, only a memory of where it has just been, and you can [play it](https://jasisz.github.io/pomny/#snake). The page keeps the time and throws the flowers, Pomny does the rest.
 
 ## A love story
 

@@ -11,7 +11,7 @@ record Tale
     memory: List<Machine.Memory>
     world: Judge.World
     told: List<String>
-    made: Int
+    names: List<String>
 
 record Try
     event: Int
@@ -110,7 +110,7 @@ fn many(game: Web.Game, found: Reader.Found, seed: Int, left: Int, so: Score) ->
     ? "Story by story."
     match Bool.or(left == 0, so.trouble != "")
         true -> so
-        false -> many(game, found, Dice.child(seed, 1), left - 1, story(Tale(game = game, memory = Web.start(game), world = Judge.world(found, 4), told = [], made = 0), Dice.child(seed, 2), lengthOf(found), so))
+        false -> many(game, found, Dice.child(seed, 1), left - 1, story(Tale(game = game, memory = Web.start(game), world = Judge.world(found, 4), told = [], names = []), Dice.child(seed, 2), lengthOf(found), so))
 
 verify many
     many(Web.open(""), noone(), 1, 0, score()) => score()
@@ -141,7 +141,7 @@ fn story(tale: Tale, seed: Int, left: Int, so: Score) -> Score
         false -> tried(tale, chosen(tale, seed, Dice.roll(seed, List.len(all))), seed, left, so)
 
 verify story
-    story(Tale(game = Web.open(""), memory = Web.start(Web.open("")), world = Judge.world(noone(), 1), told = [], made = 0), 1, 5, score()) => score()
+    story(Tale(game = Web.open(""), memory = Web.start(Web.open("")), world = Judge.world(noone(), 1), told = [], names = []), 1, 5, score()) => score()
 
 fn chosen(tale: Tale, seed: Int, event: Int) -> Try
     ? "An event with numbers, texts and a thing filled in."
@@ -150,27 +150,48 @@ fn chosen(tale: Tale, seed: Int, event: Int) -> Try
         [first, .._] -> filled(tale, first, event, thingFor(tale, first, Dice.child(seed, 3)), Dice.child(seed, 4))
 
 verify chosen
-    chosen(Tale(game = Web.open(""), memory = Web.start(Web.open("")), world = Judge.world(noone(), 1), told = [], made = 0), 1, 0).line => ""
+    chosen(Tale(game = Web.open(""), memory = Web.start(Web.open("")), world = Judge.world(noone(), 1), told = [], names = []), 1, 0).line => ""
 
 fn thingFor(tale: Tale, one: Reader.Happening, seed: Int) -> String
     ? "The new one, or one of those made before. Now and then one that is not there."
     match List.contains(one.values, "@")
         false -> ""
         true -> match one.event.name == tale.world.found.draft.book.maker
-            true -> "n{tale.made + 1}"
-            false -> "n{Dice.roll(seed, tale.made + 1) + 1}"
+            true -> newName(tale.names, Dice.roll(seed, 2))
+            false -> Dice.pick(seed, List.concat(tale.names, ["nobody"]))
 
 verify thingFor
-    thingFor(Tale(game = Web.open(""), memory = Web.start(Web.open("")), world = Judge.world(noone(), 1), told = [], made = 0), Reader.Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = []), 1) => ""
+    thingFor(Tale(game = Web.open(""), memory = Web.start(Web.open("")), world = Judge.world(noone(), 1), told = [], names = []), Reader.Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = []), 1) => ""
+
+fn newName(names: List<String>, coin: Int) -> String
+    ? "The next number, or a name nobody had."
+    match coin
+        0 -> "n{numbered(names) + 1}"
+        _ -> "g{List.len(names)}"
+
+verify newName
+    newName(["n1", "g1"], 0) => "n2"
+    newName(["n1", "g1"], 1) => "g2"
+
+fn numbered(names: List<String>) -> Int
+    ? "How many got no name."
+    match names
+        [] -> 0
+        [first, ..rest] -> match String.startsWith(first, "n")
+            true -> 1 + numbered(rest)
+            false -> numbered(rest)
+
+verify numbered
+    numbered(["n1", "g1"]) => 1
 
 fn filled(tale: Tale, one: Reader.Happening, event: Int, thing: String, seed: Int) -> Try
     ? "Both ways of saying it."
     draft = tale.world.found.draft
     values = fill(one.event.args, one.values, draft.book, thing, List.len(tale.told), seed)
-    Try(event = event, line = String.join(List.prepend(String.fromInt(event), List.concat(called(thing, one.event.name == draft.book.maker), opened(one.values, values))), "\t"), fact = Judge.Fact(name = one.event.name, values = values, thing = thing, who = whoDoes(draft, one)))
+    Try(event = event, line = String.join(List.prepend(String.fromInt(event), List.concat(called(thing, one.event.name == draft.book.maker), List.concat(opened(one.values, values), naming(thing, one.event.name == draft.book.maker)))), "\t"), fact = Judge.Fact(name = one.event.name, values = values, thing = thing, who = whoDoes(draft, one)))
 
 verify filled
-    filled(Tale(game = Web.open(""), memory = Web.start(Web.open("")), world = Judge.world(noone(), 1), told = [], made = 0), Reader.Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = []), 3, "", 1).line => "3"
+    filled(Tale(game = Web.open(""), memory = Web.start(Web.open("")), world = Judge.world(noone(), 1), told = [], names = []), Reader.Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = []), 3, "", 1).line => "3"
 
 fn whoDoes(draft: Reader.Draft, one: Reader.Happening) -> String
     ? "Nobody in particular, unless people are apart."
@@ -201,6 +222,16 @@ fn called(thing: String, makes: Bool) -> List<String>
 verify called
     called("n1", true) => []
     called("n1", false) => ["n1"]
+
+fn naming(thing: String, makes: Bool) -> List<String>
+    ? "A name that was made up is given last."
+    match Bool.and(makes, Bool.not(String.startsWith(thing, "n")))
+        true -> [thing]
+        false -> []
+
+verify naming
+    naming("g1", true) => ["g1"]
+    naming("n1", true) => []
 
 fn fill(args: List<Grammar.Arg>, values: List<String>, book: Grammar.Book, thing: String, step: Int, seed: Int) -> List<String>
     ? "Argument by argument. Texts are new every time, or look like an answer."
@@ -247,19 +278,19 @@ fn tried(tale: Tale, next: Try, seed: Int, left: Int, so: Score) -> Score
         false -> Score.update(so, trouble = "{after(tale)}\nmay {typed(next.fact)}? the engine says {said}, the history says {right}")
         true -> match said
             false -> story(tale, Dice.child(seed, 5), left - 1, Score.update(so, checked = so.checked + 1))
-            true -> moved(Tale.update(tale, memory = Web.happen(tale.game, tale.memory, next.line), world = Judge.add(tale.world, next.fact), told = List.prepend(typed(next.fact), tale.told), made = tale.made + newOnes(tale, next.fact)), seed, left, so)
+            true -> moved(Tale.update(tale, memory = Web.happen(tale.game, tale.memory, next.line), world = Judge.add(tale.world, next.fact), told = List.prepend(typed(next.fact), tale.told), names = List.concat(tale.names, newOnes(tale, next.fact))), seed, left, so)
 
 verify tried
-    tried(Tale(game = Web.open(""), memory = Web.start(Web.open("")), world = Judge.world(noone(), 1), told = [], made = 0), Try(event = 0, line = "0", fact = Judge.Fact(name = "a", values = [], thing = "", who = "")), 1, 1, score()).checked => 1
+    tried(Tale(game = Web.open(""), memory = Web.start(Web.open("")), world = Judge.world(noone(), 1), told = [], names = []), Try(event = 0, line = "0", fact = Judge.Fact(name = "a", values = [], thing = "", who = "")), 1, 1, score()).checked => 1
 
-fn newOnes(tale: Tale, fact: Judge.Fact) -> Int
+fn newOnes(tale: Tale, fact: Judge.Fact) -> List<String>
     ? "One more thing, or none."
     match fact.name == tale.world.found.draft.book.maker
-        true -> 1
-        false -> 0
+        true -> [fact.thing]
+        false -> []
 
 verify newOnes
-    newOnes(Tale(game = Web.open(""), memory = Web.start(Web.open("")), world = Judge.world(noone(), 1), told = [], made = 0), Judge.Fact(name = "a", values = [], thing = "", who = "")) => 0
+    newOnes(Tale(game = Web.open(""), memory = Web.start(Web.open("")), world = Judge.world(noone(), 1), told = [], names = []), Judge.Fact(name = "a", values = [], thing = "", who = "")) => []
 
 fn moved(tale: Tale, seed: Int, left: Int, so: Score) -> Score
     ? "And the answers after it?"
@@ -268,14 +299,14 @@ fn moved(tale: Tale, seed: Int, left: Int, so: Score) -> Score
         why -> Score.update(so, trouble = "{after(tale)}\n{why}")
 
 verify moved
-    moved(Tale(game = Web.open(""), memory = Web.start(Web.open("")), world = Judge.world(noone(), 1), told = [], made = 0), 1, 1, score()).checked => 1
+    moved(Tale(game = Web.open(""), memory = Web.start(Web.open("")), world = Judge.world(noone(), 1), told = [], names = []), 1, 1, score()).checked => 1
 
 fn after(tale: Tale) -> String
     ? "What happened so far."
     "after " + String.join(List.reverse(tale.told), ", ")
 
 verify after
-    after(Tale(game = Web.open(""), memory = Web.start(Web.open("")), world = Judge.world(noone(), 1), told = ["b", "a"], made = 0)) => "after a, b"
+    after(Tale(game = Web.open(""), memory = Web.start(Web.open("")), world = Judge.world(noone(), 1), told = ["b", "a"], names = [])) => "after a, b"
 
 fn typed(fact: Judge.Fact) -> String
     ? "As one would type it."

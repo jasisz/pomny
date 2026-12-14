@@ -4,7 +4,7 @@ module Machine
         "The engine answers yes or no. Here the marks are read back as answers, limits and amounts."
         "What all things share is one situation. Every thing made with 'new' has a small one of its own."
     exposes [whyNot, Machine, Memory, One, Spot, Step, Add, build, none, begin, may, happen, answers, states, thingStates, Seen, textsKept, numbersKept]
-    depends [Parts, Program, Rows, Worth]
+    depends [Parts, Program, Rows, Text, Worth]
     effects []
 
 record Add
@@ -85,7 +85,7 @@ verify none
 
 fn purse() -> Program.Page
     ? "Put some money in, and ask how much there is. Only for the examples below."
-    Program.Page.update(Program.empty(), sums = 1, buttons = [Program.Button(name = "put #N", who = "", needs = "", words = [], limits = [], least = [Option.Some(1)])], asked = [Program.Asked(who = "all", text = "pot", side = 0, answers = [Program.Said.Count([Program.Part(what = Program.Thing.Sum(0), times = 1)], 0)], ahead = [], closes = false, about = false, hides = false)], moves = [Program.Move(side = 0, limits = [[Program.Said.Check("<", [Program.Part(what = Program.Thing.Sum(0), times = 1)], -10)]], gains = [Program.Gain(sum = 0, weight = "N", amounts = [Program.Said.Count([Program.Part(what = Program.Thing.Given(0), times = 1)], 0)])], resets = [], makes = false, about = false, carries = [])])
+    Program.Page.update(Program.empty(), sums = 1, buttons = [Program.Button(name = "put #N", who = "", needs = "", words = [], limits = [], least = [Option.Some(1)], named = false)], asked = [Program.Asked(who = "all", text = "pot", side = 0, answers = [Program.Said.Count([Program.Part(what = Program.Thing.Sum(0), times = 1)], 0)], ahead = [], closes = false, about = false, hides = false)], moves = [Program.Move(side = 0, limits = [[Program.Said.Check("<", [Program.Part(what = Program.Thing.Sum(0), times = 1)], -10)]], gains = [Program.Gain(sum = 0, weight = "N", amounts = [Program.Said.Count([Program.Part(what = Program.Thing.Given(0), times = 1)], 0)])], resets = [], makes = false, about = false, carries = [])])
 
 verify purse
     List.len(purse().moves) => 1
@@ -1992,10 +1992,10 @@ verify named
     named([], "n1") => Option.None
 
 fn may(machine: Machine, memory: Memory, event: Int, args: List<String>) -> Bool
-    ? "Can this happen now? When it happens to a thing, its name comes first."
+    ? "Can this happen now? When it happens to a thing, its name comes first. A new one may get a name, and that comes last."
     move = moveAt(machine.world.moves, event)
     match Bool.and(move.about, Bool.not(move.makes))
-        false -> permitted(machine, memory, event, memory.at, Option.None, args)
+        false -> Bool.and(badName(machine, memory, move, event, args) == "", permitted(machine, memory, event, memory.at, Option.None, unnamed(machine, move, event, args)))
         true -> match args
             [] -> false
             [name, ..rest] -> match named(memory.things, name)
@@ -2007,6 +2007,49 @@ verify may
     may(working(), begin(working()), 0, ["0"]) => false
     may(working(), begin(working()), 0, []) => false
     may(working(), begin(working()), 1, []) => false
+
+fn unnamed(machine: Machine, move: Program.Move, event: Int, args: List<String>) -> List<String>
+    ? "What comes with the event, without the name of the new one."
+    match move.makes
+        false -> args
+        true -> List.take(args, List.len(leastAt(machine.world.page.buttons, event)))
+
+verify unnamed
+    unnamed(none(), moveAt(Vector.fromList([]), 0), 0, ["5"]) => ["5"]
+
+fn givenName(machine: Machine, move: Program.Move, event: Int, args: List<String>) -> List<String>
+    ? "The name of the new one, if it was given."
+    match move.makes
+        false -> []
+        true -> match List.drop(args, List.len(leastAt(machine.world.page.buttons, event)))
+            [""] -> []
+            rest -> rest
+
+verify givenName
+    givenName(none(), moveAt(Vector.fromList([]), 0), 0, ["5"]) => []
+
+fn badName(machine: Machine, memory: Memory, move: Program.Move, event: Int, args: List<String>) -> String
+    ? "What is wrong with the name of the new one, empty when nothing is."
+    match givenName(machine, move, event, args)
+        [] -> ""
+        [one] -> wrongName(one, named(memory.things, one) != Option.None)
+        _ -> "a name is one word"
+
+verify badName
+    badName(none(), begin(none()), moveAt(Vector.fromList([]), 0), 0, ["5"]) => ""
+
+fn wrongName(name: String, known: Bool) -> String
+    ? "Somebody who is still remembered keeps the name."
+    match Text.isName(name)
+        false -> "a name is one word"
+        true -> match known
+            true -> "there is already {name}"
+            false -> ""
+
+verify wrongName
+    wrongName("Ola", true) => "there is already Ola"
+    wrongName("Ola", false) => ""
+    wrongName("Ola B", false) => "a name is one word"
 
 fn permitted(machine: Machine, memory: Memory, event: Int, at: Int, thing: Option<One>, args: List<String>) -> Bool
     ? "The situation allows it, and so do the numbers."
@@ -2046,7 +2089,7 @@ fn happen(machine: Machine, memory: Memory, event: Int, args: List<String>) -> M
     match may(machine, memory, event, args)
         false -> memory
         true -> match move.makes
-            true -> making(machine, memory, move, stepFrom(machine, memory.at, event), args)
+            true -> making(machine, memory, move, stepFrom(machine, memory.at, event), unnamed(machine, move, event, args), givenName(machine, move, event, args))
             false -> match move.about
                 true -> touching(machine, memory, move, event, args)
                 false -> sharing(machine, memory, move, stepFrom(machine, memory.at, event), args)
@@ -2061,7 +2104,9 @@ fn whyNot(machine: Machine, memory: Memory, event: Int, args: List<String>) -> S
     match may(machine, memory, event, args)
         true -> ""
         false -> match Bool.and(move.about, Bool.not(move.makes))
-            false -> missing(machine, memory, event, memory.at, Option.None, args)
+            false -> match badName(machine, memory, move, event, args)
+                "" -> missing(machine, memory, event, memory.at, Option.None, unnamed(machine, move, event, args))
+                why -> why
             true -> match args
                 [] -> "not now"
                 [name, ..rest] -> match named(memory.things, name)
@@ -2123,14 +2168,35 @@ fn stepFrom(machine: Machine, at: Int, event: Int) -> Step
 verify stepFrom
     stepFrom(none(), 3, 0).target => 3
 
-fn making(machine: Machine, memory: Memory, move: Program.Move, step: Step, args: List<String>) -> Memory
-    ? "A new thing with the next name. What is shared stays where it is."
-    name = "n{memory.made + 1}"
+fn making(machine: Machine, memory: Memory, move: Program.Move, step: Step, args: List<String>, called: List<String>) -> Memory
+    ? "A new thing with the name it was given, or the next one. What is shared stays where it is."
+    made = nextMade(memory, called)
+    name = Text.firstOf(List.concat(called, ["n{made}"]))
     new = One(name = name, at = step.target, numbers = grown(linesAt(machine, step.target), zeroFor(linesAt(machine, step.target)), step.adds, move.side, args), texts = textsAfter(step.names, memory.texts, args))
-    placed(machine, Memory.update(memory, made = memory.made + 1, numbers = grown(linesAt(machine, memory.at), memory.numbers, step.adds, move.side, args)), memory.things, new, [])
+    placed(machine, Memory.update(memory, made = made, numbers = grown(linesAt(machine, memory.at), memory.numbers, step.adds, move.side, args)), memory.things, new, [])
 
 verify making
-    making(none(), begin(none()), moveAt(Vector.fromList([]), 0), Step(event = 0, target = 0, names = [], limits = [], adds = []), []).made => 1
+    making(none(), begin(none()), moveAt(Vector.fromList([]), 0), Step(event = 0, target = 0, names = [], limits = [], adds = []), [], []).made => 1
+    making(none(), begin(none()), moveAt(Vector.fromList([]), 0), Step(event = 0, target = 0, names = [], limits = [], adds = []), [], ["Ola"]).made => 0
+
+fn nextMade(memory: Memory, called: List<String>) -> Int
+    ? "Those with a name of their own are not counted."
+    match called
+        [] -> freeFrom(memory.things, memory.made + 1)
+        _ -> memory.made
+
+verify nextMade
+    nextMade(begin(none()), []) => 1
+    nextMade(begin(none()), ["Ola"]) => 0
+
+fn freeFrom(things: List<One>, number: Int) -> Int
+    ? "The next one nobody is called by."
+    match named(things, "n{number}")
+        Option.None -> number
+        Option.Some(_) -> freeFrom(things, number + 1)
+
+verify freeFrom
+    freeFrom([One(name = "n1", at = 0, numbers = [], texts = [])], 1) => 2
 
 fn zeroFor(lines: List<List<Cell>>) -> List<Int>
     ? "Nothing has happened to it yet."
