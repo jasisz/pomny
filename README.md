@@ -8,6 +8,8 @@ Pomny is an experimental programming language. You write down what can happen an
 
 [Try it in the browser](https://jasisz.github.io/pomny/). The page runs the same engine, compiled to WebAssembly.
 
+https://github.com/user-attachments/assets/d5ec6c3d-0913-4ea1-b5b1-14b71638a3bb
+
 ## In plain words
 
 Usually you decide what to store: a variable, a table, a flag. Then you keep it up to date and hope you did not miss anything.
