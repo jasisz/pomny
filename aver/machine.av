@@ -523,12 +523,12 @@ verify moved
     moved(purse(), false, {}, [], [], [], [], 0, []) => Read(steps = [], trouble = "")
 
 fn moveOne(page: Program.Page, made: Bool, ids: Map<Int, Int>, one: Program.Move, rest: List<Program.Move>, found: Marks, allowed: List<Bool>, ways: List<Rows.Way>, event: Int, done: List<Step>) -> Read
-    ? "Limits first, then amounts. What is shared adds nothing to a single thing."
+    ? "Limits first, then amounts. What is shared adds only to what a thing counts for itself."
     amounts = limitsNow(amountsOf(one.gains), found.rest, [])
     match Bool.and(yes(allowed), fitting(one, made))
         false -> moved(page, made, ids, rest, amounts.rest, List.drop(allowed, 1), ways, event + 1, done)
         true -> match Bool.and(made, Bool.not(one.about))
-            true -> moved(page, made, ids, rest, amounts.rest, List.drop(allowed, 1), ways, event + 1, List.prepend(Step(event = event, target = leads(ids, ways, event, one, made), names = [], limits = [], adds = []), done))
+            true -> moved(page, made, ids, rest, amounts.rest, List.drop(allowed, 1), ways, event + 1, List.prepend(Step(event = event, target = leads(ids, ways, event, one, made), names = [], limits = [], adds = earlyAdds(page.early, one.gains, amounts.said, [])), done))
             false -> match adds(one.gains, amounts.said, [])
                 Option.None -> Read(steps = [], trouble = "sum of {without(one.gains, amounts.said)}: there is nothing to add yet when '{word(nameAt(page.buttons, String.fromInt(event)))}' happens")
                 Option.Some(all) -> moved(page, made, ids, rest, amounts.rest, List.drop(allowed, 1), ways, event + 1, List.prepend(Step(event = event, target = leads(ids, ways, event, one, made), names = [], limits = open(found.said, []), adds = all), done))
@@ -629,6 +629,35 @@ fn adds(gains: List<Program.Gain>, amounts: List<List<Program.Said>>, done: List
 verify adds
     adds([Program.Gain(sum = 0, weight = "N", amounts = [])], [[Program.Said.Word("none")]], []) => Option.None
     adds([Program.Gain(sum = 0, weight = "N", amounts = [])], [[Program.Said.Word("3")]], []) => Option.Some([Add(sum = 0, amount = Program.Said.Word("3"))])
+
+fn earlyAdds(early: List<Int>, gains: List<Program.Gain>, amounts: List<List<Program.Said>>, done: List<Add>) -> List<Add>
+    ? "Something shared, added by one thing. If there was nothing to add, the shared situation has said so already."
+    match gains
+        [] -> List.reverse(done)
+        [first, ..rest] -> match Bool.and(List.contains(early, first.sum), List.len(firstSaid(amounts)) == 1)
+            true -> earlyAdds(early, rest, List.drop(amounts, 1), List.concat(addsOf(first.sum, firstSaid(amounts)), done))
+            false -> earlyAdds(early, rest, List.drop(amounts, 1), done)
+
+verify earlyAdds
+    earlyAdds([1], [Program.Gain(sum = 0, weight = "1", amounts = []), Program.Gain(sum = 1, weight = "1", amounts = [])], [[Program.Said.Word("1")], [Program.Said.Word("2")]], []) => [Add(sum = 1, amount = Program.Said.Word("2"))]
+
+fn firstSaid(amounts: List<List<Program.Said>>) -> List<Program.Said>
+    ? "For the first sum."
+    match amounts
+        [] -> []
+        [first, .._] -> first
+
+verify firstSaid
+    firstSaid([]) => []
+
+fn addsOf(sum: Int, all: List<Program.Said>) -> List<Add>
+    ? "The same sum for each."
+    match all
+        [] -> []
+        [first, ..rest] -> List.prepend(Add(sum = sum, amount = first), addsOf(sum, rest))
+
+verify addsOf
+    addsOf(2, [Program.Said.Word("1")]) => [Add(sum = 2, amount = Program.Said.Word("1"))]
 
 fn settled(page: Program.Page, moves: Vector<Program.Move>, keys: List<Int>, steps: List<List<Step>>) -> Result<Bool, String>
     ? "What lies ahead must not hang on a number."
@@ -1491,6 +1520,7 @@ record Road
     target: Int
     resets: List<Int>
     meeting: Bool
+    birth: Bool
     event: Int
 
 fn back(spots: List<Spot>, world: World, at: Int, done: List<List<Road>>) -> List<List<Road>>
@@ -1503,15 +1533,22 @@ verify back
     back([], none().world, 0, []) => []
 
 fn roadsOut(steps: List<Step>, made: Bool, world: World, gone: List<Int>, done: Map<Road, Bool>) -> Map<Road, Bool>
-    ? "Events that lead to one place and start the same sums anew are one road. What happens to a thing leaves the shared situation where it is."
+    ? "Events that lead to one place and start the same sums anew are one road. What happens to a thing leaves the shared situation where it is. A new one takes what was counted before it came."
     match steps
         [] -> done
-        [first, ..rest] -> match Bool.and(Bool.not(made), moveAt(world.moves, first.event).about)
+        [first, ..rest] -> match Bool.and(Bool.not(made), staysPut(moveAt(world.moves, first.event), world.page.early))
             true -> roadsOut(rest, made, world, gone, done)
             false -> roadsOut(rest, made, world, gone, Map.set(done, road(first, moveAt(world.moves, first.event), gone), true))
 
 verify roadsOut
     roadsOut([], false, none().world, [], {}) => {}
+
+fn staysPut(move: Program.Move, early: List<Int>) -> Bool
+    ? "Nothing shared follows from it."
+    Bool.and(move.about, Bool.or(Bool.not(move.makes), early == []))
+
+verify staysPut
+    staysPut(moveAt(Vector.fromList([]), 0), []) => false
 
 fn road(step: Step, move: Program.Move, gone: List<Int>) -> Road
     ? "Forgotten things go their own way after each event, so then it matters which one it was."
@@ -1525,10 +1562,10 @@ verify road
 
 fn byRoad(step: Step, move: Program.Move, event: Int) -> Road
     ? "Where it leads, and what it changes on the way."
-    Road(target = step.target, resets = move.resets, meeting = move.side == 0, event = event)
+    Road(target = step.target, resets = move.resets, meeting = move.side == 0, birth = move.makes, event = event)
 
 verify byRoad
-    byRoad(Step(event = 3, target = 1, names = [], limits = [], adds = []), moveAt(Vector.fromList([]), 3), 3) => Road(target = 1, resets = [], meeting = true, event = 3)
+    byRoad(Step(event = 3, target = 1, names = [], limits = [], adds = []), moveAt(Vector.fromList([]), 3), 3) => Road(target = 1, resets = [], meeting = true, birth = false, event = 3)
 
 fn spread(ways: List<List<Road>>, world: World, known: List<Map<Tuple<Int, Int>, List<Cell>>>, fresh: List<List<List<Cell>>>) -> List<List<List<Cell>>>
     ? "One step back, everywhere, and only with what is new. What was new before has already been there."
@@ -1596,7 +1633,7 @@ fn pulledAll(lines: List<List<Cell>>, way: Road, world: World, at: Int, mine: Gr
         [first, ..rest] -> pulledAll(rest, way, world, at, longer(simple(lessOf(pulled(first, way, world, at), mine.known)), mine))
 
 verify pulledAll
-    pulledAll([], Road(target = 0, resets = [], meeting = true, event = -1), none().world, 0, Growth(known = {}, fresh = [])).fresh => []
+    pulledAll([], Road(target = 0, resets = [], meeting = true, birth = false, event = -1), none().world, 0, Growth(known = {}, fresh = [])).fresh => []
 
 fn lessOf(line: List<Cell>, known: Map<Tuple<Int, Int>, List<Cell>>) -> List<Cell>
     ? "What the others do not tell yet."
@@ -1620,7 +1657,7 @@ fn pulled(line: List<Cell>, way: Road, world: World, at: Int) -> List<Cell>
         [] -> []
         [first, ..rest] -> match first.sum >= world.page.sums
             true -> cameFrom(goneIn(world, at), first, way.event, world, pulled(rest, way, world, at))
-            false -> match List.contains(way.resets, first.sum)
+            false -> match Bool.or(List.contains(way.resets, first.sum), Bool.and(way.birth, Bool.not(List.contains(world.page.early, first.sum))))
                 true -> pulled(rest, way, world, at)
                 false -> match Bool.and(world.page.apart, way.meeting)
                     false -> insert(pulled(rest, way, world, at), first.sum, first.part, first.times)
@@ -1629,7 +1666,8 @@ fn pulled(line: List<Cell>, way: Road, world: World, at: Int) -> List<Cell>
                         _ -> pulled(rest, way, world, at)
 
 verify pulled
-    pulled([Cell(sum = 0, part = 0, times = 1)], Road(target = 0, resets = [], meeting = true, event = -1), working().world, 0) => [Cell(sum = 0, part = 0, times = 1)]
+    pulled([Cell(sum = 0, part = 0, times = 1)], Road(target = 0, resets = [], meeting = true, birth = false, event = -1), working().world, 0) => [Cell(sum = 0, part = 0, times = 1)]
+    pulled([Cell(sum = 0, part = 0, times = 1)], Road(target = 0, resets = [], meeting = true, birth = true, event = -1), working().world, 0) => []
 
 fn fromEveryone(line: List<Cell>, cell: Cell, people: Int) -> List<Cell>
     ? "What each person added on their own since the last meeting."
@@ -2415,7 +2453,7 @@ fn making(machine: Machine, memory: Memory, move: Program.Move, step: Step, args
     ? "A new thing with the name it was given, or the next one. What is shared stays where it is."
     made = nextMade(machine.world.page, memory, called)
     name = Text.firstOf(List.concat(called, ["n{made}"]))
-    new = One(name = name, at = step.target, numbers = grown(linesAt(machine, step.target), zeroFor(linesAt(machine, step.target)), step.adds, move.side, args, []), texts = textsAfter(step.names, memory.texts, args, []))
+    new = One(name = name, at = step.target, numbers = after(machine, step, memory.at, memory.numbers, move, args), texts = textsAfter(step.names, memory.texts, args, []))
     placed(machine, Memory.update(memory, made = made, numbers = grown(linesAt(machine, memory.at), memory.numbers, step.adds, move.side, args, [])), memory.things, new, [])
 
 verify making
@@ -2440,13 +2478,6 @@ fn freeFrom(page: Program.Page, things: List<One>, number: Int) -> Int
 
 verify freeFrom
     freeFrom(none().world.page, [One(name = "n1", at = 0, numbers = [], texts = [])], 1) => 2
-
-fn zeroFor(lines: List<List<Cell>>) -> List<Int>
-    ? "Nothing has happened to it yet."
-    nothing(lines, [])
-
-verify zeroFor
-    zeroFor([]) => []
 
 fn touching(machine: Machine, memory: Memory, move: Program.Move, event: Int, args: List<String>) -> Memory
     ? "Something happens to one thing."

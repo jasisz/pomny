@@ -69,6 +69,7 @@ record Page
     aheads: List<List<Int>>
     apart: Bool
     own: List<Int>
+    early: List<Int>
     sums: Int
     flags: List<Flag>
     book: Grammar.Book
@@ -104,7 +105,7 @@ record Acts
 
 fn empty() -> Page
     ? "Nothing happens and nobody asks."
-    Page(program = Lives.Program(people = 0, places = 0, acts = [], asked = []), buttons = [], asked = [], moves = [], people = [], aheads = [], apart = false, own = [], sums = 0, flags = [], book = Reader.nothing().book, places = Places(at = [], names = []), added = [])
+    Page(program = Lives.Program(people = 0, places = 0, acts = [], asked = []), buttons = [], asked = [], moves = [], people = [], aheads = [], apart = false, own = [], early = [], sums = 0, flags = [], book = Reader.nothing().book, places = Places(at = [], names = []), added = [])
 
 verify empty
     empty().sums => 0
@@ -166,10 +167,22 @@ fn pageWith(found: Reader.Found, places: Places) -> Result<Page, String>
     aheads = atoms(Reader.walk(meanings(found.queries, []), []), false, [])
     all = efforts(found.draft, found.happenings, found.needs, sums, [])?
     _sure = watched(found.draft, all, all)?
+    _there = tooSoon(found.draft.book, all)?
     written(found, sums, aheads, all, places)
 
 verify pageWith
     pageWith(Reader.Found(draft = Reader.nothing(), happenings = [], needs = [], queries = []), Places(at = [], names = [])) => Result.Ok(empty())
+
+fn tooSoon(book: Grammar.Book, all: List<Effort>) -> Result<Bool, String>
+    ? "Whether something new may come can't hang on a number only it will have."
+    match all
+        [] -> Result.Ok(true)
+        [first, ..rest] -> match Bool.and(first.happening.event.name == book.maker, earlySums(inChecks(first.checks), 0) != [])
+            true -> Result.Err("line {first.happening.event.line}: '{first.happening.event.name}' can't check a number about the {book.thing} that is only coming")
+            false -> tooSoon(book, rest)
+
+verify tooSoon
+    tooSoon(Reader.nothing().book, []) => Result.Ok(true)
 
 fn written(found: Reader.Found, sums: List<Grammar.Expr>, aheads: List<Grammar.Expr>, all: List<Effort>, known: Places) -> Result<Page, String>
     ? "Give every fact a place and write the program down."
@@ -182,7 +195,7 @@ fn written(found: Reader.Found, sums: List<Grammar.Expr>, aheads: List<Grammar.E
     words = built(wordsOf(extra, []), known, [])?
     conditions = built(plains(found.needs, []), words.places, [])?
     done = acts(draft, found.happenings, conditions.words, conditions.places.at, conditions.places.names, [])
-    Result.Ok(Page(program = Lives.Program(people = people, places = List.len(conditions.places.at), acts = done.acts, asked = posing(extra, words.words, [])), buttons = buttons(draft, found.happenings, found.needs, []), asked = labels(draft, tasks, []), moves = moves(all, sight, []), people = shown(draft, found.queries), aheads = eventsOf(aheads, found.happenings, []), apart = draft.apart != "", own = ownSums(sums, 0), sums = List.len(sums), flags = flags, book = draft.book, places = conditions.places, added = sums))
+    Result.Ok(Page(program = Lives.Program(people = people, places = List.len(conditions.places.at), acts = done.acts, asked = posing(extra, words.words, [])), buttons = buttons(draft, found.happenings, found.needs, []), asked = labels(draft, tasks, []), moves = moves(all, sight, []), people = shown(draft, found.queries), aheads = eventsOf(aheads, found.happenings, []), apart = draft.apart != "", own = ownSums(sums, 0), early = earlySums(sums, 0), sums = List.len(sums), flags = flags, book = draft.book, places = conditions.places, added = sums))
 
 verify written
     written(Reader.Found(draft = Reader.nothing(), happenings = [], needs = [], queries = []), [], [], [], Places(at = [], names = [])) => page(Reader.Found(draft = Reader.nothing(), happenings = [], needs = [], queries = []))
@@ -249,17 +262,42 @@ verify whoIs
     whoIs(2) => Lives.Who.Person(1)
 
 fn ownSums(sums: List<Grammar.Expr>, at: Int) -> List<Int>
-    ? "The sums about one thing. The thing carries them."
+    ? "The sums about one thing. The thing carries them. It can add to them, or start them again."
     match sums
         [] -> []
         [first, ..rest] -> match first
-            Grammar.Expr.Sum(_, wanted, _, _) -> match Reader.bindsThing(wanted.binds)
+            Grammar.Expr.Sum(_, wanted, resets, _) -> match Bool.or(Reader.bindsThing(wanted.binds), anyBinds(resets))
                 true -> List.prepend(at, ownSums(rest, at + 1))
                 false -> ownSums(rest, at + 1)
             _ -> ownSums(rest, at + 1)
 
 verify ownSums
     ownSums([Grammar.Expr.Sum("1", Grammar.Match(event = "a", binds = [(0, "@")]), [], [])], 0) => [0]
+    ownSums([Grammar.Expr.Sum("1", Grammar.Match(event = "day", binds = []), [Grammar.Match(event = "a", binds = [(0, "@")])], [])], 0) => [0]
+    ownSums([Grammar.Expr.Sum("1", Grammar.Match(event = "day", binds = []), [], [])], 0) => []
+
+fn anyBinds(all: List<Grammar.Match>) -> Bool
+    ? "Is one of them about the thing?"
+    match all
+        [] -> false
+        [first, ..rest] -> Bool.or(Reader.bindsThing(first.binds), anyBinds(rest))
+
+verify anyBinds
+    anyBinds([Grammar.Match(event = "day", binds = []), Grammar.Match(event = "a", binds = [(0, "@")])]) => true
+
+fn earlySums(sums: List<Grammar.Expr>, at: Int) -> List<Int>
+    ? "Those of them that something shared adds to. They grow before the thing is there."
+    match sums
+        [] -> []
+        [first, ..rest] -> match first
+            Grammar.Expr.Sum(_, wanted, resets, _) -> match Bool.and(Bool.not(Reader.bindsThing(wanted.binds)), anyBinds(resets))
+                true -> List.prepend(at, earlySums(rest, at + 1))
+                false -> earlySums(rest, at + 1)
+            _ -> earlySums(rest, at + 1)
+
+verify earlySums
+    earlySums([Grammar.Expr.Sum("1", Grammar.Match(event = "a", binds = [(0, "@")]), [], [])], 0) => []
+    earlySums([Grammar.Expr.Sum("1", Grammar.Match(event = "day", binds = []), [Grammar.Match(event = "a", binds = [(0, "@")])], [])], 0) => [0]
 
 record Weight
     sum: Int
