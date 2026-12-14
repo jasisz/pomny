@@ -44,7 +44,7 @@ dl{margin:0;display:grid;gap:8px}dl div{display:flex;justify-content:space-betwe
 <div id="people"></div>
 <div id="play" hidden><div id="board" role="img"></div><p id="how" role="status"></p><div id="keys"></div></div>
 <div id="all" class="acts"></div>
-<div id="kept"><h2>What Pomny remembers</h2><p id="where"></p><div id="dots" aria-hidden="true"></div></div>
+<div id="kept"><h2>What Pomny remembers</h2><p id="where"></p><p id="shelf"></p><div id="dots" aria-hidden="true"></div></div>
 <div id="past"><h2>What really happened</h2><p id="log"></p><ol id="steps" hidden></ol><p id="why-log">The page keeps this list so you can take things back. Pomny does not need it.</p><div><button id="back">Take back</button><button id="again">Start over</button><button id="link">Copy link</button></div></div>
 </section>
 <script>
@@ -53,7 +53,7 @@ const examples=/*EXAMPLES*/, wasm="/*WASM*/"
 const $=i=>document.getElementById(i), el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e}
 // The engine runs aside, so a program that is too big can be stopped.
 const aside=URL.createObjectURL(new Blob([`
-let x,game,text,before=[],reached,steps=[],last
+let x,game,text,mark,fresh,base="",before=[],reached,steps=[],last
 const put=s=>{const b=new TextEncoder().encode(s),lack=b.length-x.memory.buffer.byteLength;if(lack>0)x.__rt_memory_grow(Math.ceil(lack/65536));new Uint8Array(x.memory.buffer).set(b);return x.__rt_string_from_lm(b.length)}
 const get=s=>{const n=x.__rt_string_to_lm(s);return new TextDecoder().decode(new Uint8Array(x.memory.buffer,0,n))}
 // What each of the last things changed: who can be told something else than before.
@@ -63,22 +63,31 @@ const empty=a=>!a||/^(no|none|0)$/.test(a),changed=(a,b)=>[...new Set([...a.keys
 onmessage=async ({data})=>{try{
   x??=(await WebAssembly.instantiate(await WebAssembly.compile(Uint8Array.from(atob(data.wasm),c=>c.charCodeAt(0))),{aver:{console_print(){},disk_read_text(){}}})).exports
   postMessage({id:data.id,ready:1})
-  if(text!==data.text){text=data.text;game=x.open(put(text));before=[];reached=x.start(game);last=answers(get(x.view(game,reached)));steps=[]}
+  let story=data.past
+  if(text!==data.text){text=data.text;game=x.open(put(text));before=[];fresh=get(x.kept(game,x.start(game)));mark=fresh.split(" ")[1];reached=null}
+  // What was kept goes on only in the very same program. Another one looks for what it kept itself.
+  let own=data.base
+  if(mark!==data.mark){own=data.saves.find(s=>x.fits(game,put(s)))??"";if(own)story=[]}
+  if(own!==base||!reached){base=own;before=[];reached=base?x.back(game,put(base)):x.start(game);last=answers(get(x.view(game,reached)));steps=[]}
   const names=get(x.names(game)),buttons=names.split("\\n").filter(l=>l.startsWith("button ")).map(l=>l.split("|")[1]),past=[]
   // The same story with something added goes on from where it was.
-  const goesOn=before.length<=data.past.length&&before.every((e,i)=>e==JSON.stringify(data.past[i]));let m=goesOn?reached:x.start(game)
+  const goesOn=before.length<=story.length&&before.every((e,i)=>e==JSON.stringify(story[i]));let m=goesOn?reached:base?x.back(game,put(base)):x.start(game)
   if(!goesOn){steps=[];last=answers(get(x.view(game,m)))}
-  if(goesOn)past.push(...data.past.slice(0,before.length))
-  for(const [name,thing,given] of data.past.slice(past.length)){const i=buttons.indexOf(name),e=[i,...thing?[thing]:[],...given].join("\\t");if(i<0||!x.may(game,m,put(e)))break;m=x.happen(game,m,put(e));past.push([name,thing,given]);if(past.length<data.past.length-12)steps.push(null);else{const next=answers(get(x.view(game,m)));steps.push(past.length<data.past.length-11?null:changed(last,next));last=next}}
+  if(goesOn)past.push(...story.slice(0,before.length))
+  for(const [name,thing,given] of story.slice(past.length)){const i=buttons.indexOf(name),e=[i,...thing?[thing]:[],...given].join("\\t");if(i<0||!x.may(game,m,put(e)))break;m=x.happen(game,m,put(e));past.push([name,thing,given]);if(past.length<story.length-12)steps.push(null);else{const next=answers(get(x.view(game,m)));steps.push(past.length<story.length-11?null:changed(last,next));last=next}}
   before=past.map(e=>JSON.stringify(e));reached=m
-  postMessage({id:data.id,names,first:get(x.view(game,x.start(game))),view:get(x.view(game,m)),past,steps:steps.slice(-12)})
+  postMessage({id:data.id,names,first:get(x.view(game,x.start(game))),view:get(x.view(game,m)),past,steps:steps.slice(-12),mark,base,fresh,kept:get(x.kept(game,m)),left:!!data.base&&!base&&mark!==data.mark})
 }catch(e){postMessage({id:data.id,broken:String(e)})}}`],{type:"text/javascript"}))
 let worker,clock,id=0,now=null,past=[],steps=[],asked="",focus=""
+// base: what was kept before this visit. mark: the number of the program it belongs to. mine: programs that kept only what this visit can play again.
+let base="",mark="",acting=false,lost=null,kept="",refused=false;const mine=new Set(),shelf="pomny:"
+const saves=()=>{try{return Object.keys(localStorage).filter(k=>k.startsWith(shelf)&&(base||!mine.has(k.slice(shelf.length)))).map(k=>localStorage.getItem(k))}catch{return[]}}
+const putAway=m=>{refused=false;try{if(m.kept==m.fresh)localStorage.removeItem(shelf+m.mark);else{localStorage.setItem(shelf+m.mark,m.kept);if(!m.base)mine.add(m.mark)}}catch{refused=true}}
 // A changed program gets the same events again, as far as they can still happen.
-function run(text,story){
-  id++;asked=text;clearTimeout(clock);if(worker?.busy){worker.terminate();worker=null}
+function run(text,story,act=false){
+  id++;acting=act;asked=text;clearTimeout(clock);if(worker?.busy){worker.terminate();worker=null}
   if(!worker){worker=new Worker(aside);worker.onmessage=e=>answer(e.data)}
-  worker.busy=true;worker.postMessage({id,text,past:story,wasm})
+  worker.busy=true;worker.postMessage({id,text,past:story,base,mark,saves:saves(),wasm})
 }
 function answer(m){
   if(m.id!=id)return
@@ -91,10 +100,14 @@ function answer(m){
     if(k=="person")p.people.push(v);if(k=="ask")p.asks.push({who:a,text:v.slice(a.length+1)});if(k=="button")p.buttons.push({who:a||p.people.find(w=>w==b.split(" ")[1])||"",name:b,least:c?c.split(" "):[],needs:d.join("|")});if(k=="situations")p.count=v.split(" ").map(Number)}
   now={...p,never:m.first.split("\n")[3],at:at.split(" ").map(Number),numbers:numbers?numbers.split(" "):[],texts:texts?texts.split("\t"):[],states,
     pairs,later,things:rest.slice(0,count).map(x=>{const [name,,states,...more]=x.split("\t");return{name,states,others:more.flatMap((w,i)=>i%2?[]:[{name:w,states:more[i+1]}])}}),told:new Map(rest.slice(count).map(x=>{const [who,text,...can]=x.split("\t");return[who+"\t"+text,can]}))}
-  past=m.past;steps=m.steps;$("why").textContent="";$("why").className="";$("stage").className="";mark(0);draw()
+  if(mark!=m.mark)lost=null;past=m.past;steps=m.steps;base=m.base;mark=m.mark;kept=m.kept==m.fresh?"":m.kept
+  $("why").textContent=m.left?"A changed program can't use what the old one remembered. Change it back, and it is all there.":"";$("why").className=m.left?"soft":"";$("stage").className="";point(0);draw()
+  if(acting&&!gaming())putAway(m);acting=false;shelved()
 }
-function wrong(why){$("why").className="";$("why").textContent=why[0].toUpperCase()+why.slice(1);$("stage").className=now?"old":"";mark(+(/^line (\d+)/.exec(why)?.[1]??0))}
-const replay=story=>run(asked,story)
+function wrong(why){$("why").className="";$("why").textContent=why[0].toUpperCase()+why.slice(1);$("stage").className=now?"old":"";point(+(/^line (\d+)/.exec(why)?.[1]??0))}
+const replay=story=>run(asked,story,true)
+const gaming=()=>!$("play").hidden
+const shelved=()=>{$("shelf").textContent=gaming()||!kept?"":refused?"This browser does not let the page keep it. It will be gone when you leave.":past.length||base?`All of it is ${new TextEncoder().encode(kept).length} bytes, and they stay in this browser. Come back any day.`:""}
 const short=b=>(b.who?b.name.split(" ").filter((w,j)=>!j||w!=b.who):b.name.split(" ")).filter(w=>w[0]!="#"&&w!="@").join(" ")
 const told=([name,thing,given])=>{const n=[...given],who=(thing??"").split("\t");return name.split(" ").map(w=>w=="@"?who.shift():w.startsWith("##")?`“${n.shift()}”`:w[0]=="#"?n.shift():w).concat(n.filter(w=>w)).join(" ")}
 const typed={}
@@ -133,15 +146,15 @@ function draw(){
     a.append(...own(w));f.append(el("h2",w),d,...cards(w));if(a.children.length)f.append(a);return f})))
   $("all").replaceChildren(...own(""),...(field&&stack()?[]:cards("")))
   const parts=now.count.map((n,i)=>({n,at:now.at[i]})).filter(p=>p.n>1),count=(k,what)=>k==1?"one "+what:k+" "+what+"s",list=[]
-  if(past.length){if(parts.length==1)list.push(`which of the ${parts[0].n} situations this is`);if(parts.length>1)list.push(`which situation this is, for each of the ${parts.length} parts that have nothing to do with each other`);if(now.things.length)list.push(count(now.things.length,"thing"));if(now.pairs)list.push(count(now.pairs,"pair"));if(now.later)list.push("something for those yet to come");if(now.numbers.length)list.push(count(now.numbers.length,"number")+(now.numbers.length>12?" (zeros not counted)":` (${now.numbers.join(", ")}${now.numbers.length>1?"; zeros not counted":""})`));if(now.texts.length)list.push(`${count(now.texts.length,"text")} (${now.texts.map(t=>`“${t}”`).join(", ")})`)}
-  const said=list.join(", ");$("where").textContent=!past.length?"Nothing, it is all as at the start.":said?said[0].toUpperCase()+said.slice(1)+". Nothing else.":"Nothing."
+  if(past.length||base){if(parts.length==1)list.push(`which of the ${parts[0].n} situations this is`);if(parts.length>1)list.push(`which situation this is, for each of the ${parts.length} parts that have nothing to do with each other`);if(now.things.length)list.push(count(now.things.length,"thing"));if(now.pairs)list.push(count(now.pairs,"pair"));if(now.later)list.push("something for those yet to come");if(now.numbers.length)list.push(count(now.numbers.length,"number")+(now.numbers.length>12?" (zeros not counted)":` (${now.numbers.join(", ")}${now.numbers.length>1?"; zeros not counted":""})`));if(now.texts.length)list.push(`${count(now.texts.length,"text")} (${now.texts.map(t=>`“${t}”`).join(", ")})`)}
+  const said=list.join(", ");$("where").textContent=!past.length&&!base?"Nothing, it is all as at the start.":said?said[0].toUpperCase()+said.slice(1)+". Nothing else.":"Nothing."
   $("dots").replaceChildren(...(parts.reduce((a,p)=>a+p.n,0)>400?[]:parts.map(p=>{const e=el("span");e.append(...Array.from({length:p.n},(_,i)=>el("i",null,i==p.at?"on":"")));return e})))
   const game=field||!past.length;$("log").hidden=!game;$("steps").hidden=game
-  if(game)$("log").textContent=(past.length>40?`${past.length-40} things, and then: `:"")+past.slice(-40).map(told).join(", ")||"Nothing yet."
+  if(game)$("log").textContent=(past.length>40?`${past.length-40} things, and then: `:"")+past.slice(-40).map(told).join(", ")||(base?"Nothing since you came back. What happened before is forgotten.":"Nothing yet.")
   else{const from=past.length-steps.length,many=now.people.filter(w=>w!="@").length+now.things.length>1
-    $("steps").replaceChildren(...from?[el("li",`${from} thing${from>1?"s":""}, and then:`,"soft")]:[],...steps.map((all,i)=>{const r=el("li"),c=el("span");r.append(el("b",told(past[from+i])),c)
+    $("steps").replaceChildren(...base?[el("li","What happened before you came back is forgotten.","soft")]:[],...from?[el("li",`${from} thing${from>1?"s":""}, and then:`,"soft")]:[],...steps.map((all,i)=>{const r=el("li"),c=el("span");r.append(el("b",told(past[from+i])),c)
       c.append(...(all??[]).slice(0,5).map(([who,text,a])=>el("span",`${many&&who?who+": ":""}${text} = ${a=="none"?"gone":a}`)));if(all?.length>5)c.append(el("span",`and ${all.length-5} more`));if(all&&!all.length)c.append(el("span","no answer changed","soft"));return r}))}
-  $("back").disabled=$("again").disabled=!past.length
+  $("again").disabled=!past.length&&!base;$("back").disabled=!past.length&&!lost
   if(focus)[...document.querySelectorAll("[data-i]")].find(e=>e.dataset.i==focus)?.focus();focus="";tried=null
   if(field)goOn()
 }
@@ -219,7 +232,7 @@ $("board").onpointerdown=e=>{from=[e.clientX,e.clientY];$("board").setPointerCap
 $("board").onpointermove=e=>{if(!from)return;const x=e.clientX-from[0],y=e.clientY-from[1];if(Math.max(Math.abs(x),Math.abs(y))<24)return;from=[e.clientX,e.clientY];steer(Math.abs(x)>Math.abs(y)?x>0?ways.ArrowRight:ways.ArrowLeft:y>0?ways.ArrowDown:ways.ArrowUp)}
 $("board").onpointerup=$("board").onpointercancel=()=>{from=null}
 let bad=0
-function mark(line){bad=line;const t=$("text").value
+function point(line){bad=line;const t=$("text").value
   $("ink").replaceChildren(...t.split("\n").flatMap((l,i)=>{const row=el(i+1==bad?"mark":"span"),c=l.search(/(^|\s)--/),code=c<0?l:l.slice(0,c)
     for(const w of code.split(/([\w-]+)/))row.append(/^(kind|apart|until|always|happen|word|ending|ask|if|not|and|or|is|since|last|ever|surely|maybe|each|of|still|possible|sum|number|over|gap|new|highest|while|visible|so|far|with|like)$/.test(w)?el("b",w):w)
     if(c>=0)row.append(el("i",l.slice(c)));return[row,"\n"]}));follow()}
@@ -227,13 +240,17 @@ const follow=()=>{$("ink").scrollTop=$("text").scrollTop;$("ink").scrollLeft=$("
 const pack=t=>btoa(String.fromCharCode(...new TextEncoder().encode(t))).replaceAll("+","-").replaceAll("/","_").replace(/=+$/,"")
 const unpack=h=>new TextDecoder().decode(Uint8Array.from(atob(h.replaceAll("-","+").replaceAll("_","/")),c=>c.charCodeAt(0)))
 const address=h=>{try{history.replaceState(null,"","#"+h)}catch{}}
-function show(text,name){stop("");$("text").value=text;past=[];press(name);mark(0);run(text,[])}
+function show(text,name){stop("");base=mark="";lost=null;mine.clear();$("text").value=text;past=[];press(name);point(0);run(text,[])}
 function press(name){for(const b of $("nav").children)b.setAttribute("aria-pressed",b.textContent==name)}
 function load(){const h=location.hash.slice(1);if(h.startsWith("p="))try{return show(unpack(h.slice(2)),"")}catch{}const e=examples.find(x=>x.name==h)??examples[0];show(e.text,e.name)}
 let wait
-$("text").oninput=()=>{mark(0);press("");clearTimeout(wait);wait=setTimeout(()=>{address("p="+pack($("text").value));run($("text").value,past)},250)}
+$("text").oninput=()=>{point(0);press("");clearTimeout(wait);wait=setTimeout(()=>{address("p="+pack($("text").value));run($("text").value,past)},250)}
 $("text").onscroll=follow
-$("back").onclick=()=>{stop("");replay(past.slice(0,-1))};$("again").onclick=()=>{stop("");replay([])}
+$("back").onclick=()=>{stop("");if(!past.length&&lost){base=lost.base;replay(lost.past);lost=null}else replay(past.slice(0,-1))}
+// Starting over can be taken back too, for as long as the page is open.
+$("again").onclick=()=>{stop("");lost=gaming()?null:{base,past};base="";replay([])}
+// The same program in another window.
+addEventListener("storage",e=>{if(e.key==shelf+mark&&!gaming()){base=mark="";lost=null;mine.clear();run(asked,[])}})
 $("link").onclick=async()=>{try{await navigator.clipboard.writeText(location.href);$("link").textContent="Copied"}catch{$("link").textContent="It is in the address bar"}setTimeout(()=>$("link").textContent="Copy link",1800)}
 for(const e of examples){const b=el("button",e.name);b.onclick=()=>{address(e.name);show(e.text,e.name)};$("nav").append(b)}
 addEventListener("hashchange",load);load()

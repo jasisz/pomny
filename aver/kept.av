@@ -1,0 +1,170 @@
+module Kept
+    intent =
+        "What a program remembers, written down, so that it can go on another day."
+        "Only the memory is written. What happened is not in it, because it was forgotten long ago."
+    exposes [write, read]
+    depends [Company, Machine, Mark]
+    effects []
+
+record Open
+    things: List<Machine.One>
+    memory: List<Machine.Memory>
+    now: Company.Now
+
+fn write(mark: Int, now: Company.Now) -> String
+    ? "Which program, a number to tell whether the rest is whole, and then line by line."
+    body = String.join(List.prepend("made\t{now.made}", List.concat(people(now.people), List.concat(memories(now.memory), cells(now.cells, [])))), "\n")
+    "{heading(mark, body)}\n{body}"
+
+verify write
+    write(5, Company.Now(memory = [], cells = [], people = [], made = 0)) => "{heading(5, "made\t0")}\nmade\t0"
+
+fn heading(mark: Int, body: String) -> String
+    ? "The first line."
+    "pomny {mark} {Mark.text(mark, body)}"
+
+verify heading
+    heading(5, "a") == heading(6, "a") => false
+    heading(5, "a") == heading(5, "b") => false
+
+fn people(all: List<Company.Person>) -> List<String>
+    ? "Their names and kinds."
+    match all
+        [] -> []
+        [first, ..rest] -> List.prepend("person\t{first.name}\t{first.kind}", people(rest))
+
+verify people
+    people([Company.Person(name = "Ola", kind = "U")]) => ["person\tOla\tU"]
+
+fn memories(all: List<Machine.Memory>) -> List<String>
+    ? "Each one, and the things it knows."
+    match all
+        [] -> []
+        [first, ..rest] -> List.prepend("part\t{first.at}\t{first.made}\t{numbers(first.numbers)}{texts(first.texts)}", List.concat(things(first.things), memories(rest)))
+
+verify memories
+    memories([Machine.Memory(at = 2, numbers = [5, -7], texts = ["a b"], things = [], made = 1)]) => ["part\t2\t1\t5 -7\ta b"]
+
+fn things(all: List<Machine.One>) -> List<String>
+    ? "One on a line."
+    match all
+        [] -> []
+        [first, ..rest] -> List.prepend("thing\t{first.name}\t{first.at}\t{numbers(first.numbers)}{texts(first.texts)}", things(rest))
+
+verify things
+    things([Machine.One(name = "n1", at = 3, numbers = [], texts = [])]) => ["thing\tn1\t3\t"]
+
+fn cells(all: List<Company.Cell>, done: List<String>) -> List<String>
+    ? "Whose memory it is, and the memory. There can be many, so this one goes round."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> cells(rest, List.concat(List.reverse(memories(first.memory)), List.prepend("about\t{first.view}\t{first.me}\t{first.you}", done)))
+
+verify cells
+    cells([Company.Cell(view = 1, me = "Ola", you = "", memory = [])], []) => ["about\t1\tOla\t"]
+
+fn numbers(all: List<Int>) -> String
+    ? "With spaces in between."
+    String.join(inDigits(all), " ")
+
+verify numbers
+    numbers([1, -2]) => "1 -2"
+
+fn inDigits(all: List<Int>) -> List<String>
+    ? "As written."
+    match all
+        [] -> []
+        [first, ..rest] -> List.prepend(String.fromInt(first), inDigits(rest))
+
+verify inDigits
+    inDigits([1]) => ["1"]
+
+fn texts(all: List<String>) -> String
+    ? "Each after a tab. A text may have tabs and ends of lines of its own."
+    match all
+        [] -> ""
+        [first, ..rest] -> "\t{String.replace(String.replace(String.replace(first, "%", "%25"), "\t", "%09"), "\n", "%0A")}{texts(rest)}"
+
+verify texts
+    texts(["a\tb", "5%"]) => "\ta%09b\t5%25"
+
+fn read(mark: Int, text: String) -> Option<Company.Now>
+    ? "The same memory, or nothing when it belongs to another program or something is missing."
+    match String.split(text, "\n")
+        [] -> Option.None
+        [first, ..rest] -> match first == heading(mark, String.join(rest, "\n"))
+            true -> Option.Some(gathered(List.reverse(rest), Open(things = [], memory = [], now = Company.Now(memory = [], cells = [], people = [], made = 0))))
+            false -> Option.None
+
+verify read
+    read(5, write(5, full())) => Option.Some(full())
+    read(6, write(5, full())) => Option.None
+    read(5, write(5, full()) + " ") => Option.None
+    read(5, "") => Option.None
+
+fn full() -> Company.Now
+    ? "A bit of everything. For the example above."
+    one = Machine.Memory(at = 4, numbers = [10, -3], texts = ["a\tb\nc", "", "5% %09"], things = [Machine.One(name = "n1", at = 2, numbers = [7], texts = ["x"]), Machine.One(name = "box", at = 0, numbers = [], texts = [])], made = 3)
+    two = Machine.Memory(at = 0, numbers = [], texts = [], things = [], made = 0)
+    Company.Now(memory = [one, two], cells = [Company.Cell(view = 0, me = "Ola", you = "", memory = [two]), Company.Cell(view = 1, me = "Ola", you = "Jan", memory = [one, two]), Company.Cell(view = 1, me = "", you = "", memory = [])], people = [Company.Person(name = "Ola", kind = "U"), Company.Person(name = "Jan", kind = "U")], made = 7)
+
+verify full
+    full().made => 7
+
+fn gathered(lines: List<String>, open: Open) -> Company.Now
+    ? "From the last line to the first: whatever was read already belongs to the line above it."
+    match lines
+        [] -> Company.Now.update(open.now, memory = open.memory)
+        [first, ..rest] -> gathered(rest, line(String.split(first, "\t"), open))
+
+verify gathered
+    gathered([], Open(things = [], memory = [], now = full())).memory => []
+
+fn line(words: List<String>, open: Open) -> Open
+    ? "The first word says what it is."
+    match words
+        ["thing", name, at, kept, ..rest] -> Open.update(open, things = List.prepend(Machine.One(name = name, at = number(at), numbers = digits(kept), texts = whole(rest)), open.things))
+        ["part", at, made, kept, ..rest] -> Open.update(open, things = [], memory = List.prepend(Machine.Memory(at = number(at), numbers = digits(kept), texts = whole(rest), things = open.things, made = number(made)), open.memory))
+        ["about", view, me, you] -> Open.update(open, memory = [], now = Company.Now.update(open.now, cells = List.prepend(Company.Cell(view = number(view), me = me, you = you, memory = open.memory), open.now.cells)))
+        ["person", name, kind] -> Open.update(open, now = Company.Now.update(open.now, people = List.prepend(Company.Person(name = name, kind = kind), open.now.people)))
+        ["made", many] -> Open.update(open, now = Company.Now.update(open.now, made = number(many)))
+        _ -> open
+
+verify line
+    line(["made", "4"], Open(things = [], memory = [], now = full())).now.made => 4
+
+fn number(word: String) -> Int
+    ? "Written by us, so it is one."
+    Result.withDefault(Int.fromString(word), 0)
+
+verify number
+    number("-3") => -3
+
+fn digits(word: String) -> List<Int>
+    ? "None when there is nothing."
+    match word
+        "" -> []
+        _ -> numbered(String.split(word, " "))
+
+verify digits
+    digits("") => []
+    digits("1 -2") => [1, -2]
+
+fn numbered(all: List<String>) -> List<Int>
+    ? "One by one."
+    match all
+        [] -> []
+        [first, ..rest] -> List.prepend(number(first), numbered(rest))
+
+verify numbered
+    numbered(["5"]) => [5]
+
+fn whole(all: List<String>) -> List<String>
+    ? "With their own tabs and ends of lines again."
+    match all
+        [] -> []
+        [first, ..rest] -> List.prepend(String.replace(String.replace(String.replace(first, "%0A", "\n"), "%09", "\t"), "%25", "%"), whole(rest))
+
+verify whole
+    whole(["a%09b", "5%25"]) => ["a\tb", "5%"]
+    whole(["%2509"]) => ["%09"]

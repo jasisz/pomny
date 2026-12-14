@@ -2,13 +2,14 @@ module Web
     intent =
         "What the page talks to: open a program, let things happen, look at what everyone sees."
         "The page holds the program and the memory, and never looks inside."
-    exposes [texts, Game, main, open, openUpTo, start, happen, may, names, view]
-    depends [Board, Company, Machine, Program]
+    exposes [texts, Game, main, open, openUpTo, start, happen, may, names, view, kept, fits, back]
+    depends [Board, Company, Kept, Machine, Program, Stamp]
     effects [Console.print, Disk.readText]
 
 record Game
     why: String
     board: Company.Company
+    mark: Int
 
 fn main() -> Unit
     ? "Not used by the page. It says what is in program.pomny."
@@ -25,8 +26,8 @@ verify open
 fn openUpTo(text: String, most: Int) -> Game
     ? "The same, giving up when a part has too many situations to look through."
     match Company.open(text, most)
-        Result.Err(why) -> Game(why = why, board = Company.none())
-        Result.Ok(board) -> Game(why = "", board = board)
+        Result.Err(why) -> Game(why = why, board = Company.none(), mark = 0)
+        Result.Ok(board) -> Game(why = "", board = board, mark = Stamp.program(board))
 
 verify openUpTo
     openUpTo("happen a\nask you : a ever", 1).why => "this program has more than 1 different situations; that is too many for this version"
@@ -47,6 +48,39 @@ fn happen(game: Game, memory: Company.Now, event: String) -> Company.Now
 
 verify happen
     happen(open(""), start(open("")), "0") => start(open(""))
+
+fn kept(game: Game, memory: Company.Now) -> String
+    ? "The memory as a text that can be put away."
+    Kept.write(game.mark, memory)
+
+verify kept
+    kept(open(""), start(open(""))) == "" => false
+
+fn fits(game: Game, text: String) -> Bool
+    ? "Is this what this very program kept, and all of it?"
+    Kept.read(game.mark, text) != Option.None
+
+verify fits
+    fits(open("happen a\nask you : a ever"), later()) => true
+    fits(open("happen a\nask you : a ever -- the same"), later()) => true
+    fits(open("happen b\nask you : b ever"), later()) => false
+    fits(open("happen a\nask you : a ever"), "") => false
+
+fn later() -> String
+    ? "Something happened and was put away. For the examples."
+    game = open("happen a\nask you : a ever")
+    kept(game, happen(game, start(game), "0"))
+
+verify later
+    String.startsWith(later(), "pomny ") => true
+
+fn back(game: Game, text: String) -> Company.Now
+    ? "It goes on from there, or from the start when the text does not fit."
+    Option.withDefault(Kept.read(game.mark, text), start(game))
+
+verify back
+    back(open("happen a\nask you : a ever"), "") => start(open("happen a\nask you : a ever"))
+    view(open("happen a\nask you : a ever"), back(open("happen a\nask you : a ever"), later())) => view(open("happen a\nask you : a ever"), happen(open("happen a\nask you : a ever"), start(open("happen a\nask you : a ever")), "0"))
 
 fn may(game: Game, memory: Company.Now, event: String) -> Bool
     ? "Written the same way."

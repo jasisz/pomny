@@ -385,6 +385,6 @@ Pomny is an alpha, and the language may still change. It is written in [Aver](ht
 
 The rest is only tested: reading `.pomny` files, turning the checked tables into the answers you see, `still possible`, numbers and texts in a whole program, things made with `new` and questions that end with `until`.
 
-There is no saving to disk and no network. Pomny simulates both sides of a missing link in one process. Memory is not promised to be minimal, and it can grow with the number of live things and the length of their texts. Where things can meet there is a memory for every two that still matter to each other, even if nothing has happened between them.
+The page keeps what a program remembers in your browser, so it is still there the next day. In `examples/bills.pomny` friends pay for each other: after a thousand bills among five of them that is 700 bytes, and the bills are gone. Only the same program can read it back. The terminal version saves nothing, and there is no network. Pomny simulates both sides of a missing link in one process. Memory is not promised to be minimal, and it can grow with the number of live things and the length of their texts. Where things can meet there is a memory for every two that still matter to each other, even if nothing has happened between them.
 
 Pomny today, aver-ever after.
