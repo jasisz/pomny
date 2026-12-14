@@ -375,7 +375,7 @@ The whole example, with a limit on seats, is in `examples/flight.pomny`.
 
 McCarthy described an interpreter that keeps the whole history, and a future compiler that would work out which data to keep instead. Pomny is a small attempt at that second part. Most of the paper is about something else: programs that make promises and can be checked for keeping them. Pomny has no promises. The paper opens with "An elephant never forgets!" The flower in our logo is a forget-me-not losing a petal.
 
-[Edelweiss](https://www.vldb.org/pvldb/vol7/p481-conway.pdf) (2014) is close too. You write programs over event logs that only grow, and it works out which entries can be thrown away. It is made for real networks, which Pomny only simulates. Pomny keeps no log. It works out ahead of time which pasts no later question can tell apart, and treats them as one.
+[Edelweiss](https://www.vldb.org/pvldb/vol7/p481-conway.pdf) (2014) is close too. You write programs over event logs that only grow, and it works out which entries can be thrown away. It is made for real networks, which Pomny only simulates. Pomny keeps no log. For small programs it works out ahead of time which pasts no later question can tell apart, and treats them as one.
 
 Two prices that both survive a `sync` are known from [CRDTs](https://inria.hal.science/inria-00555588) (2011). `so far` touches the question behind [CALM](https://arxiv.org/abs/1901.01930) (2019), by some of the people behind Edelweiss: what can you decide without waiting for the others?
 
