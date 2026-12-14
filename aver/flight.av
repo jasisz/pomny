@@ -3,7 +3,7 @@ module Flight
         "Runs a program without a map. It keeps the facts, and looks ahead only from where it is."
         "When little can still happen, it looks to the very end, and forgets what can't matter any more."
         "With 'new' it works only when the whole map is small. Nothing here is proved, but the steps and the answers come from what is."
-    exposes [Flight, Place, open, begin, may, whyNot, happen, answers, states, size, kept, facts, whereabouts, memories]
+    exposes [openRead, settledFor, Flight, Place, open, begin, may, whyNot, happen, answers, states, size, kept, facts, whereabouts, memories]
     depends [Apart, Find, Lives, Machine, Mix, Parts, Program, Reader]
     effects []
 
@@ -28,6 +28,13 @@ fn open(source: String, near: Int) -> Result<Flight, String>
 
 verify open
     open("a", 5) => Result.Err("line 1: I don't know 'a'; a line starts with kind, apart, happen, word, ending, ask, until or always")
+
+fn openRead(found: Reader.Found, near: Int) -> Result<Flight, String>
+    ? "When somebody else has read it."
+    ready(Program.page(found)?, near)
+
+verify openRead
+    openRead(Reader.Found(draft = Reader.nothing(), happenings = [], needs = [], queries = []), 1) => ready(Program.empty(), 1)
 
 fn ready(page: Program.Page, near: Int) -> Result<Flight, String>
     ? "What can't fly yet."
@@ -146,10 +153,106 @@ fn happen(flight: Flight, place: Place, event: Int, args: List<String>) -> Place
         Place.Near(machine, memory) -> Place.Near(machine, Machine.happen(machine, memory, event, args))
         Place.Far(world, machine, memory) -> match Machine.may(machine, memory, event, args)
             false -> place
-            true -> landed(flight, Lives.step(flight.page.program, world, event), Machine.happen(machine, memory, event, args))
+            true -> moved(flight, world, Lives.step(flight.page.program, world, event), machine, Machine.happen(machine, memory, event, args))
 
 verify happen
     happen(Flight(page = Program.empty(), near = 0), Place.Stuck("a"), 0, []) => Place.Stuck("a")
+
+fn moved(flight: Flight, old: Lives.World, new: Lives.World, machine: Machine.Machine, memory: Machine.Memory) -> Place
+    ? "Often only a number has changed, and then we are still where we were."
+    match old == new
+        true -> Place.Far(old, machine, memory)
+        false -> landed(flight, new, memory)
+
+verify moved
+    size(moved(Flight(page = Program.empty(), near = 1), Lives.begin(Program.empty().program), Lives.begin(Program.empty().program), Machine.none(), Machine.begin(Machine.none()))) => 0
+
+fn settledFor(flight: Flight, world: Lives.World, own: List<Int>) -> Bool
+    ? "Can none of these events ever happen, and no answer ever change, whatever everyone else does? It says no when it can't tell."
+    match world.common
+        [store] -> match world.lives
+            [] -> settledHere(flight, store, Map.fromList(othersWrite(flight.page.program.acts, own, 0, [])), own)
+            _ -> false
+        _ -> false
+
+verify settledFor
+    settledFor(Flight(page = Program.empty(), near = 0), Lives.begin(Program.empty().program), []) => true
+
+fn settledHere(flight: Flight, store: List<Int>, loose: Map<Int, Bool>, own: List<Int>) -> Bool
+    ? "First the events, then the questions."
+    Bool.and(Bool.not(someday(flight.page.program.acts, own, 0, store, loose)), steady(List.take(flight.page.program.asked, questions(flight.page.asked, 0)), store, loose))
+
+verify settledHere
+    settledHere(Flight(page = Program.empty(), near = 0), [], {}, []) => true
+
+fn questions(asked: List<Program.Asked>, so: Int) -> Int
+    ? "How many yes-or-no questions are asked by somebody. The rest is asked by us."
+    match asked
+        [] -> so
+        [first, ..rest] -> questions(rest, so + Int.div(Machine.marksFor(first), 2))
+
+verify questions
+    questions([], 1) => 1
+
+fn othersWrite(acts: List<Lives.Act>, own: List<Int>, event: Int, done: List<Tuple<Int, Bool>>) -> List<Tuple<Int, Bool>>
+    ? "Every fact somebody else can change."
+    match acts
+        [] -> done
+        [first, ..rest] -> match List.contains(own, event)
+            true -> othersWrite(rest, own, event + 1, done)
+            false -> othersWrite(rest, own, event + 1, written(first.writes, done))
+
+verify othersWrite
+    othersWrite([], [], 0, []) => []
+
+fn written(writes: List<Apart.Write>, done: List<Tuple<Int, Bool>>) -> List<Tuple<Int, Bool>>
+    ? "The places."
+    match writes
+        [] -> done
+        [first, ..rest] -> written(rest, List.prepend((first.place, true), done))
+
+verify written
+    written([Apart.Write(place = 2, value = 1)], []) => [(2, true)]
+
+fn someday(acts: List<Lives.Act>, own: List<Int>, event: Int, store: List<Int>, loose: Map<Int, Bool>) -> Bool
+    ? "Could one of ours happen?"
+    match acts
+        [] -> false
+        [first, ..rest] -> match Bool.and(List.contains(own, event), could(first.needs, true, store, loose))
+            true -> true
+            false -> someday(rest, own, event + 1, store, loose)
+
+verify someday
+    someday([], [0], 0, [], {}) => false
+
+fn steady(asked: List<Lives.Question>, store: List<Int>, loose: Map<Int, Bool>) -> Bool
+    ? "Will every answer stay as it is?"
+    match asked
+        [] -> true
+        [first, ..rest] -> match Bool.and(could(first.word, true, store, loose), could(first.word, false, store, loose))
+            true -> false
+            false -> steady(rest, store, loose)
+
+verify steady
+    steady([], [], {}) => true
+
+fn could(word: Lives.Word, wanted: Bool, store: List<Int>, loose: Map<Int, Bool>) -> Bool
+    ? "Could it come out like this one day, when nobody knows what becomes of the loose facts?"
+    match word
+        Lives.Word.Is(place, value) -> Bool.or(Map.has(loose, place), (Lives.at(store, place) == value) == wanted)
+        Lives.Word.Not(inner) -> could(inner, Bool.not(wanted), store, loose)
+        Lives.Word.And(one, two) -> match wanted
+            true -> Bool.and(could(one, true, store, loose), could(two, true, store, loose))
+            false -> Bool.or(could(one, false, store, loose), could(two, false, store, loose))
+        Lives.Word.Or(one, two) -> match wanted
+            true -> Bool.or(could(one, true, store, loose), could(two, true, store, loose))
+            false -> Bool.and(could(one, false, store, loose), could(two, false, store, loose))
+        Lives.Word.Known(so) -> so == wanted
+        _ -> true
+
+verify could
+    could(Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Is(1, 1)), true, [0, 0], {1 => true}) => false
+    could(Lives.Word.Is(1, 1), true, [0, 0], {1 => true}) => true
 
 fn walked(flight: Flight, world: Lives.World) -> Walk
     ? "Looks ahead until everything asked about is known."

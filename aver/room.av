@@ -1,0 +1,294 @@
+module Room
+    intent =
+        "One reading of a program, running: on a map of all its situations, or in flight, without one."
+        "Whoever uses it does not have to know which."
+    exposes [Room, Mind, How, none, board, openRead, begin, may, whyNot, happen, answers, states, things, made, memories, whereabouts, flies, deadOf, isOver]
+    depends [Board, Flight, Machine, Program, Reader]
+    effects []
+
+type Room
+    Mapped(Board.Board)
+    Aloft(Flight.Flight)
+
+type Mind
+    Known(List<Machine.Memory>)
+    Up(Flight.Place)
+
+type How
+    Map(Int)
+    Fly(Int)
+
+fn none() -> Room
+    ? "Nothing happens here."
+    Room.Mapped(Board.none())
+
+verify none
+    begin(none()) => Mind.Known(Board.begin(Board.none()))
+
+fn sky() -> Room
+    ? "A switch, with no map. For the examples."
+    Room.Aloft(Flight.Flight(page = Result.withDefault(Program.make("happen\n    a if not a ever\nask you : a ever"), Program.empty()), near = 0))
+
+verify sky
+    flies(sky()) => true
+
+fn board(room: Room) -> Board.Board
+    ? "What can happen and what is asked, and the map if there is one."
+    match room
+        Room.Mapped(one) -> one
+        Room.Aloft(flight) -> Board.Board(page = flight.page, parts = [])
+
+verify board
+    board(none()) => Board.none()
+    List.len(board(sky()).page.buttons) => 1
+
+fn flies(room: Room) -> Bool
+    ? "Is it without a map?"
+    match room
+        Room.Mapped(_) -> false
+        Room.Aloft(_) -> true
+
+verify flies
+    flies(none()) => false
+
+fn openRead(found: Reader.Found, how: How) -> Result<Room, String>
+    ? "With a map of at most so many situations, or looking only that far ahead."
+    match how
+        How.Map(most) -> Result.Ok(Room.Mapped(Board.openRead(found, most)?))
+        How.Fly(near) -> Result.Ok(Room.Aloft(Flight.openRead(found, near)?))
+
+verify openRead
+    flies(Result.withDefault(openRead(Reader.Found(draft = Reader.nothing(), happenings = [], needs = [], queries = []), How.Fly(5)), none())) => true
+
+fn begin(room: Room) -> Mind
+    ? "Before anything happened."
+    match room
+        Room.Mapped(one) -> Mind.Known(Board.begin(one))
+        Room.Aloft(flight) -> Mind.Up(Flight.begin(flight))
+
+verify begin
+    states(sky(), begin(sky())) => "1"
+
+fn may(room: Room, mind: Mind, event: Int, args: List<String>) -> Bool
+    ? "Can it happen now?"
+    match mind
+        Mind.Known(memory) -> Board.may(board(room), memory, event, args)
+        Mind.Up(place) -> Flight.may(place, event, args)
+
+verify may
+    may(sky(), begin(sky()), 0, []) => true
+
+fn whyNot(room: Room, mind: Mind, event: Int, args: List<String>) -> String
+    ? "What is missing, in the words of the program. Nothing when it may happen."
+    match mind
+        Mind.Known(memory) -> Board.whyNot(board(room), memory, event, args)
+        Mind.Up(place) -> Flight.whyNot(place, event, args)
+
+verify whyNot
+    whyNot(sky(), begin(sky()), 0, []) => ""
+    whyNot(sky(), happen(sky(), begin(sky()), 0, []), 0, []) => "needs not a ever"
+
+fn happen(room: Room, mind: Mind, event: Int, args: List<String>) -> Mind
+    ? "One step. What can't happen changes nothing."
+    match mind
+        Mind.Known(memory) -> Mind.Known(Board.happen(board(room), memory, event, args))
+        Mind.Up(place) -> match room
+            Room.Mapped(_) -> mind
+            Room.Aloft(flight) -> Mind.Up(Flight.happen(flight, place, event, args))
+
+verify happen
+    may(sky(), happen(sky(), begin(sky()), 0, []), 0, []) => false
+
+fn answers(room: Room, mind: Mind) -> List<Machine.Seen>
+    ? "What everyone is told."
+    match mind
+        Mind.Known(memory) -> Board.answers(board(room), memory)
+        Mind.Up(place) -> Flight.answers(place)
+
+verify answers
+    answers(sky(), begin(sky())) => [Machine.Seen(who = "you", label = "a ever", answers = ["no"])]
+
+fn states(room: Room, mind: Mind) -> String
+    ? "One letter for every event. See Machine.states."
+    match mind
+        Mind.Known(memory) -> Board.states(board(room), memory)
+        Mind.Up(place) -> Flight.states(place)
+
+verify states
+    states(none(), begin(none())) => ""
+
+fn memories(mind: Mind) -> List<Machine.Memory>
+    ? "The numbers, the texts and the things."
+    match mind
+        Mind.Known(memory) -> memory
+        Mind.Up(place) -> Flight.memories(place)
+
+verify memories
+    memories(Mind.Known([])) => []
+
+fn things(mind: Mind) -> List<Machine.One>
+    ? "What was made, when a map knows about it."
+    Board.things(memories(mind))
+
+verify things
+    things(begin(none())) => []
+
+fn made(mind: Mind) -> Int
+    ? "How many things there have been."
+    Board.made(memories(mind))
+
+verify made
+    made(begin(none())) => 0
+
+fn whereabouts(mind: Mind) -> String
+    ? "On a map, the number of the situation in every part."
+    match mind
+        Mind.Known(memory) -> String.join(numbers(Board.places(memory, [])), " ")
+        Mind.Up(place) -> Flight.whereabouts(place)
+
+verify whereabouts
+    whereabouts(begin(none())) => "0"
+
+fn numbers(all: List<Int>) -> List<String>
+    ? "As written."
+    match all
+        [] -> []
+        [first, ..rest] -> List.prepend(String.fromInt(first), numbers(rest))
+
+verify numbers
+    numbers([1, 2]) => ["1", "2"]
+
+fn isOver(room: Room, mind: Mind, dead: List<Vector<Bool>>, own: List<Int>) -> Bool
+    ? "Can nothing about these be seen or done any more?"
+    match mind
+        Mind.Known(memory) -> allOver(dead, memory)
+        Mind.Up(place) -> match room
+            Room.Mapped(_) -> false
+            Room.Aloft(flight) -> overAloft(flight, place, own)
+
+verify isOver
+    isOver(none(), begin(none()), [], []) => true
+    isOver(sky(), begin(sky()), [], [0]) => false
+
+fn overAloft(flight: Flight.Flight, place: Flight.Place, own: List<Int>) -> Bool
+    ? "A small map says it all. Without one, look at what can never change."
+    match place
+        Flight.Place.Near(machine, memory) -> Machine.isDead(closed(machine, own), memory.at)
+        Flight.Place.Far(world, machine, memory) -> Bool.and(silentNow(machine, memory.at), Flight.settledFor(flight, world, own))
+        Flight.Place.Stuck(_) -> false
+
+verify overAloft
+    overAloft(Flight.Flight(page = Program.empty(), near = 0), Flight.Place.Stuck("a"), []) => false
+
+fn silentNow(machine: Machine.Machine, at: Int) -> Bool
+    ? "Not one answer here."
+    match Vector.get(machine.world.spots, at)
+        Option.None -> false
+        Option.Some(spot) -> noAnswers(spot.answers, machine.world.page.asked)
+
+verify silentNow
+    silentNow(Machine.none(), 5) => false
+
+fn deadOf(room: Room, own: List<Int>) -> List<Vector<Bool>>
+    ? "One part alone has all the conditions."
+    match board(room).parts
+        [one] -> [closed(one.machine, own)]
+        parts -> deadIn(parts, own, [])
+
+verify deadOf
+    deadOf(sky(), []) => []
+
+fn deadIn(parts: List<Board.Part>, own: List<Int>, done: List<Vector<Bool>>) -> List<Vector<Bool>>
+    ? "Part by part, from where nothing can be seen or done any more. A part knows only about its own conditions."
+    match parts
+        [] -> List.reverse(done)
+        [first, ..rest] -> deadIn(rest, own, List.prepend(closed(first.machine, common(own, first.needs)), done))
+
+verify deadIn
+    deadIn([], [], []) => []
+
+fn common(some: List<Int>, all: List<Int>) -> List<Int>
+    ? "Those on both lists."
+    match some
+        [] -> []
+        [first, ..rest] -> match List.contains(all, first)
+            true -> List.prepend(first, common(rest, all))
+            false -> common(rest, all)
+
+verify common
+    common([1, 2], [2, 3]) => [2]
+
+fn spotsOf(all: Vector<Machine.Spot>, left: Int, done: List<Machine.Spot>) -> List<Machine.Spot>
+    ? "As a list, from the last one."
+    match Vector.get(all, left - 1)
+        Option.None -> done
+        Option.Some(one) -> spotsOf(all, left - 1, List.prepend(one, done))
+
+verify spotsOf
+    spotsOf(Vector.fromList([]), 0, []) => []
+
+fn closed(machine: Machine.Machine, own: List<Int>) -> Vector<Bool>
+    ? "And it stays like that."
+    spots = spotsOf(machine.world.spots, Vector.len(machine.world.spots), [])
+    Vector.fromList(Machine.allDead(spots, quietNow(spots, machine.world.page.asked, own, [])))
+
+verify closed
+    closed(Machine.none(), []) => Vector.fromList([])
+
+fn quietNow(spots: List<Machine.Spot>, asked: List<Program.Asked>, own: List<Int>, done: List<Bool>) -> List<Bool>
+    ? "No answer, and nothing to do."
+    match spots
+        [] -> List.reverse(done)
+        [first, ..rest] -> quietNow(rest, asked, own, List.prepend(Bool.and(noAnswers(first.answers, asked), noneOf(first.steps, own)), done))
+
+verify quietNow
+    quietNow([], [], [], []) => []
+
+fn noAnswers(all: List<List<Program.Said>>, asked: List<Program.Asked>) -> Bool
+    ? "Saying 'none' is saying nothing, and not being counted is no answer either."
+    match all
+        [] -> true
+        [first, ..rest] -> match asked
+            [] -> true
+            [one, ..others] -> match Bool.or(saysNothing(first), Bool.and(String.startsWith(one.who, "#"), first == [Program.Said.Word("no")]))
+                true -> noAnswers(rest, others)
+                false -> false
+
+verify noAnswers
+    noAnswers([[]], []) => true
+    noAnswers([[Program.Said.Word("none")]], Program.empty().asked) => true
+
+fn saysNothing(answer: List<Program.Said>) -> Bool
+    ? "None, or no answer at all."
+    match answer
+        [] -> true
+        [Program.Said.Word("none")] -> true
+        _ -> false
+
+verify saysNothing
+    saysNothing([Program.Said.Word("none")]) => true
+    saysNothing([Program.Said.Word("no")]) => false
+
+fn noneOf(steps: List<Machine.Step>, own: List<Int>) -> Bool
+    ? "None of these events can happen."
+    match steps
+        [] -> true
+        [first, ..rest] -> match List.contains(own, first.event)
+            true -> false
+            false -> noneOf(rest, own)
+
+verify noneOf
+    noneOf([], []) => true
+
+fn allOver(dead: List<Vector<Bool>>, memory: List<Machine.Memory>) -> Bool
+    ? "Part by part."
+    match dead
+        [] -> true
+        [first, ..rest] -> match memory
+            [] -> true
+            [mine, ..others] -> match Machine.isDead(first, mine.at)
+                true -> allOver(rest, others)
+                false -> false
+
+verify allOver
+    allOver([], []) => true

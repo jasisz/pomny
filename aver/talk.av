@@ -3,12 +3,12 @@ module Talk
         "Pomny in a terminal: a line typed by somebody goes in, lines to print come out."
         "Nothing here touches a file or a screen."
     exposes [Story, Told, begin, tell, kept, listed, ofThose]
-    depends [Board, Company, Flight, Grammar, Program, Machine, Web]
+    depends [Board, Company, Grammar, Machine, Program, Room, Web]
     effects []
 
 record Story
     game: Web.Game
-    memory: Web.Now
+    memory: Company.Now
     known: List<Machine.Seen>
 
 record Told
@@ -73,25 +73,14 @@ fn settled(story: Story, call: Call, why: String) -> Told
 verify settled
     settled(pots(), Call(event = 0, args = []), "no").lines => ["    refused: no"]
 
-fn madeBy(memory: Web.Now) -> Int
-    ? "How many new things there have been. What flies makes none that get a number here."
-    match memory
-        Web.Now.Map(now) -> Company.made(now)
-        Web.Now.Fly(place) -> madeIn(Flight.memories(place))
+fn madeBy(memory: Company.Now) -> Int
+    ? "How many new things there have been."
+    Company.made(memory)
 
 verify madeBy
     madeBy(pots().memory) => 0
 
-fn madeIn(all: List<Machine.Memory>) -> Int
-    ? "There is one memory."
-    match all
-        [] -> 0
-        [first, .._] -> first.made
-
-verify madeIn
-    madeIn([]) => 0
-
-fn told(story: Story, memory: Web.Now) -> Told
+fn told(story: Story, memory: Company.Now) -> Told
     ? "Look again and say what changed."
     now = Web.answers(story.game, memory)
     Told(story = Story.update(story, memory = memory, known = now), name = newName(madeBy(story.memory), madeBy(memory)), lines = changes(story.known, now))
@@ -433,9 +422,9 @@ verify written
 
 fn kept(story: Story) -> String
     ? "How much is remembered at the end."
-    all = match story.memory
-        Web.Now.Map(now) -> onMap(story.game.board, now)
-        Web.Now.Fly(place) -> inFlight(place)
+    all = match Company.flies(story.game.board)
+        false -> onMap(story.game.board, story.memory)
+        true -> inFlight(story.game.board, story.memory)
     match all
         [] -> "still remembered: nothing, it is all as at the start"
         _ -> "still remembered: " + String.join(all, ", ")
@@ -447,20 +436,28 @@ verify kept
     kept(tell(shops(), "buy bread").story) => "still remembered: situation 2 of 2 in part 2"
     kept(tell(begin(Web.aloft()), "a").story) => "still remembered: situation 2 of 2"
 
-fn onMap(board: Company.Company, memory: Company.Now) -> List<String>
+fn onMap(company: Company.Company, memory: Company.Now) -> List<String>
     ? "Which situations, how many things, texts and numbers."
-    List.concat(wheres(board.board.parts, memory.memory, List.len(Board.telling(Board.sizes(board.board), [])) > 1), List.concat(List.concat(some(List.len(Company.things(board, memory)), "thing"), List.concat(some(Company.pairs(memory), "pair"), toTell(Company.waiting(board, memory)))), List.concat(some(List.len(Board.textsKept(Company.allMemories(memory), [])), "text"), some(List.len(Board.numbersKept(Company.allMemories(memory), [])), "number"))))
+    board = Room.board(company.board)
+    List.concat(wheres(board.parts, Room.memories(memory.memory), List.len(Board.telling(Board.sizes(board), [])) > 1), besides(company, memory))
 
 verify onMap
     onMap(Company.none(), Company.begin(Company.none())) => []
 
-fn inFlight(place: Flight.Place) -> List<String>
+fn inFlight(company: Company.Company, memory: Company.Now) -> List<String>
     ? "Nobody has counted the situations, so there are facts instead, until few situations are left."
-    memory = Flight.memories(place)
-    List.concat(whereIn(String.split(Flight.whereabouts(place), " ")), List.concat(some(List.len(Board.textsKept(memory, [])), "text"), some(List.len(Board.numbersKept(memory, [])), "number")))
+    List.concat(whereIn(String.split(Room.whereabouts(memory.memory), " ")), besides(company, memory))
 
 verify inFlight
-    inFlight(Flight.Place.Stuck("a")) => []
+    inFlight(Web.aloft().board, Web.start(Web.aloft())) => []
+
+fn besides(company: Company.Company, memory: Company.Now) -> List<String>
+    ? "Everything but the situation."
+    all = Company.allMemories(memory)
+    List.concat(List.concat(some(List.len(Company.things(company, memory)), "thing"), List.concat(some(Company.pairs(memory), "pair"), toTell(Company.waiting(company, memory)))), List.concat(some(List.len(Board.textsKept(all, [])), "text"), some(List.len(Board.numbersKept(all, [])), "number")))
+
+verify besides
+    besides(Company.none(), Company.begin(Company.none())) => []
 
 fn whereIn(words: List<String>) -> List<String>
     ? "As the engine says it."
@@ -628,7 +625,7 @@ verify called
 
 fn listed(game: Web.Game) -> List<String>
     ? "Every situation: how to get there, what is answered there, where one can go."
-    match game.board.board.parts
+    match Room.board(game.board.board).parts
         [part] -> List.concat(allOf(part), ofThose(game.board.views))
         parts -> List.concat(partByPart(parts, 1), ofThose(game.board.views))
 
@@ -640,7 +637,7 @@ fn ofThose(views: List<Company.View>) -> List<String>
     ? "Those who come have situations of their own, and so has every two of them."
     match views
         [] -> []
-        [first, ..rest] -> List.prepend("Every {String.join(first.kinds, " and ")}: {String.join(Web.texts(Board.sizes(first.board), []), " and ")} situations, not listed here.", ofThose(rest))
+        [first, ..rest] -> List.prepend("Every {String.join(first.kinds, " and ")}: {String.join(Web.texts(Board.sizes(Room.board(first.board)), []), " and ")} situations, not listed here.", ofThose(rest))
 
 verify ofThose
     ofThose([]) => []

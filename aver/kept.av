@@ -3,7 +3,7 @@ module Kept
         "What a program remembers, written down, so that it can go on another day."
         "Only the memory is written. What happened is not in it, because it was forgotten long ago."
     exposes [write, read]
-    depends [Company, Machine, Mark]
+    depends [Company, Machine, Mark, Room]
     effects []
 
 record Open
@@ -13,11 +13,11 @@ record Open
 
 fn write(mark: Int, now: Company.Now) -> String
     ? "Which program, a number to tell whether the rest is whole, and then line by line."
-    body = String.join(List.prepend("made\t{now.made}", List.concat(people(now.people), List.concat(memories(now.memory), cells(now.cells, [])))), "\n")
+    body = String.join(List.prepend("made\t{now.made}", List.concat(people(now.people), List.concat(memories(Room.memories(now.memory)), cells(now.cells, [])))), "\n")
     "{heading(mark, body)}\n{body}"
 
 verify write
-    write(5, Company.Now(memory = [], cells = [], people = [], made = 0)) => "{heading(5, "made\t0")}\nmade\t0"
+    write(5, Company.Now(memory = Room.Mind.Known([]), cells = [], people = [], made = 0)) => "{heading(5, "made\t0")}\nmade\t0"
 
 fn heading(mark: Int, body: String) -> String
     ? "The first line."
@@ -58,10 +58,10 @@ fn cells(all: List<Company.Cell>, done: List<String>) -> List<String>
     ? "Whose memory it is, and the memory. There can be many, so this one goes round."
     match all
         [] -> List.reverse(done)
-        [first, ..rest] -> cells(rest, List.concat(List.reverse(memories(first.memory)), List.prepend("about\t{first.view}\t{first.me}\t{first.you}", done)))
+        [first, ..rest] -> cells(rest, List.concat(List.reverse(memories(Room.memories(first.memory))), List.prepend("about\t{first.view}\t{first.me}\t{first.you}", done)))
 
 verify cells
-    cells([Company.Cell(view = 1, me = "Ola", you = "", memory = [])], []) => ["about\t1\tOla\t"]
+    cells([Company.Cell(view = 1, me = "Ola", you = "", memory = Room.Mind.Known([]))], []) => ["about\t1\tOla\t"]
 
 fn numbers(all: List<Int>) -> String
     ? "With spaces in between."
@@ -93,7 +93,7 @@ fn read(mark: Int, text: String) -> Option<Company.Now>
     match String.split(text, "\n")
         [] -> Option.None
         [first, ..rest] -> match first == heading(mark, String.join(rest, "\n"))
-            true -> Option.Some(gathered(List.reverse(rest), Open(things = [], memory = [], now = Company.Now(memory = [], cells = [], people = [], made = 0))))
+            true -> Option.Some(gathered(List.reverse(rest), Open(things = [], memory = [], now = Company.Now(memory = Room.Mind.Known([]), cells = [], people = [], made = 0))))
             false -> Option.None
 
 verify read
@@ -106,7 +106,7 @@ fn full() -> Company.Now
     ? "A bit of everything. For the example above."
     one = Machine.Memory(at = 4, numbers = [10, -3], texts = ["a\tb\nc", "", "5% %09"], things = [Machine.One(name = "n1", at = 2, numbers = [7], texts = ["x"]), Machine.One(name = "box", at = 0, numbers = [], texts = [])], made = 3)
     two = Machine.Memory(at = 0, numbers = [], texts = [], things = [], made = 0)
-    Company.Now(memory = [one, two], cells = [Company.Cell(view = 0, me = "Ola", you = "", memory = [two]), Company.Cell(view = 1, me = "Ola", you = "Jan", memory = [one, two]), Company.Cell(view = 1, me = "", you = "", memory = [])], people = [Company.Person(name = "Ola", kind = "U"), Company.Person(name = "Jan", kind = "U")], made = 7)
+    Company.Now(memory = Room.Mind.Known([one, two]), cells = [Company.Cell(view = 0, me = "Ola", you = "", memory = Room.Mind.Known([two])), Company.Cell(view = 1, me = "Ola", you = "Jan", memory = Room.Mind.Known([one, two])), Company.Cell(view = 1, me = "", you = "", memory = Room.Mind.Known([]))], people = [Company.Person(name = "Ola", kind = "U"), Company.Person(name = "Jan", kind = "U")], made = 7)
 
 verify full
     full().made => 7
@@ -114,18 +114,18 @@ verify full
 fn gathered(lines: List<String>, open: Open) -> Company.Now
     ? "From the last line to the first: whatever was read already belongs to the line above it."
     match lines
-        [] -> Company.Now.update(open.now, memory = open.memory)
+        [] -> Company.Now.update(open.now, memory = Room.Mind.Known(open.memory))
         [first, ..rest] -> gathered(rest, line(String.split(first, "\t"), open))
 
 verify gathered
-    gathered([], Open(things = [], memory = [], now = full())).memory => []
+    gathered([], Open(things = [], memory = [], now = full())).memory => Room.Mind.Known([])
 
 fn line(words: List<String>, open: Open) -> Open
     ? "The first word says what it is."
     match words
         ["thing", name, at, kept, ..rest] -> Open.update(open, things = List.prepend(Machine.One(name = name, at = number(at), numbers = digits(kept), texts = whole(rest)), open.things))
         ["part", at, made, kept, ..rest] -> Open.update(open, things = [], memory = List.prepend(Machine.Memory(at = number(at), numbers = digits(kept), texts = whole(rest), things = open.things, made = number(made)), open.memory))
-        ["about", view, me, you] -> Open.update(open, memory = [], now = Company.Now.update(open.now, cells = List.prepend(Company.Cell(view = number(view), me = me, you = you, memory = open.memory), open.now.cells)))
+        ["about", view, me, you] -> Open.update(open, memory = [], now = Company.Now.update(open.now, cells = List.prepend(Company.Cell(view = number(view), me = me, you = you, memory = Room.Mind.Known(open.memory)), open.now.cells)))
         ["person", name, kind] -> Open.update(open, now = Company.Now.update(open.now, people = List.prepend(Company.Person(name = name, kind = kind), open.now.people)))
         ["made", many] -> Open.update(open, now = Company.Now.update(open.now, made = number(many)))
         _ -> open
