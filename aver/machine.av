@@ -486,7 +486,7 @@ verify flagsFirst
 fn futures(all: List<List<Step>>, keys: List<Int>, moves: Vector<Program.Move>, sure: Bool) -> List<List<Bool>>
     ? "For every situation and every event: can it happen here, or anywhere this leads? Sure: without leaning on a number. What happens to one thing changes nothing for the others."
     ways = chosen(all, sure, [])
-    walked(roads(ways, keys, moves, []), now(ways, Vector.len(moves), []))
+    opened(walked(nearby(roads(ways, keys, moves, []), []), now(ways, [])), Vector.len(moves), [])
 
 verify futures
     futures([[Step(event = 0, target = 1, names = [], limits = [], adds = [])], []], [0, 0], Vector.fromList(purse().moves), true) => [[true], [false]]
@@ -537,29 +537,50 @@ fn free(all: List<Step>) -> List<Step>
 verify free
     free([Step(event = 0, target = 1, names = [], limits = [Program.Said.Word("x")], adds = [])]) => []
 
-fn now(all: List<List<Step>>, events: Int, done: List<List<Bool>>) -> List<List<Bool>>
-    ? "What can happen at once."
-    match all
-        [] -> List.reverse(done)
-        [first, ..rest] -> now(rest, events, List.prepend(flags(first, 0, events), done))
-
-verify now
-    now([[]], 1, []) => [[false]]
-
-fn flags(left: List<Step>, at: Int, events: Int) -> List<Bool>
-    ? "One for every event, in order."
-    match at >= events
-        true -> []
-        false -> match left
-            [] -> List.prepend(false, flags(left, at + 1, events))
-            [first, ..rest] -> match first.event == at
-                true -> List.prepend(true, flags(rest, at + 1, events))
-                false -> List.prepend(false, flags(left, at + 1, events))
+fn flags(ways: List<Step>, done: Int) -> Int
+    ? "What can happen at once. One number holds all the events, a bit for each."
+    match ways
+        [] -> done
+        [first, ..rest] -> flags(rest, Bits.or(done, bit(first.event)))
 
 verify flags
-    flags([Step(event = 1, target = 0, names = [], limits = [], adds = [])], 0, 3) => [false, true, false]
+    flags([Step(event = 1, target = 0, names = [], limits = [], adds = [])], 0) => 2
 
-fn walked(ways: List<List<Step>>, known: List<List<Bool>>) -> List<List<Bool>>
+fn bit(event: Int) -> Int
+    ? "The place of one event."
+    Result.withDefault(Bits.shiftLeft(1, event), 0)
+
+verify bit
+    bit(3) => 8
+
+fn now(all: List<List<Step>>, done: List<Int>) -> List<Int>
+    ? "The same for every situation."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> now(rest, List.prepend(flags(first, 0), done))
+
+verify now
+    now([[]], []) => [0]
+
+fn nearby(all: List<List<Step>>, done: List<List<Int>>) -> List<List<Int>>
+    ? "Where one event leads. Many events lead to the same place, and it is enough to go there once."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> nearby(rest, List.prepend(Map.keys(targetsOf(first, {})), done))
+
+verify nearby
+    nearby([[Step(event = 0, target = 4, names = [], limits = [], adds = []), Step(event = 1, target = 4, names = [], limits = [], adds = [])]], []) => [[4]]
+
+fn targetsOf(steps: List<Step>, done: Map<Int, Bool>) -> Map<Int, Bool>
+    ? "Each of them once."
+    match steps
+        [] -> done
+        [first, ..rest] -> targetsOf(rest, Map.set(done, first.target, true))
+
+verify targetsOf
+    Map.keys(targetsOf([Step(event = 0, target = 4, names = [], limits = [], adds = [])], {})) => [4]
+
+fn walked(ways: List<List<Int>>, known: List<Int>) -> List<Int>
     ? "One step further every time, until nothing new turns up."
     next = further(ways, known, Vector.fromList(known), [])
     match next == known
@@ -567,9 +588,9 @@ fn walked(ways: List<List<Step>>, known: List<List<Bool>>) -> List<List<Bool>>
         false -> walked(ways, next)
 
 verify walked
-    walked([], []) => []
+    walked([[1], []], [1, 2]) => [3, 2]
 
-fn further(ways: List<List<Step>>, known: List<List<Bool>>, at: Vector<List<Bool>>, done: List<List<Bool>>) -> List<List<Bool>>
+fn further(ways: List<List<Int>>, known: List<Int>, at: Vector<Int>, done: List<Int>) -> List<Int>
     ? "What is known here, and what is known one step away."
     match ways
         [] -> List.reverse(done)
@@ -580,25 +601,32 @@ fn further(ways: List<List<Step>>, known: List<List<Bool>>, at: Vector<List<Bool
 verify further
     further([], [], Vector.fromList([]), []) => []
 
-fn gathered(ways: List<Step>, at: Vector<List<Bool>>, mine: List<Bool>) -> List<Bool>
+fn gathered(ways: List<Int>, at: Vector<Int>, mine: Int) -> Int
     ? "From every way out of here."
     match ways
         [] -> mine
-        [first, ..rest] -> gathered(rest, at, any(mine, Option.withDefault(Vector.get(at, first.target), [])))
+        [first, ..rest] -> gathered(rest, at, Bits.or(mine, Option.withDefault(Vector.get(at, first), 0)))
 
 verify gathered
-    gathered([Step(event = 0, target = 0, names = [], limits = [], adds = [])], Vector.fromList([[true]]), [false]) => [true]
+    gathered([0], Vector.fromList([4]), 1) => 5
 
-fn any(one: List<Bool>, two: List<Bool>) -> List<Bool>
-    ? "Yes wherever one of them says yes."
-    match one
-        [] -> []
-        [first, ..rest] -> match two
-            [] -> one
-            [other, ..others] -> List.prepend(Bool.or(first, other), any(rest, others))
+fn opened(all: List<Int>, events: Int, done: List<List<Bool>>) -> List<List<Bool>>
+    ? "Back to a yes or a no for every event."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> opened(rest, events, List.prepend(marksIn(first, events - 1, []), done))
 
-verify any
-    any([true, false, false], [false, true, false]) => [true, true, false]
+verify opened
+    opened([2], 3, []) => [[false, true, false]]
+
+fn marksIn(all: Int, event: Int, done: List<Bool>) -> List<Bool>
+    ? "From the last event to the first."
+    match event < 0
+        true -> done
+        false -> marksIn(all, event - 1, List.prepend(Bits.and(all, bit(event)) != 0, done))
+
+verify marksIn
+    marksIn(5, 2, []) => [true, false, true]
 
 fn some(events: List<Int>, mine: List<Bool>) -> Bool
     ? "One of them can."
@@ -1028,32 +1056,32 @@ fn dropZero(cell: Cell, rest: List<Cell>) -> List<Cell>
 verify dropZero
     dropZero(Cell(sum = 0, part = 0, times = 0), []) => []
 
-fn own(spots: List<Spot>, world: World, pairs: List<Int>, at: Int, done: List<List<List<Cell>>>) -> List<List<List<Cell>>>
+fn own(spots: List<Spot>, world: World, pairs: List<Int>, at: Int, done: List<Map<Tuple<Int, Int>, List<Cell>>>) -> List<Map<Tuple<Int, Int>, List<Cell>>>
     ? "The numbers each situation shows, or checks."
     match spots
         [] -> List.reverse(done)
         [first, ..rest] -> match first.made
-            true -> own(rest, world, pairs, at + 1, List.prepend(ownOfThing(first, world, []), done))
-            false -> own(rest, world, pairs, at + 1, List.prepend(withThings(pairs, world, at, ofShared(first, world, at, [])), done))
+            true -> own(rest, world, pairs, at + 1, List.prepend(ownOfThing(first, world, {}), done))
+            false -> own(rest, world, pairs, at + 1, List.prepend(withThings(pairs, world, at, ofShared(first, world, at, {})), done))
 
 verify own
     own([], none().world, [], 0, []) => []
 
-fn ofShared(spot: Spot, world: World, at: Int, done: List<List<Cell>>) -> List<List<Cell>>
+fn ofShared(spot: Spot, world: World, at: Int, done: Map<Tuple<Int, Int>, List<Cell>>) -> Map<Tuple<Int, Int>, List<Cell>>
     ? "In answers and in limits."
     limited(spot.steps, world, at, false, shown(spot.answers, world.page.asked, world, at, false, done))
 
 verify ofShared
-    ofShared(Spot(made = false, answers = [], steps = [], flags = []), none().world, 0, []) => []
+    ofShared(Spot(made = false, answers = [], steps = [], flags = []), none().world, 0, {}) => {}
 
-fn ownOfThing(spot: Spot, world: World, done: List<List<Cell>>) -> List<List<Cell>>
+fn ownOfThing(spot: Spot, world: World, done: Map<Tuple<Int, Int>, List<Cell>>) -> Map<Tuple<Int, Int>, List<Cell>>
     ? "The same for what a thing carries."
     limited(spot.steps, world, 0, true, shown(spot.answers, world.page.asked, world, 0, true, done))
 
 verify ownOfThing
-    ownOfThing(Spot(made = true, answers = [], steps = [], flags = []), none().world, []) => []
+    ownOfThing(Spot(made = true, answers = [], steps = [], flags = []), none().world, {}) => {}
 
-fn withThings(pairs: List<Int>, world: World, at: Int, done: List<List<Cell>>) -> List<List<Cell>>
+fn withThings(pairs: List<Int>, world: World, at: Int, done: Map<Tuple<Int, Int>, List<Cell>>) -> Map<Tuple<Int, Int>, List<Cell>>
     ? "A question about a thing can need what is shared."
     match pairs
         [] -> done
@@ -1062,9 +1090,9 @@ fn withThings(pairs: List<Int>, world: World, at: Int, done: List<List<Cell>>) -
             false -> withThings(rest, world, at, done)
 
 verify withThings
-    withThings([], none().world, 0, []) => []
+    withThings([], none().world, 0, {}) => {}
 
-fn shown(all: List<List<Program.Said>>, asked: List<Program.Asked>, world: World, at: Int, mine: Bool, done: List<List<Cell>>) -> List<List<Cell>>
+fn shown(all: List<List<Program.Said>>, asked: List<Program.Asked>, world: World, at: Int, mine: Bool, done: Map<Tuple<Int, Int>, List<Cell>>) -> Map<Tuple<Int, Int>, List<Cell>>
     ? "In answers."
     match all
         [] -> done
@@ -1073,9 +1101,9 @@ fn shown(all: List<List<Program.Said>>, asked: List<Program.Asked>, world: World
             [one, ..others] -> shown(rest, others, world, at, mine, saidLines(first, one.side, world, at, mine, done))
 
 verify shown
-    shown([], [], none().world, 0, false, []) => []
+    shown([], [], none().world, 0, false, {}) => {}
 
-fn saidLines(all: List<Program.Said>, side: Int, world: World, at: Int, mine: Bool, done: List<List<Cell>>) -> List<List<Cell>>
+fn saidLines(all: List<Program.Said>, side: Int, world: World, at: Int, mine: Bool, done: Map<Tuple<Int, Int>, List<Cell>>) -> Map<Tuple<Int, Int>, List<Cell>>
     ? "One line for each number, seen from this side."
     match all
         [] -> done
@@ -1086,7 +1114,7 @@ fn saidLines(all: List<Program.Said>, side: Int, world: World, at: Int, mine: Bo
             false -> saidLines(rest, side, world, at, mine, once(cells(partsOf(first), side, world, at), done))
 
 verify saidLines
-    saidLines([Program.Said.Word("a")], 0, none().world, 0, false, []) => []
+    saidLines([Program.Said.Word("a")], 0, none().world, 0, false, {}) => {}
 
 fn partsOf(said: Program.Said) -> List<Program.Part>
     ? "What it is added up from."
@@ -1098,26 +1126,34 @@ fn partsOf(said: Program.Said) -> List<Program.Part>
 verify partsOf
     partsOf(Program.Said.Word("a")) => []
 
-fn once(line: List<Cell>, done: List<List<Cell>>) -> List<List<Cell>>
-    ? "What can be counted from the others is not kept. Every line starts with something no other line has."
-    new = simple(less(line, done))
-    match new
-        [] -> done
-        [lead, .._] -> inOrder(new, lead, clean(done, new))
+fn once(line: List<Cell>, done: Map<Tuple<Int, Int>, List<Cell>>) -> Map<Tuple<Int, Int>, List<Cell>>
+    ? "What can be counted from the others is not kept. Every line starts with something no other line has, and is found by it."
+    with(simple(less(line, line, done)), done)
 
 verify once
-    once([], []) => []
-    once([Cell(sum = 0, part = 0, times = 1), Cell(sum = 1, part = 0, times = 1)], [[Cell(sum = 0, part = 0, times = 1)]]) => [[Cell(sum = 0, part = 0, times = 1)], [Cell(sum = 1, part = 0, times = 1)]]
-    once([Cell(sum = 0, part = 0, times = 2), Cell(sum = 1, part = 0, times = 2)], [[Cell(sum = 0, part = 0, times = 1)], [Cell(sum = 1, part = 0, times = 1)]]) => [[Cell(sum = 0, part = 0, times = 1)], [Cell(sum = 1, part = 0, times = 1)]]
+    once([], {}) => {}
+    Map.values(once([Cell(sum = 0, part = 0, times = 1), Cell(sum = 1, part = 0, times = 1)], {(0, 0) => [Cell(sum = 0, part = 0, times = 1)]})) => [[Cell(sum = 0, part = 0, times = 1)], [Cell(sum = 1, part = 0, times = 1)]]
+    Map.values(once([Cell(sum = 0, part = 0, times = 2), Cell(sum = 1, part = 0, times = 2)], {(0, 0) => [Cell(sum = 0, part = 0, times = 1)], (1, 0) => [Cell(sum = 1, part = 0, times = 1)]})) => [[Cell(sum = 0, part = 0, times = 1)], [Cell(sum = 1, part = 0, times = 1)]]
 
-fn less(line: List<Cell>, done: List<List<Cell>>) -> List<Cell>
-    ? "Take away what the others already tell."
-    match done
+fn with(new: List<Cell>, done: Map<Tuple<Int, Int>, List<Cell>>) -> Map<Tuple<Int, Int>, List<Cell>>
+    ? "Put it where what it starts with is."
+    match new
+        [] -> done
+        [lead, .._] -> Map.set(clean(Map.entries(done), new, done), (lead.sum, lead.part), new)
+
+verify with
+    with([], {}) => {}
+
+fn less(look: List<Cell>, line: List<Cell>, done: Map<Tuple<Int, Int>, List<Cell>>) -> List<Cell>
+    ? "Take away what the others already tell. Only a line that starts with something of ours can tell it."
+    match look
         [] -> line
-        [first, ..rest] -> less(cleared(line, first), rest)
+        [first, ..rest] -> match Map.get(done, (first.sum, first.part))
+            Option.None -> less(rest, line, done)
+            Option.Some(other) -> less(rest, cleared(line, other), done)
 
 verify less
-    less([Cell(sum = 0, part = 0, times = 2)], [[Cell(sum = 0, part = 0, times = 1)]]) => []
+    less([Cell(sum = 0, part = 0, times = 2)], [Cell(sum = 0, part = 0, times = 2)], {(0, 0) => [Cell(sum = 0, part = 0, times = 1)]}) => []
 
 fn cleared(line: List<Cell>, other: List<Cell>) -> List<Cell>
     ? "Until the thing the other one starts with is gone."
@@ -1195,102 +1231,196 @@ fn shared(line: List<Cell>, by: Int) -> List<Cell>
 verify shared
     shared([Cell(sum = 0, part = 0, times = 4)], -2) => [Cell(sum = 0, part = 0, times = -2)]
 
-fn clean(done: List<List<Cell>>, new: List<Cell>) -> List<List<Cell>>
+fn clean(all: List<Tuple<Tuple<Int, Int>, List<Cell>>>, new: List<Cell>, done: Map<Tuple<Int, Int>, List<Cell>>) -> Map<Tuple<Int, Int>, List<Cell>>
     ? "Nobody else keeps what the new one starts with."
-    match done
-        [] -> []
-        [first, ..rest] -> List.prepend(simple(cleared(first, new)), clean(rest, new))
+    match all
+        [] -> done
+        [(key, line), ..rest] -> clean(rest, new, putBack(key, line, cleared(line, new), done))
 
 verify clean
-    clean([[Cell(sum = 0, part = 0, times = 1), Cell(sum = 1, part = 0, times = 1)]], [Cell(sum = 1, part = 0, times = 1)]) => [[Cell(sum = 0, part = 0, times = 1)]]
+    clean([((0, 0), [Cell(sum = 0, part = 0, times = 1), Cell(sum = 1, part = 0, times = 1)])], [Cell(sum = 1, part = 0, times = 1)], {}) => {(0, 0) => [Cell(sum = 0, part = 0, times = 1)]}
 
-fn inOrder(new: List<Cell>, lead: Cell, done: List<List<Cell>>) -> List<List<Cell>>
-    ? "Sorted by what they start with, so that the same knowledge always looks the same."
-    match done
-        [] -> [new]
-        [first, ..rest] -> match startsBefore(first, lead)
-            true -> List.prepend(first, inOrder(new, lead, rest))
-            false -> List.prepend(new, done)
+fn putBack(key: Tuple<Int, Int>, line: List<Cell>, other: List<Cell>, done: Map<Tuple<Int, Int>, List<Cell>>) -> Map<Tuple<Int, Int>, List<Cell>>
+    ? "Only if it changed."
+    match line == other
+        true -> done
+        false -> Map.set(done, key, simple(other))
 
-verify inOrder
-    inOrder([Cell(sum = 1, part = 0, times = 1)], Cell(sum = 1, part = 0, times = 1), [[Cell(sum = 0, part = 0, times = 1)], [Cell(sum = 2, part = 0, times = 1)]]) => [[Cell(sum = 0, part = 0, times = 1)], [Cell(sum = 1, part = 0, times = 1)], [Cell(sum = 2, part = 0, times = 1)]]
+verify putBack
+    putBack((0, 0), [], [], {}) => {}
 
-fn startsBefore(line: List<Cell>, lead: Cell) -> Bool
-    ? "By the sum, then by whose it is."
-    match line
-        [] -> true
-        [first, .._] -> Bool.or(first.sum < lead.sum, Bool.and(first.sum == lead.sum, first.part < lead.part))
-
-verify startsBefore
-    startsBefore([Cell(sum = 0, part = 0, times = 1)], Cell(sum = 1, part = 0, times = 1)) => true
-
-fn limited(steps: List<Step>, world: World, at: Int, mine: Bool, done: List<List<Cell>>) -> List<List<Cell>>
+fn limited(steps: List<Step>, world: World, at: Int, mine: Bool, done: Map<Tuple<Int, Int>, List<Cell>>) -> Map<Tuple<Int, Int>, List<Cell>>
     ? "In limits."
     match steps
         [] -> done
         [first, ..rest] -> limited(rest, world, at, mine, saidLines(first.limits, moveAt(world.moves, first.event).side, world, at, mine, done))
 
 verify limited
-    limited([], none().world, 0, false, []) => []
+    limited([], none().world, 0, false, {}) => {}
 
-fn needed(spots: List<Spot>, world: World, known: List<List<List<Cell>>>) -> List<List<List<Cell>>>
+record Growth
+    known: Map<Tuple<Int, Int>, List<Cell>>
+    fresh: List<List<Cell>>
+
+fn needed(spots: List<Spot>, world: World, known: List<Map<Tuple<Int, Int>, List<Cell>>>) -> List<List<List<Cell>>>
     ? "A number is kept here if it is asked for here, or if a later one is counted from it."
-    next = earlier(spots, world, known, Vector.fromList(known), 0, [])
-    match next == known
-        true -> known
-        false -> needed(spots, world, next)
+    spread(back(spots, world, 0, []), world, known, listed(known, []))
 
 verify needed
     needed([], none().world, []) => []
 
-fn earlier(spots: List<Spot>, world: World, known: List<List<List<Cell>>>, lines: Vector<List<List<Cell>>>, at: Int, done: List<List<List<Cell>>>) -> List<List<List<Cell>>>
-    ? "One step back, everywhere."
+fn listed(known: List<Map<Tuple<Int, Int>, List<Cell>>>, done: List<List<List<Cell>>>) -> List<List<List<Cell>>>
+    ? "In order of what they start with, so that the same knowledge always looks the same."
+    match known
+        [] -> List.reverse(done)
+        [first, ..rest] -> listed(rest, List.prepend(Map.values(first), done))
+
+verify listed
+    listed([{}], []) => [[]]
+
+record Road
+    target: Int
+    resets: List<Int>
+    meeting: Bool
+    event: Int
+
+fn back(spots: List<Spot>, world: World, at: Int, done: List<List<Road>>) -> List<List<Road>>
+    ? "The roads out of every situation."
     match spots
+        [] -> List.reverse(done)
+        [first, ..rest] -> back(rest, world, at + 1, List.prepend(Map.keys(roadsOut(first.steps, first.made, world, goneIn(world, at), {})), done))
+
+verify back
+    back([], none().world, 0, []) => []
+
+fn roadsOut(steps: List<Step>, made: Bool, world: World, gone: List<Int>, done: Map<Road, Bool>) -> Map<Road, Bool>
+    ? "Events that lead to one place and start the same sums anew are one road. What happens to a thing leaves the shared situation where it is."
+    match steps
+        [] -> done
+        [first, ..rest] -> match Bool.and(Bool.not(made), moveAt(world.moves, first.event).about)
+            true -> roadsOut(rest, made, world, gone, done)
+            false -> roadsOut(rest, made, world, gone, Map.set(done, road(first, moveAt(world.moves, first.event), gone), true))
+
+verify roadsOut
+    roadsOut([], false, none().world, [], {}) => {}
+
+fn road(step: Step, move: Program.Move, gone: List<Int>) -> Road
+    ? "Forgotten things go their own way after each event, so then it matters which one it was."
+    match gone
+        [] -> byRoad(step, move, -1)
+        _ -> byRoad(step, move, step.event)
+
+verify road
+    road(Step(event = 3, target = 1, names = [], limits = [], adds = []), moveAt(Vector.fromList([]), 3), []).event => -1
+    road(Step(event = 3, target = 1, names = [], limits = [], adds = []), moveAt(Vector.fromList([]), 3), [7]).event => 3
+
+fn byRoad(step: Step, move: Program.Move, event: Int) -> Road
+    ? "Where it leads, and what it changes on the way."
+    Road(target = step.target, resets = move.resets, meeting = move.side == 0, event = event)
+
+verify byRoad
+    byRoad(Step(event = 3, target = 1, names = [], limits = [], adds = []), moveAt(Vector.fromList([]), 3), 3) => Road(target = 1, resets = [], meeting = true, event = 3)
+
+fn spread(ways: List<List<Road>>, world: World, known: List<Map<Tuple<Int, Int>, List<Cell>>>, fresh: List<List<List<Cell>>>) -> List<List<List<Cell>>>
+    ? "One step back, everywhere, and only with what is new. What was new before has already been there."
+    next = earlier(ways, known, world, Vector.fromList(fresh), 0, [])
+    match nothingNew(next)
+        true -> listed(known, [])
+        false -> spread(ways, world, knownOf(next, []), freshOf(next, []))
+
+verify spread
+    spread([], none().world, [], []) => []
+
+fn nothingNew(all: List<Growth>) -> Bool
+    ? "Is there nothing new?"
+    match all
+        [] -> true
+        [first, ..rest] -> match first.fresh
+            [] -> nothingNew(rest)
+            _ -> false
+
+verify nothingNew
+    nothingNew([Growth(known = {}, fresh = [])]) => true
+
+fn knownOf(all: List<Growth>, done: List<Map<Tuple<Int, Int>, List<Cell>>>) -> List<Map<Tuple<Int, Int>, List<Cell>>>
+    ? "What is known by now."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> knownOf(rest, List.prepend(first.known, done))
+
+verify knownOf
+    knownOf([], []) => []
+
+fn freshOf(all: List<Growth>, done: List<List<List<Cell>>>) -> List<List<List<Cell>>>
+    ? "What was learned just now."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> freshOf(rest, List.prepend(first.fresh, done))
+
+verify freshOf
+    freshOf([], []) => []
+
+fn earlier(ways: List<List<Road>>, known: List<Map<Tuple<Int, Int>, List<Cell>>>, world: World, fresh: Vector<List<List<Cell>>>, at: Int, done: List<Growth>) -> List<Growth>
+    ? "Situation by situation."
+    match ways
         [] -> List.reverse(done)
         [first, ..rest] -> match known
             [] -> List.reverse(done)
-            [mine, ..others] -> earlier(rest, world, others, lines, at + 1, List.prepend(fromSteps(first.steps, first.made, world, lines, at, mine), done))
+            [mine, ..others] -> earlier(rest, others, world, fresh, at + 1, List.prepend(fromRoads(first, world, fresh, at, Growth(known = mine, fresh = [])), done))
 
 verify earlier
-    earlier([], none().world, [], Vector.fromList([]), 0, []) => []
+    earlier([], [], none().world, Vector.fromList([]), 0, []) => []
 
-fn fromSteps(steps: List<Step>, made: Bool, world: World, lines: Vector<List<List<Cell>>>, at: Int, mine: List<List<Cell>>) -> List<List<Cell>>
-    ? "What every next situation needs. What happens to a thing leaves the shared situation where it is."
-    match steps
+fn fromRoads(ways: List<Road>, world: World, fresh: Vector<List<List<Cell>>>, at: Int, mine: Growth) -> Growth
+    ? "What every next situation needs."
+    match ways
         [] -> mine
-        [first, ..rest] -> match Bool.and(Bool.not(made), moveAt(world.moves, first.event).about)
-            true -> fromSteps(rest, made, world, lines, at, mine)
-            false -> fromSteps(rest, made, world, lines, at, pulledAll(Option.withDefault(Vector.get(lines, first.target), []), first.event, world, at, mine))
+        [first, ..rest] -> fromRoads(rest, world, fresh, at, pulledAll(Option.withDefault(Vector.get(fresh, first.target), []), first, world, at, mine))
 
-verify fromSteps
-    fromSteps([], false, none().world, Vector.fromList([]), 0, []) => []
+verify fromRoads
+    fromRoads([], none().world, Vector.fromList([]), 0, Growth(known = {}, fresh = [])).fresh => []
 
-fn pulledAll(lines: List<List<Cell>>, event: Int, world: World, at: Int, done: List<List<Cell>>) -> List<List<Cell>>
+fn pulledAll(lines: List<List<Cell>>, way: Road, world: World, at: Int, mine: Growth) -> Growth
     ? "Line by line."
     match lines
-        [] -> done
-        [first, ..rest] -> pulledAll(rest, event, world, at, once(pulled(first, event, world, at), done))
+        [] -> mine
+        [first, ..rest] -> pulledAll(rest, way, world, at, longer(simple(lessOf(pulled(first, way, world, at), mine.known)), mine))
 
 verify pulledAll
-    pulledAll([], 0, none().world, 0, []) => []
+    pulledAll([], Road(target = 0, resets = [], meeting = true, event = -1), none().world, 0, Growth(known = {}, fresh = [])).fresh => []
 
-fn pulled(line: List<Cell>, event: Int, world: World, at: Int) -> List<Cell>
+fn lessOf(line: List<Cell>, known: Map<Tuple<Int, Int>, List<Cell>>) -> List<Cell>
+    ? "What the others do not tell yet."
+    less(line, line, known)
+
+verify lessOf
+    lessOf([], {}) => []
+
+fn longer(new: List<Cell>, mine: Growth) -> Growth
+    ? "One line more, unless it says nothing."
+    match new
+        [] -> mine
+        _ -> Growth(known = with(new, mine.known), fresh = List.prepend(new, mine.fresh))
+
+verify longer
+    longer([], Growth(known = {}, fresh = [])).fresh => []
+
+fn pulled(line: List<Cell>, way: Road, world: World, at: Int) -> List<Cell>
     ? "The same number, written with what there was just before the event. After a meeting everything is shared."
-    move = moveAt(world.moves, event)
     match line
         [] -> []
         [first, ..rest] -> match first.sum >= world.page.sums
-            true -> cameFrom(goneIn(world, at), first, event, world, pulled(rest, event, world, at))
-            false -> match List.contains(move.resets, first.sum)
-                true -> pulled(rest, event, world, at)
-                false -> match Bool.and(world.page.apart, move.side == 0)
-                    false -> insert(pulled(rest, event, world, at), first.sum, first.part, first.times)
+            true -> cameFrom(goneIn(world, at), first, way.event, world, pulled(rest, way, world, at))
+            false -> match List.contains(way.resets, first.sum)
+                true -> pulled(rest, way, world, at)
+                false -> match Bool.and(world.page.apart, way.meeting)
+                    false -> insert(pulled(rest, way, world, at), first.sum, first.part, first.times)
                     true -> match first.part
-                        0 -> fromEveryone(insert(pulled(rest, event, world, at), first.sum, 0, first.times), first, world.page.program.people)
-                        _ -> pulled(rest, event, world, at)
+                        0 -> fromEveryone(insert(pulled(rest, way, world, at), first.sum, 0, first.times), first, world.page.program.people)
+                        _ -> pulled(rest, way, world, at)
 
 verify pulled
-    pulled([Cell(sum = 0, part = 0, times = 1)], 0, working().world, 0) => [Cell(sum = 0, part = 0, times = 1)]
+    pulled([Cell(sum = 0, part = 0, times = 1)], Road(target = 0, resets = [], meeting = true, event = -1), working().world, 0) => [Cell(sum = 0, part = 0, times = 1)]
 
 fn fromEveryone(line: List<Cell>, cell: Cell, people: Int) -> List<Cell>
     ? "What each person added on their own since the last meeting."
@@ -2075,7 +2205,7 @@ fn afterEach(new: List<List<Cell>>, step: Step, world: World, at: Int, old: List
     ? "Line by line."
     match new
         [] -> []
-        [first, ..rest] -> List.prepend(value(pulled(first, step.event, world, at), old, numbers) + gained(first, step.adds, move.side, args), afterEach(rest, step, world, at, old, numbers, move, args))
+        [first, ..rest] -> List.prepend(value(pulled(first, byRoad(step, move, step.event), world, at), old, numbers) + gained(first, step.adds, move.side, args), afterEach(rest, step, world, at, old, numbers, move, args))
 
 verify afterEach
     afterEach([], Step(event = 0, target = 0, names = [], limits = [], adds = []), none().world, 0, [], [], moveAt(Vector.fromList([]), 0), []) => []
