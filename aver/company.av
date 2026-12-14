@@ -3,7 +3,7 @@ module Company
         "Those who come can meet. Nobody knows how many there will be, so nobody can list the situations of all of them at once."
         "Instead the same program is read a few times, each time by a small cast: nobody in particular, one of them, or two. Everyone else is somebody else."
         "One memory for what all share, one for each of them, one for every two. Each of them lives through everything that happens."
-    exposes [fly, flies, Company, Now, Cell, Person, View, Act, open, none, begin, after, may, happen, whyNot, answers, things, made, pairs, waiting, allMemories, letters, eventAt]
+    exposes [tallied, fly, flies, Company, Now, Cell, Person, View, Act, open, none, begin, after, may, happen, whyNot, answers, things, made, pairs, waiting, allMemories, letters, eventAt]
     depends [Grammar, Machine, Program, Reader, Room, Text]
     effects []
 
@@ -42,6 +42,7 @@ record Now
     cells: List<Cell>
     people: List<Person>
     made: Int
+    tally: Map<String, Int>
 
 record Call
     act: Act
@@ -442,7 +443,7 @@ verify whoAsk
 
 fn begin(company: Company) -> Now
     ? "Before anybody came."
-    Now(memory = Room.begin(company.board), cells = firstCells(company.views, 0, []), people = [], made = 0)
+    tallied(company, Now(memory = Room.begin(company.board), cells = firstCells(company.views, 0, []), people = [], made = 0, tally = {}))
 
 verify begin
     begin(none()).people => []
@@ -478,13 +479,44 @@ fn whyNot(company: Company, now: Now, event: Int, args: List<String>) -> String
 verify whyNot
     whyNot(none(), begin(none()), 0, []) => "not now"
 
+fn tallied(company: Company, now: Now) -> Now
+    ? "Counted once after every event, for all the conditions that count."
+    match anyCounts(List.prepend(company.page.buttons, buttonsOf(company.views, [])))
+        false -> now
+        true -> Now.update(now, tally = counted(everything(company, now), {}))
+
+verify tallied
+    tallied(none(), begin(none())) => begin(none())
+
+fn buttonsOf(views: List<View>, done: List<List<Program.Button>>) -> List<List<Program.Button>>
+    ? "Of every cast."
+    match views
+        [] -> done
+        [first, ..rest] -> buttonsOf(rest, List.prepend(Room.board(first.board).page.buttons, done))
+
+verify buttonsOf
+    buttonsOf([], []) => []
+
+fn anyCounts(all: List<List<Program.Button>>) -> Bool
+    ? "Does any condition count?"
+    match all
+        [] -> false
+        [first, ..rest] -> match first
+            [] -> anyCounts(rest)
+            [button, ..others] -> match button.counts
+                [] -> anyCounts(List.prepend(others, rest))
+                _ -> true
+
+verify anyCounts
+    anyCounts([[]]) => false
+
 fn howMany(company: Company, now: Now, call: Call) -> List<String>
     ? "Everything that has to be counted before this happens, counted."
     match deciding(company, now, call)
         Option.None -> []
         Option.Some(one) -> match countsOf(Room.board(one.board).page.buttons, one.event)
             [] -> []
-            labels -> countedNow(labels, one, counted(everything(company, now), {}), [])
+            labels -> countedNow(labels, one, now.tally, [])
 
 verify howMany
     howMany(none(), begin(none()), Call(act = Act(event = "a", values = [], new = -1), names = [], given = [], called = "", counts = [])) => []
@@ -714,7 +746,7 @@ fn happen(company: Company, now: Now, event: Int, args: List<String>) -> Now
         _ -> match whyNot(company, now, event, args)
             "" -> match calledFor(company, now, event, args)
                 Result.Err(_) -> now
-                Result.Ok(call) -> forgetting(company.views, lived(company, joined(company, now, call), Call.update(call, counts = howMany(company, now, call))))
+                Result.Ok(call) -> tallied(company, forgetting(company.views, lived(company, joined(company, now, call), Call.update(call, counts = howMany(company, now, call)))))
             _ -> now
 
 verify happen
@@ -1068,7 +1100,7 @@ fn allMemories(now: Now) -> List<Machine.Memory>
     List.concat(Room.memories(now.memory), memoriesOf(now.cells, []))
 
 verify allMemories
-    allMemories(Now(memory = Room.Mind.Known([]), cells = [], people = [], made = 0)) => []
+    allMemories(Now(memory = Room.Mind.Known([]), cells = [], people = [], made = 0, tally = {})) => []
 
 fn memoriesOf(cells: List<Cell>, done: List<Machine.Memory>) -> List<Machine.Memory>
     ? "Cell by cell."
