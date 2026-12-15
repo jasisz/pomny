@@ -1,0 +1,141 @@
+-- A double-blind trial of a drug.
+-- The pharmacy knows who gets the drug and who gets nothing but sugar.
+-- The doctor and the patient must not find out, not even from what is refused.
+-- Two things this program takes on trust: the pharmacy picks drug or placebo at random,
+-- and only the pharmacy does what is marked as the pharmacy's below.
+
+kind P                              -- patients, as many as come
+kind D                              -- doctors, as many as are hired
+kind A = drug, placebo
+kind S = better, same, worse
+kind T                              -- what the doctor writes down
+kind N = 1..                        -- packs, one for each patient
+
+happen
+    -- The trial as a whole.
+    approve             if not approved
+    start               if approved and not started
+    amend               if recruiting
+    halt                if running
+    resume              if halted and not stopped and not locked
+    close               if recruiting or halted and not closed
+    stop                if started and not stopped and not locked
+    lock                if closed and not locked and open-cases <= 0
+    reveal              if locked and not revealed
+    tomorrow            if running
+    hire new D
+
+    -- Before a patient is in.
+    screen new P        if recruiting
+    inform P            if here(P) and not informed(P) and not measured(P)
+    consent P           if informed(P) and not agreed(P)
+    fit P               if here(P) and not examined(P)
+    unfit P             if here(P) and not examined(P)
+
+    -- The pharmacy.
+    deliver A N         if approved and not closed
+    enrol P A           if ready(P) and recruiting and stocked and balanced(A)
+
+    -- Treatment.
+    dose P              if may-dose(P)
+    mild P T            if treated(P)
+    severe P T          if treated(P)
+    recover P           if ill(P)
+    envelope P          if ill(P) and not opened(P)
+    report P A          if owed(P) and arm-of(P) is A
+    lose P              if treated(P) and not ill(P) and missed(P) > 3
+    measure D P S       if complete(P)
+
+    -- A second doctor looks at every result.
+    confirm D P         if to-confirm(P) and doctor-of(P) is not D
+    object D P          if to-confirm(P) and doctor-of(P) is not D
+
+    -- Anyone can leave at any time, and what we know about them goes too,
+    -- except a bad illness the pharmacy has not reported yet.
+    withdraw P          if here(P) and not locked
+
+word
+    -- The trial as a whole.
+    approved            = approve ever
+    started             = start ever
+    closed              = close or stop ever
+    stopped             = stop ever
+    locked              = lock ever
+    revealed            = reveal ever
+    halted              = halt since last resume
+    running             = started and not halted and not stopped and not locked
+    recruiting          = running and not closed
+
+    -- Before a patient is in.
+    here(P)             = screen P since last withdraw P
+    -- When the rules change, everybody has to be asked again.
+    informed(P)         = here(P) and inform P since last amend
+    agreed(P)           = consent P since last amend, while here(P)
+    examined(P)         = fit P or unfit P ever
+    ready(P)            = agreed(P) and fit P ever and not enrolled(P)
+    enrolled(P)         = here(P) and enrol P ever
+
+    -- The pharmacy. Both kinds must be in stock, or a refusal would tell which one is missing.
+    packs(A)            = sum of N over deliver A - sent(A)
+    stocked             = packs(drug) >= 1 and packs(placebo) >= 1
+    sent(A)             = sum of 1 over enrol A
+    balanced(A)         = A is drug and sent(drug) <= sent(placebo) + 1 or A is placebo and sent(placebo) <= sent(drug) + 1
+    arm-of(P)           = A of last enrol P, while here(P) or owed(P)
+
+    -- Treatment. Three doses, one a day, none while ill, none after the envelope is opened.
+    doses(P)            = sum of 1 over dose P, while here(P)
+    dosed-today(P)      = dose P since last tomorrow
+    ill(P)              = severe P since last recover P, while here(P)
+    opened(P)           = envelope P ever
+    lost(P)             = lose P ever
+    missed(P)           = sum of 1 over tomorrow since last enrol or dose or recover P, while here(P)
+    treated(P)          = enrolled(P) and not measured(P) and not lost(P) and not locked
+    may-dose(P)         = (running and treated(P) and agreed(P) and not ill(P) and not opened(P) and not dosed-today(P) and doses(P) < 3), while here(P)
+    complete(P)         = treated(P) and not ill(P) and (opened(P) or stopped or doses(P) >= 3)
+    measured(P)         = measure P since last object P
+    confirmed(P)        = confirm P ever
+    to-confirm(P)       = (measured(P) and not confirmed(P) and not locked), while here(P)
+    judged(P)-by(D)     = doctor-of(P) is D and measured(P)
+    doctor-of(P)        = D of last measure P, while here(P)
+    result-of(P)        = S of last measure P, while here(P) and measured(P)
+    note-of(P)          = T of last mild or severe P, while here(P)
+
+    -- Who is still not done.
+    open-case(P)        = enrolled(P) and not confirmed(P) and not lost(P)
+    open-cases          = number of P with open-case(P)
+    waiting             = number of P with ready(P)
+
+    -- For the safety board: how many were ever badly ill, on each side.
+    -- The pharmacy reports them, without a name, also those who have left since.
+    owed(P)             = severe P ever and not report P ever
+    to-report(P)        = owed(P), while here(P) or owed(P)
+    harm(A)             = sum of 1 over report A
+
+    -- Where everybody went. These stay when a patient leaves.
+    came                = sum of 1 over screen
+    turned-away         = sum of 1 over unfit
+    left                = sum of 1 over withdraw
+    vanished            = sum of 1 over lose
+    envelopes           = sum of 1 over envelope
+
+    -- For everybody, at the very end.
+    counts(P)-on(A)     = here(P) and arm-of(P) is A and confirmed(P) and not opened(P)
+    won(P)-on(A)        = counts(P)-on(A) and result-of(P) is better
+    fell(P)-on(A)       = counts(P)-on(A) and result-of(P) is worse
+    size(A)             = number of P with counts(P)-on(A), while revealed
+    cured(A)            = number of P with won(P)-on(A), while revealed
+    harmed(A)           = number of P with fell(P)-on(A), while revealed
+
+ending
+    W-of(P)-told        = W-of(P), visible while enrolled(P) and (opened(P) or revealed)
+    W-of(P)-finally     = W-of(P), visible while enrolled(P) and revealed
+
+ask
+    P        : agreed(P), doses(P), arm-of(P)-finally
+    doctors  : each P: may-dose(P), each P: ill(P), each P: note-of(P), each P: arm-of(P)-told
+    doctors  : each P: to-confirm(P), open-cases
+    D        : number of P with judged(P)-by(D)
+    pharmacy : each P: arm-of(P), each A: packs(A), each P: to-report(P), waiting
+    board    : each A: harm(A), halted
+    world    : each A: size(A), each A: cured(A), each A: harmed(A)
+    world    : came, turned-away, left, vanished, envelopes
