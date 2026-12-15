@@ -325,7 +325,7 @@ still remembered: situation 2 of 2 in part 1, situation 10 of 12 in part 2, situ
 | `so far` | Accepts a numeric check against the local view before synchronization. |
 | `free(X + 1)` | Asks a word about the place next to X, for a kind like `1..9`; the spaces matter. Where there is no such place, nothing has ever happened there. |
 | `is there X + 1` | Is there such a place at all? |
-| `reach(X) = on(X) and (X is 1 or reach(X - 1))` | A word may depend on itself, but only through `and` and `or`. It is yes where a chain of reasons leads to something that happened, and no everywhere else, so a ring that nothing starts is no. Not yet with `new` or `apart`. |
+| `reach(X) = on(X) and (X is 1 or reach(X - 1))` | A word may depend on itself, but only through `and` and `or`. It is yes where a chain of reasons leads to something that happened, and no everywhere else, so a ring that nothing starts is no. Through `not` it may use another such word, one that doesn't come back to it. Not yet with `new` or `apart`. |
 | `visible while` | Shows an answer only while its visibility condition holds. |
 | `none` / `hidden` | There is nothing there / there may be something, but you can't see it. The demos print both as `is gone`, and a text that says `none` in quotes. |
 
@@ -337,7 +337,7 @@ Underneath, a Pomny program is a finite automaton that carries a few numbers and
 
 A program with more than a few thousand situations (fewer when it has many events) runs without looking for all of them. It keeps the facts that may still matter, looks ahead only from where it is, and goes back to a list of situations once few are left. `examples/meadow.pomny` and `examples/checkers.pomny` run this way. Such a program keeps more than it has to, and the page can't save it. Things made with `new` can run this way too, each with their own facts, like the patients and doctors of `examples/trial.pomny`, a double-blind drug trial. `apart` or `still possible` together with `new`, and `still possible` together with conditions on numbers, don't work this way yet: there all the situations have to be found first, and the engine gives up at 200,000.
 
-So permissions, reservations, simple games and workflows fit. "The five newest letters" or searching in a text do not. Connecting things, like stones into a group, works through a word that depends on itself, but so far only on small boards: the engine writes such a word out in full, and a row of nine places already takes it half a minute.
+So permissions, reservations, simple games and workflows fit. "The five newest letters" or searching in a text do not. Connecting things, like channels that water can reach, works through a word that depends on itself, also on a board of nine by nine, without a map.
 
 ## Running it
 

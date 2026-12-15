@@ -59,6 +59,35 @@ fn readByName(source: String, all: List<Grammar.Kind>) -> Result<Found, String>
 verify readByName
     readByName("happen a", []) => readAs("happen a", [])
 
+fn pooledIn(draft: Draft) -> Result<Draft, String>
+    ? "The words that depend on themselves, read once for every place. What is wrong inside them is found here, once."
+    book = Grammar.pooled(draft.book)?
+    match book.pool
+        [] -> Result.Ok(Draft.update(draft, book = book))
+        lines -> poolTrouble(Draft.update(draft, book = book), firstOf([selfMade(draft), troubles(draft, walk(linesOf(lines), []), false)]))
+
+verify pooledIn
+    pooledIn(nothing()) => Result.Ok(nothing())
+
+fn poolTrouble(draft: Draft, why: String) -> Result<Draft, String>
+    ? "The program, unless something is wrong."
+    match why
+        "" -> Result.Ok(draft)
+        _ -> Result.Err(why)
+
+verify poolTrouble
+    poolTrouble(nothing(), "") => Result.Ok(nothing())
+    poolTrouble(nothing(), "no") => Result.Err("no")
+
+fn linesOf(lines: List<Tuple<String, Grammar.Expr>>) -> List<Grammar.Expr>
+    ? "What every line says."
+    match lines
+        [] -> []
+        [(_, body), ..rest] -> List.prepend(body, linesOf(rest))
+
+verify linesOf
+    linesOf([("a", Grammar.Expr.Known(true))]) => [Grammar.Expr.Known(true)]
+
 fn circledIn(draft: Draft) -> Draft
     ? "Which words depend on themselves, once all are known."
     Draft.update(draft, book = Grammar.circled(draft.book))
@@ -72,7 +101,7 @@ fn readWith(source: String, cast: List<Grammar.Kind>, byName: Bool) -> Result<Fo
     kinds = declare(all, "kind", nothing())?
     events = playedBy(mayMeet(declare(all, "happen", kinds)?, cast, others(all)), cast)?
     draft = declare(all, "", Draft.update(events, book = Grammar.Book.update(events.book, everyone = byName)))?
-    so = circledIn(checked(draft)?)
+    so = pooledIn(checked(circledIn(draft))?)?
     happenings = everything(so.book.kinds, so.book.events, [])
     needs = guards(so, happenings, [])?
     queries = countsAsked(so, happenings, questions(so, so.asks, [])?)?
@@ -171,7 +200,7 @@ verify castIn
 
 fn nothing() -> Draft
     ? "Before the first line."
-    Draft(book = Grammar.Book(kinds = [], events = [], words = [], endings = [], people = [], thing = "", maker = "", comers = [], everyone = false, circular = []), apart = "", sync = "", asks = [])
+    Draft(book = Grammar.Book(kinds = [], events = [], words = [], endings = [], people = [], thing = "", maker = "", comers = [], everyone = false, circular = [], pool = []), apart = "", sync = "", asks = [])
 
 verify nothing
     nothing().asks => []
@@ -1014,7 +1043,6 @@ fn toldHere(x: Grammar.Expr, counts: List<Grammar.Expr>) -> Grammar.Expr
         Grammar.Expr.Plus(one, two) -> Grammar.Expr.Plus(toldHere(one, counts), toldHere(two, counts))
         Grammar.Expr.Minus(one, two) -> Grammar.Expr.Minus(toldHere(one, counts), toldHere(two, counts))
         Grammar.Expr.Compare(sign, one, two, soFar) -> Grammar.Expr.Compare(sign, toldHere(one, counts), toldHere(two, counts), soFar)
-        Grammar.Expr.Least(root, lines) -> Grammar.Expr.Least(root, toldLines(lines, counts))
         _ -> x
 
 verify toldHere
@@ -1221,7 +1249,6 @@ fn inside(x: Grammar.Expr) -> List<Grammar.Expr>
         Grammar.Expr.Compare(_, one, two, _) -> [one, two]
         Grammar.Expr.Highest(scores) -> seconds(scores)
         Grammar.Expr.Number(inner) -> [inner]
-        Grammar.Expr.Least(_, lines) -> seconds(lines)
         _ -> []
 
 verify inside
@@ -1262,15 +1289,6 @@ fn troubles(draft: Draft, all: List<Grammar.Expr>, asking: Bool) -> String
 verify troubles
     troubles(nothing(), [], true) => ""
 
-fn toldLines(lines: List<Tuple<String, Grammar.Expr>>, counts: List<Grammar.Expr>) -> List<Tuple<String, Grammar.Expr>>
-    ? "The same in every line of a word that depends on itself."
-    match lines
-        [] -> []
-        [(name, body), ..rest] -> List.prepend((name, toldHere(body, counts)), toldLines(rest, counts))
-
-verify toldLines
-    toldLines([], []) => []
-
 fn selfMade(draft: Draft) -> String
     ? "A word that depends on itself works over kinds with listed values, so far without 'apart' and without things made with 'new'."
     match draft.apart
@@ -1302,7 +1320,7 @@ fn troubleHere(draft: Draft, x: Grammar.Expr, asking: Bool) -> String
         Grammar.Expr.Const(value) -> notThing(draft.book, value == "@")
         Grammar.Expr.Last(all) -> firstOf([notThing(draft.book, picksThing(draft.book, all)), whichOne(draft.book, picked(all))])
         Grammar.Expr.Since(all, resets) -> whichOne(draft.book, List.concat(all, resets))
-        Grammar.Expr.Least(_, _) -> selfMade(draft)
+        Grammar.Expr.Again(_, _) -> selfMade(draft)
         _ -> ""
 
 verify troubleHere
@@ -1594,7 +1612,6 @@ fn uncertain(x: Grammar.Expr, apart: Bool, maker: String) -> Bool
         Grammar.Expr.While(inner, condition) -> Bool.or(uncertain(inner, apart, maker), uncertain(condition, apart, maker))
         Grammar.Expr.Visible(_, _) -> true
         Grammar.Expr.Highest(all) -> someUncertain(all, apart, maker)
-        Grammar.Expr.Least(_, lines) -> someUncertain(lines, apart, maker)
         Grammar.Expr.Plus(one, two) -> Bool.or(uncertain(one, apart, maker), uncertain(two, apart, maker))
         Grammar.Expr.Minus(one, two) -> Bool.or(uncertain(one, apart, maker), uncertain(two, apart, maker))
         Grammar.Expr.Gap(one, two) -> Bool.or(uncertain(one, apart, maker), uncertain(two, apart, maker))

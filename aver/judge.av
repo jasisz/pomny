@@ -118,6 +118,65 @@ fn fitsAny(one: Fact, all: List<Grammar.Match>, thing: String) -> Bool
 verify fitsAny
     fitsAny(met(), [], "") => false
 
+fn poolParts(here: World, x: Grammar.Expr) -> List<Grammar.Match>
+    ? "A word that depends on itself may need any event its lines need."
+    match Grammar.keysOf(x)
+        [] -> []
+        _ -> inScores(here.found.draft.book.pool)
+
+verify poolParts
+    poolParts(both([]), Grammar.Expr.Known(true)) => []
+
+fn upward(pool: List<Tuple<String, Grammar.Expr>>, todo: List<String>, done: List<Tuple<String, Grammar.Expr>>) -> List<Tuple<String, Grammar.Expr>>
+    ? "The lines reached from these through and and or. A line reached through not is solved on its own, when it is needed."
+    match todo
+        [] -> done
+        [first, ..rest] -> match List.contains(namesIn(done), first)
+            true -> upward(pool, rest, done)
+            false -> upwardFrom(pool, rest, done, first, lineIn(pool, first))
+
+verify upward
+    upward([("a", Grammar.Expr.Or(Grammar.Expr.Again("a", "b"), Grammar.Expr.Not(Grammar.Expr.Again("c", "c")))), ("b", Grammar.Expr.Known(true)), ("c", Grammar.Expr.Known(true))], ["a"], []) => [("b", Grammar.Expr.Known(true)), ("a", Grammar.Expr.Or(Grammar.Expr.Again("a", "b"), Grammar.Expr.Not(Grammar.Expr.Again("c", "c"))))]
+
+fn upwardFrom(pool: List<Tuple<String, Grammar.Expr>>, todo: List<String>, done: List<Tuple<String, Grammar.Expr>>, key: String, body: Grammar.Expr) -> List<Tuple<String, Grammar.Expr>>
+    ? "One more line, and the lines it reaches."
+    upward(pool, List.concat(throughAndOr(body), todo), List.prepend((key, body), done))
+
+verify upwardFrom
+    upwardFrom([], [], [], "a", Grammar.Expr.Known(true)) => [("a", Grammar.Expr.Known(true))]
+
+fn throughAndOr(x: Grammar.Expr) -> List<String>
+    ? "The lines named through and and or only."
+    match x
+        Grammar.Expr.And(one, two) -> List.concat(throughAndOr(one), throughAndOr(two))
+        Grammar.Expr.Or(one, two) -> List.concat(throughAndOr(one), throughAndOr(two))
+        Grammar.Expr.Again(_, key) -> [key]
+        _ -> []
+
+verify throughAndOr
+    throughAndOr(Grammar.Expr.And(Grammar.Expr.Again("a", "a"), Grammar.Expr.Not(Grammar.Expr.Again("b", "b")))) => ["a"]
+
+fn namesIn(lines: List<Tuple<String, Grammar.Expr>>) -> List<String>
+    ? "The name of every line."
+    match lines
+        [] -> []
+        [(name, _), ..rest] -> List.prepend(name, namesIn(rest))
+
+verify namesIn
+    namesIn([("a", Grammar.Expr.Known(true))]) => ["a"]
+
+fn lineIn(pool: List<Tuple<String, Grammar.Expr>>, key: String) -> Grammar.Expr
+    ? "What one line says; no when there is no such line."
+    match pool
+        [] -> Grammar.Expr.Known(false)
+        [(name, body), ..rest] -> match name == key
+            true -> body
+            false -> lineIn(rest, key)
+
+verify lineIn
+    lineIn([("a", Grammar.Expr.Known(true))], "a") => Grammar.Expr.Known(true)
+    lineIn([], "a") => Grammar.Expr.Known(false)
+
 fn least(here: World, past: List<Fact>, lines: List<Tuple<String, Grammar.Expr>>, eye: Eye, order: List<Fact>, yes: List<String>) -> List<String>
     ? "Which lines are yes: none at first, then every line that is yes with what is yes so far, until that stops growing."
     next = grownBy(here, past, lines, lines, eye, order, yes)
@@ -133,7 +192,7 @@ fn grownBy(here: World, past: List<Fact>, lines: List<Tuple<String, Grammar.Expr
     ? "The names of the lines that are yes now."
     match left
         [] -> []
-        [(name, body), ..rest] -> match value(here, past, Grammar.replaced(body, settledAs(lines, yes)), eye, order) == Value.Yes
+        [(name, body), ..rest] -> match value(here, past, Grammar.raised(body, settledAs(lines, yes)), eye, order) == Value.Yes
             true -> List.prepend(name, grownBy(here, past, lines, rest, eye, order, yes))
             false -> grownBy(here, past, lines, rest, eye, order, yes)
 
@@ -165,7 +224,6 @@ fn parts(x: Grammar.Expr) -> List<Grammar.Match>
         Grammar.Expr.Minus(one, two) -> List.concat(parts(one), parts(two))
         Grammar.Expr.Gap(one, two) -> List.concat(parts(one), parts(two))
         Grammar.Expr.Compare(_, one, two, _) -> List.concat(parts(one), parts(two))
-        Grammar.Expr.Least(_, lines) -> inScores(lines)
         _ -> []
 
 verify parts
@@ -335,7 +393,7 @@ verify mixed
 
 fn possible(here: World, past: List<Fact>, x: Grammar.Expr, eye: Eye) -> List<Value>
     ? "Everything the answer can be, each once."
-    valued(here, past, x, eye, orders(here, past, eye, parts(x)), [])
+    valued(here, past, x, eye, orders(here, past, eye, List.concat(parts(x), poolParts(here, x))), [])
 
 verify possible
     possible(both([]), [met(), said("Jan"), said("Ola")], Grammar.Expr.Last([Grammar.Pick(event = "say", binds = [], place = 0)]), Eye(me = "Ola", thing = "")) => [Value.Word("Jan"), Value.Word("Ola")]
@@ -382,8 +440,7 @@ fn value(here: World, past: List<Fact>, x: Grammar.Expr, eye: Eye, order: List<F
         Grammar.Expr.Compare(sign, one, two, _) -> counted(sign, value(here, past, one, eye, order), value(here, past, two, eye, order))
         Grammar.Expr.Const(text) -> Value.Word(text)
         Grammar.Expr.Known(so) -> truth(so)
-        Grammar.Expr.Least(root, lines) -> truth(List.contains(least(here, past, lines, eye, order, []), root))
-        Grammar.Expr.Again(_, _) -> Value.Nothing
+        Grammar.Expr.Again(_, key) -> truth(List.contains(least(here, past, upward(here.found.draft.book.pool, [key], []), eye, order, []), key))
 
 verify value
     value(both([]), [], Grammar.Expr.Gap(Grammar.Expr.Const("2"), Grammar.Expr.Const("5")), Eye(me = "", thing = ""), []) => Value.Word("3")

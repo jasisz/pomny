@@ -129,7 +129,7 @@ fn grow(lines: Vector<Word>, store: List<Int>, todo: List<Int>, values: Vector<B
         [] -> match changed
             true -> grow(lines, store, all, values, reached, false, all)
             false -> values
-        [one, ..rest] -> grown(lines, store, rest, one, lineValue(Option.withDefault(Vector.get(lines, one), Word.Known(false)), store, values, []), values, reached, changed, all)
+        [one, ..rest] -> grown(lines, store, rest, one, lineValue(Option.withDefault(Vector.get(lines, one), Word.Known(false)), lines, store, values, []), values, reached, changed, all)
 
 verify grow
     grow(Vector.fromList([Word.Is(0, 1)]), [1], [0], Vector.fromList([false]), Vector.fromList([false]), false, [0]) => Vector.fromList([true])
@@ -181,28 +181,42 @@ fn newLines(looked: List<Int>, reached: Vector<Bool>, done: List<Int>) -> List<I
 verify newLines
     newLines([1, 0, 1], Vector.fromList([true, false]), []) => [1]
 
-fn lineValue(word: Word, store: List<Int>, values: Vector<Bool>, looked: List<Int>) -> Tuple<Bool, List<Int>>
+fn lineValue(word: Word, lines: Vector<Word>, store: List<Int>, values: Vector<Bool>, looked: List<Int>) -> Tuple<Bool, List<Int>>
     ? "One line with what is known so far, and which lines it looked at. What can't change the answer is not looked at."
     match word
         Word.Line(one) -> (Option.withDefault(Vector.get(values, one), false), List.prepend(one, looked))
-        Word.And(one, two) -> bothSides(lineValue(one, store, values, looked), two, store, values, false)
-        Word.Or(one, two) -> bothSides(lineValue(one, store, values, looked), two, store, values, true)
-        _ -> (flat(word, store), looked)
+        Word.And(one, two) -> bothSides(lineValue(one, lines, store, values, looked), two, lines, store, values, false)
+        Word.Or(one, two) -> bothSides(lineValue(one, lines, store, values, looked), two, lines, store, values, true)
+        _ -> (sealed(word, lines, store), looked)
 
 verify lineValue
-    lineValue(Word.Or(Word.Is(0, 1), Word.Line(1)), [1], Vector.fromList([false, false]), []) => (true, [])
-    lineValue(Word.Or(Word.Is(0, 1), Word.Line(1)), [0], Vector.fromList([false, false]), []) => (false, [1])
+    lineValue(Word.Or(Word.Is(0, 1), Word.Line(1)), Vector.fromList([]), [1], Vector.fromList([false, false]), []) => (true, [])
+    lineValue(Word.Or(Word.Is(0, 1), Word.Line(1)), Vector.fromList([]), [0], Vector.fromList([false, false]), []) => (false, [1])
+    lineValue(Word.Not(Word.Line(0)), Vector.fromList([Word.Is(0, 1)]), [1], Vector.fromList([false]), []) => (false, [])
 
-fn bothSides(first: Tuple<Bool, List<Int>>, two: Word, store: List<Int>, values: Vector<Bool>, enough: Bool) -> Tuple<Bool, List<Int>>
+fn sealed(word: Word, lines: Vector<Word>, store: List<Int>) -> Bool
+    ? "Under a not, a line is solved on its own: it can't come back here, so what it says is already settled."
+    match word
+        Word.Line(one) -> fixed(one, lines, store)
+        Word.Not(inner) -> Bool.not(sealed(inner, lines, store))
+        Word.And(one, two) -> Bool.and(sealed(one, lines, store), sealed(two, lines, store))
+        Word.Or(one, two) -> Bool.or(sealed(one, lines, store), sealed(two, lines, store))
+        _ -> flat(word, store)
+
+verify sealed
+    sealed(Word.Not(Word.Line(0)), Vector.fromList([Word.Is(0, 1)]), [0]) => true
+    sealed(Word.Is(0, 1), Vector.fromList([]), [1]) => true
+
+fn bothSides(first: Tuple<Bool, List<Int>>, two: Word, lines: Vector<Word>, store: List<Int>, values: Vector<Bool>, enough: Bool) -> Tuple<Bool, List<Int>>
     ? "The second side only when the first does not decide."
     match first
         (answer, looked) -> match answer == enough
             true -> (answer, looked)
-            false -> lineValue(two, store, values, looked)
+            false -> lineValue(two, lines, store, values, looked)
 
 verify bothSides
-    bothSides((false, []), Word.Is(0, 1), [1], Vector.fromList([]), false) => (false, [])
-    bothSides((true, []), Word.Is(0, 1), [1], Vector.fromList([]), false) => (true, [])
+    bothSides((false, []), Word.Is(0, 1), Vector.fromList([]), [1], Vector.fromList([]), false) => (false, [])
+    bothSides((true, []), Word.Is(0, 1), Vector.fromList([]), [1], Vector.fromList([]), false) => (true, [])
 
 fn every(word: Word, pasts: List<List<Int>>) -> Bool
     ? "Yes in each of these pasts."

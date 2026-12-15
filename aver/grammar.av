@@ -2,7 +2,7 @@ module Grammar
     intent =
         "What an expression means: words are replaced by what they stand for, endings too."
         "What is left speaks of events only."
-    exposes [Comer, isComer, isOther, countedOne, madeBy, meeting, came, wasMade, aware, argsOf, kindAt, leastOf, Kind, Arg, Event, Held, Piece, Meaning, Book, Match, Pick, Expr, Here, parse, whole, possible, numeric, definition, eventNamed, kindNamed, inKinds, position, sameShape, show, yesNo, isKind, marriage, replaced, keysOf, circled]
+    exposes [Comer, isComer, isOther, countedOne, madeBy, meeting, came, wasMade, aware, argsOf, kindAt, leastOf, Kind, Arg, Event, Held, Piece, Meaning, Book, Match, Pick, Expr, Here, parse, whole, possible, numeric, definition, eventNamed, kindNamed, inKinds, position, sameShape, show, yesNo, isKind, marriage, replaced, keysOf, circled, pooled, raised]
     depends [Text]
     effects []
 
@@ -48,6 +48,7 @@ record Book
     comers: List<Comer>
     everyone: Bool
     circular: List<String>
+    pool: List<Tuple<String, Expr>>
 
 record Comer
     kind: String
@@ -85,7 +86,6 @@ type Expr
     Compare(String, Expr, Expr, Bool)
     Const(String)
     Known(Bool)
-    Least(String, List<Tuple<String, Expr>>)
     Again(String, String)
 
 record Sub
@@ -129,7 +129,7 @@ record Holding
 
 fn marriage() -> Book
     ? "A small book for the examples below."
-    Book(kinds = [Kind(name = "U", values = ["Ola", "Jan"], least = Option.None)], events = [Event(name = "marry", args = [], needs = "", phase = "", line = 1), Event(name = "love", args = [Arg(role = "U", kind = "U")], needs = "", phase = "", line = 2)], words = [Meaning(name = [Piece(word = "loved", held = Held.Param("U", "U"))], text = "love U ever", line = 3)], endings = [Meaning(name = [Piece(word = "W", held = Held.Nothing), Piece(word = "un", held = Held.Nothing)], text = "not W", line = 4), Meaning(name = [Piece(word = "E", held = Held.Param("U", "U")), Piece(word = "ing", held = Held.Nothing)], text = "E U since last marry", line = 5)], people = [], thing = "", maker = "", comers = [], everyone = false, circular = [])
+    Book(kinds = [Kind(name = "U", values = ["Ola", "Jan"], least = Option.None)], events = [Event(name = "marry", args = [], needs = "", phase = "", line = 1), Event(name = "love", args = [Arg(role = "U", kind = "U")], needs = "", phase = "", line = 2)], words = [Meaning(name = [Piece(word = "loved", held = Held.Param("U", "U"))], text = "love U ever", line = 3)], endings = [Meaning(name = [Piece(word = "W", held = Held.Nothing), Piece(word = "un", held = Held.Nothing)], text = "not W", line = 4), Meaning(name = [Piece(word = "E", held = Held.Param("U", "U")), Piece(word = "ing", held = Held.Nothing)], text = "E U since last marry", line = 5)], people = [], thing = "", maker = "", comers = [], everyone = false, circular = [], pool = [])
 
 verify marriage
     List.len(marriage().events) => 2
@@ -173,9 +173,7 @@ fn whole(at: Here) -> Result<Expr, String>
 
 verify whole
     whole(here("marry ever")) => Result.Ok(Expr.Since([Match(event = "marry", binds = [])], []))
-    whole(Here.update(here("a(1)"), book = circled(Book.update(marriage(), kinds = [Kind(name = "X", values = ["1", "2"], least = Option.None)], words = [Meaning(name = [Piece(word = "a", held = Held.Param("X", "X"))], text = "b(X - 1)", line = 1), Meaning(name = [Piece(word = "b", held = Held.Param("X", "X"))], text = "not is there X or a(X + 1)", line = 2)])))) => Result.Ok(Expr.Known(false))
-    whole(Here.update(inRow(), text = "reach(1)")) => Result.Ok(Expr.Least("reach(1)", [("reach(1)", Expr.And(Expr.Since([Match(event = "put", binds = [(0, "1")])], []), Expr.Or(Expr.Known(false), Expr.Again("reach()", "reach(2)")))), ("reach(2)", Expr.And(Expr.Since([Match(event = "put", binds = [(0, "2")])], []), Expr.Or(Expr.Again("reach()", "reach(1)"), Expr.Again("reach()", "reach(3)")))), ("reach(3)", Expr.And(Expr.Since([Match(event = "put", binds = [(0, "3")])], []), Expr.Or(Expr.Again("reach()", "reach(2)"), Expr.Known(false))))]))
-    whole(Here.update(inRow(), text = "loop")) => Result.Err("line 7: 'loop' depends on itself through 'not'; a word can depend on itself only through 'and' and 'or'")
+    whole(Here.update(inRow(), book = circled(inRow().book), text = "reach(1)")) => Result.Ok(Expr.Again("reach()", "reach(1)"))
 
 fn expression(at: Here, tokens: List<String>) -> Result<Got, String>
     ? "Loosest first: or, and, not, is, one term."
@@ -1780,15 +1778,13 @@ verify tail
 
 fn meaning(at: Here, pieces: List<Piece>) -> Result<Expr, String>
     ? "A word is replaced by what it means, so an answer never depends on the names the author picked."
-      "A word met again inside itself is not read twice: it becomes one line of a small system, solved later."
+      "A word that depends on itself is not read here: it stands for one line of the program's system, read once for every place."
     match find(at.book.words, pieces)
-        Option.Some(found) -> match Bool.and(List.contains(at.book.circular, firstWord(pieces)), outside(bound(at.book, found.name, pieces, pieces)?))
-            true -> Result.Ok(Expr.Known(false))
-            false -> match shapeIn(at.inside, pieces)
-                true -> Result.Ok(recalled(pieces, bound(at.book, found.name, pieces, pieces)?))
-                false -> match List.len(at.inside) >= 50
-                    true -> Result.Err(tooDeep(at, pieces))
-                    false -> lined(found.line, solvedHere(at, pieces, show(found.name), enter(at, pieces, found, bound(at.book, found.name, pieces, pieces)?, Option.None)?))
+        Option.Some(found) -> match List.contains(at.book.circular, firstWord(found.name))
+            true -> Result.Ok(recalled(pieces, bound(at.book, found.name, pieces, pieces)?))
+            false -> match List.len(at.inside) >= 50
+                true -> Result.Err(tooDeep(at, pieces))
+                false -> enter(at, pieces, found, bound(at.book, found.name, pieces, pieces)?, Option.None)
         Option.None -> match Bool.or(List.contains(at.inside, pieces), List.len(at.inside) >= 50)
             true -> Result.Err(tooDeep(at, pieces))
             false -> ended(at, pieces)
@@ -1796,14 +1792,283 @@ fn meaning(at: Here, pieces: List<Piece>) -> Result<Expr, String>
 verify meaning
     meaning(here("a"), [Piece(word = "x", held = Held.Nothing)]) => Result.Err("I don't know the word 'x'")
 
+record Ground
+    key: String
+    body: Expr
+    title: String
+    line: Int
+    word: String
+
+fn pooled(book: Book) -> Result<Book, String>
+    ? "Every word that depends on itself, read once for every place it can be about. Together they are the lines of one system, and a word in a condition only points to its line."
+    match book.circular
+        [] -> Result.Ok(book)
+        _ -> poolOf(book, groundsAll(book, book.words, [])?)
+
+verify pooled
+    pooled(marriage()) => Result.Ok(marriage())
+    Result.withDefault(pooled(circled(Book.update(inRow().book, words = List.take(inRow().book.words, 5)))), marriage()).pool => [("reach(3)", Expr.And(Expr.Since([Match(event = "put", binds = [(0, "3")])], []), Expr.Or(Expr.Again("reach()", "reach(2)"), Expr.Known(false)))), ("reach(2)", Expr.And(Expr.Since([Match(event = "put", binds = [(0, "2")])], []), Expr.Or(Expr.Again("reach()", "reach(1)"), Expr.Again("reach()", "reach(3)")))), ("reach(1)", Expr.And(Expr.Since([Match(event = "put", binds = [(0, "1")])], []), Expr.Or(Expr.Known(false), Expr.Again("reach()", "reach(2)"))))]
+    Result.withDefault(pooled(circled(Book.update(marriage(), kinds = [Kind(name = "X", values = ["1", "2"], least = Option.None)], words = [Meaning(name = [Piece(word = "a", held = Held.Param("X", "X"))], text = "b(X - 1)", line = 1), Meaning(name = [Piece(word = "b", held = Held.Param("X", "X"))], text = "not is there X or a(X + 1)", line = 2)]))), marriage()).pool => [("a(2)", Expr.Again("b()", "b(1)")), ("a(1)", Expr.Known(false)), ("b(2)", Expr.Or(Expr.Not(Expr.Known(true)), Expr.Known(false))), ("b(1)", Expr.Or(Expr.Not(Expr.Known(true)), Expr.Again("a()", "a(2)")))]
+    pooled(circled(inRow().book)) => Result.Err("line 7: 'loop' depends on itself through 'not'; a word can depend on itself only through 'and' and 'or'")
+
+fn poolOf(book: Book, grounds: List<Ground>) -> Result<Book, String>
+    ? "The lines, once they are known to have a clear meaning."
+    match List.len(grounds) > 5000
+        true -> Result.Err("words that depend on themselves are about more than 5000 places together")
+        false -> match layered(grounds, Shape(words = lineWords(grounds, {}), refs = edgeMap(edgesOf(book.words, wordNames(book.words)), {})))
+            "" -> Result.Ok(Book.update(book, pool = poolLines(grounds)))
+            why -> Result.Err(why)
+
+verify poolOf
+    poolOf(marriage(), []) => Result.Ok(marriage())
+
+fn poolLines(grounds: List<Ground>) -> List<Tuple<String, Expr>>
+    ? "Every line by its name."
+    match grounds
+        [] -> []
+        [first, ..rest] -> List.prepend((first.key, first.body), poolLines(rest))
+
+verify poolLines
+    poolLines([Ground(key = "a", body = Expr.Known(true), title = "a", line = 1, word = "a")]) => [("a", Expr.Known(true))]
+
+fn groundsAll(book: Book, words: List<Meaning>, done: List<Ground>) -> Result<List<Ground>, String>
+    ? "The lines of every word that depends on itself."
+    match words
+        [] -> Result.Ok(List.reverse(done))
+        [first, ..rest] -> match List.contains(book.circular, firstWord(first.name))
+            true -> groundsAll(book, rest, groundsOf(book, first, choices(sorts(first.name), book.kinds)?, done)?)
+            false -> groundsAll(book, rest, done)
+
+verify groundsAll
+    groundsAll(marriage(), marriage().words, []) => Result.Ok([])
+
+fn groundsOf(book: Book, meant: Meaning, all: List<List<Tuple<String, String>>>, done: List<Ground>) -> Result<List<Ground>, String>
+    ? "One line for every place the word can be about, read as if called there."
+    match all
+        [] -> Result.Ok(done)
+        [vars, ..rest] -> groundsOf(book, meant, rest, List.prepend(groundOne(book, meant, filledName(meant.name, vars))?, done))
+
+verify groundsOf
+    groundsOf(marriage(), Meaning(name = [Piece(word = "a", held = Held.Nothing)], text = "marry ever", line = 1), [[]], []) => Result.Ok([Ground(key = "a", body = Expr.Since([Match(event = "marry", binds = [])], []), title = "a", line = 1, word = "a")])
+
+fn groundOne(book: Book, meant: Meaning, pieces: List<Piece>) -> Result<Ground, String>
+    ? "The word at one place."
+    body = enter(Here.update(here(meant.text), book = book), pieces, meant, bound(book, meant.name, pieces, pieces)?, Option.None)?
+    Result.Ok(Ground(key = show(pieces), body = body, title = show(meant.name), line = meant.line, word = firstWord(meant.name)))
+
+verify groundOne
+    groundOne(marriage(), Meaning(name = [Piece(word = "a", held = Held.Nothing)], text = "marry ever", line = 1), [Piece(word = "a", held = Held.Nothing)]) => Result.Ok(Ground(key = "a", body = Expr.Since([Match(event = "marry", binds = [])], []), title = "a", line = 1, word = "a"))
+
+fn filledName(name: List<Piece>, vars: List<Tuple<String, String>>) -> List<Piece>
+    ? "The name with every placeholder given its value."
+    match name
+        [] -> []
+        [first, ..rest] -> List.prepend(filledPiece(first, vars), filledName(rest, vars))
+
+verify filledName
+    filledName([Piece(word = "b", held = Held.Param("X", "X"))], [("X", "2")]) => [Piece(word = "b", held = Held.Of("2"))]
+
+fn filledPiece(piece: Piece, vars: List<Tuple<String, String>>) -> Piece
+    ? "One piece."
+    match piece.held
+        Held.Param(var, _) -> Piece.update(piece, held = Held.Of(valueOf(vars, var)))
+        _ -> piece
+
+verify filledPiece
+    filledPiece(Piece(word = "b", held = Held.Nothing), []) => Piece(word = "b", held = Held.Nothing)
+
+fn valueOf(vars: List<Tuple<String, String>>, var: String) -> String
+    ? "The value of a placeholder."
+    match vars
+        [] -> var
+        [(name, value), ..rest] -> match name == var
+            true -> value
+            false -> valueOf(rest, var)
+
+verify valueOf
+    valueOf([("X", "2")], "X") => "2"
+
+fn choices(params: List<Tuple<String, String>>, kinds: List<Kind>) -> Result<List<List<Tuple<String, String>>>, String>
+    ? "Every way to give each placeholder a value of its kind."
+    match params
+        [] -> Result.Ok([[]])
+        [(var, kind), ..rest] -> match kindNamed(kinds, kind)
+            [] -> Result.Err("a word that depends on itself can be only about kinds with a listed set of options, and {kind} has none")
+            options -> Result.Ok(spread(var, options, choices(rest, kinds)?, []))
+
+verify choices
+    choices([("X", "X")], [Kind(name = "X", values = ["1", "2"], least = Option.None)]) => Result.Ok([[("X", "2")], [("X", "1")]])
+
+fn spread(var: String, options: List<String>, tails: List<List<Tuple<String, String>>>, done: List<List<Tuple<String, String>>>) -> List<List<Tuple<String, String>>>
+    ? "Each value in front of each way for the rest."
+    match options
+        [] -> done
+        [first, ..rest] -> spread(var, rest, tails, prependAll((var, first), tails, done))
+
+verify spread
+    spread("X", ["1"], [[]], []) => [[("X", "1")]]
+
+fn prependAll(one: Tuple<String, String>, tails: List<List<Tuple<String, String>>>, done: List<List<Tuple<String, String>>>) -> List<List<Tuple<String, String>>>
+    ? "One value in front of every way."
+    match tails
+        [] -> done
+        [first, ..rest] -> prependAll(one, rest, List.prepend(List.prepend(one, first), done))
+
+verify prependAll
+    prependAll(("X", "1"), [[], [("Y", "2")]], []) => [[("X", "1"), ("Y", "2")], [("X", "1")]]
+
+record Shape
+    words: Map<String, String>
+    refs: Map<String, List<String>>
+
+fn lineWords(grounds: List<Ground>, done: Map<String, String>) -> Map<String, String>
+    ? "Which word every line is about."
+    match grounds
+        [] -> done
+        [first, ..rest] -> lineWords(rest, Map.set(done, first.key, first.word))
+
+verify lineWords
+    lineWords([Ground(key = "a(1)", body = Expr.Known(true), title = "a(X)", line = 1, word = "a")], {}) => {"a(1)" => "a"}
+
+fn wordsAt(keys: List<String>, words: Map<String, String>) -> List<String>
+    ? "The words these lines are about."
+    match keys
+        [] -> []
+        [first, ..rest] -> List.prepend(Option.withDefault(Map.get(words, first), first), wordsAt(rest, words))
+
+verify wordsAt
+    wordsAt(["a(1)"], {"a(1)" => "a"}) => ["a"]
+
+fn edgeMap(edges: List<Tuple<String, List<String>>>, done: Map<String, List<String>>) -> Map<String, List<String>>
+    ? "For every word, the words its definitions mention."
+    match edges
+        [] -> done
+        [(name, them), ..rest] -> edgeMap(rest, Map.set(done, name, List.concat(them, Option.withDefault(Map.get(done, name), []))))
+
+verify edgeMap
+    edgeMap([("a", ["b"]), ("a", ["c"])], {}) => {"a" => ["c", "b"]}
+
+fn refsOf(grounds: List<Ground>, done: Map<String, List<String>>) -> Map<String, List<String>>
+    ? "For every line, the lines it points to."
+    match grounds
+        [] -> done
+        [first, ..rest] -> refsOf(rest, Map.set(done, first.key, secondsOf(keysOf(first.body))))
+
+verify refsOf
+    refsOf([Ground(key = "a", body = Expr.Again("a", "b"), title = "a", line = 1, word = "a")], {}) => {"a" => ["b"]}
+
+fn secondsOf(all: List<Tuple<String, String>>) -> List<String>
+    ? "The second of each pair."
+    match all
+        [] -> []
+        [(_, two), ..rest] -> List.prepend(two, secondsOf(rest))
+
+verify secondsOf
+    secondsOf([("a", "b")]) => ["b"]
+
+fn layered(grounds: List<Ground>, refs: Shape) -> String
+    ? "A line may point back to itself only through and and or. Through not, it may point only to lines that don't come back to it."
+      "So every word that depends on itself means one thing: what follows from the facts, and nothing more."
+    match grounds
+        [] -> ""
+        [first, ..rest] -> match layer(first, refs)
+            "" -> layered(rest, refs)
+            why -> "line {first.line}: '{first.title}' {why}"
+
+verify layered
+    layered([Ground(key = "a", body = Expr.Not(Expr.Again("a", "a")), title = "a", line = 1, word = "a")], Shape(words = {"a" => "a"}, refs = {"a" => ["a"]})) => "line 1: 'a' depends on itself through 'not'; a word can depend on itself only through 'and' and 'or'"
+    layered([Ground(key = "a", body = Expr.Not(Expr.Again("b", "b")), title = "a", line = 1, word = "a"), Ground(key = "b", body = Expr.Known(true), title = "b", line = 2, word = "b")], Shape(words = {"a" => "a", "b" => "b"}, refs = {"a" => ["b"], "b" => []})) => ""
+
+fn layer(line: Ground, refs: Shape) -> String
+    ? "What is wrong with one line, or nothing."
+    match odd(line.body)
+        "" -> match backThrough(wordsAt(negKeys(line.body, false), refs.words), refs.refs, line.word)
+            true -> "depends on itself through 'not'; a word can depend on itself only through 'and' and 'or'"
+            false -> match vague(line.body)
+                true -> "depends on itself, so it must always be yes or no; 'while' and 'visible while' can't be inside it"
+                false -> ""
+        why -> match backThrough(wordsAt(secondsOf(keysOf(line.body)), refs.words), refs.refs, line.word)
+            true -> "depends on itself through {why}; a word can depend on itself only through 'and' and 'or'"
+            false -> "can use a word that depends on itself only through 'and', 'or' and 'not', not through {why}"
+
+verify layer
+    layer(Ground(key = "a", body = Expr.Or(Expr.Known(true), Expr.Again("a", "a")), title = "a", line = 1, word = "a"), Shape(words = {"a" => "a"}, refs = {"a" => ["a"]})) => ""
+
+fn odd(x: Expr) -> String
+    ? "What a line points to another one through, if not only and, or and not."
+    match x
+        Expr.And(one, two) -> firstOf(odd(one), odd(two))
+        Expr.Or(one, two) -> firstOf(odd(one), odd(two))
+        Expr.Not(one) -> odd(one)
+        Expr.Again(_, _) -> ""
+        _ -> match keysOf(x) == []
+            true -> ""
+            false -> nameOf(x)
+
+verify odd
+    odd(Expr.Or(Expr.Again("a", "a"), Expr.Known(true))) => ""
+    odd(Expr.Compare(">", Expr.Number(Expr.Again("a", "a")), Expr.Const("1"), false)) => "a comparison"
+
+fn negKeys(x: Expr, under: Bool) -> List<String>
+    ? "The lines pointed to through a not."
+    match x
+        Expr.And(one, two) -> List.concat(negKeys(one, under), negKeys(two, under))
+        Expr.Or(one, two) -> List.concat(negKeys(one, under), negKeys(two, under))
+        Expr.Not(one) -> negKeys(one, true)
+        Expr.Again(_, key) -> match under
+            true -> [key]
+            false -> []
+        _ -> []
+
+verify negKeys
+    negKeys(Expr.Or(Expr.Again("a", "a"), Expr.Not(Expr.Again("b", "b"))), false) => ["b"]
+
+fn backThrough(starts: List<String>, refs: Map<String, List<String>>, home: String) -> Bool
+    ? "Does one of these lines lead back home?"
+    reaches(starts, refs, {}, home)
+
+verify backThrough
+    backThrough(["b"], {"a" => ["b"], "b" => ["a"]}, "a") => true
+    backThrough(["b"], {"a" => ["b"], "b" => []}, "a") => false
+
+fn reaches(todo: List<String>, refs: Map<String, List<String>>, seen: Map<String, Bool>, home: String) -> Bool
+    ? "Every line reached from these, each once, until home is found."
+    match todo
+        [] -> false
+        [first, ..rest] -> match first == home
+            true -> true
+            false -> match Map.has(seen, first)
+                true -> reaches(rest, refs, seen, home)
+                false -> reaches(List.concat(Option.withDefault(Map.get(refs, first), []), rest), refs, Map.set(seen, first, true), home)
+
+verify reaches
+    reaches(["a"], {"a" => ["b"]}, {}, "b") => true
+
+fn raised(x: Expr, given: List<Tuple<String, Expr>>) -> Expr
+    ? "The lines pointed to through and and or are put in their place. Those through not are left, to be solved on their own."
+    match x
+        Expr.And(one, two) -> Expr.And(raised(one, given), raised(two, given))
+        Expr.Or(one, two) -> Expr.Or(raised(one, given), raised(two, given))
+        Expr.Again(_, key) -> Option.withDefault(lookedUp(given, key), x)
+        _ -> x
+
+verify raised
+    raised(Expr.Or(Expr.Again("a", "a"), Expr.Not(Expr.Again("a", "a"))), [("a", Expr.Known(true))]) => Expr.Or(Expr.Known(true), Expr.Not(Expr.Again("a", "a")))
+
 fn firstWord(pieces: List<Piece>) -> String
-    ? "The first word of a name."
+    ? "The first word of a name the way it is written in a text: pieces without brackets go together, up to the first bracket."
     match pieces
         [] -> ""
-        [first, .._] -> first.word
+        [first, ..rest] -> match first.held
+            Held.Nothing -> match rest
+                [] -> first.word
+                _ -> "{first.word}-{firstWord(rest)}"
+            _ -> first.word
 
 verify firstWord
     firstWord([Piece(word = "b", held = Held.Nothing)]) => "b"
+    firstWord([Piece(word = "last", held = Held.Nothing), Piece(word = "one", held = Held.Nothing)]) => "last-one"
+    firstWord([Piece(word = "lives", held = Held.Param("P", "P")), Piece(word = "at", held = Held.Param("X", "X"))]) => "lives"
 
 fn circled(book: Book) -> Book
     ? "Which words depend on themselves, through other words or not. Such a word is no at a place that does not exist, however it is reached."
@@ -1895,19 +2160,8 @@ fn shapeOne(piece: Piece) -> String
 verify shapeOne
     shapeOne(Piece(word = "a", held = Held.Nothing)) => "a"
 
-fn shapeIn(inside: List<List<Piece>>, pieces: List<Piece>) -> Bool
-    ? "Is a word of this shape being read already, further out?"
-    match inside
-        [] -> false
-        [first, ..rest] -> match sameShape(first, pieces)
-            true -> true
-            false -> shapeIn(rest, pieces)
-
-verify shapeIn
-    shapeIn([], []) => false
-
 fn recalled(pieces: List<Piece>, vars: List<Tuple<String, String>>) -> Expr
-    ? "The word again, as a name of one line. A place outside the board is no."
+    ? "A word that depends on itself, as the name of one line. A place outside the board is no."
     match outside(vars)
         true -> Expr.Known(false)
         false -> Expr.Again(shapeOf(pieces), show(pieces))
@@ -1924,80 +2178,6 @@ fn outside(vars: List<Tuple<String, String>>) -> Bool
 
 verify outside
     outside([("X", "3")]) => false
-
-fn solvedHere(at: Here, pieces: List<Piece>, title: String, body: Expr) -> Result<Expr, String>
-    ? "If the word came back inside itself, every place it came back to gets a line, until no new one is needed."
-    shape = shapeOf(pieces)
-    match ownKeys(keysOf(body), shape) == []
-        true -> Result.Ok(body)
-        false -> settle(at, pieces, title, shape, ownKeys(keysOf(body), shape), [(show(pieces), body)])
-
-verify solvedHere
-    solvedHere(here("a"), [], "a", Expr.Known(true)) => Result.Ok(Expr.Known(true))
-
-fn settle(at: Here, pieces: List<Piece>, title: String, shape: String, wanted: List<String>, lines: List<Tuple<String, Expr>>) -> Result<Expr, String>
-    ? "One line for every place still wanted. A word that needs too many lines has no end."
-    match List.len(lines) > 5000
-        true -> Result.Err("'{title}' depends on itself without end; a word can depend on itself only over kinds with a listed set of values")
-        false -> match wanted
-            [] -> checked(pieces, title, List.reverse(lines))
-            [first, ..rest] -> match hasLine(lines, first)
-                true -> settle(at, pieces, title, shape, rest, lines)
-                false -> grown(at, pieces, title, shape, rest, lines, first, lineOf(at, pieces, first)?)
-
-verify settle
-    settle(here("a"), [], "a", "a", [], [("a", Expr.Known(true))]) => Result.Ok(Expr.Least("", [("a", Expr.Known(true))]))
-
-fn grown(at: Here, pieces: List<Piece>, title: String, shape: String, rest: List<String>, lines: List<Tuple<String, Expr>>, key: String, body: Expr) -> Result<Expr, String>
-    ? "One more line, and the places it needs."
-    settle(at, pieces, title, shape, List.concat(ownKeys(keysOf(body), shape), rest), List.prepend((key, body), lines))
-
-verify grown
-    grown(here("a"), [], "a", "a", [], [], "a", Expr.Known(true)) => Result.Ok(Expr.Least("", [("a", Expr.Known(true))]))
-
-fn lineOf(at: Here, pieces: List<Piece>, key: String) -> Result<Expr, String>
-    ? "What the word means at one more place, read as if from inside the first one."
-    read = nameFrom(at, Text.words(key)?, [])?
-    them = resolve(at, filled(read.pieces, at.vars))?
-    match find(at.book.words, them)
-        Option.None -> Result.Err("I don't know the word '{key}'")
-        Option.Some(found) -> enter(Here.update(at, inside = List.prepend(pieces, at.inside)), them, found, bound(at.book, found.name, them, them)?, Option.None)
-
-verify lineOf
-    lineOf(here("a"), [], "x") => Result.Err("I don't know the word 'x'")
-
-fn hasLine(lines: List<Tuple<String, Expr>>, key: String) -> Bool
-    ? "Is there a line for this place already?"
-    match lines
-        [] -> false
-        [(name, _), ..rest] -> match name == key
-            true -> true
-            false -> hasLine(rest, key)
-
-verify hasLine
-    hasLine([("a", Expr.Known(true))], "a") => true
-
-fn ownKeys(all: List<Tuple<String, String>>, shape: String) -> List<String>
-    ? "The places of this word only."
-    match all
-        [] -> []
-        [(one, key), ..rest] -> match one == shape
-            true -> List.prepend(key, ownKeys(rest, shape))
-            false -> ownKeys(rest, shape)
-
-verify ownKeys
-    ownKeys([("a", "a(1)"), ("b", "b(1)")], "a") => ["a(1)"]
-
-fn checked(pieces: List<Piece>, title: String, lines: List<Tuple<String, Expr>>) -> Result<Expr, String>
-    ? "A word may come back to itself only through and and or. Through not, a comparison or a number it would have no clear meaning."
-    match blocked(lines)
-        "" -> match vagueLines(lines)
-            true -> Result.Err("'{title}' depends on itself, so it must always be yes or no; 'while' and 'visible while' can't be inside it")
-            false -> Result.Ok(Expr.Least(show(pieces), lines))
-        why -> Result.Err("'{title}' depends on itself through {why}; a word can depend on itself only through 'and' and 'or'")
-
-verify checked
-    checked([Piece(word = "a", held = Held.Nothing)], "a", [("a", Expr.Not(Expr.Again("a", "a")))]) => Result.Err("'a' depends on itself through 'not'; a word can depend on itself only through 'and' and 'or'")
 
 fn vagueLines(lines: List<Tuple<String, Expr>>) -> Bool
     ? "Can a line be none or hidden?"
@@ -2025,38 +2205,11 @@ fn vague(x: Expr) -> Bool
         Expr.Gap(one, two) -> Bool.or(vague(one), vague(two))
         Expr.Compare(_, one, two, _) -> Bool.or(vague(one), vague(two))
         Expr.Highest(all) -> vagueLines(all)
-        Expr.Least(_, lines) -> vagueLines(lines)
         _ -> false
 
 verify vague
     vague(Expr.Not(Expr.Visible(Expr.Known(true), Expr.Known(true)))) => true
     vague(Expr.Known(true)) => false
-
-fn blocked(lines: List<Tuple<String, Expr>>) -> String
-    ? "The first thing in the way, or nothing."
-    match lines
-        [] -> ""
-        [(_, body), ..rest] -> match through(body)
-            "" -> blocked(rest)
-            why -> why
-
-verify blocked
-    blocked([]) => ""
-
-fn through(x: Expr) -> String
-    ? "What a line comes back to itself through, if not only and and or."
-    match x
-        Expr.And(one, two) -> firstOf(through(one), through(two))
-        Expr.Or(one, two) -> firstOf(through(one), through(two))
-        Expr.Least(_, lines) -> blocked(lines)
-        Expr.Again(_, _) -> ""
-        _ -> match keysOf(x) == []
-            true -> ""
-            false -> nameOf(x)
-
-verify through
-    through(Expr.Or(Expr.Again("a", "a"), Expr.Known(true))) => ""
-    through(Expr.Compare(">", Expr.Number(Expr.Again("a", "a")), Expr.Const("1"), false)) => "a comparison"
 
 fn firstOf(one: String, two: String) -> String
     ? "The first that says something."
@@ -2087,7 +2240,6 @@ fn keysOf(x: Expr) -> List<Tuple<String, String>>
     ? "The lines it names that are not solved inside it."
     match x
         Expr.Again(shape, key) -> [(shape, key)]
-        Expr.Least(_, lines) -> unsolved(linesKeys(lines), lines)
         Expr.Is(one, _) -> keysOf(one)
         Expr.Not(one) -> keysOf(one)
         Expr.Surely(one) -> keysOf(one)
@@ -2106,27 +2258,6 @@ fn keysOf(x: Expr) -> List<Tuple<String, String>>
 
 verify keysOf
     keysOf(Expr.Not(Expr.Again("a", "a(1)"))) => [("a", "a(1)")]
-    keysOf(Expr.Least("a(1)", [("a(1)", Expr.Again("a", "a(1)"))])) => []
-
-fn linesKeys(lines: List<Tuple<String, Expr>>) -> List<Tuple<String, String>>
-    ? "Every line's own names."
-    match lines
-        [] -> []
-        [(_, body), ..rest] -> List.concat(keysOf(body), linesKeys(rest))
-
-verify linesKeys
-    linesKeys([]) => []
-
-fn unsolved(all: List<Tuple<String, String>>, lines: List<Tuple<String, Expr>>) -> List<Tuple<String, String>>
-    ? "Leave out the names these lines solve."
-    match all
-        [] -> []
-        [(shape, key), ..rest] -> match hasLine(lines, key)
-            true -> unsolved(rest, lines)
-            false -> List.prepend((shape, key), unsolved(rest, lines))
-
-verify unsolved
-    unsolved([("a", "a")], [("a", Expr.Known(true))]) => []
 
 fn scoredKeys(all: List<Tuple<String, Expr>>) -> List<Tuple<String, String>>
     ? "Names in every score."
@@ -2141,7 +2272,6 @@ fn replaced(x: Expr, given: List<Tuple<String, Expr>>) -> Expr
     ? "Every named line that is given is put in its place."
     match x
         Expr.Again(_, key) -> Option.withDefault(lookedUp(given, key), x)
-        Expr.Least(root, lines) -> Expr.Least(root, replacedLines(lines, given))
         Expr.Is(one, value) -> Expr.Is(replaced(one, given), value)
         Expr.Not(one) -> Expr.Not(replaced(one, given))
         Expr.Surely(one) -> Expr.Surely(replaced(one, given))

@@ -87,6 +87,8 @@ record Sight
 record Places
     at: List<Grammar.Expr>
     names: List<String>
+    lines: List<String>
+    pool: Lives.Word
 
 record Built
     word: Lives.Word
@@ -106,7 +108,7 @@ record Acts
 
 fn empty() -> Page
     ? "Nothing happens and nobody asks."
-    Page(program = Lives.Program(people = 0, places = 0, acts = [], asked = []), buttons = [], asked = [], moves = [], people = [], aheads = [], apart = false, own = [], early = [], sums = 0, flags = [], book = Reader.nothing().book, places = Places(at = [], names = []), added = [])
+    Page(program = Lives.Program(people = 0, places = 0, acts = [], asked = []), buttons = [], asked = [], moves = [], people = [], aheads = [], apart = false, own = [], early = [], sums = 0, flags = [], book = Reader.nothing().book, places = Places(at = [], names = [], lines = [], pool = Lives.Word.Known(false)), added = [])
 
 verify empty
     empty().sums => 0
@@ -121,7 +123,7 @@ verify knows
 
 fn lean(done: Page) -> Page
     ? "What a running program still reads. The questions, the places and the amounts are in its situations by now."
-    Page.update(done, program = Lives.Program.update(done.program, acts = [], asked = []), moves = leaner(done.moves, []), aheads = [], places = Places(at = [], names = []), added = [])
+    Page.update(done, program = Lives.Program.update(done.program, acts = [], asked = []), moves = leaner(done.moves, []), aheads = [], places = Places(at = [], names = [], lines = [], pool = Lives.Word.Known(false)), added = [])
 
 verify lean
     lean(empty()) => empty()
@@ -157,22 +159,23 @@ verify make
 
 fn page(found: Reader.Found) -> Result<Page, String>
     ? "A program that stands alone."
-    pageWith(found, Places(at = [], names = []))
+    pageWith(found, Places(at = [], names = [], lines = [], pool = Lives.Word.Known(false)))
 
 verify page
     page(Reader.Found(draft = Reader.nothing(), happenings = [], needs = [], queries = [])) => Result.Ok(empty())
 
 fn pageWith(found: Reader.Found, places: Places) -> Result<Page, String>
     ? "Find what is added up and what lies ahead, then ask about all of it. Facts that already have a place keep it."
-    sums = atoms(Reader.walk(List.concat(meanings(found.queries, []), limitsOf(found.needs, [])), []), true, [])
-    aheads = atoms(Reader.walk(meanings(found.queries, []), []), false, [])
+    lines = poolBodies(found.draft.book.pool)
+    sums = atoms(Reader.walk(List.concat(lines, List.concat(meanings(found.queries, []), limitsOf(found.needs, []))), []), true, [])
+    aheads = atoms(Reader.walk(List.concat(lines, meanings(found.queries, [])), []), false, [])
     all = efforts(found.draft, found.happenings, found.needs, sums, [])?
     _sure = watched(found.draft, all, all)?
     _there = tooSoon(found.draft.book, all)?
     written(found, sums, aheads, all, places)
 
 verify pageWith
-    pageWith(Reader.Found(draft = Reader.nothing(), happenings = [], needs = [], queries = []), Places(at = [], names = [])) => Result.Ok(empty())
+    pageWith(Reader.Found(draft = Reader.nothing(), happenings = [], needs = [], queries = []), Places(at = [], names = [], lines = [], pool = Lives.Word.Known(false))) => Result.Ok(empty())
 
 fn tooSoon(book: Grammar.Book, all: List<Effort>) -> Result<Bool, String>
     ? "Whether something new may come can't hang on a number only it will have."
@@ -188,18 +191,18 @@ verify tooSoon
 fn written(found: Reader.Found, sums: List<Grammar.Expr>, aheads: List<Grammar.Expr>, all: List<Effort>, known: Places) -> Result<Page, String>
     ? "Give every fact a place and write the program down."
     draft = found.draft
-    sight = Sight(draft = draft, sums = sums, args = [], carried = carriedIn(draft.book, Reader.walk(meanings(found.queries, []), []), []), side = 0)
+    sight = Sight(draft = draft, sums = sums, args = [], carried = carriedIn(draft.book, Reader.walk(List.concat(poolBodies(draft.book.pool), meanings(found.queries, [])), []), []), side = 0)
     people = List.len(Grammar.kindNamed(draft.book.kinds, draft.apart))
     flags = flagged(sums, 0, people)
     tasks = prepared(found.queries, sight, aheads, [])
     extra = List.concat(tasks, List.concat(counting(flags, sums, draft.book), efforted(draft, all, [])))
-    words = built(wordsOf(extra, []), known, [])?
+    words = built(wordsOf(extra, []), pooledIn(draft.book, known)?, [])?
     conditions = built(plains(found.needs, []), words.places, [])?
     done = acts(draft, found.happenings, conditions.words, conditions.places.at, conditions.places.names, [])
     Result.Ok(Page(program = Lives.Program(people = people, places = List.len(conditions.places.at), acts = done.acts, asked = posing(extra, words.words, [])), buttons = buttons(draft, found.happenings, found.needs, []), asked = labels(draft, tasks, []), moves = moves(all, sight, []), people = shown(draft, found.queries), aheads = eventsOf(aheads, found.happenings, []), apart = draft.apart != "", own = ownSums(sums, 0), early = earlySums(sums, 0), sums = List.len(sums), flags = flags, book = draft.book, places = conditions.places, added = sums))
 
 verify written
-    written(Reader.Found(draft = Reader.nothing(), happenings = [], needs = [], queries = []), [], [], [], Places(at = [], names = [])) => page(Reader.Found(draft = Reader.nothing(), happenings = [], needs = [], queries = []))
+    written(Reader.Found(draft = Reader.nothing(), happenings = [], needs = [], queries = []), [], [], [], Places(at = [], names = [], lines = [], pool = Lives.Word.Known(false))) => page(Reader.Found(draft = Reader.nothing(), happenings = [], needs = [], queries = []))
 
 fn carriedIn(book: Grammar.Book, all: List<Grammar.Expr>, done: List<Grammar.Expr>) -> List<Grammar.Expr>
     ? "Every last text that somebody asks for."
@@ -878,15 +881,6 @@ fn supposing(words: List<Grammar.Expr>, what: Grammar.Expr, so: Bool, done: List
 verify supposing
     supposing([], Grammar.Expr.Still([]), true, []) => []
 
-fn supposedLines(lines: List<Tuple<String, Grammar.Expr>>, what: Grammar.Expr, so: Bool) -> List<Tuple<String, Grammar.Expr>>
-    ? "The same in every line."
-    match lines
-        [] -> []
-        [(name, body), ..rest] -> List.prepend((name, suppose(body, what, so)), supposedLines(rest, what, so))
-
-verify supposedLines
-    supposedLines([], Grammar.Expr.Known(true), true) => []
-
 fn suppose(x: Grammar.Expr, what: Grammar.Expr, so: Bool) -> Grammar.Expr
     ? "One word with this settled."
     match x == what
@@ -897,7 +891,6 @@ fn suppose(x: Grammar.Expr, what: Grammar.Expr, so: Bool) -> Grammar.Expr
             Grammar.Expr.Maybe(inner) -> Grammar.Expr.Maybe(suppose(inner, what, so))
             Grammar.Expr.And(one, two) -> Grammar.Expr.And(suppose(one, what, so), suppose(two, what, so))
             Grammar.Expr.Or(one, two) -> Grammar.Expr.Or(suppose(one, what, so), suppose(two, what, so))
-            Grammar.Expr.Least(root, lines) -> Grammar.Expr.Least(root, supposedLines(lines, what, so))
             _ -> x
 
 verify suppose
@@ -993,23 +986,52 @@ fn built(all: List<Grammar.Expr>, places: Places, done: List<Lives.Word>) -> Res
         [first, ..rest] -> builtOne(rest, build(first, places)?, done)
 
 verify built
-    built([], Places(at = [], names = []), []) => Result.Ok(BuiltAll(words = [], places = Places(at = [], names = [])))
+    built([], Places(at = [], names = [], lines = [], pool = Lives.Word.Known(false)), []) => Result.Ok(BuiltAll(words = [], places = Places(at = [], names = [], lines = [], pool = Lives.Word.Known(false))))
 
 fn builtOne(rest: List<Grammar.Expr>, got: Built, done: List<Lives.Word>) -> Result<BuiltAll, String>
     ? "Keep it and go on."
     built(rest, got.places, List.prepend(got.word, done))
 
 verify builtOne
-    builtOne([], Built(word = Lives.Word.Known(true), places = Places(at = [], names = [])), []) => Result.Ok(BuiltAll(words = [Lives.Word.Known(true)], places = Places(at = [], names = [])))
+    builtOne([], Built(word = Lives.Word.Known(true), places = Places(at = [], names = [], lines = [], pool = Lives.Word.Known(false))), []) => Result.Ok(BuiltAll(words = [Lives.Word.Known(true)], places = Places(at = [], names = [], lines = [], pool = Lives.Word.Known(false))))
 
-fn fixOf(root: String, lines: List<Tuple<String, Grammar.Expr>>, places: Places) -> Result<Built, String>
-    ? "A word that depends on itself becomes lines the engine solves, each line pointing to others by number."
-    keys = namesOf(lines)
-    got = builtLines(pointedLines(lines, keys), places, [])?
-    Result.Ok(Built(word = Lives.fix(lineAt(keys, root, 0), got.words), places = got.places))
+fn pointed(line: Int, key: String, places: Places) -> Result<Built, String>
+    ? "A word that depends on itself points to its line. Inside the lines it is the line itself, elsewhere the whole system, asked about that line."
+    match line < 0
+        true -> Result.Err("'{key}' is not a place this word can be about")
+        false -> match places.pool
+            Lives.Word.Fix(_, lines, asks) -> Result.Ok(Built(word = Lives.Word.Fix(line, lines, asks), places = places))
+            _ -> Result.Ok(Built(word = Lives.Word.Line(line), places = places))
 
-verify fixOf
-    fixOf("a", [("a", Grammar.Expr.Or(Grammar.Expr.Known(false), Grammar.Expr.Again("a", "a")))], Places(at = [], names = [])) => Result.Ok(Built(word = Lives.Word.Fix(0, Vector.fromList([Lives.Word.Or(Lives.Word.Known(false), Lives.Word.Line(0))]), false), places = Places(at = [], names = [])))
+verify pointed
+    pointed(0, "a", Places(at = [], names = [], lines = ["a"], pool = Lives.Word.Known(false))) => Result.Ok(Built(word = Lives.Word.Line(0), places = Places(at = [], names = [], lines = ["a"], pool = Lives.Word.Known(false))))
+    pointed(-1, "a", Places(at = [], names = [], lines = [], pool = Lives.Word.Known(false))) => Result.Err("'a' is not a place this word can be about")
+
+fn pooledIn(book: Grammar.Book, places: Places) -> Result<Places, String>
+    ? "The lines of every word that depends on itself, built once for the whole program. Facts inside get places like any others."
+    match Bool.or(book.pool == [], places.lines != [])
+        true -> Result.Ok(places)
+        false -> poolBuilt(builtLines(Worth.lowered(book, book.pool), Places.update(places, lines = namesOf(book.pool)), [])?)
+
+verify pooledIn
+    pooledIn(Reader.nothing().book, Places(at = [], names = [], lines = [], pool = Lives.Word.Known(false))) => Result.Ok(Places(at = [], names = [], lines = [], pool = Lives.Word.Known(false)))
+    pooledIn(Grammar.Book.update(Reader.nothing().book, pool = [("a", Grammar.Expr.Or(Grammar.Expr.Known(false), Grammar.Expr.Again("a", "a")))]), Places(at = [], names = [], lines = [], pool = Lives.Word.Known(false))) => Result.Ok(Places(at = [], names = [], lines = ["a"], pool = Lives.Word.Fix(0, Vector.fromList([Lives.Word.Or(Lives.Word.Known(false), Lives.Word.Line(0))]), false)))
+
+fn poolBuilt(got: BuiltAll) -> Result<Places, String>
+    ? "The built lines, kept where every word can point to them."
+    Result.Ok(Places.update(got.places, pool = Lives.fix(0, got.words)))
+
+verify poolBuilt
+    poolBuilt(BuiltAll(words = [], places = Places(at = [], names = [], lines = [], pool = Lives.Word.Known(false)))) => Result.Ok(Places(at = [], names = [], lines = [], pool = Lives.Word.Fix(0, Vector.fromList([]), false)))
+
+fn poolBodies(pool: List<Tuple<String, Grammar.Expr>>) -> List<Grammar.Expr>
+    ? "What every line says."
+    match pool
+        [] -> []
+        [(_, body), ..rest] -> List.prepend(body, poolBodies(rest))
+
+verify poolBodies
+    poolBodies([("a", Grammar.Expr.Known(true))]) => [Grammar.Expr.Known(true)]
 
 fn builtLines(lines: List<Tuple<String, Grammar.Expr>>, places: Places, done: List<Lives.Word>) -> Result<BuiltAll, String>
     ? "Every line, in order, sharing the places of facts."
@@ -1018,14 +1040,14 @@ fn builtLines(lines: List<Tuple<String, Grammar.Expr>>, places: Places, done: Li
         [(_, body), ..rest] -> builtNext(rest, build(body, places)?, done)
 
 verify builtLines
-    builtLines([], Places(at = [], names = []), []) => Result.Ok(BuiltAll(words = [], places = Places(at = [], names = [])))
+    builtLines([], Places(at = [], names = [], lines = [], pool = Lives.Word.Known(false)), []) => Result.Ok(BuiltAll(words = [], places = Places(at = [], names = [], lines = [], pool = Lives.Word.Known(false))))
 
 fn builtNext(lines: List<Tuple<String, Grammar.Expr>>, got: Built, done: List<Lives.Word>) -> Result<BuiltAll, String>
     ? "One line built, the next ones follow."
     builtLines(lines, got.places, List.prepend(got.word, done))
 
 verify builtNext
-    builtNext([], Built(word = Lives.Word.Known(true), places = Places(at = [], names = [])), []) => Result.Ok(BuiltAll(words = [Lives.Word.Known(true)], places = Places(at = [], names = [])))
+    builtNext([], Built(word = Lives.Word.Known(true), places = Places(at = [], names = [], lines = [], pool = Lives.Word.Known(false))), []) => Result.Ok(BuiltAll(words = [Lives.Word.Known(true)], places = Places(at = [], names = [], lines = [], pool = Lives.Word.Known(false))))
 
 fn namesOf(lines: List<Tuple<String, Grammar.Expr>>) -> List<String>
     ? "The name of every line."
@@ -1048,75 +1070,6 @@ verify lineAt
     lineAt(["a", "b"], "b", 0) => 1
     lineAt(["a"], "c", 0) => -1
 
-fn merged(todo: List<Tuple<String, Grammar.Expr>>, done: List<Tuple<String, Grammar.Expr>>) -> List<Tuple<String, Grammar.Expr>>
-    ? "A word inside another one, met through and and or, joins its lines, so they are solved together and one line can point to another."
-      "A line already there is not added twice: the same name always means the same thing."
-    match todo
-        [] -> List.reverse(done)
-        [(key, body), ..rest] -> match List.contains(namesOf(done), key)
-            true -> merged(rest, done)
-            false -> mergedOne(key, pulled(body, []), rest, done)
-
-verify merged
-    merged([("a", Grammar.Expr.Least("b", [("b", Grammar.Expr.Known(true))]))], []) => [("a", Grammar.Expr.Again("", "b")), ("b", Grammar.Expr.Known(true))]
-
-fn mergedOne(key: String, got: Tuple<Grammar.Expr, List<Tuple<String, Grammar.Expr>>>, rest: List<Tuple<String, Grammar.Expr>>, done: List<Tuple<String, Grammar.Expr>>) -> List<Tuple<String, Grammar.Expr>>
-    ? "The line itself, then the lines it brought along."
-    match got
-        (body, more) -> merged(List.concat(more, rest), List.prepend((key, body), done))
-
-verify mergedOne
-    mergedOne("a", (Grammar.Expr.Known(true), []), [], []) => [("a", Grammar.Expr.Known(true))]
-
-fn pulled(x: Grammar.Expr, more: List<Tuple<String, Grammar.Expr>>) -> Tuple<Grammar.Expr, List<Tuple<String, Grammar.Expr>>>
-    ? "Words inside, met through and and or, are taken out and pointed to. Others stay as they are, on their own."
-    match x
-        Grammar.Expr.And(one, two) -> pulledBoth("and", pulled(one, more), two)
-        Grammar.Expr.Or(one, two) -> pulledBoth("or", pulled(one, more), two)
-        Grammar.Expr.Least(root, lines) -> (Grammar.Expr.Again("", root), List.concat(lines, more))
-        _ -> (x, more)
-
-verify pulled
-    pulled(Grammar.Expr.Not(Grammar.Expr.Least("b", [])), []) => (Grammar.Expr.Not(Grammar.Expr.Least("b", [])), [])
-
-fn pulledBoth(how: String, first: Tuple<Grammar.Expr, List<Tuple<String, Grammar.Expr>>>, two: Grammar.Expr) -> Tuple<Grammar.Expr, List<Tuple<String, Grammar.Expr>>>
-    ? "The second side, after the first."
-    match first
-        (one, more) -> joinedSides(how, one, pulled(two, more))
-
-verify pulledBoth
-    pulledBoth("or", (Grammar.Expr.Known(true), []), Grammar.Expr.Known(false)) => (Grammar.Expr.Or(Grammar.Expr.Known(true), Grammar.Expr.Known(false)), [])
-
-fn joinedSides(how: String, one: Grammar.Expr, after: Tuple<Grammar.Expr, List<Tuple<String, Grammar.Expr>>>) -> Tuple<Grammar.Expr, List<Tuple<String, Grammar.Expr>>>
-    ? "Both sides together again."
-    match after
-        (two, more) -> match how
-            "and" -> (Grammar.Expr.And(one, two), more)
-            _ -> (Grammar.Expr.Or(one, two), more)
-
-verify joinedSides
-    joinedSides("and", Grammar.Expr.Known(true), (Grammar.Expr.Known(false), [])) => (Grammar.Expr.And(Grammar.Expr.Known(true), Grammar.Expr.Known(false)), [])
-
-fn pointedLines(lines: List<Tuple<String, Grammar.Expr>>, keys: List<String>) -> List<Tuple<String, Grammar.Expr>>
-    ? "Every line pointing to the others by number."
-    match lines
-        [] -> []
-        [(key, body), ..rest] -> List.prepend((key, pointed(body, keys)), pointedLines(rest, keys))
-
-verify pointedLines
-    pointedLines([("a", Grammar.Expr.Again("a", "a"))], ["a"]) => [("a", Grammar.Expr.Again("a", "0"))]
-
-fn pointed(x: Grammar.Expr, keys: List<String>) -> Grammar.Expr
-    ? "A line is met only through and and or. A word inside anything else is solved on its own, with its own numbers."
-    match x
-        Grammar.Expr.And(one, two) -> Grammar.Expr.And(pointed(one, keys), pointed(two, keys))
-        Grammar.Expr.Or(one, two) -> Grammar.Expr.Or(pointed(one, keys), pointed(two, keys))
-        Grammar.Expr.Again(shape, key) -> Grammar.Expr.Again(shape, String.fromInt(lineAt(keys, key, 0)))
-        _ -> x
-
-verify pointed
-    pointed(Grammar.Expr.Or(Grammar.Expr.Known(true), Grammar.Expr.Again("a", "b")), ["a", "b"]) => Grammar.Expr.Or(Grammar.Expr.Known(true), Grammar.Expr.Again("a", "1"))
-
 fn build(x: Grammar.Expr, places: Places) -> Result<Built, String>
     ? "One expression. Facts that are asked about get a place of their own."
     match x
@@ -1128,12 +1081,11 @@ fn build(x: Grammar.Expr, places: Places) -> Result<Built, String>
         Grammar.Expr.Maybe(inner) -> wrapped("maybe", build(inner, places)?)
         Grammar.Expr.And(one, two) -> second("and", two, build(one, places)?)
         Grammar.Expr.Or(one, two) -> second("or", two, build(one, places)?)
-        Grammar.Expr.Least(root, lines) -> fixOf(root, merged(lines, []), places)
-        Grammar.Expr.Again(_, line) -> Result.Ok(Built(word = Lives.Word.Line(Result.withDefault(Int.fromString(line), -1)), places = places))
+        Grammar.Expr.Again(_, key) -> pointed(lineAt(places.lines, key, 0), key, places)
         _ -> Result.Err("the Aver engine can only answer yes or no yet")
 
 verify build
-    build(Grammar.Expr.Known(true), Places(at = [], names = [])) => Result.Ok(Built(word = Lives.Word.Known(true), places = Places(at = [], names = [])))
+    build(Grammar.Expr.Known(true), Places(at = [], names = [], lines = [], pool = Lives.Word.Known(false))) => Result.Ok(Built(word = Lives.Word.Known(true), places = Places(at = [], names = [], lines = [], pool = Lives.Word.Known(false))))
 
 fn wrapped(how: String, got: Built) -> Result<Built, String>
     ? "Something around one expression."
@@ -1143,7 +1095,7 @@ fn wrapped(how: String, got: Built) -> Result<Built, String>
         _ -> Result.Ok(Built.update(got, word = Lives.Word.Maybe(got.word)))
 
 verify wrapped
-    wrapped("not", Built(word = Lives.Word.Known(true), places = Places(at = [], names = []))) => Result.Ok(Built(word = Lives.Word.Not(Lives.Word.Known(true)), places = Places(at = [], names = [])))
+    wrapped("not", Built(word = Lives.Word.Known(true), places = Places(at = [], names = [], lines = [], pool = Lives.Word.Known(false)))) => Result.Ok(Built(word = Lives.Word.Not(Lives.Word.Known(true)), places = Places(at = [], names = [], lines = [], pool = Lives.Word.Known(false))))
 
 fn second(how: String, two: Grammar.Expr, got: Built) -> Result<Built, String>
     ? "The other side."
@@ -1153,19 +1105,19 @@ fn second(how: String, two: Grammar.Expr, got: Built) -> Result<Built, String>
         _ -> Result.Ok(Built.update(other, word = Lives.Word.Or(got.word, other.word)))
 
 verify second
-    second("and", Grammar.Expr.Known(false), Built(word = Lives.Word.Known(true), places = Places(at = [], names = []))) => Result.Ok(Built(word = Lives.Word.And(Lives.Word.Known(true), Lives.Word.Known(false)), places = Places(at = [], names = [])))
+    second("and", Grammar.Expr.Known(false), Built(word = Lives.Word.Known(true), places = Places(at = [], names = [], lines = [], pool = Lives.Word.Known(false)))) => Result.Ok(Built(word = Lives.Word.And(Lives.Word.Known(true), Lives.Word.Known(false)), places = Places(at = [], names = [], lines = [], pool = Lives.Word.Known(false))))
 
 fn placed(x: Grammar.Expr, places: Places, value: String, size: Int) -> Built
     ? "The place of this fact, a new one when nobody asked for it before."
     old = indexOf(places.at, x, 0)
     names = withName(places.names, value)
     match old < 0
-        true -> Built(word = Lives.Word.Is(size, number(names, value)), places = Places(at = List.concat(places.at, [x]), names = names))
-        false -> Built(word = Lives.Word.Is(old, number(names, value)), places = Places(at = places.at, names = names))
+        true -> Built(word = Lives.Word.Is(size, number(names, value)), places = Places.update(places, at = List.concat(places.at, [x]), names = names))
+        false -> Built(word = Lives.Word.Is(old, number(names, value)), places = Places.update(places, names = names))
 
 verify placed
-    placed(Grammar.Expr.Last([]), Places(at = [], names = ["a"]), "b", 0).word => Lives.Word.Is(0, 2)
-    placed(Grammar.Expr.Since([], []), Places(at = [], names = ["a"]), "", 0).word => Lives.Word.Is(0, 1)
+    placed(Grammar.Expr.Last([]), Places(at = [], names = ["a"], lines = [], pool = Lives.Word.Known(false)), "b", 0).word => Lives.Word.Is(0, 2)
+    placed(Grammar.Expr.Since([], []), Places(at = [], names = ["a"], lines = [], pool = Lives.Word.Known(false)), "", 0).word => Lives.Word.Is(0, 1)
 
 fn indexOf(all: List<Grammar.Expr>, x: Grammar.Expr, from: Int) -> Int
     ? "Where this fact is, -1 when it is new."
