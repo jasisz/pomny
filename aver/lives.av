@@ -2,7 +2,7 @@ module Lives
     intent =
         "Runs a whole Pomny program of yes/no words and last values, together or apart."
         "Someone who was apart sees the shared past and their own events. A meeting keeps every order that was pasts."
-    exposes [Word, Who, Act, Question, Program, World, events, begin, step, shows, may, run, tells, always, at, flat, every, settle, surely, empty, nobody, lifeOf, number, act, anew, put, lived, life, told, meet, ending, stories, readings, possible, happened, admitted, answered, permitted, numbers, showsMade, eventsMade]
+    exposes [fix, Word, Who, Act, Question, Program, World, events, begin, step, shows, may, run, tells, always, at, flat, every, settle, surely, empty, nobody, lifeOf, number, act, anew, put, lived, life, told, meet, ending, stories, readings, possible, happened, admitted, answered, permitted, numbers, showsMade, eventsMade]
     depends [Forget, Apart, Empty, Pasts, Joins, Crowd]
     effects []
 
@@ -14,6 +14,8 @@ type Word
     Surely(Word)
     Maybe(Word)
     Known(Bool)
+    Fix(Int, Vector<Word>, Bool)
+    Line(Int)
 
 type Who
     Person(Int)
@@ -67,10 +69,140 @@ fn flat(word: Word, store: List<Int>) -> Bool
         Word.Surely(_) -> false
         Word.Maybe(_) -> false
         Word.Known(answer) -> answer
+        Word.Fix(root, lines, _) -> fixed(root, lines, store)
+        Word.Line(_) -> false
 
 verify flat
     flat(Word.Or(Word.Is(0, 1), Word.Known(false)), [1]) => true
     flat(Word.And(Word.Is(0, 1), Word.Not(Word.Is(1, 2))), [1, 2]) => false
+
+fn fix(root: Int, lines: List<Word>) -> Word
+    ? "A word that depends on itself. It remembers whether a line asks surely or maybe, so that a settled one is not copied again."
+    Word.Fix(root, Vector.fromList(lines), unsureAll(lines))
+
+verify fix
+    fix(0, [Word.Surely(Word.Is(0, 1))]) => Word.Fix(0, Vector.fromList([Word.Surely(Word.Is(0, 1))]), true)
+    fix(0, [Word.Line(0)]) => Word.Fix(0, Vector.fromList([Word.Line(0)]), false)
+
+fn unsureAll(lines: List<Word>) -> Bool
+    ? "Does some line ask surely or maybe?"
+    match lines
+        [] -> false
+        [first, ..rest] -> Bool.or(unsure(first), unsureAll(rest))
+
+verify unsureAll
+    unsureAll([Word.Is(0, 1)]) => false
+
+fn unsure(word: Word) -> Bool
+    ? "Is there a surely or maybe inside?"
+    match word
+        Word.Surely(_) -> true
+        Word.Maybe(_) -> true
+        Word.Not(inner) -> unsure(inner)
+        Word.And(one, two) -> Bool.or(unsure(one), unsure(two))
+        Word.Or(one, two) -> Bool.or(unsure(one), unsure(two))
+        Word.Fix(_, _, inside) -> inside
+        _ -> false
+
+verify unsure
+    unsure(Word.Not(Word.Maybe(Word.Is(0, 1)))) => true
+    unsure(Word.Is(0, 1)) => false
+
+fn fixed(root: Int, lines: Vector<Word>, store: List<Int>) -> Bool
+    ? "A word that depends on itself: lines that only grow from no, through and and or. The answer is where they stop growing."
+      "Only the lines the answer reaches are worked out, starting from the root. A line nobody looks at can't change it."
+    none = Result.withDefault(Vector.new(Vector.len(lines), false), Vector.fromList([]))
+    so = grow(lines, store, [root], none, Option.withDefault(Vector.set(none, root, true), none), false, [root])
+    Option.withDefault(Vector.get(so, root), false)
+
+verify fixed
+    fixed(0, Vector.fromList([Word.Or(Word.Is(0, 1), Word.Line(1)), Word.And(Word.Is(1, 1), Word.Line(0))]), [0, 1]) => false
+    fixed(0, Vector.fromList([Word.Or(Word.Is(0, 1), Word.Line(1)), Word.And(Word.Is(1, 1), Word.Line(0))]), [1, 1]) => true
+    fixed(1, Vector.fromList([Word.Or(Word.Is(0, 1), Word.Line(1)), Word.And(Word.Is(1, 1), Word.Line(0))]), [1, 1]) => true
+    fixed(1, Vector.fromList([Word.Or(Word.Is(0, 1), Word.Line(1)), Word.Line(1)]), [1]) => false
+    fixed(2, Vector.fromList([Word.Is(0, 1), Word.Line(0), Word.And(Word.Line(1), Word.Line(0))]), [1]) => true
+
+fn grow(lines: Vector<Word>, store: List<Int>, todo: List<Int>, values: Vector<Bool>, reached: Vector<Bool>, changed: Bool, all: List<Int>) -> Vector<Bool>
+    ? "One round over the lines reached so far, each seeing what the others already know."
+      "A round that makes nothing new yes and reaches no new line is the last."
+    match todo
+        [] -> match changed
+            true -> grow(lines, store, all, values, reached, false, all)
+            false -> values
+        [one, ..rest] -> grown(lines, store, rest, one, lineValue(Option.withDefault(Vector.get(lines, one), Word.Known(false)), store, values, []), values, reached, changed, all)
+
+verify grow
+    grow(Vector.fromList([Word.Is(0, 1)]), [1], [0], Vector.fromList([false]), Vector.fromList([false]), false, [0]) => Vector.fromList([true])
+
+fn grown(lines: Vector<Word>, store: List<Int>, todo: List<Int>, one: Int, got: Tuple<Bool, List<Int>>, values: Vector<Bool>, reached: Vector<Bool>, changed: Bool, all: List<Int>) -> Vector<Bool>
+    ? "What one line came to, and the lines it looked at for the first time."
+    match got
+        (answer, looked) -> joined(lines, store, todo, newLines(looked, reached, []), marked(one, answer, values), Bool.or(changed, Bool.and(answer, Bool.not(Option.withDefault(Vector.get(values, one), false)))), reached, all)
+
+verify grown
+    grown(Vector.fromList([Word.Is(0, 1)]), [1], [], 0, (true, []), Vector.fromList([true]), Vector.fromList([true]), false, [0]) => Vector.fromList([true])
+
+fn joined(lines: Vector<Word>, store: List<Int>, todo: List<Int>, fresh: List<Int>, values: Vector<Bool>, changed: Bool, reached: Vector<Bool>, all: List<Int>) -> Vector<Bool>
+    ? "New lines join the round; reaching one counts as a change."
+    match fresh
+        [] -> grow(lines, store, todo, values, reached, changed, all)
+        _ -> grow(lines, store, List.concat(todo, fresh), values, markAll(fresh, reached), true, List.concat(all, fresh))
+
+verify joined
+    joined(Vector.fromList([Word.Is(0, 1)]), [1], [], [], Vector.fromList([true]), false, Vector.fromList([true]), [0]) => Vector.fromList([true])
+
+fn marked(one: Int, answer: Bool, values: Vector<Bool>) -> Vector<Bool>
+    ? "A line that became yes stays yes."
+    match answer
+        true -> Option.withDefault(Vector.set(values, one, true), values)
+        false -> values
+
+verify marked
+    marked(0, true, Vector.fromList([false])) => Vector.fromList([true])
+    marked(0, false, Vector.fromList([true])) => Vector.fromList([true])
+
+fn markAll(fresh: List<Int>, reached: Vector<Bool>) -> Vector<Bool>
+    ? "These lines are reached now."
+    match fresh
+        [] -> reached
+        [one, ..rest] -> markAll(rest, Option.withDefault(Vector.set(reached, one, true), reached))
+
+verify markAll
+    markAll([1], Vector.fromList([false, false])) => Vector.fromList([false, true])
+
+fn newLines(looked: List<Int>, reached: Vector<Bool>, done: List<Int>) -> List<Int>
+    ? "The lines looked at that were not reached before, each once."
+    match looked
+        [] -> done
+        [one, ..rest] -> match Bool.or(Option.withDefault(Vector.get(reached, one), true), List.contains(done, one))
+            true -> newLines(rest, reached, done)
+            false -> newLines(rest, reached, List.prepend(one, done))
+
+verify newLines
+    newLines([1, 0, 1], Vector.fromList([true, false]), []) => [1]
+
+fn lineValue(word: Word, store: List<Int>, values: Vector<Bool>, looked: List<Int>) -> Tuple<Bool, List<Int>>
+    ? "One line with what is known so far, and which lines it looked at. What can't change the answer is not looked at."
+    match word
+        Word.Line(one) -> (Option.withDefault(Vector.get(values, one), false), List.prepend(one, looked))
+        Word.And(one, two) -> bothSides(lineValue(one, store, values, looked), two, store, values, false)
+        Word.Or(one, two) -> bothSides(lineValue(one, store, values, looked), two, store, values, true)
+        _ -> (flat(word, store), looked)
+
+verify lineValue
+    lineValue(Word.Or(Word.Is(0, 1), Word.Line(1)), [1], Vector.fromList([false, false]), []) => (true, [])
+    lineValue(Word.Or(Word.Is(0, 1), Word.Line(1)), [0], Vector.fromList([false, false]), []) => (false, [1])
+
+fn bothSides(first: Tuple<Bool, List<Int>>, two: Word, store: List<Int>, values: Vector<Bool>, enough: Bool) -> Tuple<Bool, List<Int>>
+    ? "The second side only when the first does not decide."
+    match first
+        (answer, looked) -> match answer == enough
+            true -> (answer, looked)
+            false -> lineValue(two, store, values, looked)
+
+verify bothSides
+    bothSides((false, []), Word.Is(0, 1), [1], Vector.fromList([]), false) => (false, [])
+    bothSides((true, []), Word.Is(0, 1), [1], Vector.fromList([]), false) => (true, [])
 
 fn every(word: Word, pasts: List<List<Int>>) -> Bool
     ? "Yes in each of these pasts."
@@ -92,10 +224,23 @@ fn settle(word: Word, pasts: List<List<Int>>) -> Word
         Word.Surely(inner) -> Word.Known(every(settle(inner, pasts), pasts))
         Word.Maybe(inner) -> Word.Known(Bool.not(every(Word.Not(settle(inner, pasts)), pasts)))
         Word.Known(answer) -> Word.Known(answer)
+        Word.Fix(root, lines, asks) -> match asks
+            true -> Word.Fix(root, Vector.fromList(settleAll(List.fromVector(lines), pasts)), false)
+            false -> Word.Fix(root, lines, false)
+        Word.Line(one) -> Word.Line(one)
 
 verify settle
     settle(Word.Surely(Word.Is(0, 1)), [[1], [0]]) => Word.Known(false)
     settle(Word.Maybe(Word.Is(0, 1)), [[1], [0]]) => Word.Known(true)
+
+fn settleAll(lines: List<Word>, pasts: List<List<Int>>) -> List<Word>
+    ? "Every line settled."
+    match lines
+        [] -> []
+        [first, ..rest] -> List.prepend(settle(first, pasts), settleAll(rest, pasts))
+
+verify settleAll
+    settleAll([Word.Surely(Word.Is(0, 1))], [[1]]) => [Word.Known(true)]
 
 fn surely(word: Word, pasts: List<List<Int>>) -> Bool
     ? "Yes in every possible past."
@@ -591,6 +736,8 @@ fn settledSteps(word: Word, one: List<List<Int>>, two: List<List<Int>>) -> Bool
         Word.Surely(inner) -> Bool.and(settledSteps(inner, one, two), agreed(settle(inner, one), one, two))
         Word.Maybe(inner) -> Bool.and(settledSteps(inner, one, two), agreed(Word.Not(settle(inner, one)), one, two))
         Word.Known(_) -> true
+        Word.Fix(_, lines, _) -> stepsAll(List.fromVector(lines), one, two)
+        Word.Line(_) -> true
 
 verify settledSteps law always
     given word: Word = [Word.Is(0, 1), Word.Maybe(Word.Surely(Word.Is(0, 1)))]
@@ -862,6 +1009,15 @@ verify settledBy law theOther
     induction word
     using []
     settledBy(word, one, two) => settle(word, two)
+
+fn stepsAll(lines: List<Word>, one: List<List<Int>>, two: List<List<Int>>) -> Bool
+    ? "The reason, in every line."
+    match lines
+        [] -> true
+        [first, ..rest] -> Bool.and(settledSteps(first, one, two), stepsAll(rest, one, two))
+
+verify stepsAll
+    stepsAll([Word.Is(0, 1)], [], []) => true
 
 fn bothSettle(word: Word, one: List<List<Int>>, two: List<List<Int>>) -> Bool
     ? "So it does not matter which list settles the word."

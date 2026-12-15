@@ -887,45 +887,6 @@ fn supposedLines(lines: List<Tuple<String, Grammar.Expr>>, what: Grammar.Expr, s
 verify supposedLines
     supposedLines([], Grammar.Expr.Known(true), true) => []
 
-fn settledNo(lines: List<Tuple<String, Grammar.Expr>>) -> List<Tuple<String, Grammar.Expr>>
-    ? "Every line no, which is where the answer starts."
-    match lines
-        [] -> []
-        [(name, _), ..rest] -> List.prepend((name, Grammar.Expr.Known(false)), settledNo(rest))
-
-verify settledNo
-    settledNo([("a", Grammar.Expr.Known(true))]) => [("a", Grammar.Expr.Known(false))]
-
-fn unrolled(root: String, lines: List<Tuple<String, Grammar.Expr>>, left: Int, so: List<Tuple<String, Grammar.Expr>>) -> Grammar.Expr
-    ? "A word that depends on itself, written out without it: each round puts what the last round knew into every line."
-      "With n lines, n rounds are enough, because each round that changes anything makes one more line yes."
-    match left <= 0
-        true -> Option.withDefault(lookup(so, root), Grammar.Expr.Known(false))
-        false -> unrolled(root, lines, left - 1, roundOf(lines, so))
-
-verify unrolled
-    unrolled("a", [("a", Grammar.Expr.Again("a", "b")), ("b", Grammar.Expr.Known(true))], 2, settledNo([("a", Grammar.Expr.Known(true)), ("b", Grammar.Expr.Known(true))])) => Grammar.Expr.Known(true)
-
-fn roundOf(lines: List<Tuple<String, Grammar.Expr>>, so: List<Tuple<String, Grammar.Expr>>) -> List<Tuple<String, Grammar.Expr>>
-    ? "Every line once more, with what is known so far."
-    match lines
-        [] -> []
-        [(name, body), ..rest] -> List.prepend((name, Grammar.replaced(body, so)), roundOf(rest, so))
-
-verify roundOf
-    roundOf([("a", Grammar.Expr.Again("a", "a"))], [("a", Grammar.Expr.Known(false))]) => [("a", Grammar.Expr.Known(false))]
-
-fn lookup(all: List<Tuple<String, Grammar.Expr>>, name: String) -> Option<Grammar.Expr>
-    ? "The one with this name."
-    match all
-        [] -> Option.None
-        [(key, x), ..rest] -> match key == name
-            true -> Option.Some(x)
-            false -> lookup(rest, name)
-
-verify lookup
-    lookup([], "a") => Option.None
-
 fn suppose(x: Grammar.Expr, what: Grammar.Expr, so: Bool) -> Grammar.Expr
     ? "One word with this settled."
     match x == what
@@ -1041,6 +1002,121 @@ fn builtOne(rest: List<Grammar.Expr>, got: Built, done: List<Lives.Word>) -> Res
 verify builtOne
     builtOne([], Built(word = Lives.Word.Known(true), places = Places(at = [], names = [])), []) => Result.Ok(BuiltAll(words = [Lives.Word.Known(true)], places = Places(at = [], names = [])))
 
+fn fixOf(root: String, lines: List<Tuple<String, Grammar.Expr>>, places: Places) -> Result<Built, String>
+    ? "A word that depends on itself becomes lines the engine solves, each line pointing to others by number."
+    keys = namesOf(lines)
+    got = builtLines(pointedLines(lines, keys), places, [])?
+    Result.Ok(Built(word = Lives.fix(lineAt(keys, root, 0), got.words), places = got.places))
+
+verify fixOf
+    fixOf("a", [("a", Grammar.Expr.Or(Grammar.Expr.Known(false), Grammar.Expr.Again("a", "a")))], Places(at = [], names = [])) => Result.Ok(Built(word = Lives.Word.Fix(0, Vector.fromList([Lives.Word.Or(Lives.Word.Known(false), Lives.Word.Line(0))]), false), places = Places(at = [], names = [])))
+
+fn builtLines(lines: List<Tuple<String, Grammar.Expr>>, places: Places, done: List<Lives.Word>) -> Result<BuiltAll, String>
+    ? "Every line, in order, sharing the places of facts."
+    match lines
+        [] -> Result.Ok(BuiltAll(words = List.reverse(done), places = places))
+        [(_, body), ..rest] -> builtNext(rest, build(body, places)?, done)
+
+verify builtLines
+    builtLines([], Places(at = [], names = []), []) => Result.Ok(BuiltAll(words = [], places = Places(at = [], names = [])))
+
+fn builtNext(lines: List<Tuple<String, Grammar.Expr>>, got: Built, done: List<Lives.Word>) -> Result<BuiltAll, String>
+    ? "One line built, the next ones follow."
+    builtLines(lines, got.places, List.prepend(got.word, done))
+
+verify builtNext
+    builtNext([], Built(word = Lives.Word.Known(true), places = Places(at = [], names = [])), []) => Result.Ok(BuiltAll(words = [Lives.Word.Known(true)], places = Places(at = [], names = [])))
+
+fn namesOf(lines: List<Tuple<String, Grammar.Expr>>) -> List<String>
+    ? "The name of every line."
+    match lines
+        [] -> []
+        [(key, _), ..rest] -> List.prepend(key, namesOf(rest))
+
+verify namesOf
+    namesOf([("a", Grammar.Expr.Known(true))]) => ["a"]
+
+fn lineAt(keys: List<String>, key: String, at: Int) -> Int
+    ? "Where this line is, -1 when it is nowhere."
+    match keys
+        [] -> -1
+        [first, ..rest] -> match first == key
+            true -> at
+            false -> lineAt(rest, key, at + 1)
+
+verify lineAt
+    lineAt(["a", "b"], "b", 0) => 1
+    lineAt(["a"], "c", 0) => -1
+
+fn merged(todo: List<Tuple<String, Grammar.Expr>>, done: List<Tuple<String, Grammar.Expr>>) -> List<Tuple<String, Grammar.Expr>>
+    ? "A word inside another one, met through and and or, joins its lines, so they are solved together and one line can point to another."
+      "A line already there is not added twice: the same name always means the same thing."
+    match todo
+        [] -> List.reverse(done)
+        [(key, body), ..rest] -> match List.contains(namesOf(done), key)
+            true -> merged(rest, done)
+            false -> mergedOne(key, pulled(body, []), rest, done)
+
+verify merged
+    merged([("a", Grammar.Expr.Least("b", [("b", Grammar.Expr.Known(true))]))], []) => [("a", Grammar.Expr.Again("", "b")), ("b", Grammar.Expr.Known(true))]
+
+fn mergedOne(key: String, got: Tuple<Grammar.Expr, List<Tuple<String, Grammar.Expr>>>, rest: List<Tuple<String, Grammar.Expr>>, done: List<Tuple<String, Grammar.Expr>>) -> List<Tuple<String, Grammar.Expr>>
+    ? "The line itself, then the lines it brought along."
+    match got
+        (body, more) -> merged(List.concat(more, rest), List.prepend((key, body), done))
+
+verify mergedOne
+    mergedOne("a", (Grammar.Expr.Known(true), []), [], []) => [("a", Grammar.Expr.Known(true))]
+
+fn pulled(x: Grammar.Expr, more: List<Tuple<String, Grammar.Expr>>) -> Tuple<Grammar.Expr, List<Tuple<String, Grammar.Expr>>>
+    ? "Words inside, met through and and or, are taken out and pointed to. Others stay as they are, on their own."
+    match x
+        Grammar.Expr.And(one, two) -> pulledBoth("and", pulled(one, more), two)
+        Grammar.Expr.Or(one, two) -> pulledBoth("or", pulled(one, more), two)
+        Grammar.Expr.Least(root, lines) -> (Grammar.Expr.Again("", root), List.concat(lines, more))
+        _ -> (x, more)
+
+verify pulled
+    pulled(Grammar.Expr.Not(Grammar.Expr.Least("b", [])), []) => (Grammar.Expr.Not(Grammar.Expr.Least("b", [])), [])
+
+fn pulledBoth(how: String, first: Tuple<Grammar.Expr, List<Tuple<String, Grammar.Expr>>>, two: Grammar.Expr) -> Tuple<Grammar.Expr, List<Tuple<String, Grammar.Expr>>>
+    ? "The second side, after the first."
+    match first
+        (one, more) -> joinedSides(how, one, pulled(two, more))
+
+verify pulledBoth
+    pulledBoth("or", (Grammar.Expr.Known(true), []), Grammar.Expr.Known(false)) => (Grammar.Expr.Or(Grammar.Expr.Known(true), Grammar.Expr.Known(false)), [])
+
+fn joinedSides(how: String, one: Grammar.Expr, after: Tuple<Grammar.Expr, List<Tuple<String, Grammar.Expr>>>) -> Tuple<Grammar.Expr, List<Tuple<String, Grammar.Expr>>>
+    ? "Both sides together again."
+    match after
+        (two, more) -> match how
+            "and" -> (Grammar.Expr.And(one, two), more)
+            _ -> (Grammar.Expr.Or(one, two), more)
+
+verify joinedSides
+    joinedSides("and", Grammar.Expr.Known(true), (Grammar.Expr.Known(false), [])) => (Grammar.Expr.And(Grammar.Expr.Known(true), Grammar.Expr.Known(false)), [])
+
+fn pointedLines(lines: List<Tuple<String, Grammar.Expr>>, keys: List<String>) -> List<Tuple<String, Grammar.Expr>>
+    ? "Every line pointing to the others by number."
+    match lines
+        [] -> []
+        [(key, body), ..rest] -> List.prepend((key, pointed(body, keys)), pointedLines(rest, keys))
+
+verify pointedLines
+    pointedLines([("a", Grammar.Expr.Again("a", "a"))], ["a"]) => [("a", Grammar.Expr.Again("a", "0"))]
+
+fn pointed(x: Grammar.Expr, keys: List<String>) -> Grammar.Expr
+    ? "A line is met only through and and or. A word inside anything else is solved on its own, with its own numbers."
+    match x
+        Grammar.Expr.And(one, two) -> Grammar.Expr.And(pointed(one, keys), pointed(two, keys))
+        Grammar.Expr.Or(one, two) -> Grammar.Expr.Or(pointed(one, keys), pointed(two, keys))
+        Grammar.Expr.Again(shape, key) -> Grammar.Expr.Again(shape, String.fromInt(lineAt(keys, key, 0)))
+        _ -> x
+
+verify pointed
+    pointed(Grammar.Expr.Or(Grammar.Expr.Known(true), Grammar.Expr.Again("a", "b")), ["a", "b"]) => Grammar.Expr.Or(Grammar.Expr.Known(true), Grammar.Expr.Again("a", "1"))
+
 fn build(x: Grammar.Expr, places: Places) -> Result<Built, String>
     ? "One expression. Facts that are asked about get a place of their own."
     match x
@@ -1052,7 +1128,8 @@ fn build(x: Grammar.Expr, places: Places) -> Result<Built, String>
         Grammar.Expr.Maybe(inner) -> wrapped("maybe", build(inner, places)?)
         Grammar.Expr.And(one, two) -> second("and", two, build(one, places)?)
         Grammar.Expr.Or(one, two) -> second("or", two, build(one, places)?)
-        Grammar.Expr.Least(root, lines) -> build(unrolled(root, lines, List.len(lines), settledNo(lines)), places)
+        Grammar.Expr.Least(root, lines) -> fixOf(root, merged(lines, []), places)
+        Grammar.Expr.Again(_, line) -> Result.Ok(Built(word = Lives.Word.Line(Result.withDefault(Int.fromString(line), -1)), places = places))
         _ -> Result.Err("the Aver engine can only answer yes or no yet")
 
 verify build
