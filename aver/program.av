@@ -878,6 +878,54 @@ fn supposing(words: List<Grammar.Expr>, what: Grammar.Expr, so: Bool, done: List
 verify supposing
     supposing([], Grammar.Expr.Still([]), true, []) => []
 
+fn supposedLines(lines: List<Tuple<String, Grammar.Expr>>, what: Grammar.Expr, so: Bool) -> List<Tuple<String, Grammar.Expr>>
+    ? "The same in every line."
+    match lines
+        [] -> []
+        [(name, body), ..rest] -> List.prepend((name, suppose(body, what, so)), supposedLines(rest, what, so))
+
+verify supposedLines
+    supposedLines([], Grammar.Expr.Known(true), true) => []
+
+fn settledNo(lines: List<Tuple<String, Grammar.Expr>>) -> List<Tuple<String, Grammar.Expr>>
+    ? "Every line no, which is where the answer starts."
+    match lines
+        [] -> []
+        [(name, _), ..rest] -> List.prepend((name, Grammar.Expr.Known(false)), settledNo(rest))
+
+verify settledNo
+    settledNo([("a", Grammar.Expr.Known(true))]) => [("a", Grammar.Expr.Known(false))]
+
+fn unrolled(root: String, lines: List<Tuple<String, Grammar.Expr>>, left: Int, so: List<Tuple<String, Grammar.Expr>>) -> Grammar.Expr
+    ? "A word that depends on itself, written out without it: each round puts what the last round knew into every line."
+      "With n lines, n rounds are enough, because each round that changes anything makes one more line yes."
+    match left <= 0
+        true -> Option.withDefault(lookup(so, root), Grammar.Expr.Known(false))
+        false -> unrolled(root, lines, left - 1, roundOf(lines, so))
+
+verify unrolled
+    unrolled("a", [("a", Grammar.Expr.Again("a", "b")), ("b", Grammar.Expr.Known(true))], 2, settledNo([("a", Grammar.Expr.Known(true)), ("b", Grammar.Expr.Known(true))])) => Grammar.Expr.Known(true)
+
+fn roundOf(lines: List<Tuple<String, Grammar.Expr>>, so: List<Tuple<String, Grammar.Expr>>) -> List<Tuple<String, Grammar.Expr>>
+    ? "Every line once more, with what is known so far."
+    match lines
+        [] -> []
+        [(name, body), ..rest] -> List.prepend((name, Grammar.replaced(body, so)), roundOf(rest, so))
+
+verify roundOf
+    roundOf([("a", Grammar.Expr.Again("a", "a"))], [("a", Grammar.Expr.Known(false))]) => [("a", Grammar.Expr.Known(false))]
+
+fn lookup(all: List<Tuple<String, Grammar.Expr>>, name: String) -> Option<Grammar.Expr>
+    ? "The one with this name."
+    match all
+        [] -> Option.None
+        [(key, x), ..rest] -> match key == name
+            true -> Option.Some(x)
+            false -> lookup(rest, name)
+
+verify lookup
+    lookup([], "a") => Option.None
+
 fn suppose(x: Grammar.Expr, what: Grammar.Expr, so: Bool) -> Grammar.Expr
     ? "One word with this settled."
     match x == what
@@ -888,6 +936,7 @@ fn suppose(x: Grammar.Expr, what: Grammar.Expr, so: Bool) -> Grammar.Expr
             Grammar.Expr.Maybe(inner) -> Grammar.Expr.Maybe(suppose(inner, what, so))
             Grammar.Expr.And(one, two) -> Grammar.Expr.And(suppose(one, what, so), suppose(two, what, so))
             Grammar.Expr.Or(one, two) -> Grammar.Expr.Or(suppose(one, what, so), suppose(two, what, so))
+            Grammar.Expr.Least(root, lines) -> Grammar.Expr.Least(root, supposedLines(lines, what, so))
             _ -> x
 
 verify suppose
@@ -1003,6 +1052,7 @@ fn build(x: Grammar.Expr, places: Places) -> Result<Built, String>
         Grammar.Expr.Maybe(inner) -> wrapped("maybe", build(inner, places)?)
         Grammar.Expr.And(one, two) -> second("and", two, build(one, places)?)
         Grammar.Expr.Or(one, two) -> second("or", two, build(one, places)?)
+        Grammar.Expr.Least(root, lines) -> build(unrolled(root, lines, List.len(lines), settledNo(lines)), places)
         _ -> Result.Err("the Aver engine can only answer yes or no yet")
 
 verify build

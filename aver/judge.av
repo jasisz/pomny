@@ -118,6 +118,37 @@ fn fitsAny(one: Fact, all: List<Grammar.Match>, thing: String) -> Bool
 verify fitsAny
     fitsAny(met(), [], "") => false
 
+fn least(here: World, past: List<Fact>, lines: List<Tuple<String, Grammar.Expr>>, eye: Eye, order: List<Fact>, yes: List<String>) -> List<String>
+    ? "Which lines are yes: none at first, then every line that is yes with what is yes so far, until that stops growing."
+    next = grownBy(here, past, lines, lines, eye, order, yes)
+    match List.len(next) == List.len(yes)
+        true -> yes
+        false -> least(here, past, lines, eye, order, next)
+
+verify least
+    least(both([]), [], [("a", Grammar.Expr.Or(Grammar.Expr.Again("a", "a"), Grammar.Expr.Again("a", "b"))), ("b", Grammar.Expr.Again("a", "a"))], Eye(me = "", thing = ""), [], []) => []
+    least(both([]), [], [("a", Grammar.Expr.Again("a", "b")), ("b", Grammar.Expr.Known(true))], Eye(me = "", thing = ""), [], []) => ["a", "b"]
+
+fn grownBy(here: World, past: List<Fact>, lines: List<Tuple<String, Grammar.Expr>>, left: List<Tuple<String, Grammar.Expr>>, eye: Eye, order: List<Fact>, yes: List<String>) -> List<String>
+    ? "The names of the lines that are yes now."
+    match left
+        [] -> []
+        [(name, body), ..rest] -> match value(here, past, Grammar.replaced(body, settledAs(lines, yes)), eye, order) == Value.Yes
+            true -> List.prepend(name, grownBy(here, past, lines, rest, eye, order, yes))
+            false -> grownBy(here, past, lines, rest, eye, order, yes)
+
+verify grownBy
+    grownBy(both([]), [], [("a", Grammar.Expr.Known(true))], [("a", Grammar.Expr.Known(true))], Eye(me = "", thing = ""), [], []) => ["a"]
+
+fn settledAs(lines: List<Tuple<String, Grammar.Expr>>, yes: List<String>) -> List<Tuple<String, Grammar.Expr>>
+    ? "Every line as yes or no, as far as it is known."
+    match lines
+        [] -> []
+        [(name, _), ..rest] -> List.prepend((name, Grammar.Expr.Known(List.contains(yes, name))), settledAs(rest, yes))
+
+verify settledAs
+    settledAs([("a", Grammar.Expr.Known(false))], ["a"]) => [("a", Grammar.Expr.Known(true))]
+
 fn parts(x: Grammar.Expr) -> List<Grammar.Match>
     ? "Events whose order matters here: not those under surely, maybe, number of or sum of, which look for themselves."
     match x
@@ -134,6 +165,7 @@ fn parts(x: Grammar.Expr) -> List<Grammar.Match>
         Grammar.Expr.Minus(one, two) -> List.concat(parts(one), parts(two))
         Grammar.Expr.Gap(one, two) -> List.concat(parts(one), parts(two))
         Grammar.Expr.Compare(_, one, two, _) -> List.concat(parts(one), parts(two))
+        Grammar.Expr.Least(_, lines) -> inScores(lines)
         _ -> []
 
 verify parts
@@ -350,6 +382,8 @@ fn value(here: World, past: List<Fact>, x: Grammar.Expr, eye: Eye, order: List<F
         Grammar.Expr.Compare(sign, one, two, _) -> counted(sign, value(here, past, one, eye, order), value(here, past, two, eye, order))
         Grammar.Expr.Const(text) -> Value.Word(text)
         Grammar.Expr.Known(so) -> truth(so)
+        Grammar.Expr.Least(root, lines) -> truth(List.contains(least(here, past, lines, eye, order, []), root))
+        Grammar.Expr.Again(_, _) -> Value.Nothing
 
 verify value
     value(both([]), [], Grammar.Expr.Gap(Grammar.Expr.Const("2"), Grammar.Expr.Const("5")), Eye(me = "", thing = ""), []) => Value.Word("3")

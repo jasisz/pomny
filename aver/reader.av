@@ -1007,6 +1007,7 @@ fn toldHere(x: Grammar.Expr, counts: List<Grammar.Expr>) -> Grammar.Expr
         Grammar.Expr.Plus(one, two) -> Grammar.Expr.Plus(toldHere(one, counts), toldHere(two, counts))
         Grammar.Expr.Minus(one, two) -> Grammar.Expr.Minus(toldHere(one, counts), toldHere(two, counts))
         Grammar.Expr.Compare(sign, one, two, soFar) -> Grammar.Expr.Compare(sign, toldHere(one, counts), toldHere(two, counts), soFar)
+        Grammar.Expr.Least(root, lines) -> Grammar.Expr.Least(root, toldLines(lines, counts))
         _ -> x
 
 verify toldHere
@@ -1213,6 +1214,7 @@ fn inside(x: Grammar.Expr) -> List<Grammar.Expr>
         Grammar.Expr.Compare(_, one, two, _) -> [one, two]
         Grammar.Expr.Highest(scores) -> seconds(scores)
         Grammar.Expr.Number(inner) -> [inner]
+        Grammar.Expr.Least(_, lines) -> seconds(lines)
         _ -> []
 
 verify inside
@@ -1253,6 +1255,26 @@ fn troubles(draft: Draft, all: List<Grammar.Expr>, asking: Bool) -> String
 verify troubles
     troubles(nothing(), [], true) => ""
 
+fn toldLines(lines: List<Tuple<String, Grammar.Expr>>, counts: List<Grammar.Expr>) -> List<Tuple<String, Grammar.Expr>>
+    ? "The same in every line of a word that depends on itself."
+    match lines
+        [] -> []
+        [(name, body), ..rest] -> List.prepend((name, toldHere(body, counts)), toldLines(rest, counts))
+
+verify toldLines
+    toldLines([], []) => []
+
+fn selfMade(draft: Draft) -> String
+    ? "A word that depends on itself works over kinds with listed values, so far without 'apart' and without things made with 'new'."
+    match draft.apart
+        "" -> match draft.book.comers
+            [] -> ""
+            _ -> "a word that depends on itself does not work together with 'new' yet"
+        _ -> "a word that depends on itself does not work together with 'apart' yet"
+
+verify selfMade
+    selfMade(Draft.update(nothing(), apart = "a")) => "a word that depends on itself does not work together with 'apart' yet"
+
 fn troubleHere(draft: Draft, x: Grammar.Expr, asking: Bool) -> String
     ? "Only this piece."
     match x
@@ -1273,6 +1295,7 @@ fn troubleHere(draft: Draft, x: Grammar.Expr, asking: Bool) -> String
         Grammar.Expr.Const(value) -> notThing(draft.book, value == "@")
         Grammar.Expr.Last(all) -> firstOf([notThing(draft.book, picksThing(draft.book, all)), whichOne(draft.book, picked(all))])
         Grammar.Expr.Since(all, resets) -> whichOne(draft.book, List.concat(all, resets))
+        Grammar.Expr.Least(_, _) -> selfMade(draft)
         _ -> ""
 
 verify troubleHere
@@ -1564,6 +1587,7 @@ fn uncertain(x: Grammar.Expr, apart: Bool, maker: String) -> Bool
         Grammar.Expr.While(inner, condition) -> Bool.or(uncertain(inner, apart, maker), uncertain(condition, apart, maker))
         Grammar.Expr.Visible(_, _) -> true
         Grammar.Expr.Highest(all) -> someUncertain(all, apart, maker)
+        Grammar.Expr.Least(_, lines) -> someUncertain(lines, apart, maker)
         Grammar.Expr.Plus(one, two) -> Bool.or(uncertain(one, apart, maker), uncertain(two, apart, maker))
         Grammar.Expr.Minus(one, two) -> Bool.or(uncertain(one, apart, maker), uncertain(two, apart, maker))
         Grammar.Expr.Gap(one, two) -> Bool.or(uncertain(one, apart, maker), uncertain(two, apart, maker))

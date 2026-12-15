@@ -13,7 +13,9 @@ fn refused(source: String, reason: String) -> Bool
 verify refused
     refused("kind U = Ola, Jan\nkind N = 1..\napart U until sync\nhappen\n  put U N\n  spend U N if pot >= N\n  sync\nword pot = sum of N over put - sum of N over spend\nask U : pot", "can change before you sync") => true
     refused("kind U = Ola, Jan\napart U until sync\nhappen\n  on U\n  off U if on since last off\n  sync\nask U : on ever", "surely or maybe") => true
-    refused("happen a\nword x = not x\nask user : x", "defined through itself") => true
+    refused("happen a\nword x = not x\nask user : x", "depends on itself through 'not'") => true
+    refused("kind X = 1..3\nhappen\n    put X\nword\n    on(X) = put X ever\n    odd(X) = on(X) and not odd(X - 1)\nask\n    X : odd(X)\n", "'odd(X)' depends on itself through 'not'") => true
+    refused("kind U\nkind X = 1..3\nhappen\n    come new U\n    put X\nword\n    reach(X) = put X ever and (X is 1 or reach(X - 1))\nask\n    U : reach(2)\n", "does not work together with 'new' yet") => true
     refused("happen a", "nobody asks") => true
     refused("happen\n  a if b still possible\n  b\nask user : a ever", "can only be asked about") => true
     refused("kind N = 1..\nhappen\n  put N\n  win if pot >= 10\nword pot = sum of N over put\nask user : win still possible", "depends on a number") => true
@@ -259,6 +261,15 @@ verify doctors
     says(doctors(), ["hire Adam", "screen Ola", "measure Adam Ola"], "lock") => "    refused: needs open <= 0"
     says(doctors(), ["hire Adam", "screen Ola", "measure Adam Ola", "leave Ola"], "lock") => "    board: lock ever = yes"
 
+fn stones() -> String
+    ? "Words that depend on themselves: a row from the first place, a ring nothing starts, and a row that breathes."
+    "kind X = 1..3\nhappen\n    put X if not on(X)\n    take X if on(X)\nword\n    on(X) = put X since last take X\n    open(X) = is there X and not on(X)\n    reach(X) = on(X) and (X is 1 or reach(X - 1))\n    ring(X) = on(X) and (ring(X - 1) or ring(X + 1))\n    breathes(X) = on(X) and (open(X - 1) or open(X + 1) or breathes(X - 1) or breathes(X + 1))\nask\n    X : reach(X), ring(X), breathes(X)\n"
+
+verify stones
+    says(stones(), ["put 2"], "put 1") => "    1: reach(1) = yes, breathes(1) = yes\n    2: reach(2) = yes"
+    says(stones(), ["put 2", "put 1"], "put 3") => "    1: breathes(1) = no\n    2: breathes(2) = no\n    3: reach(3) = yes"
+    says(stones(), ["put 1", "put 2", "put 3"], "take 1") => "    1: reach(1) = no\n    2: reach(2) = no, breathes(2) = yes\n    3: reach(3) = no, breathes(3) = yes"
+
 fn crowd() -> String
     ? "Counting the others, who may be nobody."
     "kind U\nhappen\n    come new U\n    hi U if number of other:U with here(other) > 1\n    vote U if here(U)\n    leave U if here(U) and number of other:U with waiting(other) <= 0\nword\n    here(U) = come U since last leave U\n    waiting(U) = here(U) and not vote U ever\nask\n    host : hi ever, number of U with vote U ever\n"
@@ -346,10 +357,10 @@ verify heardOut
 
 fn played() -> List<Tuple<String, String>>
     ? "Programs to play against the judge."
-    [("phase", phase()), ("three", three()), ("adding", adding()), ("counting", counting()), ("heard", heard()), ("twoPhases", twoPhases()), ("reasons", reasons()), ("votes", votes()), ("says2", says2()), ("shops", shops()), ("letters", letters()), ("boxes", boxes()), ("doctors", doctors()), ("crowd", crowd()), ("days", days("dose P")), ("endings", affairs() + endings() + "ask user : love(Ola)-ed, love-ing(Jan), love-er, pay(from:Ola)-what")]
+    [("phase", phase()), ("three", three()), ("adding", adding()), ("counting", counting()), ("heard", heard()), ("twoPhases", twoPhases()), ("reasons", reasons()), ("votes", votes()), ("says2", says2()), ("shops", shops()), ("letters", letters()), ("boxes", boxes()), ("doctors", doctors()), ("crowd", crowd()), ("days", days("dose P")), ("stones", stones()), ("endings", affairs() + endings() + "ask user : love(Ola)-ed, love-ing(Jan), love-er, pay(from:Ola)-what")]
 
 verify played
-    List.len(played()) => 16
+    List.len(played()) => 17
 
 fn flown(source: String, near: Int) -> String
     ? "Does the judge say the same when there is no map?"
@@ -418,7 +429,7 @@ fn main() -> Result<Unit, String>
     ? "Does the judge agree, and is everything in the README real? Run it from the main folder."
     ! [Console.print, Disk.readText]
     judged(played())?
-    inFlight([("doctors", doctors()), ("crowd", crowd()), ("days", days("dose P")), ("lovers", lovers()), ("boxes", boxes())])?
+    inFlight([("doctors", doctors()), ("crowd", crowd()), ("days", days("dose P")), ("lovers", lovers()), ("boxes", boxes()), ("stones", stones())])?
     ahead(1, 150)?
     limits(1, 60)?
     readme = Disk.readText("README.md")?
