@@ -111,6 +111,8 @@ servers.pomny: line 9: 'sell' checks a number that tokyo (sell) can change befor
 
 Adding `so far` accepts a check against the local view. Both servers can then sell the same items. A price set on both sides has two possible values until somebody sets it again.
 
+While apart, each view contains the shared past and that person's own events since the last meeting. `surely` and `maybe` consider every possible ordering of those known events; they do not add events the other people might have performed unseen. At a meeting, the separate histories are combined in every order that preserves each person's event order. `last` can therefore have several values after a meeting, even though each person had only one beforehand. The order in which you enter events from different people does not break that tie.
+
 ```pomny
 kind S = paris, tokyo
 kind P                         -- a price, any text

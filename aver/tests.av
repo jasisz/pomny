@@ -203,6 +203,67 @@ fn three() -> String
 verify three
     Web.open(three()).why => ""
 
+fn court() -> String
+    ? "The court's guards, including a last verdict hidden when the accused is no longer held."
+    "kind J = Left, Right\nkind A\nkind T\nkind V = guilty, innocent\napart J until confer\nhappen\n    arrest J new A T\n    rule J A V if surely held-of(A) and not ruled-of(A)-by(J)\n    free J A if surely held-of(A) and surely verdict-of(A) is innocent\n    hang J A if surely held-of(A) and maybe verdict-of(A) is guilty\n    confer\nword\n    held-of(A) = arrest A since last free or hang A\n    ruled-of(A)-by(J) = rule J A ever\n    verdict-of(A) = V of last rule A, while surely held-of(A)\n    hanged-of(A) = hang A ever\n    bodies = number of A with hanged-of(A)\nask J : bodies\n"
+
+fn courtFact(name: String, who: String, value: String) -> Judge.Fact
+    ? "The same event for the independent full-history judge."
+    values = match name
+        "confer" -> []
+        "arrest" -> [who, "n1", value]
+        "rule" -> [who, "n1", value]
+        _ -> [who, "n1"]
+    thing = match name
+        "confer" -> ""
+        _ -> "n1"
+    Judge.Fact(name = name, values = values, thing = thing, who = who)
+
+fn courtSteps() -> List<Tuple<String, Judge.Fact, Bool>>
+    ? "The reported c2 history: an unseen ruling does not change Left's local verdict."
+    [("arrest Left theft", courtFact("arrest", "Left", "theft"), true), ("confer", courtFact("confer", "", ""), true), ("rule Left n1 innocent", courtFact("rule", "Left", "innocent"), true), ("rule Right n1 guilty", courtFact("rule", "Right", "guilty"), true), ("free Left n1", courtFact("free", "Left", ""), true), ("confer", courtFact("confer", "", ""), true), ("free Left n1", courtFact("free", "Left", ""), false), ("hang Right n1", courtFact("hang", "Right", ""), false)]
+
+fn courtTogether() -> List<Tuple<String, Judge.Fact, Bool>>
+    ? "If they confer before freeing, either ruling can be last: surely innocent is false, maybe guilty is true."
+    List.concat(List.take(courtSteps(), 4), [("confer", courtFact("confer", "", ""), true), ("free Left n1", courtFact("free", "Left", ""), false), ("hang Right n1", courtFact("hang", "Right", ""), true), ("confer", courtFact("confer", "", ""), true)])
+
+fn courtTrace(source: String, steps: List<Tuple<String, Judge.Fact, Bool>>) -> String
+    ? "Both implementations must accept or refuse each attempt as expected, and agree on every answer."
+    game = Web.open(source)
+    match (game.why, Reader.read(source))
+        ("", Result.Ok(found)) -> courtWalk(Talk.begin(game), Judge.world(found, 2), steps)
+        _ -> "could not open court: {game.why}"
+
+fn courtWalk(story: Talk.Story, history: Judge.World, steps: List<Tuple<String, Judge.Fact, Bool>>) -> String
+    ? "Only accepted events enter either history. Check answers at the final prefix too."
+    match Hunt.differ(story.known, Judge.answers(history))
+        "" -> match steps
+            [] -> ""
+            [(line, fact, expected), ..rest] -> match Judge.may(history, fact) == expected
+                false -> "judge permission: {line}"
+                true -> courtNext(Talk.tell(story, line), history, fact, expected, rest, line)
+        why -> why
+
+fn courtNext(told: Talk.Told, history: Judge.World, fact: Judge.Fact, expected: Bool, rest: List<Tuple<String, Judge.Fact, Bool>>, line: String) -> String
+    ? "Refusal is visible even when the program has no changed answers."
+    wasRefused = String.contains(String.join(told.lines, "\n"), "refused:")
+    match wasRefused == expected
+        true -> "engine permission: {line}"
+        false -> match expected
+            true -> courtWalk(told.story, Judge.add(history, fact), rest)
+            false -> courtWalk(told.story, history, rest)
+
+verify courtTrace
+    courtTrace(court(), courtSteps()) => ""
+    courtTrace(court(), courtTogether()) => ""
+
+fn courtChecked(source: String) -> Result<Unit, String>
+    ? "Also check the unchanged example, so the pure regression fixture cannot drift from it."
+    ! [Console.print]
+    match courtTrace(source, courtSteps()) + courtTrace(source, courtTogether())
+        "" -> Result.Ok(Console.print("court: both histories agree with the judge at every prefix"))
+        why -> Result.Err(why)
+
 fn adding() -> String
     ? "A sum asked only about things."
     "kind M\nkind N = 1..\nhappen\n    make new M\n    add N\nword\n    alive(M) = make M ever\n    total    = sum of N over add\n    value(M) = total, while alive(M)\nask\n    user : each M: value(M)\n"
@@ -468,6 +529,7 @@ fn fine(name: String, rest: List<Tuple<String, String>>) -> Result<Unit, String>
 fn main() -> Result<Unit, String>
     ? "Does the judge agree, and is everything in the README real? Run it from the main folder."
     ! [Console.print, Disk.readText]
+    courtChecked(Disk.readText("examples/court.pomny")?)?
     judged(played())?
     inFlight([("doctors", doctors()), ("crowd", crowd()), ("days", days("dose P")), ("lovers", lovers()), ("boxes", boxes()), ("chains", chains()), ("layers", layers()), ("water", water())])?
     ahead(1, 150)?

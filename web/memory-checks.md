@@ -77,6 +77,11 @@ Checks, run from the worktree root:
   For finished tic-tac-toe paths, pass `9 snapshots tictactoe-win` or
   `9 snapshots tictactoe-draw` after the example path. Save these runs as
   `after-tictactoe-win.txt` and `after-tictactoe-draw.txt` for the UI fixture.
+- For `apart`, run `memory-check.js` with move limit `7` for `court`,
+  `chat_offline`, `servers`, `fridge`, `purse_shared_safely`, `shopping`,
+  `love`, and `purse`, each in its own process on the same small stack.
+  The court path shares conflicting rulings before acting on them; the
+  before/after-conference permission regressions live in `aver/tests.av`.
 - `web/number-caps-diff.js BEFORE.wasm AFTER.wasm EXAMPLE` compares answers,
   all button probes and concrete sequence events at every prefix, and checks
   mapped and flight save/restore. Use `snake-long` for the supplied event file
