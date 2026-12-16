@@ -1,0 +1,220 @@
+module AotData
+    intent = "Compile-time extraction and independent reference witnesses for the finite Boolean subset."
+    exposes [Data, Part, Row, Query, derive, witness, numbers, strings]
+    depends [AotTables, Board, Machine, MemoryJson, Program]
+    effects []
+
+record Row
+    next: List<Int>
+    codes: List<Int>
+
+record Query
+    who: String
+    label: String
+    part: Int
+    offset: Int
+
+record Part
+    start: Int
+    rows: List<Row>
+    queries: List<Query>
+
+record Data
+    parts: List<Part>
+    queries: List<Query>
+    events: List<String>
+    reference: String
+
+fn derive(source: String) -> Result<Data, String>
+    ? "No flight fallback: every independent part must map within the limit."
+    board = Board.open(source, 200000)?
+    supported(board.page)?
+    parts = extract(board.parts, 0, [])?
+    queries = ordered(board.page.asked, parts, [])?
+    Result.Ok(Data(parts = parts, queries = queries, events = names(board.page.buttons, []), reference = witness(board)))
+
+fn supported(page: Program.Page) -> Result<Bool, String>
+    ? "Reject state families this emitter does not preserve, before writing any output."
+    match Bool.or(page.sums != 0, Bool.or(page.apart, Bool.or(page.carried != [], page.own != [])))
+        true -> Result.Err("AOT currently requires a finite Boolean map without numbers, texts, entities or apart")
+        false -> supportedEvents(page.buttons, page.moves)
+
+fn supportedEvents(left: List<Program.Button>, moves: List<Program.Move>) -> Result<Bool, String>
+    ? "Every event must be a closed, argument-free shared event."
+    match left
+        [] -> Result.Ok(true)
+        [first, ..rest] -> match moves
+            [] -> Result.Err("AOT: button/move mismatch")
+            [move, ..others] -> match Bool.or(first.least != [], Bool.or(first.named, Bool.or(move.about, Bool.or(move.makes, Bool.or(move.carries != [], move.gains != [])))))
+                true -> Result.Err("AOT currently requires argument-free events without dynamic state")
+                false -> supportedEvents(rest, others)
+
+fn extract(parts: List<Board.Part>, index: Int, done: List<Part>) -> Result<List<Part>, String>
+    ? "Keep decomposition and original situation numbering."
+    match parts
+        [] -> Result.Ok(List.reverse(done))
+        [first, ..rest] -> match Vector.len(first.machine.world.spots) < 65535
+            false -> Result.Err("AOT: a part exceeds the 16-bit target encoding")
+            true -> extract(rest, index + 1, List.prepend(Part(start = first.machine.start, rows = rows(List.fromVector(first.machine.world.spots), List.len(first.machine.world.page.buttons), [] )?, queries = queriesOf(first.machine.world.page.asked, index, 0, [])), done))
+
+fn queriesOf(asked: List<Program.Asked>, part: Int, offset: Int, done: List<Query>) -> List<Query>
+    ? "Question positions in this part's answer table."
+    match asked
+        [] -> List.reverse(done)
+        [first, ..rest] -> queriesOf(rest, part, offset + 1, List.prepend(Query(who = first.who, label = first.text, part = part, offset = offset), done))
+
+fn rows(spots: List<Machine.Spot>, events: Int, done: List<Row>) -> Result<List<Row>, String>
+    ? "Read the lowered table directly, without calling the reference execution API."
+    match spots
+        [] -> Result.Ok(List.reverse(done))
+        [first, ..rest] -> rows(rest, events, List.prepend(Row(next = targets(first.steps, events - 1, []), codes = codes(first.answers, [])?), done))
+
+fn targets(steps: List<Machine.Step>, event: Int, done: List<Int>) -> List<Int>
+    ? "Dense row with -1 for refused events."
+    match event < 0
+        true -> done
+        false -> targets(steps, event - 1, List.prepend(target(steps, event), done))
+
+fn target(steps: List<Machine.Step>, event: Int) -> Int
+    ? "The raw lowered successor."
+    match steps
+        [] -> -1
+        [first, ..rest] -> match first.event == event
+            true -> first.target
+            false -> target(rest, event)
+
+fn codes(answers: List<List<Program.Said>>, done: List<Int>) -> Result<List<Int>, String>
+    ? "Require the precise supported alphabet, including absence and hidden answers."
+    match answers
+        [] -> Result.Ok(List.reverse(done))
+        [first, ..rest] -> codes(rest, List.prepend(code(first)?, done))
+
+fn code(said: List<Program.Said>) -> Result<Int, String>
+    ? "No interpretation of arbitrary expression data in the delivered artifact."
+    match said
+        [] -> Result.Ok(0)
+        [Program.Said.Word("no")] -> Result.Ok(1)
+        [Program.Said.Word("yes")] -> Result.Ok(2)
+        [Program.Said.Word("no"), Program.Said.Word("yes")] -> Result.Ok(3)
+        [Program.Said.Word("yes"), Program.Said.Word("no")] -> Result.Ok(4)
+        [Program.Said.Word("hidden")] -> Result.Ok(5)
+        [Program.Said.Word("none")] -> Result.Ok(6)
+        _ -> Result.Err("AOT currently supports only Boolean, hidden, absent and none answers")
+
+verify code
+    code([]) => Result.Ok(0)
+    code([Program.Said.Word("hidden")]) => Result.Ok(5)
+    code([Program.Said.Count([], 5)]) => Result.Err("AOT currently supports only Boolean, hidden, absent and none answers")
+
+fn ordered(asked: List<Program.Asked>, parts: List<Part>, done: List<Query>) -> Result<List<Query>, String>
+    ? "Restore the source question order; ambiguous ownership is refused."
+    match asked
+        [] -> Result.Ok(List.reverse(done))
+        [first, ..rest] -> match owners(parts, first, [])
+            [one] -> ordered(rest, parts, List.prepend(one, done))
+            _ -> Result.Err("AOT: a question must have exactly one independent owner")
+
+fn owners(parts: List<Part>, asked: Program.Asked, done: List<Query>) -> List<Query>
+    ? "Find a question by its observer and label, as Board.answers does."
+    match parts
+        [] -> done
+        [first, ..rest] -> owners(rest, asked, matching(first.queries, asked, done))
+
+fn matching(queries: List<Query>, asked: Program.Asked, done: List<Query>) -> List<Query>
+    ? "Collect exact matches."
+    match queries
+        [] -> done
+        [first, ..rest] -> match Bool.and(first.who == asked.who, first.label == asked.text)
+            true -> matching(rest, asked, List.prepend(first, done))
+            false -> matching(rest, asked, done)
+
+fn names(buttons: List<Program.Button>, done: List<String>) -> List<String>
+    ? "Public event numbering."
+    match buttons
+        [] -> List.reverse(done)
+        [first, ..rest] -> names(rest, List.prepend(first.name, done))
+
+fn witness(board: Board.Board) -> String
+    ? "Reference execution, separately from raw table extraction. Successors include refused attempts."
+    MemoryJson.object([("events", strings(names(board.page.buttons, []))), ("start", numbers(Board.places(Board.begin(board), []))), ("startAnswers", seen(Board.answers(board, Board.begin(board)))), ("parts", MemoryJson.array(referenceParts(board.parts, [])))])
+
+fn referenceParts(parts: List<Board.Part>, done: List<String>) -> List<String>
+    ? "Every final machine situation."
+    match parts
+        [] -> List.reverse(done)
+        [first, ..rest] -> referenceParts(rest, List.prepend(MemoryJson.array(referenceRows(first.machine, 0, [])), done))
+
+fn referenceRows(machine: Machine.Machine, at: Int, done: List<String>) -> List<String>
+    ? "Identity correspondence: state part i equals the reference memory's at, with no dynamic fields."
+    match at >= Vector.len(machine.world.spots)
+        true -> List.reverse(done)
+        false -> referenceRow(machine, Machine.Memory.update(Machine.begin(machine), at = at), at, done)
+
+fn referenceRow(machine: Machine.Machine, memory: Machine.Memory, at: Int, done: List<String>) -> List<String>
+    ? "Use public reference APIs for permissions, successors and observations."
+    row = MemoryJson.object([("answers", seen(Machine.answers(machine, memory))), ("attempts", MemoryJson.array(attempts(machine, memory, List.len(machine.world.page.buttons) - 1, [])))])
+    referenceRows(machine, at + 1, List.prepend(row, done))
+
+fn attempts(machine: Machine.Machine, memory: Machine.Memory, event: Int, done: List<String>) -> List<String>
+    ? "Refusal also calls happen and checks that every erased field remains empty."
+    match event < 0
+        true -> done
+        false -> attempts(machine, memory, event - 1, List.prepend(attempt(machine, memory, event), done))
+
+fn attempt(machine: Machine.Machine, memory: Machine.Memory, event: Int) -> String
+    ? "Reference witness includes the entire dynamic-state emptiness invariant."
+    next = Machine.happen(machine, memory, event, [])
+    clean = Bool.and(next.numbers == {}, Bool.and(next.texts == [], Bool.and(next.things == [], next.made == 0)))
+    MemoryJson.array([MemoryJson.bool(Machine.may(machine, memory, event, [])), String.fromInt(next.at), MemoryJson.bool(clean)])
+
+fn seen(all: List<Machine.Seen>) -> String
+    ? "Use the same public schema, not the table's answer codes."
+    AotTables.view(seenAs(all, []))
+
+fn seenAs(all: List<Machine.Seen>, done: List<AotTables.Seen>) -> List<AotTables.Seen>
+    ? "Only a record type conversion."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> seenAs(rest, List.prepend(AotTables.Seen(who = first.who, label = first.label, answers = first.answers), done))
+
+fn numbers(all: List<Int>) -> String
+    ? "JSON numeric arrays. These indices fit exactly in JavaScript."
+    MemoryJson.array(numberStrings(all, []))
+
+fn numberStrings(all: List<Int>, done: List<String>) -> List<String>
+    ? "Decimal cells."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> numberStrings(rest, List.prepend(String.fromInt(first), done))
+
+fn strings(all: List<String>) -> String
+    ? "JSON string arrays."
+    MemoryJson.array(stringParts(all, []))
+
+fn stringParts(all: List<String>, done: List<String>) -> List<String>
+    ? "Quote every item."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> stringParts(rest, List.prepend(MemoryJson.quote(first), done))
+
+verify derive
+    worked(derive("happen a\nask you : a ever")) => true
+    worked(derive("happen a\nask you : sum of 1 over a")) => false
+    worked(derive("kind T\nhappen say T\nask you : T of last say")) => false
+    worked(derive("kind P\nhappen make new P\nask P : make ever")) => false
+    shape(derive("happen\n    a if not a since last c\n    b\n    c\nask you : b since last c, a since last c")) => [2, 2]
+
+fn worked(result: Result<Data, String>) -> Bool
+    match result
+        Result.Ok(_) -> true
+        Result.Err(_) -> false
+
+fn shape(result: Result<Data, String>) -> List<Int>
+    match result
+        Result.Err(_) -> []
+        Result.Ok(data) -> sizes(data.parts, [])
+
+fn sizes(parts: List<Part>, done: List<Int>) -> List<Int>
+    match parts
+        [] -> List.reverse(done)
+        [first, ..rest] -> sizes(rest, List.prepend(List.len(first.rows), done))

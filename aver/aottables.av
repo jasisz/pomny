@@ -1,0 +1,109 @@
+module AotTables
+    intent = "Small pure helpers for generated finite machines. Tables are loaded once, outside the kept state."
+    exposes [Seen, get, u16, nibble, follow, values, answer, view]
+    depends [MemoryJson]
+    effects []
+
+record Seen
+    who: String
+    label: String
+    answers: List<String>
+
+fn get(chunks: Vector<Vector<Int>>, index: Int) -> Int
+    ? "64 words per chunk; missing words are zero."
+    match Vector.get(chunks, Int.div(index, 64))
+        Option.None -> 0
+        Option.Some(chunk) -> Option.withDefault(Vector.get(chunk, Int.mod(index, 64)), 0)
+
+verify get
+    get(Vector.fromList([Vector.fromList([7, 9])]), 1) => 9
+    get(Vector.fromList([]), 100) => 0
+    get(Vector.fromList([Vector.fromList([]), Vector.fromList([99])]), 64) => 99
+    get(Vector.fromList([Vector.fromList([7])]), -1) => 0
+
+fn u16(chunks: Vector<Vector<Int>>, index: Int) -> Int
+    ? "Three unsigned 16-bit cells per 48-bit word. Zero encodes refusal; targets are stored plus one."
+    word = get(chunks, Int.div(index, 3))
+    match Int.mod(index, 3)
+        0 -> Int.mod(word, 65536)
+        1 -> Int.mod(Int.div(word, 65536), 65536)
+        _ -> Int.div(word, 4294967296)
+
+verify u16
+    u16(Vector.fromList([Vector.fromList([12885032961])]), 0) => 1
+    u16(Vector.fromList([Vector.fromList([12885032961])]), 1) => 2
+    u16(Vector.fromList([Vector.fromList([12885032961])]), 2) => 3
+    u16(Vector.fromList([Vector.fromList([12885032961, 65535])]), 3) => 65535
+
+fn nibble(chunks: Vector<Vector<Int>>, index: Int) -> Int
+    ? "Twelve answer tags per 48-bit word."
+    digit(get(chunks, Int.div(index, 12)), Int.mod(index, 12))
+
+fn digit(word: Int, at: Int) -> Int
+    ? "At most eleven tail calls for a generated index."
+    match at <= 0
+        true -> Int.mod(word, 16)
+        false -> digit(Int.div(word, 16), at - 1)
+
+verify nibble
+    nibble(Vector.fromList([Vector.fromList([801])]), 2) => 3
+    nibble(Vector.fromList([Vector.fromList([281474976710655, 5])]), 11) => 15
+    nibble(Vector.fromList([Vector.fromList([281474976710655, 5])]), 12) => 5
+
+fn follow(now: Int, target: Int) -> Int
+    ? "A refused attempt keeps the current situation."
+    match target < 0
+        true -> now
+        false -> target
+
+verify follow law refusedKeeps
+    given now: Int = -2..2
+    given target: Int = -3..3
+    when target < 0
+    follow(now, target) => now
+
+verify follow law acceptedTarget
+    given now: Int = -2..2
+    given target: Int = -3..3
+    when target >= 0
+    follow(now, target) => target
+
+fn values(code: Int) -> List<String>
+    ? "The finite Boolean answer alphabet; zero means the question is absent."
+    match code
+        1 -> ["no"]
+        2 -> ["yes"]
+        3 -> ["no", "yes"]
+        4 -> ["yes", "no"]
+        5 -> ["hidden"]
+        6 -> ["none"]
+        _ -> []
+
+fn answer(who: String, label: String, code: Int, rest: List<Seen>) -> List<Seen>
+    ? "An absent question is omitted, a hidden answer remains explicitly hidden."
+    match code == 0
+        true -> rest
+        false -> List.prepend(Seen(who = who, label = label, answers = values(code)), rest)
+
+verify answer
+    answer("a", "b", 0, []) => []
+    answer("a", "b", 5, []) => [Seen(who = "a", label = "b", answers = ["hidden"])]
+
+fn view(seen: List<Seen>) -> String
+    ? "Lossless host presentation, separate from the machine API."
+    MemoryJson.array(objects(seen, []))
+
+fn objects(seen: List<Seen>, done: List<String>) -> List<String>
+    ? "Keep source order."
+    match seen
+        [] -> List.reverse(done)
+        [first, ..rest] -> objects(rest, List.prepend(MemoryJson.object([("who", MemoryJson.quote(first.who)), ("label", MemoryJson.quote(first.label)), ("answers", MemoryJson.array(strings(first.answers, [])))]), done))
+
+fn strings(left: List<String>, done: List<String>) -> List<String>
+    ? "Quote each answer."
+    match left
+        [] -> List.reverse(done)
+        [first, ..rest] -> strings(rest, List.prepend(MemoryJson.quote(first), done))
+
+verify view
+    view([]) => "[]"
