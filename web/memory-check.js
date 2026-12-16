@@ -59,7 +59,7 @@ function checkFinal(name,s){
  if(situations[name])assert(JSON.stringify([s.scopes[0].situation,s.scopes[0].size])===JSON.stringify(situations[name]),"situation for "+name);
  if(name==="grammar")assert(JSON.stringify(s.scopes.map(r=>[r.situation,r.size]))===JSON.stringify([["2","2"],["12","12"],["2","2"]]),"independent parts");
  if(name==="meadow"||name==="checkers")assert(new Set(s.scopes[0].facts.map(f=>f.group)).size===(name==="meadow"?2:3),"readable fact groups");
- if(name==="trial"){assert(s.totals.marks==="23","neutral trial total");assert(s.entities.length===2&&s.pairs==="1","trial identities/pair");assert(s.scopes.flatMap(r=>r.texts).every(t=>t.state==="unset"),"unassigned trial texts")}
+ if(name==="trial"){assert(s.totals.marks==="23","neutral trial total");assert(s.entities.length===2&&s.pairs==="0"&&s.pairDefaults==="1","trial identities/shared pair default");assert(s.scopes.flatMap(r=>r.texts).every(t=>t.state==="unset"),"unassigned trial texts")}
  if(name==="snake"){const groups={};for(const n of s.scopes[0].numbers)if(n.group)groups[n.group]=(groups[n.group]||0)+1;assert(JSON.stringify(Object.values(groups).sort((a,b)=>a-b))==="[1,1]","one food entry and one recent age")}
 }
 Error.stackTraceLimit=100000;

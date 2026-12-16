@@ -8,7 +8,7 @@ module Kept
 
 fn write(mark: Int, now: Company.Now) -> String
     ? "Which program, a checksum, and then its memory line by line."
-    body = String.join(List.prepend("made\t{now.made}", List.concat(people(now.people, []), List.concat(mind(now.memory), cells(now.cells, [])))), "\n")
+    body = "pairs\t1\n" + oldBody(now) + String.join(List.prepend("", List.concat(defaults(Map.entries(now.defaults), []), List.concat(closed(Map.entries(now.closed), []), finished(Map.keys(now.finished), [])))), "\n")
     "{heading(mark, body)}\n{body}"
 
 fn heading(mark: Int, body: String) -> String
@@ -141,7 +141,7 @@ fn read(mark: Int, company: Company.Company, text: String) -> Option<Company.Now
             false -> Option.None
             true -> match readNow(company, rest)
                 Result.Err(_) -> Option.None
-                Result.Ok(now) -> match write(mark, now) == text
+                Result.Ok(now) -> match canonical(mark, now, rest) == text
                     true -> Option.Some(now)
                     false -> Option.None
         _ -> Option.None
@@ -159,6 +159,7 @@ fn readNow(company: Company.Company, lines: List<String>) -> Result<Company.Now,
     match lines
         [first, ..rest] -> match String.split(first, "\t")
             ["made", made] -> readBody(company, rest, made)
+            ["pairs", "1"] -> readNow(company, rest)
             _ -> Result.Err("made")
         _ -> Result.Err("empty")
 
@@ -175,8 +176,9 @@ fn readBody(company: Company.Company, lines: List<String>, made: String) -> Resu
         (value, _) -> value
     afterMind = match sharedRead
         (_, remaining) -> remaining
-    all = readCells(Vector.fromList(company.views), afterMind, [])?
-    Result.Ok(Company.Now(memory = memory, cells = all, people = persons, made = many, tally = {}))
+    decodedCells = readCells(Vector.fromList(company.views), afterMind, [])?
+    match decodedCells
+        (all, left) -> readDefaults(company, left, Company.Now(memory = memory, cells = all, people = persons, made = many, tally = {}, defaults = {}, finished = {}, closed = {}))
 
 fn readPeople(lines: List<String>, done: List<Company.Person>) -> Result<Tuple<List<Company.Person>, List<String>>, String>
     ? "People precede all memories."
@@ -186,15 +188,15 @@ fn readPeople(lines: List<String>, done: List<Company.Person>) -> Result<Tuple<L
             _ -> Result.Ok((List.reverse(done), lines))
         [] -> Result.Ok((List.reverse(done), []))
 
-fn readCells(views: Vector<Company.View>, lines: List<String>, done: List<Company.Cell>) -> Result<List<Company.Cell>, String>
+fn readCells(views: Vector<Company.View>, lines: List<String>, done: List<Company.Cell>) -> Result<Tuple<List<Company.Cell>, List<String>>, String>
     ? "Only actual view indices and complete memories."
     match lines
-        [] -> Result.Ok(List.reverse(done))
+        [] -> Result.Ok((List.reverse(done), []))
         [first, ..rest] -> match String.split(first, "\t")
             ["about", view, me, you] -> readCell(views, rest, done, view, me, you)
-            _ -> Result.Err("about")
+            _ -> Result.Ok((List.reverse(done), lines))
 
-fn readCell(views: Vector<Company.View>, lines: List<String>, done: List<Company.Cell>, view: String, me: String, you: String) -> Result<List<Company.Cell>, String>
+fn readCell(views: Vector<Company.View>, lines: List<String>, done: List<Company.Cell>, view: String, me: String, you: String) -> Result<Tuple<List<Company.Cell>, List<String>>, String>
     ? "Resolve the cell's exact program view."
     at = natural(view)?
     room = viewRoom(views, at)?
@@ -342,6 +344,9 @@ fn readParts(lines: List<String>, done: List<Machine.Memory>) -> Result<Tuple<Li
         [first, ..rest] -> match String.split(first, "\t")
             ["part", at, made, kept, ..text] -> readPart(rest, done, at, made, kept, text)
             ["about", _, _, _] -> Result.Ok((List.reverse(done), lines))
+            ["default", _, _] -> Result.Ok((List.reverse(done), lines))
+            ["finished", _, _, _] -> Result.Ok((List.reverse(done), lines))
+            ["closed", _, _, _] -> Result.Ok((List.reverse(done), lines))
             _ -> Result.Err("part")
 
 fn readPart(lines: List<String>, done: List<Machine.Memory>, at: String, made: String, kept: String, text: List<String>) -> Result<Tuple<List<Machine.Memory>, List<String>>, String>
@@ -484,3 +489,75 @@ fn relativeIndices(all: List<Tuple<Int, Int>>, count: Int, machine: Machine.Mach
                 Option.Some(bound) -> match Bool.and(value >= 0, value < Option.withDefault(Map.get(values, bound.threshold), 0) + bound.ceiling)
                     true -> relativeIndices(rest, count, machine, place, values)
                     false -> false
+
+fn oldBody(now: Company.Now) -> String
+    ? "The old layout is still checked canonically before accepting legacy memory."
+    String.join(List.prepend("made\t{now.made}", List.concat(people(now.people, []), List.concat(mind(now.memory), cells(now.cells, [])))), "\n")
+
+fn canonical(mark: Int, now: Company.Now, lines: List<String>) -> String
+    ? "Legacy absence remains finished. New text explicitly declares its default semantics."
+    match lines
+        ["pairs\t1", .._] -> write(mark, now)
+        _ -> "{heading(mark, oldBody(now))}\n{oldBody(now)}"
+
+fn defaults(all: List<Tuple<Tuple<Int, String>, Room.Mind>>, done: List<String>) -> List<String>
+    ? "One shared memory per column."
+    match all
+        [] -> List.reverse(done)
+        [((view, you), memory), ..rest] -> defaults(rest, List.concat(List.reverse(mind(memory)), List.prepend("default\t{view}\t{escaped(you)}", done)))
+
+fn finished(all: List<Tuple<Int, String, String>>, done: List<String>) -> List<String>
+    ? "Finished exceptions have identities and no machine memory."
+    match all
+        [] -> List.reverse(done)
+        [(view, me, you), ..rest] -> finished(rest, List.prepend("finished\t{view}\t{escaped(me)}\t{escaped(you)}", done))
+
+fn readDefaults(company: Company.Company, lines: List<String>, now: Company.Now) -> Result<Company.Now, String>
+    ? "Defaults follow the explicit cells, before any finished exceptions."
+    match lines
+        [] -> Result.Ok(now)
+        [first, ..rest] -> match String.split(first, "\t")
+            ["default", view, you] -> readDefault(company, rest, now, natural(view)?, whole(you))
+            _ -> readClosed(company, lines, now)
+
+fn readDefault(company: Company.Company, lines: List<String>, now: Company.Now, at: Int, you: String) -> Result<Company.Now, String>
+    ? "Use exactly this view's memory decoder. Duplicate records fail the canonical check."
+    room = viewRoom(Vector.fromList(company.views), at)?
+    decodedMind = readMind(room, lines)?
+    match decodedMind
+        (memory, rest) -> readDefaults(company, rest, Company.Now.update(now, defaults = Map.set(now.defaults, (at, you), memory)))
+
+fn readFinished(company: Company.Company, lines: List<String>, now: Company.Now) -> Result<Company.Now, String>
+    ? "Only identity records remain; unknown text is rejected."
+    match lines
+        [] -> Result.Ok(now)
+        [first, ..rest] -> match String.split(first, "\t")
+            ["finished", view, me, you] -> readFinishedAt(company, rest, now, natural(view)?, whole(me), whole(you))
+            _ -> Result.Err("finished")
+
+fn readFinishedAt(company: Company.Company, lines: List<String>, now: Company.Now, at: Int, me: String, you: String) -> Result<Company.Now, String>
+    ? "A finished marker can only override an existing default."
+    match Bool.and(me != "", Bool.and(you != "", Map.has(now.defaults, (at, you))))
+        true -> readFinished(company, lines, Company.Now.update(now, finished = Map.set(now.finished, (at, me, you), true)))
+        false -> Result.Err("finished default")
+
+fn closed(all: List<Tuple<Tuple<Int, String>, Int>>, done: List<String>) -> List<String>
+    ? "A finished arrival prefix takes one boundary per column, not one identity per pair."
+    match all
+        [] -> List.reverse(done)
+        [((view, you), boundary), ..rest] -> closed(rest, List.prepend("closed\t{view}\t{escaped(you)}\t{boundary}", done))
+
+fn readClosed(company: Company.Company, lines: List<String>, now: Company.Now) -> Result<Company.Now, String>
+    ? "Closed columns precede individual finished exceptions."
+    match lines
+        [] -> Result.Ok(now)
+        [first, ..rest] -> match String.split(first, "\t")
+            ["closed", view, you, boundary] -> readBoundary(company, rest, now, natural(view)?, whole(you), natural(boundary)?)
+            _ -> readFinished(company, lines, now)
+
+fn readBoundary(company: Company.Company, lines: List<String>, now: Company.Now, at: Int, you: String, boundary: Int) -> Result<Company.Now, String>
+    ? "The boundary addresses the current arrival-ordered person list."
+    _room = viewRoom(Vector.fromList(company.views), at)?
+    match Bool.and(you != "", Bool.and(boundary > 0, boundary <= List.len(now.people)))
+        true -> readClosed(company, lines, Company.Now.update(now, closed = Map.set(now.closed, (at, you), boundary)))
+        false -> Result.Err("closed boundary")

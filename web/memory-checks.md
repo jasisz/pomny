@@ -2,7 +2,11 @@ The panel reads `Web.memorySnapshot(game, memory)`. The Wasm export cannot be
 named `memory`, because that name belongs to Wasm linear memory.
 
 Snapshot version 1 uses decimal strings for every integer. `scopes` contains
-actual shared, independent-part, thing, pair, and future-arrival records.
+actual shared, independent-part, thing, pair, pair-default, and future-arrival records.
+`pairs` counts separate full pair memories; `pairDefaults` counts shared pair
+memories. `finishedPairs` counts identity-only exceptions, and
+`closedPairColumns` counts arrival boundaries for finished groups. These last
+two are bookkeeping, not machine-memory scopes.
 Situation labels are already one-based. Sizes belong to individual tables.
 The panel says `One of N situations`, keeping the arbitrary label in Details.
 `stopped` means the current map row has no outgoing event; `endings` counts
@@ -100,7 +104,7 @@ Checks, run from the worktree root:
   Use JavaScriptCore's default stack for the independent judge: its water
   history exceeds 250,000 bytes in both pre-merge and merged builds.
 - `web/memory-edge-check.js` takes the Wasm path and checks replacement,
-  deletion, empty and long text, eight identities with 28 pairs, restoration,
+  deletion, empty and long text, eight identities with seven shared pair defaults and no separate pair memories, restoration,
   a flight-to-map transition, separate lives and correlated alternatives,
   capped counters with sparse zeros in both modes, and malformed records with
   correct checksums on the same small stack.

@@ -2,7 +2,7 @@ module Company
     intent =
         "Those who come can meet. Nobody knows how many there will be, so nobody can list the situations of all of them at once."
         "Instead the same program is read a few times, each time by a small cast: nobody in particular, one of them, or two. Everyone else is somebody else."
-        "One memory for what all share, one for each of them, one for every two. Each of them lives through everything that happens."
+        "One memory for what all share, one for each of them, and shared pair defaults with sparse exceptions. Each of them lives through everything that happens."
     exposes [tallied, whereabouts, fly, flies, Company, Now, Cell, Person, View, Act, open, none, begin, after, may, happen, whyNot, answers, things, made, pairs, waiting, allMemories, letters, eventAt]
     depends [Grammar, Machine, Program, Reader, Room, Text]
     effects []
@@ -43,6 +43,9 @@ record Now
     people: List<Person>
     made: Int
     tally: Map<String, Int>
+    defaults: Map<Tuple<Int, String>, Room.Mind>
+    finished: Map<Tuple<Int, String, String>, Bool>
+    closed: Map<Tuple<Int, String>, Int>
 
 record Call
     act: Act
@@ -443,7 +446,7 @@ verify whoAsk
 
 fn begin(company: Company) -> Now
     ? "Before anybody came."
-    tallied(company, Now(memory = Room.begin(company.board), cells = firstCells(company.views, 0, []), people = [], made = 0, tally = {}))
+    tallied(company, Now(memory = Room.begin(company.board), cells = firstCells(company.views, 0, []), people = [], made = 0, tally = {}, defaults = {}, finished = {}, closed = {}))
 
 verify begin
     begin(none()).people => []
@@ -650,7 +653,9 @@ fn deciding(company: Company, now: Now, call: Call) -> Option<Deciding>
         false -> List.concat(call.names, [""])
     match names
         [] -> Option.Some(Deciding(board = company.board, memory = now.memory, event = eventAt(Room.board(company.board).page.buttons, spelled(call.act.event, call.act.values), 0), me = "", you = ""))
-        _ -> decidingIn(company.views, now.cells, names, call.act)
+        _ -> match decidingIn(company.views, now.cells, names, call.act)
+            Option.Some(one) -> Option.Some(one)
+            Option.None -> decidingPair(company.views, now, names, call.act, 0)
 
 verify deciding
     deciding(none(), begin(none()), Call(act = Act(event = "hi", values = ["else__U", "else__U"], new = -1), names = ["Ola", "Jan"], given = [], called = "", counts = [])) => Option.None
@@ -746,7 +751,7 @@ fn happen(company: Company, now: Now, event: Int, args: List<String>) -> Now
         _ -> match whyNot(company, now, event, args)
             "" -> match calledFor(company, now, event, args)
                 Result.Err(_) -> now
-                Result.Ok(call) -> tallied(company, forgetting(company.views, lived(company, joined(company, now, call), Call.update(call, counts = howMany(company, now, call)))))
+                Result.Ok(call) -> tallied(company, forgetting(company.views, compact(company.views, now.people, lived(company, joined(company, now, call), Call.update(call, counts = howMany(company, now, call))))))
             _ -> now
 
 verify happen
@@ -817,7 +822,7 @@ verify seatedAs
 fn lived(company: Company, now: Now, call: Call) -> Now
     ? "The same event, seen from everywhere."
     names = allNames(call.names, call.act.values, call.act.new, call.called, [])
-    Now.update(now, memory = lives(company.board, now.memory, eventAt(Room.board(company.board).page.buttons, spelled(call.act.event, call.act.values), 0), call), cells = eachLived(company.views, now.cells, call, names, []))
+    Now.update(now, memory = lives(company.board, now.memory, eventAt(Room.board(company.board).page.buttons, spelled(call.act.event, call.act.values), 0), call), cells = eachLived(company.views, List.concat(now.cells, touched(company.views, now, names)), call, names, []), defaults = livedDefaults(company.views, Map.entries(now.defaults), call, names, {}))
 
 verify lived
     lived(none(), begin(none()), Call(act = Act(event = "a", values = [], new = -1), names = [], given = [], called = "", counts = [])).cells => []
@@ -858,8 +863,8 @@ verify eachLived
 fn forgetting(views: List<View>, now: Now) -> Now
     ? "Two who can't matter to each other any more are forgotten as two, and whoever can't matter to anyone is forgotten."
     cells = stillThere(views, now.cells, [])
-    people = alive(views, cells, now.people, [])
-    Now.update(now, cells = about(cells, people, []), people = people)
+    people = aliveWithDefaults(views, Now.update(now, cells = cells), now.people, [])
+    Now.update(now, cells = about(cells, people, []), people = people, closed = survivingClosed(Map.entries(now.closed), now.people, people, {}), defaults = survivingDefaults(Map.entries(now.defaults), people, {}), finished = survivingFinished(Map.keys(now.finished), people, now.defaults, {}))
 
 verify forgetting
     forgetting([], begin(none())) => begin(none())
@@ -938,7 +943,7 @@ verify answers
 
 fn everything(company: Company, now: Now) -> List<Machine.Seen>
     ? "Every answer from every memory, before anything is added up."
-    List.concat(Room.answers(company.board, now.memory), saidBy(company.views, now.cells, []))
+    List.concat(Room.answers(company.board, now.memory), heardCells(company.views, now))
 
 verify everything
     everything(none(), begin(none())) => []
@@ -1064,7 +1069,7 @@ fn pairs(now: Now) -> Int
     pairsIn(now.cells, 0)
 
 verify pairs
-    pairs(played([(0, ["Ola"]), (0, ["Jan"])]).now) => 1
+    pairs(played([(0, ["Ola"]), (0, ["Jan"])]).now) => 0
 
 fn pairsIn(cells: List<Cell>, so: Int) -> Int
     ? "Both have come."
@@ -1101,7 +1106,7 @@ fn whereabouts(now: Now) -> String
         [] -> Room.whereabouts(now.memory)
         _ -> match now.memory
             Room.Mind.Known(_) -> Room.whereabouts(now.memory)
-            Room.Mind.Up(_) -> "facts {knownIn(now.cells, Room.factsKept(now.memory))}"
+            Room.Mind.Up(_) -> "facts {knownDefaults(Map.values(now.defaults), knownIn(now.cells, Room.factsKept(now.memory)))}"
 
 verify whereabouts
     whereabouts(begin(none())) => "0"
@@ -1117,10 +1122,10 @@ verify knownIn
 
 fn allMemories(now: Now) -> List<Machine.Memory>
     ? "The one that all share, and the rest."
-    List.concat(Room.memories(now.memory), memoriesOf(now.cells, []))
+    List.concat(Room.memories(now.memory), List.concat(memoriesOf(now.cells, []), defaultMemories(Map.values(now.defaults), [])))
 
 verify allMemories
-    allMemories(Now(memory = Room.Mind.Known([]), cells = [], people = [], made = 0, tally = {})) => []
+    allMemories(Now(memory = Room.Mind.Known([]), cells = [], people = [], made = 0, tally = {}, defaults = {}, finished = {}, closed = {})) => []
 
 fn memoriesOf(cells: List<Cell>, done: List<Machine.Memory>) -> List<Machine.Memory>
     ? "Cell by cell."
@@ -1130,6 +1135,272 @@ fn memoriesOf(cells: List<Cell>, done: List<Machine.Memory>) -> List<Machine.Mem
 
 verify memoriesOf
     memoriesOf([], []) => []
+
+fn cellKey(cell: Cell) -> Tuple<Int, String, String>
+    ? "The view and the two roles, without joining user names into a string."
+    (cell.view, cell.me, cell.you)
+
+fn column(cell: Cell) -> Tuple<Int, String>
+    ? "All first endpoints share this default until they differ from it."
+    (cell.view, cell.you)
+
+fn indexed(cells: List<Cell>, done: Map<Tuple<Int, String, String>, Room.Mind>) -> Map<Tuple<Int, String, String>, Room.Mind>
+    ? "A temporary index of stored cells, never of all possible pairs."
+    match cells
+        [] -> done
+        [first, ..rest] -> indexed(rest, Map.set(done, cellKey(first), first.memory))
+
+fn remembered(now: Now, index: Map<Tuple<Int, String, String>, Room.Mind>, cell: Cell) -> Option<Cell>
+    ? "Explicit memory wins; a finished exception blocks the shared default."
+    match Map.get(index, cellKey(cell))
+        Option.Some(memory) -> Option.Some(Cell.update(cell, memory = memory))
+        Option.None -> match Bool.or(cell.me == "", Bool.or(cell.you == "", Bool.or(Map.has(now.finished, cellKey(cell)), closedPair(now, cell))))
+            true -> Option.None
+            false -> match Map.get(now.defaults, column(cell))
+                Option.None -> Option.None
+                Option.Some(memory) -> Option.Some(Cell.update(cell, memory = memory))
+
+fn identity(view: Int, me: String, you: String) -> Cell
+    ? "A lookup key; its empty memory is never executed."
+    Cell(view = view, me = me, you = you, memory = Room.Mind.Known([]))
+
+fn pairWith(kinds: List<String>, at: Int, earlier: Person, later: Person) -> List<Cell>
+    ? "The same orientation and creation order as copying a partial template on arrival."
+    match kinds
+        [one, two] -> match (earlier.kind, later.kind)
+            (left, right) -> match Bool.and(left == one, right == two)
+                true -> [identity(at, earlier.name, later.name)]
+                false -> match Bool.and(Bool.and(one != two, left == two), right == one)
+                    true -> [identity(at, later.name, earlier.name)]
+                    false -> []
+        _ -> []
+
+fn decidingPair(views: List<View>, now: Now, names: List<String>, act: Act, at: Int) -> Option<Deciding>
+    ? "Find an implicit pair only after the explicit cells, including single-person self events."
+    match names
+        [one, two] -> match Bool.and(one != two, Bool.and(one != "", two != ""))
+            false -> Option.None
+            true -> decidingTwo(views, now, names, act, at, namedPeople(now.people, names, []))
+        _ -> Option.None
+
+fn namedPeople(people: List<Person>, names: List<String>, done: List<Person>) -> List<Person>
+    ? "Keep arrival order even if the event names them in reverse."
+    match people
+        [] -> List.reverse(done)
+        [first, ..rest] -> match List.contains(names, first.name)
+            true -> namedPeople(rest, names, List.prepend(first, done))
+            false -> namedPeople(rest, names, done)
+
+fn decidingTwo(views: List<View>, now: Now, names: List<String>, act: Act, at: Int, people: List<Person>) -> Option<Deciding>
+    ? "There is at most one two-kind view for these kinds."
+    match (views, people)
+        ([view, ..rest], [one, two]) -> match pairWith(view.kinds, at, one, two)
+            [] -> decidingTwo(rest, now, names, act, at + 1, people)
+            [cell, .._] -> match remembered(now, {}, cell)
+                Option.None -> Option.None
+                Option.Some(fullCell) -> decidingIn([view], [Cell.update(fullCell, view = 0)], names, act)
+        _ -> Option.None
+
+fn livedDefaults(views: List<View>, all: List<Tuple<Tuple<Int, String>, Room.Mind>>, call: Call, names: List<String>, done: Map<Tuple<Int, String>, Room.Mind>) -> Map<Tuple<Int, String>, Room.Mind>
+    ? "An event not naming the first endpoint acts identically on every implicit pair in this column."
+    match all
+        [] -> done
+        [((at, you), memory), ..rest] -> match viewAt(views, at)
+            Option.None -> livedDefaults(views, rest, call, names, done)
+            Option.Some(view) -> livedDefaults(views, rest, call, names, Map.set(done, (at, you), lives(view.board, memory, Option.withDefault(Map.get(view.at, spelled(call.act.event, inRoles(call.act.values, names, identity(at, "", you), []))), -1), call)))
+
+fn touched(views: List<View>, now: Now, names: List<String>) -> List<Cell>
+    ? "Only named first endpoints can deviate from the default transition. No Cartesian walk."
+    touchedColumns(views, now, indexed(now.cells, {}), Map.entries(now.defaults), names, [])
+
+fn touchedColumns(views: List<View>, now: Now, index: Map<Tuple<Int, String, String>, Room.Mind>, all: List<Tuple<Tuple<Int, String>, Room.Mind>>, names: List<String>, done: List<Cell>) -> List<Cell>
+    ? "At most two candidate exceptions per column."
+    match all
+        [] -> List.reverse(done)
+        [((at, you), memory), ..rest] -> match viewAt(views, at)
+            Option.None -> touchedColumns(views, now, index, rest, names, done)
+            Option.Some(view) -> touchedColumns(views, now, index, rest, names, touchedNames(view.kinds, now, index, at, you, memory, names, done))
+
+fn touchedNames(kinds: List<String>, now: Now, index: Map<Tuple<Int, String, String>, Room.Mind>, at: Int, you: String, memory: Room.Mind, names: List<String>, done: List<Cell>) -> List<Cell>
+    ? "Skip stored, finished, duplicate, self and wrongly oriented pairs."
+    match names
+        [] -> done
+        [me, ..rest] -> match Bool.and(Bool.not(List.contains(rest, me)), isPair(kinds, now.people, me, you))
+            false -> touchedNames(kinds, now, index, at, you, memory, rest, done)
+            true -> match Bool.or(Map.has(index, (at, me, you)), Bool.or(Map.has(now.finished, (at, me, you)), closedPair(now, identity(at, me, you))))
+                true -> touchedNames(kinds, now, index, at, you, memory, rest, done)
+                false -> touchedNames(kinds, now, index, at, you, memory, rest, List.prepend(Cell(view = at, me = me, you = you, memory = memory), done))
+
+fn isPair(kinds: List<String>, people: List<Person>, me: String, you: String) -> Bool
+    ? "A real pair of this view, with the original same-kind arrival orientation."
+    match namedPeople(people, [me, you], [])
+        [one, two] -> match pairWith(kinds, 0, one, two)
+            [cell] -> Bool.and(cell.me == me, cell.you == you)
+            _ -> false
+        _ -> false
+
+fn hadPartner(kinds: List<String>, people: List<Person>, you: String) -> Bool
+    ? "Was there any possible pair in this column before this event?"
+    hasPartner(kinds, people, people, you)
+
+fn hasPartner(kinds: List<String>, all: List<Person>, left: List<Person>, you: String) -> Bool
+    ? "Used only when a new column default might be chosen."
+    match left
+        [] -> false
+        [first, ..rest] -> match isPair(kinds, all, first.name, you)
+            true -> true
+            false -> hasPartner(kinds, all, rest, you)
+
+fn compact(views: List<View>, before: List<Person>, now: Now) -> Now
+    ? "Choose new defaults only where no old pair could be resurrected, then retain exact differences."
+    defaults = chooseDefaults(views, before, now.closed, now.cells, now.defaults)
+    live = liveDefaults(views, Map.entries(defaults), {})
+    closed = retiredColumns(Map.keys(defaults), live, List.len(now.people), now.closed)
+    retiring = Now.update(now, closed = closed)
+    packed = packCells(views, retiring, now.cells, live, [], now.finished)
+    match packed
+        (cells, finished) -> packedNow(views, Now.update(retiring, cells = cells, defaults = live, finished = finished))
+
+fn chooseDefaults(views: List<View>, before: List<Person>, closed: Map<Tuple<Int, String>, Int>, cells: List<Cell>, done: Map<Tuple<Int, String>, Room.Mind>) -> Map<Tuple<Int, String>, Room.Mind>
+    ? "The first newly created pair supplies a column's initial memory after its birth event."
+    match cells
+        [] -> done
+        [first, ..rest] -> match Bool.or(first.me == "", Bool.or(first.you == "", Bool.or(Map.has(done, column(first)), inPrefix(List.take(before, Option.withDefault(Map.get(closed, column(first)), 0)), first.me))))
+            true -> chooseDefaults(views, before, closed, rest, done)
+            false -> match viewAt(views, first.view)
+                Option.None -> chooseDefaults(views, before, closed, rest, done)
+                Option.Some(view) -> match hasPartner(view.kinds, before, List.drop(before, Option.withDefault(Map.get(closed, column(first)), 0)), first.you)
+                    true -> chooseDefaults(views, before, closed, rest, done)
+                    false -> chooseDefaults(views, before, closed, rest, Map.set(done, column(first), first.memory))
+
+fn liveDefaults(views: List<View>, all: List<Tuple<Tuple<Int, String>, Room.Mind>>, done: Map<Tuple<Int, String>, Room.Mind>) -> Map<Tuple<Int, String>, Room.Mind>
+    ? "A permanently finished default needs no memory or per-pair markers."
+    match all
+        [] -> done
+        [((at, you), memory), ..rest] -> match isOver(views, Cell(view = at, me = "me__", you = you, memory = memory))
+            true -> liveDefaults(views, rest, done)
+            false -> liveDefaults(views, rest, Map.set(done, (at, you), memory))
+
+fn packCells(views: List<View>, now: Now, cells: List<Cell>, defaults: Map<Tuple<Int, String>, Room.Mind>, done: List<Cell>, finished: Map<Tuple<Int, String, String>, Bool>) -> Tuple<List<Cell>, Map<Tuple<Int, String, String>, Bool>>
+    ? "Exact equality discards a live exception; permanent silence discards its memory but records its identity."
+    match cells
+        [] -> (List.reverse(done), finished)
+        [first, ..rest] -> match Bool.and(first.me != "", first.you != "")
+            false -> packCells(views, now, rest, defaults, List.prepend(first, done), finished)
+            true -> match isOver(views, first)
+                true -> match closedPair(now, first)
+                    true -> packCells(views, now, rest, defaults, done, Map.remove(finished, cellKey(first)))
+                    false -> packCells(views, now, rest, defaults, done, Map.set(finished, cellKey(first), true))
+                false -> match Bool.and(Bool.not(closedPair(now, first)), Map.get(defaults, column(first)) == Option.Some(first.memory))
+                    true -> packCells(views, now, rest, defaults, done, Map.remove(finished, cellKey(first)))
+                    false -> packCells(views, now, rest, defaults, List.prepend(first, done), Map.remove(finished, cellKey(first)))
+
+fn survivingDefaults(all: List<Tuple<Tuple<Int, String>, Room.Mind>>, people: List<Person>, done: Map<Tuple<Int, String>, Room.Mind>) -> Map<Tuple<Int, String>, Room.Mind>
+    ? "An endpoint's departure removes the whole column."
+    match all
+        [] -> done
+        [(key, memory), ..rest] -> match key
+            (_, you) -> match kindOf(people, you) == ""
+                true -> survivingDefaults(rest, people, done)
+                false -> survivingDefaults(rest, people, Map.set(done, key, memory))
+
+fn survivingFinished(all: List<Tuple<Int, String, String>>, people: List<Person>, defaults: Map<Tuple<Int, String>, Room.Mind>, done: Map<Tuple<Int, String, String>, Bool>) -> Map<Tuple<Int, String, String>, Bool>
+    ? "No tombstone survives an endpoint, or a default that already refuses every pair."
+    match all
+        [] -> done
+        [(at, me, you), ..rest] -> match Bool.and(Map.has(defaults, (at, you)), Bool.and(kindOf(people, me) != "", kindOf(people, you) != ""))
+            true -> survivingFinished(rest, people, defaults, Map.set(done, (at, me, you), true))
+            false -> survivingFinished(rest, people, defaults, done)
+
+fn aliveWithDefaults(views: List<View>, now: Now, people: List<Person>, done: List<Person>) -> List<Person>
+    ? "Implicit live pairs preserve their endpoints just as explicit cells did."
+    match people
+        [] -> List.reverse(done)
+        [first, ..rest] -> match mattersIncluding(views, now, first.name)
+            true -> aliveWithDefaults(views, now, rest, List.prepend(first, done))
+            false -> aliveWithDefaults(views, now, rest, done)
+
+fn implicitMatters(views: List<View>, now: Now, columns: List<Tuple<Int, String>>, name: String) -> Bool
+    ? "A shared live default matters only if at least one actual pair still uses it."
+    match columns
+        [] -> false
+        [(at, you), ..rest] -> match viewAt(views, at)
+            Option.None -> implicitMatters(views, now, rest, name)
+            Option.Some(view) -> match livingPartner(view.kinds, now, at, you, name, now.people)
+                true -> true
+                false -> implicitMatters(views, now, rest, name)
+
+fn livingPartner(kinds: List<String>, now: Now, at: Int, you: String, name: String, people: List<Person>) -> Bool
+    ? "A finished exception does not keep anybody alive."
+    match people
+        [] -> false
+        [first, ..rest] -> match Bool.and(Bool.or(name == you, name == first.name), Bool.and(Bool.not(Bool.or(Map.has(now.finished, (at, first.name, you)), closedPair(now, identity(at, first.name, you)))), isPair(kinds, now.people, first.name, you)))
+            true -> true
+            false -> livingPartner(kinds, now, at, you, name, rest)
+
+record Hearing
+    explicit: Map<Tuple<Int, String, String>, List<Machine.Seen>>
+    defaults: Map<Tuple<Int, String>, List<Machine.Seen>>
+    finished: Map<Tuple<Int, String, String>, Bool>
+    closed: Map<Tuple<Int, String>, Int>
+    order: Map<String, Int>
+
+fn heardCells(views: List<View>, now: Now) -> List<Machine.Seen>
+    ? "Read shared answers once, substitute names on demand, and retain the original eager cell order."
+    hearing = Hearing(explicit = cellAnswers(views, now.cells, {}), defaults = defaultAnswers(views, Map.entries(now.defaults), {}), finished = now.finished, closed = now.closed, order = personOrder(now.people, 1, {}))
+    base = saidBy(views, ofNobody(now.cells, []), [])
+    hearPeople(views, hearing, now.people, [], List.reverse(base))
+
+fn cellAnswers(views: List<View>, cells: List<Cell>, done: Map<Tuple<Int, String, String>, List<Machine.Seen>>) -> Map<Tuple<Int, String, String>, List<Machine.Seen>>
+    ? "Stored cells only."
+    match cells
+        [] -> done
+        [first, ..rest] -> match viewAt(views, first.view)
+            Option.None -> cellAnswers(views, rest, done)
+            Option.Some(view) -> cellAnswers(views, rest, Map.set(done, cellKey(first), Room.answers(view.board, first.memory)))
+
+fn defaultAnswers(views: List<View>, all: List<Tuple<Tuple<Int, String>, Room.Mind>>, done: Map<Tuple<Int, String>, List<Machine.Seen>>) -> Map<Tuple<Int, String>, List<Machine.Seen>>
+    ? "One evaluation per column, even if everyone asks about everyone."
+    match all
+        [] -> done
+        [(key, memory), ..rest] -> match key
+            (at, _) -> match viewAt(views, at)
+                Option.None -> defaultAnswers(views, rest, done)
+                Option.Some(view) -> defaultAnswers(views, rest, Map.set(done, key, Room.answers(view.board, memory)))
+
+fn hearPeople(views: List<View>, hearing: Hearing, people: List<Person>, earlier: List<Person>, done: List<Machine.Seen>) -> List<Machine.Seen>
+    ? "New partial cells precede the pairs copied from earlier partial cells."
+    match people
+        [] -> List.reverse(done)
+        [first, ..rest] -> hearPeople(views, hearing, rest, List.concat(earlier, [first]), hearPairs(views, hearing, earlier, first, hearPartials(views, hearing, first, 0, done)))
+
+fn hearPartials(views: List<View>, hearing: Hearing, person: Person, at: Int, done: List<Machine.Seen>) -> List<Machine.Seen>
+    ? "All views in their declaration order."
+    match views
+        [] -> done
+        [view, ..rest] -> hearPartials(rest, hearing, person, at + 1, hearKeys(hearing, seated(view.kinds, identity(at, "", ""), person), List.len(view.kinds) == 1, done))
+
+fn hearPairs(views: List<View>, hearing: Hearing, earlier: List<Person>, person: Person, done: List<Machine.Seen>) -> List<Machine.Seen>
+    ? "Earlier endpoints in arrival order, then their views. Only the answers are enumerated."
+    match earlier
+        [] -> done
+        [first, ..rest] -> hearPairs(views, hearing, rest, person, hearViews(views, hearing, first, person, 0, done))
+
+fn hearViews(views: List<View>, hearing: Hearing, earlier: Person, later: Person, at: Int, done: List<Machine.Seen>) -> List<Machine.Seen>
+    ? "A virtual pair is never inserted into the stored cells just to answer a question."
+    match views
+        [] -> done
+        [view, ..rest] -> hearViews(rest, hearing, earlier, later, at + 1, hearKeys(hearing, pairWith(view.kinds, at, earlier, later), true, done))
+
+fn hearKeys(hearing: Hearing, cells: List<Cell>, entire: Bool, done: List<Machine.Seen>) -> List<Machine.Seen>
+    ? "Explicit answers, a finished exception, or a shared default."
+    match cells
+        [] -> done
+        [first, ..rest] -> match Map.get(hearing.explicit, cellKey(first))
+            Option.Some(all) -> hearKeys(hearing, rest, entire, List.concat(List.reverse(inNames(all, first, entire, [])), done))
+            Option.None -> match Bool.and(entire, Bool.not(Bool.or(Map.has(hearing.finished, cellKey(first)), Option.withDefault(Map.get(hearing.order, first.me), 0) <= Option.withDefault(Map.get(hearing.closed, column(first)), 0))))
+                false -> hearKeys(hearing, rest, entire, done)
+                true -> hearKeys(hearing, rest, entire, List.concat(List.reverse(inNames(Option.withDefault(Map.get(hearing.defaults, column(first)), []), first, true, [])), done))
 
 fn letters(company: Company, now: Now, names: List<String>) -> String
     ? "One letter for every event about exactly these, in this order. See Machine.states."
@@ -1190,3 +1461,232 @@ fn letter(company: Company, now: Now, names: List<String>, act: Act) -> String
 
 verify letter
     letter(none(), begin(none()), ["Ola"], Act(event = "come", values = ["else__U"], new = 0)) => "-"
+
+fn mattersIncluding(views: List<View>, now: Now, name: String) -> Bool
+    ? "Usually a partial or explicit memory settles this without searching implicit pairs."
+    match matters(views, now.cells, name)
+        true -> true
+        false -> implicitMatters(views, now, Map.keys(now.defaults), name)
+
+fn knownDefaults(all: List<Room.Mind>, so: Int) -> Int
+    ? "Shared pair facts are counted once."
+    match all
+        [] -> so
+        [first, ..rest] -> knownDefaults(rest, so + Room.factsKept(first))
+
+fn defaultMemories(all: List<Room.Mind>, done: List<Machine.Memory>) -> List<Machine.Memory>
+    ? "Include the physically retained defaults, once each."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> defaultMemories(rest, List.concat(List.reverse(Room.memories(first)), done))
+
+fn eagerStep(company: Company, now: Now, event: Int, args: List<String>) -> Now
+    ? "Regression oracle: the original eager arrival, advance and forget pipeline, with no defaults or packing."
+    match company.views
+        [] -> Now.update(now, memory = Room.happen(company.board, now.memory, event, args))
+        _ -> match whyNot(company, now, event, args)
+            "" -> match calledFor(company, now, event, args)
+                Result.Err(_) -> now
+                Result.Ok(call) -> eagerTallied(company, forgetting(company.views, lived(company, joined(company, now, call), Call.update(call, counts = howMany(company, now, call)))))
+            _ -> now
+
+fn expanded(company: Company, now: Now) -> List<Cell>
+    ? "Test-only dense expansion, in the exact original order. Production never allocates this table."
+    resolveCells(now, indexed(now.cells, {}), candidateCells(company.views, now.people, firstCells(company.views, 0, [])), [])
+
+fn candidateCells(views: List<View>, people: List<Person>, cells: List<Cell>) -> List<Cell>
+    ? "The old copies operation supplies every potential identity for the regression oracle."
+    match people
+        [] -> cells
+        [first, ..rest] -> candidateCells(views, rest, List.concat(cells, copies(views, cells, first, [])))
+
+fn resolveCells(now: Now, index: Map<Tuple<Int, String, String>, Room.Mind>, cells: List<Cell>, done: List<Cell>) -> List<Cell>
+    ? "Finished pairs disappear; implicit live pairs recover their entire memory, not just their answers."
+    match cells
+        [] -> List.reverse(done)
+        [first, ..rest] -> match remembered(now, index, first)
+            Option.None -> resolveCells(now, index, rest, done)
+            Option.Some(cell) -> resolveCells(now, index, rest, List.prepend(cell, done))
+
+fn equivalent(company: Company, lazy: Now, eager: Now) -> Bool
+    ? "Exact machine memories, order, identities, counters, counts and answers."
+    Bool.and(expanded(company, lazy) == eager.cells, Bool.and(lazy.memory == eager.memory, Bool.and(lazy.people == eager.people, Bool.and(lazy.made == eager.made, Bool.and(lazy.tally == eager.tally, answers(company, lazy) == eagerAnswers(company, eager))))))
+
+fn checkedSteps(company: Company, lazy: Now, eager: Now, events: List<Tuple<Int, List<String>>>) -> String
+    ? "Check every prefix, including refusals and the letters presented for these endpoints."
+    match equivalent(company, lazy, eager)
+        false -> "state differs with {List.len(events)} events left: cells {expanded(company, lazy) == eager.cells}, people {lazy.people == eager.people}, counts {lazy.tally == eager.tally}, answers {answers(company, lazy) == eagerAnswers(company, eager)}"
+        true -> match events
+            [] -> ""
+            [(event, args), ..rest] -> match Bool.and(whyNot(company, lazy, event, args) == whyNot(company, eager, event, args), letters(company, lazy, args) == letters(company, eager, args))
+                false -> "permission differs with {List.len(events)} events left"
+                true -> checkedSteps(company, happen(company, lazy, event, args), eagerStep(company, eager, event, args), rest)
+
+fn checked(source: String, near: Int, events: List<Tuple<Int, List<String>>>) -> String
+    ? "Both the mapped and flight runtime must preserve the eager semantics. A refused program cannot pass."
+    opened = match near < 0
+        true -> open(source, 2000)
+        false -> fly(source, near)
+    match opened
+        Result.Err(why) -> "program refused: " + why
+        Result.Ok(company) -> checkedSteps(company, begin(company), begin(company), events)
+
+verify checked
+    checked(library(), -1, loans()) => ""
+    checked(library(), 0, loans()) => ""
+    checked(library(), 20, loans()) => ""
+    checked("kind U\nhappen\n    come new U\n    hi U to:U\nask U : each other:U: hi U to:other ever", -1, [(0, ["a"]), (0, ["b"]), (1, ["b", "a"]), (0, ["c"]), (1, ["a", "c"]), (1, ["b", "b"])]) => ""
+
+verify checked
+    checked(closedPairs(), -1, [(0, ["a"]), (0, ["b"]), (1, ["a", "b"]), (1, ["b", "a"]), (0, ["c"]), (1, ["a", "c"]), (1, ["b", "c"]), (1, ["a", "b"])]) => ""
+    checked(closedPairs(), 0, [(0, ["a"]), (0, ["b"]), (1, ["a", "b"]), (1, ["b", "a"]), (0, ["c"]), (1, ["a", "c"]), (1, ["b", "c"])]) => ""
+    checked("kind U\nhappen\n    come new U\n    hi U to:U\n    clear U\n    day\nword ago(U)-with(V:U) = sum of 1 over day since last hi U to:V or clear U\nask U : each other:U: ago(U)-with(other)", -1, [(3, []), (0, ["a"]), (3, []), (0, ["b"]), (3, []), (2, ["a"]), (0, ["c"]), (1, ["b", "a"]), (3, [])]) => ""
+    checked("kind U\nkind T\nhappen\n    come new U\n    note U to:U T\n    clear\nask U : each other:U: T of last note U to:other, while note U to:other since last clear", -1, [(0, ["a"]), (0, ["b"]), (1, ["a", "b", "hello"]), (0, ["c"]), (1, ["c", "a", "world"]), (2, [])]) => ""
+
+verify checked
+    checked("kind U\nhappen\n    come new U\n    hi U to:U if here(U) and here(to)\n    leave U if here(U)\nword\n    here(U) = come U since last leave U\n    seen(U)-by(V:U) = hi U to:V ever, while here(U) and here(V)\nask U : each other:U: seen(U)-by(other)", -1, [(0, ["a"]), (0, ["b"]), (1, ["a", "b"]), (2, ["a"]), (0, ["a"]), (1, ["a", "b"]), (2, ["b"])]) => ""
+    checked("kind U\nhappen\n    come new U\n    hi U to:U\n    ready U if number of other:U with free(U)-with(other) > 0\nword free(U)-with(V:U) = not hi U to:V ever\nask U : number of other:U with free(U)-with(other)", -1, [(0, ["a"]), (0, ["b"]), (2, ["a"]), (1, ["a", "b"]), (0, ["c"]), (1, ["b", "a"]), (1, ["a", "c"]), (2, ["a"])]) => ""
+
+verify checked
+    checked("kind U\nkind B\nhappen\n    join new U\n    make U new B\n    touch U B\nask U : each B: make U B or touch U B ever", -1, [(0, ["a"]), (0, ["b"]), (1, ["a", "x"]), (1, ["b", "y"]), (0, ["c"]), (2, ["c", "x"])]) => ""
+    checked("kind B\nkind U\nhappen\n    make U new B\n    join new U\n    touch U B\nask U : each B: make U B or touch U B ever", 0, [(1, ["a"]), (1, ["b"]), (0, ["a", "x"]), (0, ["b", "y"]), (1, ["c"]), (2, ["c", "x"])]) => ""
+
+verify checked
+    checked(closingLibrary(), -1, closedThenNew()) => ""
+    checked(closingLibrary(), 0, closedThenNew()) => ""
+
+verify checked
+    checked("kind M\nkind B\nhappen\n    join new M\n    buy new B\n    keep M B if here(M) and not marked(M)-with(B)\n    done M B if marked(M)-with(B)\n    finish\nword\n    here(M) = join M since last finish\n    marked(M)-with(B) = keep M B since last done M B\n    live(M)-with(B) = here(M) or marked(M)-with(B), while here(M) or marked(M)-with(B)\nask\n    M : join M ever, each B: live(M)-with(B)\n    host : each B: buy B ever", -1, [(0, ["a"]), (0, ["b"]), (1, ["book"]), (2, ["a", "book"]), (4, []), (0, ["c"]), (2, ["c", "book"]), (3, ["a", "book"]), (3, ["c", "book"]), (0, ["d"]), (2, ["b", "book"])]) => ""
+    checked("kind M\nkind B\nhappen\n    join new M\n    buy new B\n    keep M B if here(M) and not marked(M)-with(B)\n    done M B if marked(M)-with(B)\n    finish\nword\n    here(M) = join M since last finish\n    marked(M)-with(B) = keep M B since last done M B\n    live(M)-with(B) = here(M) or marked(M)-with(B), while here(M) or marked(M)-with(B)\nask\n    M : join M ever, each B: live(M)-with(B)\n    host : each B: buy B ever", 0, [(0, ["a"]), (0, ["b"]), (1, ["book"]), (2, ["a", "book"]), (4, []), (0, ["c"]), (2, ["c", "book"]), (3, ["a", "book"]), (3, ["c", "book"]), (0, ["d"]), (2, ["b", "book"])]) => ""
+
+fn library() -> String
+    ? "The author's library, with per-book availability and a separate relation for each loan."
+    "kind M\nkind B\nhappen\n    join new M\n    buy new B\n    lend B M if surely free(B)\n    give B M if surely has(M)-out(B)\nword\n    free(B) = buy B ever and not lend B since last give B\n    has(M)-out(B) = lend B M since last give B M\nask M : each B: has(M)-out(B)"
+
+fn loans() -> List<Tuple<Int, List<String>>>
+    ? "Interleaved arrivals, a refused competing loan, returns, and lending again after compaction."
+    [(1, ["b"]), (0, ["a"]), (0, ["c"]), (1, ["d"]), (2, ["b", "a"]), (2, ["b", "c"]), (0, ["e"]), (3, ["b", "a"]), (2, ["b", "c"]), (3, ["b", "c"]), (2, ["d", "e"]), (3, ["d", "e"])]
+
+fn closedPairs() -> String
+    ? "Closing a relationship forgets its memory while both endpoints stay alive."
+    "kind U\nhappen\n    come new U\n    close U to:U if U is not to and not closed(U)-with(to)\nword\n    closed(U)-with(V:U) = close U to:V or close U:V to:U ever\n    open(U)-with(V:U) = not closed(U)-with(V), while not closed(U)-with(V)\nask U : come U ever, each other:U: open(U)-with(other)"
+
+fn loanMemory(events: List<Tuple<Int, List<String>>>) -> Tuple<Int, Int, Int>
+    ? "Physical pair exceptions, shared defaults, and finished identity markers are separate costs."
+    company = Result.withDefault(open(library(), 2000), none())
+    now = after(company, begin(company), events)
+    (pairs(now), Map.len(now.defaults), Map.len(now.finished))
+
+verify loanMemory
+    loanMemory([(0, ["m"]), (1, ["b"])]) => (0, 1, 0)
+    loanMemory([(0, ["m"]), (1, ["b"]), (2, ["b", "m"])]) => (1, 1, 0)
+    loanMemory([(0, ["m"]), (1, ["b"]), (2, ["b", "m"]), (3, ["b", "m"])]) => (0, 1, 0)
+
+fn packedNow(views: List<View>, now: Now) -> Now
+    ? "When a column finishes, one arrival boundary replaces all its identities and machine memory."
+    defaults = match Map.len(now.finished)
+        0 -> now.defaults
+        _ -> unfinishedColumns(views, now, Map.entries(now.defaults), {})
+    Now.update(now, defaults = defaults, closed = retiredColumns(Map.keys(now.defaults), defaults, List.len(now.people), now.closed), finished = survivingFinished(Map.keys(now.finished), now.people, defaults, {}))
+
+fn unfinishedColumns(views: List<View>, now: Now, all: List<Tuple<Tuple<Int, String>, Room.Mind>>, done: Map<Tuple<Int, String>, Room.Mind>) -> Map<Tuple<Int, String>, Room.Mind>
+    ? "The same liveness test includes both live exceptions and implicit pairs."
+    match all
+        [] -> done
+        [((at, you), memory), ..rest] -> match viewAt(views, at)
+            Option.None -> unfinishedColumns(views, now, rest, done)
+            Option.Some(view) -> match livingPartner(view.kinds, now, at, you, you, now.people)
+                false -> unfinishedColumns(views, now, rest, done)
+                true -> unfinishedColumns(views, now, rest, Map.set(done, (at, you), memory))
+
+fn eagerEverything(company: Company, now: Now) -> List<Machine.Seen>
+    ? "The old answer traversal reads exactly the explicit cell list, including its order."
+    List.concat(Room.answers(company.board, now.memory), saidBy(company.views, now.cells, []))
+
+fn eagerAnswers(company: Company, now: Now) -> List<Machine.Seen>
+    ? "Regression reference for answer ordering and count aggregation."
+    match company.views
+        [] -> Room.answers(company.board, now.memory)
+        _ -> added(eagerEverything(company, now))
+
+fn eagerTallied(company: Company, now: Now) -> Now
+    ? "The eager reference also counts from its original explicit traversal."
+    match anyCounts(List.prepend(company.page.buttons, buttonsOf(company.views, [])))
+        false -> now
+        true -> Now.update(now, tally = counted(eagerEverything(company, now), {}))
+
+fn closedPair(now: Now, cell: Cell) -> Bool
+    ? "The old prefix is finished; later arrivals can share a new live default."
+    inPrefix(List.take(now.people, Option.withDefault(Map.get(now.closed, column(cell)), 0)), cell.me)
+
+fn inPrefix(people: List<Person>, name: String) -> Bool
+    ? "A name occurs at most once among the current people."
+    match people
+        [] -> false
+        [first, ..rest] -> match first.name == name
+            true -> true
+            false -> inPrefix(rest, name)
+
+fn retiredColumns(old: List<Tuple<Int, String>>, defaults: Map<Tuple<Int, String>, Room.Mind>, boundary: Int, done: Map<Tuple<Int, String>, Int>) -> Map<Tuple<Int, String>, Int>
+    ? "Only a wholly finished column moves its boundary forward."
+    match old
+        [] -> done
+        [first, ..rest] -> match Map.has(defaults, first)
+            true -> retiredColumns(rest, defaults, boundary, done)
+            false -> retiredColumns(rest, defaults, boundary, Map.set(done, first, boundary))
+
+fn survivingClosed(all: List<Tuple<Tuple<Int, String>, Int>>, before: List<Person>, people: List<Person>, done: Map<Tuple<Int, String>, Int>) -> Map<Tuple<Int, String>, Int>
+    ? "Deletion preserves order: count survivors in each old prefix. A reused name is appended after it."
+    match all
+        [] -> done
+        [(key, boundary), ..rest] -> match key
+            (_, you) -> match kindOf(people, you) == ""
+                true -> survivingClosed(rest, before, people, done)
+                false -> keepBoundary(rest, before, people, done, key, prefixSurvivors(List.take(before, boundary), people, 0))
+
+fn keepBoundary(all: List<Tuple<Tuple<Int, String>, Int>>, before: List<Person>, people: List<Person>, done: Map<Tuple<Int, String>, Int>, key: Tuple<Int, String>, boundary: Int) -> Map<Tuple<Int, String>, Int>
+    ? "An empty old cohort no longer needs a marker."
+    match boundary == 0
+        true -> survivingClosed(all, before, people, done)
+        false -> survivingClosed(all, before, people, Map.set(done, key, boundary))
+
+fn prefixSurvivors(prefix: List<Person>, people: List<Person>, count: Int) -> Int
+    ? "No event history or historical identities are retained."
+    match prefix
+        [] -> count
+        [first, ..rest] -> match kindOf(people, first.name) == ""
+            true -> prefixSurvivors(rest, people, count)
+            false -> prefixSurvivors(rest, people, count + 1)
+
+fn personOrder(people: List<Person>, next: Int, done: Map<String, Int>) -> Map<String, Int>
+    ? "A temporary order index makes virtual answer checks constant-time."
+    match people
+        [] -> done
+        [first, ..rest] -> personOrder(rest, next + 1, Map.set(done, first.name, next))
+
+fn closingLibrary() -> String
+    ? "Books stay, but a member can close its relationship with each book forever. Members may leave and names be reused."
+    "kind M\nkind B\nhappen\n    join new M\n    buy new B\n    close M B if here(M) and not closed(M)-with(B)\n    leave M if here(M)\nword\n    here(M) = join M since last leave M\n    present(M) = here(M), while here(M)\n    closed(M)-with(B) = close M B ever\n    open(M)-with(B) = not closed(M)-with(B), while here(M) and not closed(M)-with(B)\nask\n    M : present(M), each B: open(M)-with(B)\n    host : each B: buy B ever"
+
+fn closedThenNew() -> List<Tuple<Int, List<String>>>
+    ? "Retire a column, create a new cohort, remove an old identity, and reuse its name."
+    [(0, ["a"]), (0, ["b"]), (1, ["book"]), (2, ["a", "book"]), (2, ["b", "book"]), (0, ["c"]), (0, ["d"]), (2, ["a", "book"]), (3, ["a"]), (0, ["a"]), (2, ["a", "book"]), (2, ["c", "book"])]
+
+fn closedColumnCost() -> Tuple<Int, Int, Int, Int>
+    ? "New untouched pairs share one default; one boundary still rejects every old finished pair."
+    company = Result.withDefault(open(closingLibrary(), 2000), none())
+    now = after(company, begin(company), List.take(closedThenNew(), 7))
+    (pairs(now), Map.len(now.defaults), Map.len(now.finished), Map.len(now.closed))
+
+verify closedColumnCost
+    closedColumnCost() => (0, 1, 0, 1)
+
+fn boundaryReuse() -> Bool
+    ? "The old member really disappears; a new member with the same spelling lies after the adjusted boundary."
+    company = Result.withDefault(open(closingLibrary(), 2000), none())
+    gone = after(company, begin(company), List.take(closedThenNew(), 9))
+    back = happen(company, gone, 0, ["a"])
+    Bool.and(kindOf(gone.people, "a") == "", Bool.and(kindOf(back.people, "a") == "M", Bool.and(may(company, back, 2, ["a", "book"]), Bool.not(may(company, back, 2, ["b", "book"])))))
+
+verify boundaryReuse
+    boundaryReuse() => true
