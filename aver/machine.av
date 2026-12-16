@@ -4,7 +4,7 @@ module Machine
         "The engine answers yes or no. Here the marks are read back as answers, limits and amounts."
         "What all things share is one situation. Every thing made with 'new' has a small one of its own."
     exposes [capLine, Cell, linesAt, marksFor, Landed, glance, rawBegin, landing, lineMark, whyNot, allDead, isDead, Machine, Memory, One, Spot, Step, Add, build, none, begin, may, happen, answers, states, thingStates, Seen, textsKept, numbersKept]
-    depends [Mark, Numeric, Parts, Program, Rows, Text, Worth]
+    depends [Mark, MemorySituations, Numeric, Parts, Program, Rows, Text, Worth]
     effects []
 
 record Add
@@ -39,6 +39,7 @@ record World
     spots: Vector<Spot>
     gone: Vector<List<Int>>
     dead: Vector<Bool>
+    endings: Map<Int, List<String>>
 
 record Machine
     world: World
@@ -266,7 +267,7 @@ fn glance(page: Program.Page, marks: List<Bool>, future: List<Bool>) -> Result<M
     keeps = rawKeeps(page)
     steps = stepsHere(Rows.Row(shows = marks, ways = []), false, page, {})?
     plain = spotOf(false, marks, rawSteps(steps, moves, page.apart, keeps, upTo(List.len(keeps), []), []), factsOf(page.aheads, future, []), page)?
-    world = World(page = Program.lean(page), moves = moves, spots = Vector.fromList([Spot.update(plain, answers = rawTexts(plain.answers, keeps, inAnswers(plain.answers, keeps, upTo(List.len(keeps), []), []), []))]), gone = Vector.fromList([goneIn(none().world, 0)]), dead = Vector.fromList([false]))
+    world = World(page = Program.lean(page), moves = moves, spots = Vector.fromList([Spot.update(plain, answers = rawTexts(plain.answers, keeps, inAnswers(plain.answers, keeps, upTo(List.len(keeps), []), []), []))]), gone = Vector.fromList([goneIn(none().world, 0)]), dead = Vector.fromList([false]), endings = {})
     Result.Ok(Machine(world = world, lines = Vector.fromList([rawLines(page)]), futures = Vector.fromList([future]), start = 0))
 
 verify glance
@@ -315,11 +316,22 @@ fn finished(page: Program.Page, spots: List<Spot>, start: Int) -> Machine
     pairs = paired(firstPairs(spots, moves, size, 0, []), at, moves, size, {})
     dead = allDead(spots, startDead(spots, moves, []))
     lost = Vector.fromList(dead)
-    world = World(page = page, moves = moves, spots = at, dead = lost, gone = Vector.fromList(goneAt(pairs, lost, size, 0, [])))
+    world = World(page = page, moves = moves, spots = at, dead = lost, gone = Vector.fromList(goneAt(pairs, lost, size, 0, [])), endings = MemorySituations.cache(page.asked, endings(spots, 0, [])))
     Machine(world = world, lines = Vector.fromList(needed(spots, world, own(spots, world, pairs, 0, []))), futures = Vector.fromList(futures(stepsOf(spots, []), madeOnes(spots, []), moves, false)), start = start)
 
 verify finished
     finished(Program.empty(), [], 3).start => 3
+
+fn endings(spots: List<Spot>, at: Int, done: List<Tuple<Int, List<List<Program.Said>>>>) -> List<Tuple<Int, List<List<Program.Said>>>>
+    ? "Scan the completed map once. A self-loop is still an event; numeric guards are not guessed."
+    match spots
+        [] -> List.reverse(done)
+        [first, ..rest] -> match first.steps
+            [] -> endings(rest, at + 1, List.prepend((at, first.answers), done))
+            _ -> endings(rest, at + 1, done)
+
+verify endings
+    endings([Spot(made = false, answers = [], steps = [Step(event = 0, target = 0, names = [], limits = [], adds = [])], flags = []), Spot(made = false, answers = [], steps = [], flags = [])], 0, []) => [(1, [])]
 
 fn lineMark(so: Int, machine: Machine) -> Int
     ? "What the numbers kept in every situation stand for, as one number."

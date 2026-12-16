@@ -1,4 +1,4 @@
-const [w,f,moves,stage]=arguments;const enc=s=>{const r=unescape(encodeURIComponent(s)),b=new Uint8Array(r.length);for(let i=0;i<r.length;i++)b[i]=r.charCodeAt(i);return b};const dec=b=>{let s='';for(const c of b)s+=String.fromCharCode(c);return decodeURIComponent(escape(s))}
+const [w,f,moves,stage,scenario]=arguments;const enc=s=>{const r=unescape(encodeURIComponent(s)),b=new Uint8Array(r.length);for(let i=0;i<r.length;i++)b[i]=r.charCodeAt(i);return b};const dec=b=>{let s='';for(const c of b)s+=String.fromCharCode(c);return decodeURIComponent(escape(s))}
 let x;const put=s=>{const b=enc(s),lack=b.length-x.memory.buffer.byteLength;if(lack>0)x.__rt_memory_grow(Math.ceil(lack/65536));new Uint8Array(x.memory.buffer).set(b);return x.__rt_string_from_lm(b.length)},get=s=>{const n=x.__rt_string_to_lm(s);return dec(new Uint8Array(x.memory.buffer,0,n))}
 // Short accepted sequences from the approved design. A vector's trailing item names a new thing.
 const sequences={
@@ -17,6 +17,8 @@ wedding:[["love Ola"],["love Jan"],["propose Ola"],["accept Jan"]],
 chat:[["join Ola"],["join Jan"],["post Ola ##T","Hello","note"],["edit Ola @ ##T","note","Hello again"]],
 boxes:[["make","box"],["fill @ #N","box","12"],["take @ #N","box","3"],["make","spare"]],
 lights:[["tap 2 2"],["tap 4 4"],["untap 2 2"]],
+"tictactoe-win":[["put x 1 1"],["put o 1 2"],["put x 2 1"],["put o 2 2"],["put x 3 1"]],
+"tictactoe-draw":[["put x 1 1"],["put o 2 1"],["put x 3 1"],["put o 2 2"],["put x 1 2"],["put o 3 2"],["put x 2 3"],["put o 1 3"],["put x 3 3"]],
 tictactoe:[["put x 1 1"],["put o 2 2"],["put x 3 1"],["put o 2 1"]],
 rows:[["row","bottom"],["put @ 4 I","bottom"],["put @ 5 I","bottom"],["put @ 6 I","bottom"]],
 snake:[["start"],["go 4 4"],["flower 6 4"],["go 5 4"]],
@@ -37,11 +39,16 @@ function checkSnapshot(s){
  assert(String(texts.length)===s.totals.texts,"text field count");
  assert(String(facts.length)===s.totals.facts,"fact count");
  assert(new Set(s.scopes.map(r=>r.key)).size===s.scopes.length,"unique scope keys");
- for(const row of s.scopes){assert(row.numberDefault==="0","proved numeric default");assert(new Set(row.numbers.map(v=>v.key)).size===row.numbers.length,"unique number keys");for(const v of row.numbers){assert(!v.default&&v.value!=="0","no default entry retained");if(BigInt(v.cap)>=0n){assert(BigInt(v.value)<=BigInt(v.cap),"cap respected");assert(v.precision===(v.value===v.cap?`kept only as more than ${BigInt(v.cap)-1n}`:""),"honest precision")}}}
+ for(const row of s.scopes){assert(BigInt(row.numberSlots)>=BigInt(row.numbers.length),"numeric slots include sparse fields");assert(!row.stopped||(BigInt(row.endings)>0n&&BigInt(row.endings)<=BigInt(row.size)),"no-event count belongs to this map");assert(row.stopped||row.distinctions.length===0,"only no-event situations have distinctions");assert(row.numberDefault==="0","proved numeric default");assert(new Set(row.numbers.map(v=>v.key)).size===row.numbers.length,"unique number keys");for(const v of row.numbers){assert(!v.default&&v.value!=="0","no default entry retained");if(BigInt(v.cap)>=0n){assert(BigInt(v.value)<=BigInt(v.cap),"cap respected");assert(v.precision===(v.value===v.cap?`kept only as more than ${BigInt(v.cap)-1n}`:""),"honest precision")}}}
  return s;
 }
 const expected={"coffee":["1","1","0"],"marriage":["0","0","0"],"fridge":["0","0","0"],"water":["0","0","3"],"bills":["1","1","0"],"purse":["2","2","0"],"letter":["0","0","0"],"bank":["2","2","0"],"party":["1","1","0"],"dance":["0","0","0"],"love":["1","1","0"],"wedding":["0","0","0"],"chat":["0","0","0"],"boxes":["2","2","0"],"lights":["0","0","1"],"tictactoe":["0","0","0"],"rows":["0","0","0"],"snake":["66","66","0"],"meadow":["0","0","5"],"checkers":["0","0","6"],"cards":["0","0","0"],"trial":["1","1","0"],"flight":["0","0","0"],"robot":["1","1","0"],"grammar":["0","0","0"]};
 function checkFinal(name,s){
+ if(name.startsWith("tictactoe")){
+  const r=s.scopes[0];assert(r.endings==="3","three no-event situations in the map");
+  assert(r.stopped===(name!=="tictactoe"),"playing versus finished situation");
+  if(r.stopped)assert(JSON.stringify(r.distinctions)===JSON.stringify([`won(x): ${name==="tictactoe-win"?"yes":"no"}`,"won(o): no"]),"differing terminal answers");
+ }
  if(expected[name])assert(JSON.stringify([s.totals.numbers,s.totals.nonzero,s.totals.facts])===JSON.stringify(expected[name]),"expected field/fact totals for "+name);
  const situations={marriage:["2","2"],fridge:["15","19"],bank:["5","8"],wedding:["7","7"],tictactoe:["431","4523"],snake:["38","66"],cards:["48","49"],robot:["5","11"]};
  if(situations[name])assert(JSON.stringify([s.scopes[0].situation,s.scopes[0].size])===JSON.stringify(situations[name]),"situation for "+name);
@@ -55,7 +62,7 @@ try{
  x=new WebAssembly.Instance(new WebAssembly.Module(read(w,"binary")),{aver:{console_print(){},disk_read_text(){}}}).exports;
  const time=Date.now(),g=x.open(put(read(f))),names=get(x.names(g));assert(!names.startsWith("error"),names);
  let m=x.start(g);get(x.kept(g,m));const opened=Date.now()-time;
- const buttons=names.split("\n").filter(l=>l.startsWith("button ")).map(l=>l.split("|")[1]),example=f.split("/").pop().replace(".pomny","");
+ const buttons=names.split("\n").filter(l=>l.startsWith("button ")).map(l=>l.split("|")[1]),example=scenario||f.split("/").pop().replace(".pomny","");
  if(stage==="open"){print("OPEN "+example+" open_ms="+opened);quit()}
  if(stage==="names"){print(names);quit()}
  const normalize=s=>s.replace(/@2/g,"@").replace(/:/g," ").replace(/\s+/g," ").trim();

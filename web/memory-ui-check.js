@@ -13,9 +13,18 @@ const current=root=>[...root.querySelectorAll("[data-memory-key]")].filter(n=>!n
  render("chat",3,false);const text=byKey($("memory"),"text/0");render("chat",4);check(byKey($("memory"),"text/0")===text&&byKey($("memory").querySelector(".technical"),"text/0").textContent.includes("Hello again"),"edited text replaces the existing text field");
  for(const name of Object.keys(snapshots)){
   render(name,-1,false);check($("memory").children.length>0&&(current($("memory")).length>0||$("where").textContent.length>0),name+" has a nonblank panel");
+  check(!/Situation \d+ of/.test($("where").innerText+" "+$("memory").innerText),name+" keeps arbitrary labels in Details only");
+  const technical=$("memory").querySelector(".technical"),data=now.memory;
+  check(Boolean(byKey(technical,"fields"))===(data.totals.numbers!=="0"||data.totals.texts!=="0"),name+" omits empty field totals");
+  check(technical.querySelectorAll('[data-memory-key="number-default"]').length===data.scopes.filter(s=>BigInt(s.numberSlots)>0n).length,name+" explains zero defaults only for numeric slots");
+  check(data.scopes.filter(s=>s.form==="situation").every(s=>byKey(technical,s.key).textContent.includes(`Situation ${s.situation} of ${s.size}`)),name+" retains map labels in Details");
   check([...$("memory").querySelectorAll("summary")].filter(n=>n.textContent==="Details").length===1,name+" has one bottom Details disclosure");
   check($("memory").scrollWidth<=$("memory").clientWidth,name+" fits a 390px container");
  }
+ render("tictactoe",-1,false);check($("where").textContent==="One of 4523 situations","playing reports the map count without an arbitrary label");
+ render("tictactoe-win",-1,false);check($("where").textContent==="One of 3 situations where nothing more can happen · won(x): yes · won(o): no","finished win reports terminal count and differing answers");check($("where").scrollWidth<=$("where").clientWidth,"long terminal wording wraps at 390px");
+ render("tictactoe-draw",-1,false);check($("where").textContent==="One of 3 situations where nothing more can happen · won(x): no · won(o): no","draw reports both negative winning answers without domain-specific wording");
+ render("grammar",-1,false);check([...$("memory").querySelectorAll(".scope>.memory-heading>.badge")].map(n=>n.textContent).join("|")==="One of 2 situations|One of 12 situations|One of 2 situations","independent parts retain separate situation lines");
  render("meadow",-1,false);check($("memory").querySelectorAll(".fact-list").length===2,"meadow has two readable fact groups");check([...$("memory").querySelectorAll(".fact-list")].every(n=>!/[XY]:/.test(n.textContent)),"meadow preview has plain coordinates");check($("memory").querySelector(".subordinate")!==null,"plant flag is subordinate");
  render("checkers",3,false);const held=byKey($("memory"),"facts/held");check(held.textContent.includes("At (4,3)")&&held.textContent.includes("pick since last put"),"held piece keeps both entries without a fabricated global square");
  render("checkers",4,false);check($("memory").querySelectorAll(".fact-list").length===3,"checkers has three fact groups after put");

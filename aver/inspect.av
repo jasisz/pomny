@@ -25,6 +25,10 @@ record Scope
     form: String
     at: Int
     size: Int
+    stopped: Bool
+    endings: Int
+    distinctions: List<String>
+    numberSlots: Int
     starting: Bool
     numbers: List<String>
     texts: List<String>
@@ -35,7 +39,7 @@ record Scope
     folded: Bool
 
 fn cache(company: Company.Company) -> Catalog
-    ? "Cache only fixed metadata at open, not a traversal of situations."
+    ? "Cache fixed field metadata at open; each machine already has its map descriptions."
     Catalog(shared = roomMeta(company.board), views = Vector.fromList(viewMeta(company.views, [])))
 
 fn roomMeta(room: Room.Room) -> List<Meta>
@@ -73,7 +77,7 @@ fn walk(room: Room.Room, mind: Room.Mind, metas: List<Meta>, key: String, owner:
         Room.Mind.Up(place) -> match place
             Flight.Place.Near(_, machine, memory) -> nearScopes(machineScopes(machine, memory, firstMeta(metas), key + "/near", owner, other, kind, 0), Room.factsKept(mind))
             Flight.Place.Far(world, machine, memory) -> [far(firstMeta(metas), world.common, machine, memory, key, owner, other, kind, Room.factsKept(mind))]
-            Flight.Place.Stuck(_) -> [Scope(key = key, owner = owner, other = other, kind = kind, part = 0, form = "unavailable", at = 0, size = 0, starting = false, numbers = [], texts = [], facts = [], numberCount = 0, nonzero = 0, marks = 0, folded = true)]
+            Flight.Place.Stuck(_) -> [Scope(key = key, owner = owner, other = other, kind = kind, part = 0, form = "unavailable", at = 0, size = 0, stopped = false, endings = 0, distinctions = [], numberSlots = 0, starting = false, numbers = [], texts = [], facts = [], numberCount = 0, nonzero = 0, marks = 0, folded = true)]
 
 fn firstMeta(metas: List<Meta>) -> Meta
     ? "Absent metadata never supplies a guessed label."
@@ -93,8 +97,10 @@ fn machineScopes(machine: Machine.Machine, memory: Machine.Memory, meta: Meta, k
     List.prepend(one, things(machine, memory.things, meta, key, part, []))
 
 fn mappedScope(machine: Machine.Machine, at: Int, numbers: Map<Int, Int>, texts: List<String>, meta: Meta, key: String, owner: String, other: String, kind: String, part: Int) -> Scope
-    ? "No table enumeration: vector length and current field combinations suffice."
-    Scope(key = key, owner = owner, other = other, kind = kind, part = part, form = "situation", at = at + 1, size = Vector.len(machine.world.spots), starting = at == machine.start, numbers = MemoryValues.numbers(meta.sources, Machine.linesAt(machine, at), numbers, 0, []), texts = MemoryValues.texts(texts, meta.hidden, 0, []), facts = [], numberCount = Map.len(numbers), nonzero = Map.len(numbers), marks = 0, folded = false)
+    ? "Read the cached map descriptions and current fields, with no table enumeration."
+    ending = Map.get(machine.world.endings, at)
+    lines = Machine.linesAt(machine, at)
+    Scope(key = key, owner = owner, other = other, kind = kind, part = part, form = "situation", at = at + 1, size = Vector.len(machine.world.spots), stopped = ending != Option.None, endings = Map.len(machine.world.endings), distinctions = Option.withDefault(ending, []), numberSlots = List.len(lines), starting = at == machine.start, numbers = MemoryValues.numbers(meta.sources, lines, numbers, 0, []), texts = MemoryValues.texts(texts, meta.hidden, 0, []), facts = [], numberCount = Map.len(numbers), nonzero = Map.len(numbers), marks = 0, folded = false)
 
 fn things(machine: Machine.Machine, all: List<Machine.One>, meta: Meta, key: String, part: Int, done: List<Scope>) -> List<Scope>
     ? "A thing's name is its engine identity, not its displayed card text."
@@ -107,7 +113,7 @@ fn far(meta: Meta, common: List<List<Int>>, machine: Machine.Machine, memory: Ma
     facts = match (Bool.or(meta.apart, kind != "shared"), common)
         (false, [store]) -> MemoryFacts.rows(meta.facts, meta.names, store, 0, [])
         _ -> []
-    Scope(key = key + "/flight", owner = owner, other = other, kind = kind, part = 0, form = "facts", at = 0, size = 0, starting = marks == 0, numbers = MemoryValues.numbers(meta.sources, Machine.linesAt(machine, memory.at), memory.numbers, 0, []), texts = MemoryValues.rawTexts(memory.texts, meta.hidden, presence(meta, common), meta.apart, 0, []), facts = facts, numberCount = Map.len(memory.numbers), nonzero = Map.len(memory.numbers), marks = marks, folded = marks != List.len(facts))
+    Scope(key = key + "/flight", owner = owner, other = other, kind = kind, part = 0, form = "facts", at = 0, size = 0, stopped = false, endings = 0, distinctions = [], numberSlots = List.len(Machine.linesAt(machine, memory.at)), starting = marks == 0, numbers = MemoryValues.numbers(meta.sources, Machine.linesAt(machine, memory.at), memory.numbers, 0, []), texts = MemoryValues.rawTexts(memory.texts, meta.hidden, presence(meta, common), meta.apart, 0, []), facts = facts, numberCount = Map.len(memory.numbers), nonzero = Map.len(memory.numbers), marks = marks, folded = marks != List.len(facts))
 
 fn cells(views: List<Company.View>, all: List<Company.Cell>, metas: Vector<List<Meta>>, done: List<Scope>) -> List<Scope>
     ? "Match existing cells to their boards; do not construct new pairs."
@@ -178,7 +184,7 @@ fn encoded(all: List<Scope>, done: List<String>) -> List<String>
 
 fn encode(one: Scope) -> String
     ? "All integers are decimal strings, including indices and totals."
-    MemoryJson.object([("key", MemoryJson.quote(one.key)), ("owner", MemoryJson.quote(one.owner)), ("other", MemoryJson.quote(one.other)), ("kind", MemoryJson.quote(one.kind)), ("part", MemoryJson.number(one.part)), ("form", MemoryJson.quote(one.form)), ("situation", MemoryJson.number(one.at)), ("size", MemoryJson.number(one.size)), ("starting", MemoryJson.bool(one.starting)), ("numbers", MemoryJson.array(one.numbers)), ("numberDefault", MemoryJson.number(0)), ("texts", MemoryJson.array(one.texts)), ("facts", MemoryJson.array(one.facts)), ("marks", MemoryJson.number(one.marks)), ("folded", MemoryJson.bool(one.folded))])
+    MemoryJson.object([("key", MemoryJson.quote(one.key)), ("owner", MemoryJson.quote(one.owner)), ("other", MemoryJson.quote(one.other)), ("kind", MemoryJson.quote(one.kind)), ("part", MemoryJson.number(one.part)), ("form", MemoryJson.quote(one.form)), ("situation", MemoryJson.number(one.at)), ("size", MemoryJson.number(one.size)), ("stopped", MemoryJson.bool(one.stopped)), ("endings", MemoryJson.number(one.endings)), ("distinctions", MemoryJson.array(quoted(one.distinctions, []))), ("numberSlots", MemoryJson.number(one.numberSlots)), ("starting", MemoryJson.bool(one.starting)), ("numbers", MemoryJson.array(one.numbers)), ("numberDefault", MemoryJson.number(0)), ("texts", MemoryJson.array(one.texts)), ("facts", MemoryJson.array(one.facts)), ("marks", MemoryJson.number(one.marks)), ("folded", MemoryJson.bool(one.folded))])
 
 verify cache
     Vector.len(cache(Company.none()).views) => 0
@@ -239,3 +245,9 @@ fn present(meta: Meta, store: Vector<Int>, at: Int, done: List<Bool>) -> List<Bo
     match Vector.get(meta.textPlaces, at)
         Option.None -> List.reverse(done)
         Option.Some(place) -> present(meta, store, at + 1, List.prepend(String.startsWith(Option.withDefault(Vector.get(meta.names, Option.withDefault(Vector.get(store, place), 0) - 1), ""), "#"), done))
+
+fn quoted(all: List<String>, done: List<String>) -> List<String>
+    ? "Map descriptions remain literal JSON strings."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> quoted(rest, List.prepend(MemoryJson.quote(first), done))

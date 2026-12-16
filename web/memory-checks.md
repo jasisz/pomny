@@ -4,6 +4,19 @@ named `memory`, because that name belongs to Wasm linear memory.
 Snapshot version 1 uses decimal strings for every integer. `scopes` contains
 actual shared, independent-part, thing, pair, and future-arrival records.
 Situation labels are already one-based. Sizes belong to individual tables.
+The panel says `One of N situations`, keeping the arbitrary label in Details.
+`stopped` means the current map row has no outgoing event; `endings` counts
+all such rows in that map. Then the panel says `One of M situations where
+nothing more can happen` (or `The only situation…` for one). Self-loops are
+events too. Symbolic numeric guards are not treated as absent transitions.
+`distinctions` contains only literal answers to questions that differ among
+those rows; constant, hidden, and field-dependent answers are omitted.
+For example, a draw can say `won(x): no · won(o): no` using the program's own
+questions. No example names or domain vocabulary participate in this rule.
+The map caches these descriptions at construction, including maps reached
+later from flight. Inspection only looks up the current row. The cache uses
+one scan of map rows and linear comparison of terminal answer rows with a
+reference row, without pairwise searches.
 Numeric keys contain source indices, view indices, and coefficients; names
 are used only for proven aliases of the complete current linear combination.
 Definitions are expanded once at open and matched with every source, sign,
@@ -16,8 +29,11 @@ Scope and fact keys are independent of their displayed descriptions.
 `totals.numbers` counts physically stored numeric values. Zero entries are
 omitted and every scope declares `numberDefault: "0"`. Numeric tables use
 layout indices as keys; keys and map nodes are not included in this count.
-`totals.nonzero` therefore equals `totals.numbers`. `cap: "-1"` means exact;
-otherwise `cap` is the saturation value. At that value, `precision` explains
+`totals.nonzero` therefore equals `totals.numbers`.
+`numberSlots` counts the current numeric layout, including omitted zeros.
+Details explain the zero default only when that layout has numeric slots,
+and omit empty field totals.
+`cap: "-1"` means exact; otherwise `cap` is the saturation value. At that value, `precision` explains
 that only a bound remains, and the panel shows it next to the value or as a
 `>` value in a square grid. `totals.texts` counts physical text fields, including unassigned
 flight defaults. A text's `state` distinguishes `value`, `unset`, and
@@ -53,6 +69,9 @@ Checks, run from the worktree root:
   25 examples separately with `--maxPerThreadStackUsage=250000`; concatenate
   outputs into `reports/number-caps/after-<example>.txt`. Check for `PASS`:
   some JavaScriptCore builds return status zero even after `quit(1)`.
+  For finished tic-tac-toe paths, pass `9 snapshots tictactoe-win` or
+  `9 snapshots tictactoe-draw` after the example path. Save these runs as
+  `after-tictactoe-win.txt` and `after-tictactoe-draw.txt` for the UI fixture.
 - `web/number-caps-diff.js BEFORE.wasm AFTER.wasm EXAMPLE` compares answers,
   all button probes and concrete sequence events at every prefix, and checks
   mapped and flight save/restore. Use `snake-long` for the supplied event file.
@@ -76,7 +95,7 @@ Checks, run from the worktree root:
 Use the local Aver release binary specified for this worktree. Run the heavy
 commands one at a time. These checks do not require a network connection.
 
-Presentation uses one surface, inline situation labels, compact value rows,
+Presentation uses one surface, inline situation counts, compact value rows,
 and one bottom Details disclosure for all expressions, counts and folded
 views. Default numeric fields have no rows. Small sparse groups show their
 coordinates; larger groups form grids. Details disclose the proved zero

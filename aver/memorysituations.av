@@ -1,0 +1,81 @@
+module MemorySituations
+    intent = "Descriptions of a map's no-event situations, prepared once when the map is built."
+    exposes [cache]
+    depends [Program]
+    effects []
+
+fn cache(asked: List<Program.Asked>, endings: List<Tuple<Int, List<List<Program.Said>>>>) -> Map<Int, List<String>>
+    ? "Keys identify every no-event situation. Only differing literal answers supply descriptions."
+    match endings
+        [] -> {}
+        [(_, first), ..rest] -> describe(endings, asked, differences(rest, Vector.fromList(first), {}), {})
+
+fn differences(endings: List<Tuple<Int, List<List<Program.Said>>>>, first: Vector<List<Program.Said>>, found: Map<Int, Bool>) -> Map<Int, Bool>
+    ? "Compare each row with one reference row, not with every other ending."
+    match endings
+        [] -> found
+        [(_, answers), ..rest] -> differences(rest, first, columns(answers, first, 0, found))
+
+fn columns(answers: List<List<Program.Said>>, first: Vector<List<Program.Said>>, at: Int, found: Map<Int, Bool>) -> Map<Int, Bool>
+    ? "Remember which questions have different answers among the endings."
+    match answers
+        [] -> found
+        [answer, ..rest] -> match answer == Option.withDefault(Vector.get(first, at), [])
+            true -> columns(rest, first, at + 1, found)
+            false -> columns(rest, first, at + 1, Map.set(found, at, true))
+
+fn describe(endings: List<Tuple<Int, List<List<Program.Said>>>>, asked: List<Program.Asked>, different: Map<Int, Bool>, done: Map<Int, List<String>>) -> Map<Int, List<String>>
+    ? "Even an ending with no safe description remains in the count."
+    match endings
+        [] -> done
+        [(at, answers), ..rest] -> describe(rest, asked, different, Map.set(done, at, labels(asked, answers, different, 0, [])))
+
+verify columns
+    columns([], Vector.fromList([]), 0, {}) => {}
+    columns([[Program.Said.Word("yes")]], Vector.fromList([[Program.Said.Word("yes")]]), 0, {}) => {}
+
+verify describe
+    Map.len(describe([(4, [])], [], {}, {})) => 1
+
+fn labels(asked: List<Program.Asked>, answers: List<List<Program.Said>>, different: Map<Int, Bool>, at: Int, done: List<String>) -> List<String>
+    ? "Use the program's question text, without interpreting domain words or hidden answers."
+    match (asked, answers)
+        ([question, ..rest], [answer, ..others]) -> match Bool.and(Option.withDefault(Map.get(different, at), false), Bool.not(question.hides))
+            false -> labels(rest, others, different, at + 1, done)
+            true -> match words(answer, [])
+                [] -> labels(rest, others, different, at + 1, done)
+                values -> labels(rest, others, different, at + 1, List.prepend("{question.text}: {String.join(values, " or ")}", done))
+        _ -> List.reverse(done)
+
+fn words(answer: List<Program.Said>, done: List<String>) -> List<String>
+    ? "Numbers, texts and predicates need current fields; never guess their values at map construction."
+    match answer
+        [] -> List.reverse(done)
+        [Program.Said.Word(word), ..rest] -> words(rest, List.prepend(word, done))
+        _ -> []
+
+verify labels
+    labels([sampleQuestion(false)], [[Program.Said.Count([], 5)]], Map.set({}, 0, true), 0, []) => []
+    labels([sampleQuestion(false)], [[Program.Said.Word("yes"), Program.Said.Word("no")]], Map.set({}, 0, true), 0, []) => ["a: yes or no"]
+
+verify words
+    words([Program.Said.Word("yes")], []) => ["yes"]
+    words([Program.Said.Word("yes"), Program.Said.Count([], 3)], []) => []
+
+verify cache
+    cache([], [(2, []), (7, [])]) => Map.set(Map.set({}, 2, []), 7, [])
+
+verify differences
+    differences([(3, [[Program.Said.Word("no")], [Program.Said.Word("same")]])], Vector.fromList([[Program.Said.Word("yes")], [Program.Said.Word("same")]]), {}) => Map.set({}, 0, true)
+
+fn sampleQuestion(hidden: Bool) -> Program.Asked
+    ? "A plain question for the checks below."
+    Program.Asked(who = "you", text = "a", side = 0, answers = [], ahead = [], closes = false, about = false, hides = hidden)
+
+verify sampleQuestion
+    sampleQuestion(true).hides => true
+
+verify cache
+    cache([sampleQuestion(false)], [(2, [[Program.Said.Word("yes")]])]) => Map.set({}, 2, [])
+    cache([sampleQuestion(true)], [(2, [[Program.Said.Word("yes")]]), (7, [[Program.Said.Word("no")]])]) => Map.set(Map.set({}, 2, []), 7, [])
+    cache([sampleQuestion(false)], [(2, [[Program.Said.Word("yes")]]), (7, [[Program.Said.Word("no")]])]) => Map.set(Map.set({}, 2, ["a: yes"]), 7, ["a: no"])
