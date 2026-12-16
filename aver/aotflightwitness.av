@@ -1,0 +1,96 @@
+module AotFlightWitness
+    intent = "Independent Flight API observations with landing disabled; retain and compare the engine's exact facts."
+    exposes [reference, histories, samples]
+    depends [AotData, AotStore, Apart, Flight, Lives, Machine, MemoryJson, Numeric, Program]
+    effects [Disk.readText, Disk.writeText, Disk.makeDir, Console.print]
+
+fn reference(page: Program.Page) -> Result<String, String>
+    start = Flight.begin(Flight.Flight(page = page, near = 0))
+    facts(start)?
+    Result.Ok(MemoryJson.object([("start", "0"), ("initial", "[]"), ("events", AotData.strings(AotData.names(page.buttons, []))), ("startAnswers", AotData.seen(Flight.answers(start))), ("acts", MemoryJson.array(acts(page.program.acts, [])))]))
+
+fn acts(all: List<Lives.Act>, done: List<String>) -> List<String>
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> acts(rest, List.prepend(MemoryJson.array(writes(first.writes, [])), done))
+
+fn writes(all: List<Apart.Write>, done: List<String>) -> List<String>
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> writes(rest, List.prepend("[{first.place},{first.value}]", done))
+
+fn facts(place: Flight.Place) -> Result<Map<Int, Int>, String>
+    match place
+        Flight.Place.Far(world, _, memory) -> match Bool.or(memory.numbers != {}, Bool.or(memory.texts != [], Bool.or(memory.things != [], memory.made != 0)))
+            true -> Result.Err("flight witness has unexpected dynamic families")
+            false -> match world.common
+                [store] -> match world.lives
+                    [] -> Result.Ok(Numeric.store(store))
+                    _ -> Result.Err("flight witness has separate histories")
+                _ -> Result.Err("flight witness needs exactly one possible store")
+        _ -> Result.Err("flight witness must stay in flight, with landing disabled")
+
+fn histories(source: String, events: String, out: String) -> Result<Unit, String>
+    ! [Disk.readText, Disk.writeText, Disk.makeDir, Console.print]
+    flight = Flight.open(Disk.readText(source)?, 0)?
+    Disk.makeDir(out)?
+    stories(flight, String.split(Disk.readText(events)?, "\n"), out, 0)?
+    Console.print("Flight reference histories written")
+    Result.Ok(Unit)
+
+fn stories(flight: Flight.Flight, all: List<String>, out: String, index: Int) -> Result<Unit, String>
+    ! [Disk.writeText]
+    match all
+        [] -> Result.Ok(Unit)
+        ["", ..rest] -> stories(flight, rest, out, index)
+        [first, ..rest] -> story(flight, rest, out, index, String.split(String.trim(first), " "))
+
+fn story(flight: Flight.Flight, rest: List<String>, out: String, index: Int, events: List<String>) -> Result<Unit, String>
+    ! [Disk.writeText]
+    initial = Flight.begin(flight)
+    trace = walk(flight, initial, events, [snapshot(initial, -1, false)?])?
+    Disk.writeText("{out}/trace-{index}.json", MemoryJson.array(trace))?
+    stories(flight, rest, out, index + 1)
+
+fn walk(flight: Flight.Flight, place: Flight.Place, events: List<String>, done: List<String>) -> Result<List<String>, String>
+    event = match events
+        [] -> -1
+        [first, .._] -> Int.fromString(first)?
+    next = Flight.happen(flight, place, event, [])
+    match events
+        [] -> Result.Ok(List.reverse(done))
+        [_, ..rest] -> walk(flight, next, rest, List.prepend(snapshot(next, event, Flight.may(place, event, []))?, done))
+
+fn snapshot(place: Flight.Place, event: Int, may: Bool) -> Result<String, String>
+    Result.Ok(MemoryJson.object([("event", String.fromInt(event)), ("may", MemoryJson.bool(may)), ("state", MemoryJson.array([MemoryJson.array(["0", AotStore.entries(facts(place)?)])])), ("answers", AotData.seen(Flight.answers(place)))]))
+
+fn samples(source: String, cases: String, out: String) -> Result<Unit, String>
+    ! [Disk.readText, Disk.writeText, Disk.makeDir, Console.print]
+    flight = Flight.open(Disk.readText(source)?, 0)?
+    all = masks(flight, String.split(Disk.readText(cases)?, "\n"), [])?
+    Disk.makeDir(out)?
+    Disk.writeText("{out}/sample-0.json", MemoryJson.array(all))?
+    Console.print("Flight local fact cases written")
+    Result.Ok(Unit)
+
+fn masks(flight: Flight.Flight, all: List<String>, done: List<String>) -> Result<List<String>, String>
+    match all
+        [] -> Result.Ok(List.reverse(done))
+        ["", ..rest] -> masks(flight, rest, done)
+        [first, ..rest] -> masks(flight, rest, List.prepend(sample(flight, Int.fromString(first)?)?, done))
+
+fn sample(flight: Flight.Flight, mask: Int) -> Result<String, String>
+    world = Lives.World(common = [bits(mask, flight.page.program.places, [])], lives = [])
+    match Flight.restore(flight, world, Machine.rawBegin(flight.page), false)
+        Option.None -> Result.Err("flight witness restore failed")
+        Option.Some(place) -> Result.Ok(MemoryJson.object([("at", "0"), ("numbers", AotStore.entries(facts(place)?)), ("answers", AotData.seen(Flight.answers(place))), ("attempts", MemoryJson.array(attempts(flight, place, 0, [])?))]))
+
+fn bits(mask: Int, left: Int, done: List<Int>) -> List<Int>
+    match left <= 0
+        true -> List.reverse(done)
+        false -> bits(Int.div(mask, 2), left - 1, List.prepend(Int.mod(mask, 2), done))
+
+fn attempts(flight: Flight.Flight, place: Flight.Place, event: Int, done: List<String>) -> Result<List<String>, String>
+    match event >= List.len(flight.page.buttons)
+        true -> Result.Ok(List.reverse(done))
+        false -> attempts(flight, place, event + 1, List.prepend(MemoryJson.array([MemoryJson.bool(Flight.may(place, event, [])), "0", AotStore.entries(facts(Flight.happen(flight, place, event, []))?)]), done))

@@ -1,0 +1,145 @@
+module AotStore
+    intent = "Pure sparse storage operations used by generated numeric and fact functions."
+    exposes [read, relative, clip, yesNo, unique, entries, fact, choose]
+    depends [Numeric, MemoryJson]
+    effects []
+
+fn read(numbers: Map<Int, Int>, at: Int, threshold: Int, ceiling: Int) -> Int
+    ? "The threshold slot is exact; absence of a relative slot is above the moving threshold."
+    match Map.get(numbers, at)
+        Option.Some(value) -> value
+        Option.None -> match threshold < 0
+            true -> 0
+            false -> Numeric.get(numbers, threshold) + ceiling
+
+fn relative(done: Map<Int, Int>, at: Int, value: Int, threshold: Int, ceiling: Int) -> Map<Int, Int>
+    ? "Build a fresh map. An explicit zero remains when it is below the relative default."
+    match value >= threshold + ceiling
+        true -> done
+        false -> Map.set(done, at, value)
+
+fn clip(value: Int, cap: Int) -> Int
+    ? "A negative cap denotes an exact field."
+    match cap < 0
+        true -> value
+        false -> Int.min(value, cap)
+
+fn yesNo(value: Bool) -> String
+    match value
+        true -> "yes"
+        false -> "no"
+
+fn unique(values: List<String>) -> List<String>
+    uniqueInto(values, [])
+
+fn uniqueInto(values: List<String>, done: List<String>) -> List<String>
+    match values
+        [] -> List.reverse(done)
+        [first, ..rest] -> match List.contains(done, first)
+            true -> uniqueInto(rest, done)
+            false -> uniqueInto(rest, List.prepend(first, done))
+
+fn entries(numbers: Map<Int, Int>) -> String
+    ? "Exact retained entries, including explicit relative zero, in key order."
+    MemoryJson.array(entryStrings(Map.entries(numbers), []))
+
+fn entryStrings(left: List<Tuple<Int, Int>>, done: List<String>) -> List<String>
+    match left
+        [] -> List.reverse(done)
+        [(key, value), ..rest] -> entryStrings(rest, List.prepend("[{key},{value}]", done))
+
+fn fact(numbers: Map<Int, Int>, at: Int, value: Int) -> Map<Int, Int>
+    ? "Unlike Numeric.put, this updates an existing store and removes a reset fact."
+    match value == 0
+        true -> Map.remove(numbers, at)
+        false -> Map.set(numbers, at, value)
+
+fn choose(condition: Bool, value: String, rest: List<String>) -> List<String>
+    match condition
+        true -> List.prepend(value, rest)
+        false -> rest
+
+verify read
+    read({}, 0, -1, 0) => 0
+    read({1 => 5}, 0, 1, 2) => 7
+    read({0 => 0, 1 => 5}, 0, 1, 2) => 0
+
+verify relative
+    relative({}, 0, 0, 5, 2) => {0 => 0}
+    relative({}, 0, 7, 5, 2) => {}
+
+verify relative law omittedAbove
+    given done: Map<Int, Int> = [{}, {2 => 5}]
+    given at: Int = [0, 1]
+    given value: Int = [0, 1, 7, 100000000000000000000]
+    given threshold: Int = [0, 5]
+    given ceiling: Int = [1, 2]
+    when value >= threshold + ceiling
+    relative(done, at, value, threshold, ceiling) => done
+
+verify relative law retainedBelow
+    given done: Map<Int, Int> = [{}, {2 => 5}]
+    given at: Int = [0, 1]
+    given value: Int = [0, 1, 7, 100000000000000000000000]
+    given threshold: Int = [0, 5]
+    given ceiling: Int = [1, 2]
+    when value < threshold + ceiling
+    relative(done, at, value, threshold, ceiling) => Map.set(done, at, value)
+
+verify read law ordinaryDefault
+    given at: Int = [0, 1]
+    given threshold: Int = [-2, -1]
+    given ceiling: Int = [-1, 0, 2]
+    when threshold < 0
+    read({}, at, threshold, ceiling) => 0
+
+verify read law relativeDefault
+    given at: Int = [0, 1]
+    given threshold: Int = [2, 3]
+    given ceiling: Int = [-1, 0, 2]
+    when threshold >= 0
+    read({}, at, threshold, ceiling) => ceiling
+
+verify clip law exact
+    given value: Int = [-100, 0, 3, 100000000000000000000]
+    given cap: Int = [-10, -1]
+    when cap < 0
+    clip(value, cap) => value
+
+verify clip law saturation
+    given value: Int = [0, 1, 5, 100000000000000000000]
+    given gain: Int = [0, 1, 7]
+    given cap: Int = [0, 1, 5]
+    when Bool.and(gain >= 0, cap >= 0)
+    clip(clip(value, cap) + gain, cap) => clip(value + gain, cap)
+
+verify fact
+    fact({0 => 1, 2 => 1}, 0, 0) => {2 => 1}
+
+verify fact law written
+    given numbers: Map<Int, Int> = [{}, {0 => 1, 1 => 2}]
+    given at: Int = [0, 1, 2]
+    given value: Int = [0, 1, 3]
+    Numeric.get(fact(numbers, at, value), at) => value
+
+verify fact law other
+    given numbers: Map<Int, Int> = [{}, {0 => 1, 1 => 2}]
+    given at: Int = [0, 1, 2]
+    given other: Int = [0, 1, 2]
+    given value: Int = [0, 1, 3]
+    when at != other
+    Numeric.get(fact(numbers, at, value), other) => Numeric.get(numbers, other)
+
+verify choose law selected
+    given condition: Bool = [true, false]
+    given value: String = ["yes", "hidden"]
+    given rest: List<String> = [[], ["no"]]
+    when condition
+    choose(condition, value, rest) => List.prepend(value, rest)
+
+verify choose law omitted
+    given condition: Bool = [true, false]
+    given value: String = ["yes", "hidden"]
+    given rest: List<String> = [[], ["no"]]
+    when Bool.not(condition)
+    choose(condition, value, rest) => rest

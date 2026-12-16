@@ -1,0 +1,165 @@
+module AotWitness
+    intent = "Compile-time raw machine witnesses and independently executed numeric histories. Never linked into delivery."
+    exposes [machine, histories, samples]
+    depends [AotData, AotStore, Board, Machine, MemoryJson, Program, Relative]
+    effects [Disk.readText, Disk.writeText, Disk.makeDir, Console.print]
+
+fn machine(value: Machine.Machine) -> String
+    MemoryJson.object([("start", String.fromInt(value.start)), ("initial", AotStore.entries(Machine.begin(value).numbers)), ("events", AotData.strings(AotData.names(value.world.page.buttons, []))), ("caps", AotData.numbers(List.fromVector(value.world.page.caps))), ("resets", MemoryJson.array(resets(value.world.page.moves, []))), ("questions", MemoryJson.array(questions(value.world.page.asked, []))), ("rows", MemoryJson.array(rows(value, 0, [])))])
+
+fn resets(moves: List<Program.Move>, done: List<String>) -> List<String>
+    match moves
+        [] -> List.reverse(done)
+        [first, ..rest] -> resets(rest, List.prepend(AotData.numbers(first.resets), done))
+
+fn questions(all: List<Program.Asked>, done: List<String>) -> List<String>
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> questions(rest, List.prepend(MemoryJson.object([("who", MemoryJson.quote(first.who)), ("label", MemoryJson.quote(first.text))]), done))
+
+fn rows(value: Machine.Machine, at: Int, done: List<String>) -> List<String>
+    match Vector.get(value.world.spots, at)
+        Option.None -> List.reverse(done)
+        Option.Some(spot) -> rows(value, at + 1, List.prepend(MemoryJson.object([("lines", MemoryJson.array(lines(Machine.linesAt(value, at), []))), ("bounds", MemoryJson.array(bounds(Map.entries(Machine.boundsAt(value, at)), []))), ("answers", MemoryJson.array(answerRows(spot.answers, []))), ("steps", MemoryJson.array(steps(spot.steps, [])))]), done))
+
+fn lines(all: List<List<Machine.Cell>>, done: List<String>) -> List<String>
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> lines(rest, List.prepend(MemoryJson.array(cells(first, [])), done))
+
+fn cells(all: List<Machine.Cell>, done: List<String>) -> List<String>
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> cells(rest, List.prepend("[{first.sum},{first.part},{first.times}]", done))
+
+fn bounds(all: List<Tuple<Int, Relative.Bound>>, done: List<String>) -> List<String>
+    match all
+        [] -> List.reverse(done)
+        [(at, bound), ..rest] -> bounds(rest, List.prepend("[{at},{bound.threshold},{bound.ceiling}]", done))
+
+fn answerRows(all: List<List<Program.Said>>, done: List<String>) -> List<String>
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> answerRows(rest, List.prepend(MemoryJson.array(saidAll(first, [])), done))
+
+fn saidAll(all: List<Program.Said>, done: List<String>) -> List<String>
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> saidAll(rest, List.prepend(said(first), done))
+
+fn said(value: Program.Said) -> String
+    match value
+        Program.Said.Word(text) -> MemoryJson.array([MemoryJson.quote("word"), MemoryJson.quote(text)])
+        Program.Said.Count(parts, known) -> MemoryJson.array([MemoryJson.quote("count"), MemoryJson.array(terms(parts, [])), String.fromInt(known)])
+        Program.Said.Check(sign, parts, known) -> MemoryJson.array([MemoryJson.quote(sign), MemoryJson.array(terms(parts, [])), String.fromInt(known)])
+        Program.Said.All(more) -> MemoryJson.array([MemoryJson.quote("all"), MemoryJson.array(saidAll(more, []))])
+        Program.Said.Any(more) -> MemoryJson.array([MemoryJson.quote("any"), MemoryJson.array(saidAll(more, []))])
+        Program.Said.Carried(slot, fresh) -> MemoryJson.array([MemoryJson.quote("text"), String.fromInt(slot), MemoryJson.bool(fresh)])
+
+fn terms(all: List<Program.Part>, done: List<String>) -> List<String>
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> terms(rest, List.prepend(MemoryJson.array([thing(first.what), String.fromInt(first.times)]), done))
+
+fn thing(value: Program.Thing) -> String
+    match value
+        Program.Thing.Sum(at) -> MemoryJson.array([MemoryJson.quote("sum"), String.fromInt(at)])
+        Program.Thing.Number(at) -> MemoryJson.array([MemoryJson.quote("number"), String.fromInt(at)])
+        Program.Thing.Given(at) -> MemoryJson.array([MemoryJson.quote("given"), String.fromInt(at)])
+
+fn steps(all: List<Machine.Step>, done: List<String>) -> List<String>
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> steps(rest, List.prepend(MemoryJson.object([("event", String.fromInt(first.event)), ("target", String.fromInt(first.target)), ("limits", MemoryJson.array(saidAll(first.limits, []))), ("adds", MemoryJson.array(adds(first.adds, [])))]), done))
+
+fn adds(all: List<Machine.Add>, done: List<String>) -> List<String>
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> adds(rest, List.prepend(MemoryJson.array([String.fromInt(first.sum), said(first.amount)]), done))
+
+fn histories(source: String, events: String, out: String) -> Result<Unit, String>
+    ! [Disk.readText, Disk.writeText, Disk.makeDir, Console.print]
+    board = Board.open(Disk.readText(source)?, 200000)?
+    Disk.makeDir(out)?
+    writeHistories(board, String.split(Disk.readText(events)?, "\n"), out, 0)?
+    Console.print("Numeric reference histories written")
+    Result.Ok(Unit)
+
+fn writeHistories(board: Board.Board, stories: List<String>, out: String, index: Int) -> Result<Unit, String>
+    ! [Disk.writeText]
+    match stories
+        [] -> Result.Ok(Unit)
+        ["", ..rest] -> writeHistories(board, rest, out, index)
+        [first, ..rest] -> writtenHistory(board, rest, out, index, String.split(String.trim(first), " "))
+
+fn writtenHistory(board: Board.Board, rest: List<String>, out: String, index: Int, events: List<String>) -> Result<Unit, String>
+    ! [Disk.writeText]
+    memory = Board.begin(board)
+    trace = walk(board, memory, events, [snapshot(board, memory, -1, false)])?
+    Disk.writeText("{out}/trace-{index}.json", MemoryJson.array(trace))?
+    writeHistories(board, rest, out, index + 1)
+
+fn walk(board: Board.Board, memory: List<Machine.Memory>, events: List<String>, done: List<String>) -> Result<List<String>, String>
+    event = match events
+        [] -> -1
+        [first, .._] -> Int.fromString(first)?
+    next = Board.happen(board, memory, event, [])
+    match events
+        [] -> Result.Ok(List.reverse(done))
+        [_, ..rest] -> walk(board, next, rest, List.prepend(snapshot(board, next, event, Board.may(board, memory, event, [])), done))
+
+fn snapshot(board: Board.Board, memory: List<Machine.Memory>, event: Int, may: Bool) -> String
+    MemoryJson.object([("event", String.fromInt(event)), ("may", MemoryJson.bool(may)), ("state", MemoryJson.array(memories(memory, []))), ("answers", AotData.seen(Board.answers(board, memory)))])
+
+fn memories(all: List<Machine.Memory>, done: List<String>) -> List<String>
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> memories(rest, List.prepend(MemoryJson.array([String.fromInt(first.at), AotStore.entries(first.numbers)]), done))
+
+fn samples(source: String, out: String) -> Result<Unit, String>
+    ! [Disk.readText, Disk.writeText, Disk.makeDir, Console.print]
+    board = Board.open(Disk.readText(source)?, 200000)?
+    match board.parts
+        [part] -> writeSamples(part.machine, out, 0)
+        _ -> Result.Err("numeric sample witness requires one part")
+
+fn writeSamples(value: Machine.Machine, out: String, pattern: Int) -> Result<Unit, String>
+    ! [Disk.writeText, Disk.makeDir, Console.print]
+    match pattern >= 4
+        true -> Result.Ok(Unit)
+        false -> sampleFile(value, out, pattern)
+
+fn sampleFile(value: Machine.Machine, out: String, pattern: Int) -> Result<Unit, String>
+    ! [Disk.writeText, Disk.makeDir, Console.print]
+    Disk.makeDir(out)?
+    Disk.writeText("{out}/sample-{pattern}.json", MemoryJson.array(sampleRows(value, pattern, 0, [])))?
+    Console.print("Numeric finite sample {pattern} written")
+    writeSamples(value, out, pattern + 1)
+
+fn sampleRows(value: Machine.Machine, pattern: Int, at: Int, done: List<String>) -> List<String>
+    match Vector.get(value.world.spots, at)
+        Option.None -> List.reverse(done)
+        Option.Some(_) -> sampleRow(value, pattern, at, done, Machine.Memory.update(Machine.begin(value), at = at, numbers = Relative.pack(sampleValues(List.len(Machine.linesAt(value, at)), pattern, 0, []), Machine.boundsAt(value, at))))
+
+fn sampleValues(size: Int, pattern: Int, at: Int, done: List<Int>) -> List<Int>
+    match at >= size
+        true -> List.reverse(done)
+        false -> sampleValues(size, pattern, at + 1, List.prepend(sampleValue(pattern, at), done))
+
+fn sampleValue(pattern: Int, at: Int) -> Int
+    match pattern
+        0 -> 0
+        1 -> Int.mod(at, 4)
+        2 -> 20
+        _ -> 1000000000000 + at
+
+fn sampleRow(value: Machine.Machine, pattern: Int, at: Int, done: List<String>, memory: Machine.Memory) -> List<String>
+    sampleRows(value, pattern, at + 1, List.prepend(MemoryJson.object([("at", String.fromInt(at)), ("numbers", AotStore.entries(memory.numbers)), ("answers", AotData.seen(Machine.answers(value, memory))), ("attempts", MemoryJson.array(sampleEvents(value, memory, 0, [])))]), done))
+
+fn sampleEvents(value: Machine.Machine, memory: Machine.Memory, event: Int, done: List<String>) -> List<String>
+    match event >= List.len(value.world.page.buttons)
+        true -> List.reverse(done)
+        false -> sampleEvent(value, memory, event, done, Machine.happen(value, memory, event, []))
+
+fn sampleEvent(value: Machine.Machine, memory: Machine.Memory, event: Int, done: List<String>, next: Machine.Memory) -> List<String>
+    sampleEvents(value, memory, event + 1, List.prepend(MemoryJson.array([MemoryJson.bool(Machine.may(value, memory, event, [])), String.fromInt(next.at), AotStore.entries(next.numbers)]), done))

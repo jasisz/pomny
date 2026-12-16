@@ -1,0 +1,134 @@
+module AotMapped
+    intent = "Compile closed numeric maps into precomputed tables and ordinary numeric Aver functions."
+    exposes [Output, build]
+    depends [AotData, AotEmit, AotPlan, AotWitness, Board, Machine, MemoryJson, Program]
+    effects []
+
+record Output
+    source: String
+    metadata: String
+    reference: String
+
+record Codes
+    ids: Map<String, Int>
+    bodies: List<String>
+
+record Found
+    id: Int
+    codes: Codes
+
+record Built
+    targets: List<Int>
+    guards: List<Int>
+    updates: List<Int>
+    answers: List<Int>
+    guardCode: Codes
+    updateCode: Codes
+    answerCode: Codes
+
+fn empty() -> Codes
+    Codes(ids = {}, bodies = [])
+
+fn intern(body: String, codes: Codes) -> Found
+    match Map.get(codes.ids, body)
+        Option.Some(id) -> Found(id = id, codes = codes)
+        Option.None -> Found(id = Map.len(codes.ids), codes = Codes(ids = Map.set(codes.ids, body, Map.len(codes.ids)), bodies = List.prepend(body, codes.bodies)))
+
+fn build(source: String) -> Result<Output, String>
+    board = Board.open(source, 200000)?
+    match board.parts
+        [part] -> ready(part.machine)
+        _ -> Result.Err("numeric AOT currently requires one independent part")
+
+fn ready(machine: Machine.Machine) -> Result<Output, String>
+    AotPlan.supported(machine)?
+    built = rows(machine, 0, Built(targets = [], guards = [], updates = [], answers = [], guardCode = empty(), updateCode = empty(), answerCode = empty()))?
+    match Bool.or(Vector.len(machine.world.spots) >= 65535, Bool.or(Map.len(built.guardCode.ids) >= 65535, Bool.or(Map.len(built.updateCode.ids) >= 65535, Map.len(built.answerCode.ids) >= 65535)))
+        true -> Result.Err("numeric AOT exceeds its 16-bit table encoding")
+        false -> Result.Ok(Output(source = emitted(machine, built), metadata = metadata(machine, built), reference = AotWitness.machine(machine)))
+
+fn rows(machine: Machine.Machine, at: Int, built: Built) -> Result<Built, String>
+    match Vector.get(machine.world.spots, at)
+        Option.None -> Result.Ok(built)
+        Option.Some(spot) -> checkedRow(machine, at, spot, built)
+
+fn checkedRow(machine: Machine.Machine, at: Int, spot: Machine.Spot, built: Built) -> Result<Built, String>
+    AotPlan.layout(machine, at)?
+    steps = events(machine, at, spot.steps, 0, built)?
+    rows(machine, at + 1, questions(machine, at, spot.answers, steps)?)
+
+fn events(machine: Machine.Machine, at: Int, steps: List<Machine.Step>, event: Int, built: Built) -> Result<Built, String>
+    match event >= List.len(machine.world.page.buttons)
+        true -> Result.Ok(built)
+        false -> match find(steps, event)
+            Option.None -> events(machine, at, steps, event + 1, Built.update(built, targets = List.prepend(0, built.targets), guards = List.prepend(0, built.guards), updates = List.prepend(0, built.updates)))
+            Option.Some(step) -> transition(machine, at, steps, event, step, built)
+
+fn find(steps: List<Machine.Step>, event: Int) -> Option<Machine.Step>
+    match steps
+        [] -> Option.None
+        [first, ..rest] -> match first.event == event
+            true -> Option.Some(first)
+            false -> find(rest, event)
+
+fn transition(machine: Machine.Machine, at: Int, steps: List<Machine.Step>, event: Int, step: Machine.Step, built: Built) -> Result<Built, String>
+    guard = intern("    " + AotPlan.guard(step.limits, machine, at, false)?, built.guardCode)
+    update = intern(AotPlan.transition(machine, at, step)?, built.updateCode)
+    events(machine, at, steps, event + 1, Built.update(built, targets = List.prepend(step.target + 1, built.targets), guards = List.prepend(guard.id, built.guards), updates = List.prepend(update.id, built.updates), guardCode = guard.codes, updateCode = update.codes))
+
+fn questions(machine: Machine.Machine, at: Int, answers: List<List<Program.Said>>, built: Built) -> Result<Built, String>
+    match answers
+        [] -> Result.Ok(built)
+        [first, ..rest] -> question(machine, at, rest, built, intern("    " + AotPlan.answers(first, machine, at)?, built.answerCode))
+
+fn question(machine: Machine.Machine, at: Int, rest: List<List<Program.Said>>, built: Built, answer: Found) -> Result<Built, String>
+    questions(machine, at, rest, Built.update(built, answers = List.prepend(answer.id, built.answers), answerCode = answer.codes))
+
+fn emitted(machine: Machine.Machine, built: Built) -> String
+    size = Vector.len(machine.world.spots)
+    count = List.len(machine.world.page.buttons)
+    queries = List.len(machine.world.page.asked)
+    header = "module Compiled\n    intent = \"Generated closed numeric map; symbolic lowering checked at compilation.\"\n    exposes [State, Tables, load, start, state, part0, stored, withNumber, may, happen, answers, view, target, guardId, updateId, answerId]\n    depends [AotTables, AotStore, Numeric]\n    effects []\n\nrecord State\n    at: Int\n    numbers: Map<Int, Int>\n\nrecord Tables\n    next: Vector<Vector<Int>>\n    guards: Vector<Vector<Int>>\n    updates: Vector<Vector<Int>>\n    said: Vector<Vector<Int>>\n\nfn load() -> Tables\n    Tables(next = nextLoad(), guards = guardsLoad(), updates = updatesLoad(), said = saidLoad())\n\nfn start() -> State\n    State(at = {machine.start}, numbers = {AotPlan.initial(machine)})\n\nfn state(at: Int) -> State\n    State(at = at, numbers = \{\})\n\nfn withNumber(now: State, slot: Int, value: Int) -> State\n    State.update(now, numbers = Map.set(now.numbers, slot, value))\n\nfn part0(now: State) -> Int\n    now.at\n\nfn stored(now: State) -> String\n    AotStore.entries(now.numbers)\n\n"
+    tables = "fn target(tables: Tables, now: State, event: Int) -> Int\n    match Bool.or(event < 0, Bool.or(event >= {count}, Bool.or(now.at < 0, now.at >= {size})))\n        true -> -1\n        false -> AotTables.u16(tables.next, now.at * {count} + event) - 1\n\nfn guardId(tables: Tables, now: State, event: Int) -> Int\n    AotTables.u16(tables.guards, now.at * {count} + event)\n\nfn updateId(tables: Tables, now: State, event: Int) -> Int\n    AotTables.u16(tables.updates, now.at * {count} + event)\n\nfn answerId(tables: Tables, now: State, question: Int) -> Int\n    AotTables.u16(tables.said, now.at * {queries} + question)\n\n"
+    api = "fn may(tables: Tables, now: State, event: Int) -> Bool\n    match target(tables, now, event) < 0\n        true -> false\n        false -> guard(guardId(tables, now, event), now.numbers)\n\nfn happen(tables: Tables, now: State, event: Int) -> State\n    match may(tables, now, event)\n        false -> now\n        true -> State(at = target(tables, now, event), numbers = update(updateId(tables, now, event), now.numbers))\n\nfn answers(tables: Tables, now: State) -> List<AotTables.Seen>\n{answerLines(List.reverse(machine.world.page.asked), queries - 1, "[]", [])}\n\nfn view(tables: Tables, now: State) -> String\n    AotTables.view(answers(tables, now))\n\n"
+    include = "fn include(who: String, label: String, values: List<String>, rest: List<AotTables.Seen>) -> List<AotTables.Seen>\n    match values\n        [] -> rest\n        _ -> List.prepend(AotTables.Seen(who = who, label = label, answers = values), rest)\n\n"
+    header + tables + api + include + functions("guard", "Bool", "false", built.guardCode) + functions("update", "Map<Int, Int>", "numbers", built.updateCode) + functions("answer", "List<String>", "[]", built.answerCode) + table("next", built.targets) + table("guards", built.guards) + table("updates", built.updates) + table("said", built.answers)
+
+fn answerLines(asked: List<Program.Asked>, at: Int, previous: String, done: List<String>) -> String
+    match asked
+        [] -> String.join(List.reverse(List.prepend("    {previous}", done)), "\n")
+        [first, ..rest] -> answerLines(rest, at - 1, "a{at}", List.prepend("    a{at} = include({AotEmit.literal(first.who)}, {AotEmit.literal(first.text)}, answer(answerId(tables, now, {at}), now.numbers), {previous})", done))
+
+fn functions(name: String, result: String, default: String, codes: Codes) -> String
+    bodies = List.reverse(codes.bodies)
+    dispatch(name, result, default, bodies, 0, []) + definitions(name, result, bodies, 0, [])
+
+fn dispatch(name: String, result: String, default: String, bodies: List<String>, at: Int, done: List<String>) -> String
+    ? "Dispatchers are grouped into at most 32 cases, independent of program size."
+    match bodies
+        [] -> "fn {name}(id: Int, numbers: Map<Int, Int>) -> {result}\n    match Int.div(id, 32)\n{String.join(List.reverse(done), "\n")}\n        _ -> {default}\n\n"
+        _ -> dispatch(name, result, default, List.drop(bodies, 32), at + 1, List.prepend("        {at} -> {name}Group{at}(id, numbers)", done))
+
+fn definitions(name: String, result: String, bodies: List<String>, at: Int, done: List<String>) -> String
+    match bodies
+        [] -> String.join(List.reverse(done), "")
+        _ -> definitions(name, result, List.drop(bodies, 32), at + 32, List.prepend(group(name, result, List.take(bodies, 32), at), done))
+
+fn group(name: String, result: String, bodies: List<String>, at: Int) -> String
+    "fn {name}Group{Int.div(at, 32)}(id: Int, numbers: Map<Int, Int>) -> {result}\n    match id\n{String.join(cases(name, bodies, at, []), "\n")}\n        _ -> {name}{at}(numbers)\n\n" + bodiesAt(name, result, bodies, at, [])
+
+fn cases(name: String, bodies: List<String>, at: Int, done: List<String>) -> List<String>
+    match bodies
+        [] -> List.reverse(done)
+        [_, ..rest] -> cases(name, rest, at + 1, List.prepend("        {at} -> {name}{at}(numbers)", done))
+
+fn bodiesAt(name: String, result: String, bodies: List<String>, at: Int, done: List<String>) -> String
+    match bodies
+        [] -> String.join(List.reverse(done), "")
+        [first, ..rest] -> bodiesAt(name, result, rest, at + 1, List.prepend("fn {name}{at}(numbers: Map<Int, Int>) -> {result}\n{first}\n\n", done))
+
+fn table(name: String, reversed: List<Int>) -> String
+    AotEmit.table(name, AotEmit.pack(List.reverse(reversed), 65536, 3))
+
+fn metadata(machine: Machine.Machine, built: Built) -> String
+    MemoryJson.object([("format", "2"), ("mode", MemoryJson.quote("numeric")), ("events", AotData.strings(AotData.names(machine.world.page.buttons, []))), ("start", String.fromInt(machine.start)), ("situations", String.fromInt(Vector.len(machine.world.spots))), ("guardFunctions", String.fromInt(Map.len(built.guardCode.ids))), ("updateFunctions", String.fromInt(Map.len(built.updateCode.ids))), ("answerFunctions", String.fromInt(Map.len(built.answerCode.ids))), ("targets", AotData.numbers(List.reverse(built.targets))), ("guards", AotData.numbers(List.reverse(built.guards))), ("updates", AotData.numbers(List.reverse(built.updates))), ("answers", AotData.numbers(List.reverse(built.answers)))])

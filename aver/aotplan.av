@@ -1,0 +1,195 @@
+module AotPlan
+    intent = "Symbolic numeric lowering. Check coefficient identities over source sums, never sample numeric values."
+    exposes [read, guard, answers, transition, packing, initial, supported, layout, bounds]
+    depends [AotEmit, Machine, Numeric, Program, Relative]
+    effects []
+
+fn supported(machine: Machine.Machine) -> Result<Bool, String>
+    page = machine.world.page
+    match Bool.or(page.apart, Bool.or(page.own != [], Bool.or(page.carried != [], page.book.comers != [])))
+        true -> Result.Err("numeric AOT requires closed shared state without texts or entities")
+        false -> supportedMoves(page.buttons, page.moves)
+
+fn supportedMoves(buttons: List<Program.Button>, moves: List<Program.Move>) -> Result<Bool, String>
+    match buttons
+        [] -> Result.Ok(moves == [])
+        [button, ..rest] -> match moves
+            [] -> Result.Err("numeric AOT: button/move mismatch")
+            [move, ..others] -> match Bool.or(button.least != [], Bool.or(button.named, Bool.or(move.about, Bool.or(move.makes, Bool.or(move.side != 0, move.carries != [])))))
+                true -> Result.Err("numeric AOT requires argument-free shared events")
+                false -> supportedMoves(rest, others)
+
+fn source(parts: List<Program.Part>, done: Map<Int, Int>) -> Result<Map<Int, Int>, String>
+    match parts
+        [] -> Result.Ok(clean(done))
+        [first, ..rest] -> match first.what
+            Program.Thing.Sum(sum) -> source(rest, Map.set(done, sum, Numeric.get(done, sum) + first.times))
+            _ -> Result.Err("numeric AOT cannot lower entity counts or event arguments yet")
+
+fn cells(line: List<Machine.Cell>, scale: Int, done: Map<Int, Int>) -> Result<Map<Int, Int>, String>
+    match line
+        [] -> Result.Ok(clean(done))
+        [first, ..rest] -> match first.part == 0
+            false -> Result.Err("numeric AOT cannot lower separate participants")
+            true -> cells(rest, scale, Map.set(done, first.sum, Numeric.get(done, first.sum) + scale * first.times))
+
+fn clean(all: Map<Int, Int>) -> Map<Int, Int>
+    nonzero(Map.entries(all), {})
+
+fn nonzero(all: List<Tuple<Int, Int>>, done: Map<Int, Int>) -> Map<Int, Int>
+    match all
+        [] -> done
+        [(key, value), ..rest] -> nonzero(rest, Numeric.put(done, key, value))
+
+fn coefficients(wanted: Map<Int, Int>, lines: List<List<Machine.Cell>>, at: Int, done: List<Tuple<Int, Int>>, rebuilt: Map<Int, Int>) -> Result<List<Tuple<Int, Int>>, String>
+    ? "The independent check expands every proposed old-slot coefficient back to raw sums. Equality is a polynomial identity for all valuations."
+    match lines
+        [] -> match clean(rebuilt) == clean(wanted)
+            true -> Result.Ok(List.reverse(done))
+            false -> Result.Err("numeric AOT: symbolic basis reconstruction failed")
+        [[], ..rest] -> coefficients(wanted, rest, at + 1, done, rebuilt)
+        [[lead, ..tail], ..rest] -> match lead.times == 0
+            true -> Result.Err("numeric AOT: zero basis pivot")
+            false -> match Result.withDefault(Int.mod(Numeric.get(wanted, lead.sum), lead.times), 1) == 0
+                false -> Result.Err("numeric AOT: fractional basis coefficients are not yet supported")
+                true -> coefficient(wanted, rest, at, done, rebuilt, List.prepend(lead, tail), Result.withDefault(Int.div(Numeric.get(wanted, lead.sum), lead.times), 0))
+
+fn coefficient(wanted: Map<Int, Int>, rest: List<List<Machine.Cell>>, at: Int, done: List<Tuple<Int, Int>>, rebuilt: Map<Int, Int>, line: List<Machine.Cell>, times: Int) -> Result<List<Tuple<Int, Int>>, String>
+    match times == 0
+        true -> coefficients(wanted, rest, at + 1, done, rebuilt)
+        false -> coefficients(wanted, rest, at + 1, List.prepend((at, times), done), cells(line, times, rebuilt)?)
+
+fn readSlot(at: Int, limits: Map<Int, Relative.Bound>) -> String
+    match Map.get(limits, at)
+        Option.None -> "Numeric.get(numbers, {at})"
+        Option.Some(bound) -> "AotStore.read(numbers, {at}, {bound.threshold}, {bound.ceiling})"
+
+fn expression(terms: List<Tuple<Int, Int>>, limits: Map<Int, Relative.Bound>, done: List<String>) -> String
+    match terms
+        [] -> match done
+            [] -> "0"
+            _ -> String.join(List.reverse(done), " + ")
+        [(at, times), ..rest] -> match times
+            1 -> expression(rest, limits, List.prepend(readSlot(at, limits), done))
+            _ -> expression(rest, limits, List.prepend("({times} * {readSlot(at, limits)})", done))
+
+fn linear(wanted: Map<Int, Int>, machine: Machine.Machine, at: Int) -> Result<String, String>
+    terms = coefficients(wanted, Machine.linesAt(machine, at), 0, [], {})?
+    Result.Ok(expression(terms, Machine.boundsAt(machine, at), []))
+
+fn read(parts: List<Program.Part>, known: Int, machine: Machine.Machine, at: Int) -> Result<String, String>
+    body = linear(source(parts, {})?, machine, at)?
+    Result.Ok("({known} + {body})")
+
+fn guard(said: List<Program.Said>, machine: Machine.Machine, at: Int, any: Bool) -> Result<String, String>
+    combine(said, machine, at, any, [])
+
+fn combine(said: List<Program.Said>, machine: Machine.Machine, at: Int, any: Bool, done: List<String>) -> Result<String, String>
+    match said
+        [] -> Result.Ok(join(List.reverse(done), any))
+        [first, ..rest] -> combine(rest, machine, at, any, List.prepend(check(first, machine, at)?, done))
+
+fn join(all: List<String>, any: Bool) -> String
+    match all
+        [] -> match any
+            true -> "false"
+            false -> "true"
+        [one] -> one
+        [first, ..rest] -> match any
+            true -> "Bool.or({first}, {join(rest, any)})"
+            false -> "Bool.and({first}, {join(rest, any)})"
+
+fn check(said: Program.Said, machine: Machine.Machine, at: Int) -> Result<String, String>
+    match said
+        Program.Said.Check(sign, parts, known) -> match List.contains(["<", "<=", ">", ">=", "==", "!="], sign)
+            false -> Result.Err("numeric AOT: unsupported comparison {sign}")
+            true -> Result.Ok("{read(parts, known, machine, at)?} {sign} 0")
+        Program.Said.All(more) -> guard(more, machine, at, false)
+        Program.Said.Any(more) -> guard(more, machine, at, true)
+        _ -> Result.Ok("true")
+
+fn answers(said: List<Program.Said>, machine: Machine.Machine, at: Int) -> Result<String, String>
+    allAnswers(said, machine, at, [])
+
+fn allAnswers(said: List<Program.Said>, machine: Machine.Machine, at: Int, done: List<String>) -> Result<String, String>
+    match said
+        [] -> Result.Ok("AotStore.unique([{String.join(List.reverse(done), ", ")}])")
+        [first, ..rest] -> allAnswers(rest, machine, at, List.prepend(answer(first, machine, at)?, done))
+
+fn answer(said: Program.Said, machine: Machine.Machine, at: Int) -> Result<String, String>
+    match said
+        Program.Said.Word(text) -> Result.Ok(AotEmit.literal(text))
+        Program.Said.Count(parts, known) -> Result.Ok("String.fromInt({read(parts, known, machine, at)?})")
+        Program.Said.Carried(_, _) -> Result.Err("numeric AOT cannot lower texts yet")
+        _ -> Result.Ok("AotStore.yesNo({check(said, machine, at)?})")
+
+fn reset(line: List<Machine.Cell>, resets: List<Int>, done: List<Machine.Cell>) -> List<Machine.Cell>
+    match line
+        [] -> List.reverse(done)
+        [first, ..rest] -> match List.contains(resets, first.sum)
+            true -> reset(rest, resets, done)
+            false -> reset(rest, resets, List.prepend(first, done))
+
+fn gained(adds: List<Machine.Add>, line: Map<Int, Int>, done: Int) -> Result<Int, String>
+    match adds
+        [] -> Result.Ok(done)
+        [first, ..rest] -> match first.amount
+            Program.Said.Word(text) -> gained(rest, line, done + Numeric.get(line, first.sum) * Int.fromString(text)?)
+            Program.Said.Count([], value) -> gained(rest, line, done + Numeric.get(line, first.sum) * value)
+            _ -> Result.Err("numeric AOT requires constant lowered increments")
+
+fn transition(machine: Machine.Machine, at: Int, step: Machine.Step) -> Result<String, String>
+    move = Option.withDefault(Vector.get(machine.world.moves, step.event), Program.Move(side = 0, limits = [], gains = [], resets = [], makes = false, about = false, carries = []))
+    values = updates(Machine.linesAt(machine, step.target), machine, at, step, move.resets, 0, [])?
+    Result.Ok(String.join(values, "\n") + "\n" + packing(machine, step.target))
+
+fn updates(lines: List<List<Machine.Cell>>, machine: Machine.Machine, at: Int, step: Machine.Step, resets: List<Int>, index: Int, done: List<String>) -> Result<List<String>, String>
+    ? "All v-slots are computed from the old numbers before any sparse packing. Resets remove old terms before adding event gains."
+    match lines
+        [] -> Result.Ok(List.reverse(done))
+        [line, ..rest] -> updates(rest, machine, at, step, resets, index + 1, List.prepend("    v{index} = AotStore.clip(({linear(cells(reset(line, resets, []), 1, {})?, machine, at)?}) + {gained(step.adds, cells(line, 1, {})?, 0)?}, {Machine.capLine(line, machine.world.page.caps)})", done))
+
+fn packing(machine: Machine.Machine, at: Int) -> String
+    packed(Machine.linesAt(machine, at), Machine.boundsAt(machine, at), 0, "\{\}", [])
+
+fn packed(lines: List<List<Machine.Cell>>, limits: Map<Int, Relative.Bound>, index: Int, previous: String, done: List<String>) -> String
+    match lines
+        [] -> String.join(List.reverse(List.prepend("    {previous}", done)), "\n")
+        [_, ..rest] -> match Map.get(limits, index)
+            Option.None -> packed(rest, limits, index + 1, "n{index}", List.prepend("    n{index} = Numeric.put({previous}, {index}, v{index})", done))
+            Option.Some(bound) -> packed(rest, limits, index + 1, "n{index}", List.prepend("    n{index} = AotStore.relative({previous}, {index}, v{index}, v{bound.threshold}, {bound.ceiling})", done))
+
+fn initial(machine: Machine.Machine) -> String
+    ? "Use the reference's actual initial sparse map, including explicit relative zeros."
+    "\{{String.join(initialEntries(Map.entries(Machine.begin(machine).numbers), []), ", ")}\}"
+
+fn initialEntries(all: List<Tuple<Int, Int>>, done: List<String>) -> List<String>
+    match all
+        [] -> List.reverse(done)
+        [(key, value), ..rest] -> initialEntries(rest, List.prepend("{key} => {value}", done))
+
+fn layout(machine: Machine.Machine, at: Int) -> Result<Bool, String>
+    ? "Reject nonlinear defaults, threshold chains and invalid slots before emitting code."
+    bounds(Map.entries(Machine.boundsAt(machine, at)), Machine.boundsAt(machine, at), List.len(Machine.linesAt(machine, at)))
+
+fn bounds(left: List<Tuple<Int, Relative.Bound>>, all: Map<Int, Relative.Bound>, size: Int) -> Result<Bool, String>
+    match left
+        [] -> Result.Ok(true)
+        [(slot, bound), ..rest] -> match Bool.or(slot < 0, Bool.or(slot >= size, Bool.or(bound.threshold < 0, Bool.or(bound.threshold >= size, Map.has(all, bound.threshold)))))
+            true -> Result.Err("numeric AOT: relative defaults require a valid exact threshold slot")
+            false -> bounds(rest, all, size)
+
+verify coefficients
+    coefficients({0 => 1, 1 => 1}, [[Machine.Cell(sum = 0, part = 0, times = 1), Machine.Cell(sum = 1, part = 0, times = 1)]], 0, [], {}) => Result.Ok([(0, 1)])
+    coefficients({0 => 1}, [[Machine.Cell(sum = 0, part = 0, times = 1), Machine.Cell(sum = 1, part = 0, times = 1)]], 0, [], {}) => Result.Err("numeric AOT: symbolic basis reconstruction failed")
+    coefficients({0 => 1}, [[Machine.Cell(sum = 0, part = 0, times = 2)]], 0, [], {}) => Result.Err("numeric AOT: fractional basis coefficients are not yet supported")
+
+verify reset
+    reset([Machine.Cell(sum = 0, part = 0, times = 1), Machine.Cell(sum = 1, part = 0, times = 1)], [0], []) => [Machine.Cell(sum = 1, part = 0, times = 1)]
+
+verify bounds
+    bounds([(0, Relative.Bound(threshold = 1, ceiling = 2))], {0 => Relative.Bound(threshold = 1, ceiling = 2)}, 2) => Result.Ok(true)
+    bounds([(0, Relative.Bound(threshold = 0, ceiling = 2))], {0 => Relative.Bound(threshold = 0, ceiling = 2)}, 1) => Result.Err("numeric AOT: relative defaults require a valid exact threshold slot")
+
+verify packing
+    packing(Machine.none(), 0) => "    \{\}"

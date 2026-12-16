@@ -1,0 +1,100 @@
+module AotTrialWitness
+    intent = "Reference-only Trial baseline: compare Company flight with the independent history judge and record scope memory. No AOT Trial runtime is emitted."
+    exposes [main]
+    depends [AotData, Company, Grammar, Hunt, Judge, MemoryJson, Program, Reader, Room, Web]
+    effects [Args.get, Console.print, Disk.readText, Disk.writeText]
+
+fn main() -> Result<Unit, String>
+    ! [Args.get, Console.print, Disk.readText, Disk.writeText]
+    match Args.get()
+        [source, cases, prefix] -> run(Disk.readText(source)?, Disk.readText(cases)?, prefix)
+        _ -> Result.Err("aottrialwitness SOURCE CASES OUTPUT_PREFIX")
+
+fn cast() -> List<Grammar.Kind>
+    [Grammar.Kind(name = "P", values = ["Ola", "Jan", "Ewa"], least = Option.None), Grammar.Kind(name = "D", values = ["Adam", "Beata", "Celina"], least = Option.None)]
+
+fn names() -> List<String>
+    ["Ola", "Jan", "Ewa", "Adam", "Beata", "Celina"]
+
+fn run(source: String, cases: String, prefix: String) -> Result<Unit, String>
+    ! [Console.print, Disk.writeText]
+    game = Web.flying(source, 0)
+    require(game.why == "", game.why)?
+    world = Judge.world(Reader.readByName(source, cast())?, 4)
+    now = Web.start(game)
+    compare(game, now, world, [], "initial")?
+    trace = walk(game, now, world, [], String.split(cases, "\n"), [snapshot(game, now, "initial", false)])?
+    Disk.writeText(prefix + "-trace.json", MemoryJson.array(trace))?
+    Disk.writeText(prefix + "-scopes.json", MemoryJson.array(List.prepend(scope([], Room.board(game.board.board).page), scopes(game.board.views))))?
+    Console.print("Trial reference baseline: {List.len(trace) - 1} attempts agree")
+    Result.Ok(Unit)
+
+fn require(ok: Bool, why: String) -> Result<Bool, String>
+    match ok
+        true -> Result.Ok(true)
+        false -> Result.Err(why)
+
+fn items(text: String) -> List<String>
+    match text
+        "" -> []
+        _ -> String.split(text, "|")
+
+verify items
+    items("") => []
+    items("a|b") => ["a", "b"]
+
+fn walk(game: Web.Game, now: Company.Now, world: Judge.World, known: List<String>, rows: List<String>, done: List<String>) -> Result<List<String>, String>
+    match rows
+        [] -> Result.Ok(List.reverse(done))
+        ["", ..rest] -> walk(game, now, world, known, rest, done)
+        [row, ..rest] -> match String.split(row, "\t")
+            [label, button, args, event, values, came] -> attempt(game, now, world, known, rest, done, label, button, items(args), Judge.Fact(name = event, values = items(values), thing = "", who = ""), items(came))
+            _ -> Result.Err("bad Trial fixture row: " + row)
+
+fn attempt(game: Web.Game, now: Company.Now, world: Judge.World, known: List<String>, rest: List<String>, done: List<String>, label: String, button: String, args: List<String>, fact: Judge.Fact, came: List<String>) -> Result<List<String>, String>
+    event = Company.eventAt(game.board.page.buttons, button, 0)
+    require(event >= 0, "unknown fixture button: " + button)?
+    may = Company.may(game.board, now, event, args)
+    require(may == Judge.may(world, fact), "permission mismatch: " + label)?
+    next = Company.happen(game.board, now, event, args)
+    require(Bool.or(may, next == now), "refused event changed memory: " + label)?
+    nextWorld = match may
+        true -> Judge.add(world, fact)
+        false -> world
+    nextKnown = match may
+        true -> List.concat(known, came)
+        false -> known
+    compare(game, next, nextWorld, nextKnown, label)?
+    walk(game, next, nextWorld, nextKnown, rest, List.prepend(snapshot(game, next, label, may), done))
+
+fn compare(game: Web.Game, now: Company.Now, world: Judge.World, known: List<String>, label: String) -> Result<Bool, String>
+    difference = Hunt.differ(Web.answers(game, now), visible(Judge.answers(world), known))
+    require(difference == "", label + ": " + difference)
+
+fn visible(all: List<Judge.Heard>, known: List<String>) -> List<Judge.Heard>
+    ? "The finite-name judge knows the whole fixture cast from the start; suppress only questions naming someone not yet created."
+    match all
+        [] -> []
+        [first, ..rest] -> match absent(first.who + " " + first.label, names(), known)
+            true -> visible(rest, known)
+            false -> List.prepend(first, visible(rest, known))
+
+fn absent(text: String, all: List<String>, known: List<String>) -> Bool
+    match all
+        [] -> false
+        [first, ..rest] -> Bool.or(Bool.and(Bool.not(List.contains(known, first)), String.contains(text, first)), absent(text, rest, known))
+
+verify absent
+    absent("doses(Ola)", names(), []) => true
+    absent("doses(Ola)", names(), ["Ola"]) => false
+
+fn snapshot(game: Web.Game, now: Company.Now, label: String, may: Bool) -> String
+    MemoryJson.object([("event", MemoryJson.quote(label)), ("may", MemoryJson.bool(may)), ("answers", AotData.seen(Web.answers(game, now))), ("saved", MemoryJson.quote(Web.kept(game, now))), ("memory", Web.memorySnapshot(game, now))])
+
+fn scopes(all: List<Company.View>) -> List<String>
+    match all
+        [] -> []
+        [first, ..rest] -> List.prepend(scope(first.kinds, Room.board(first.board).page), scopes(rest))
+
+fn scope(kinds: List<String>, page: Program.Page) -> String
+    MemoryJson.object([("kinds", AotData.strings(kinds)), ("facts", String.fromInt(page.program.places)), ("sums", String.fromInt(page.sums)), ("texts", String.fromInt(List.len(page.carried))), ("events", String.fromInt(List.len(page.buttons))), ("questions", String.fromInt(List.len(page.asked)))])

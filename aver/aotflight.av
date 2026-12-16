@@ -1,0 +1,177 @@
+module AotFlight
+    intent = "Compile closed flight facts and acyclic Boolean expressions directly to Aver, without deriving a map."
+    exposes [build, word, Pool, Named]
+    depends [AotData, AotEmit, AotFlightWitness, AotMapped, Apart, Lives, MemoryJson, Program]
+    effects []
+
+record Pool
+    ids: Map<String, Int>
+    bodies: List<String>
+
+record Named
+    id: Int
+    pool: Pool
+
+record Built
+    pool: Pool
+    guards: List<Int>
+    writes: List<String>
+    answers: List<String>
+
+fn intern(body: String, pool: Pool) -> Named
+    match Map.get(pool.ids, body)
+        Option.Some(id) -> Named(id = id, pool = pool)
+        Option.None -> Named(id = Map.len(pool.ids), pool = Pool(ids = Map.set(pool.ids, body, Map.len(pool.ids)), bodies = List.prepend(body, pool.bodies)))
+
+fn word(value: Lives.Word, lines: Vector<Lives.Word>, visiting: List<Int>, size: Int, pool: Pool) -> Result<Named, String>
+    ? "Inline acyclic named definitions into a shared expression DAG. A cycle needs a separate fixed-point lowering."
+    match value
+        Lives.Word.Is(place, wanted) -> match Bool.or(place < 0, place >= size)
+            true -> Result.Ok(intern(MemoryJson.bool(wanted == 0), pool))
+            false -> Result.Ok(intern("Numeric.get(facts, {place}) == {wanted}", pool))
+        Lives.Word.Known(so) -> Result.Ok(intern(MemoryJson.bool(so), pool))
+        Lives.Word.Not(inner) -> negated(word(inner, lines, visiting, size, pool)?)
+        Lives.Word.And(one, two) -> second(one, two, "and", lines, visiting, size, pool)
+        Lives.Word.Or(one, two) -> second(one, two, "or", lines, visiting, size, pool)
+        Lives.Word.Surely(inner) -> word(inner, lines, visiting, size, pool)
+        Lives.Word.Maybe(inner) -> word(inner, lines, visiting, size, pool)
+        Lives.Word.Fix(root, fixed, _) -> line(root, fixed, [], size, pool)
+        Lives.Word.Line(index) -> line(index, lines, visiting, size, pool)
+
+fn line(index: Int, lines: Vector<Lives.Word>, visiting: List<Int>, size: Int, pool: Pool) -> Result<Named, String>
+    match List.contains(visiting, index)
+        true -> Result.Err("flight AOT: recursive word requires fixed-point compilation")
+        false -> match Vector.get(lines, index)
+            Option.None -> Result.Err("flight AOT: missing word definition")
+            Option.Some(value) -> word(value, lines, List.prepend(index, visiting), size, pool)
+
+fn negated(inner: Named) -> Result<Named, String>
+    Result.Ok(intern("Bool.not(w{inner.id}(facts))", inner.pool))
+
+fn second(one: Lives.Word, two: Lives.Word, operation: String, lines: Vector<Lives.Word>, visiting: List<Int>, size: Int, pool: Pool) -> Result<Named, String>
+    first = word(one, lines, visiting, size, pool)?
+    next = word(two, lines, visiting, size, first.pool)?
+    Result.Ok(intern("Bool.{operation}(w{first.id}(facts), w{next.id}(facts))", next.pool))
+
+fn build(source: String) -> Result<AotMapped.Output, String>
+    page = Program.make(source)?
+    supported(page)?
+    events = acts(page.program.acts, page.program.places, Built(pool = Pool(ids = {}, bodies = []), guards = [], writes = [], answers = []))?
+    all = questions(page.asked, page.program.asked, page.program.places, events)?
+    Result.Ok(AotMapped.Output(source = emitted(page, all), metadata = metadata(page, all), reference = AotFlightWitness.reference(page)?))
+
+fn supported(page: Program.Page) -> Result<Bool, String>
+    match Bool.or(page.sums != 0, Bool.or(page.apart, Bool.or(page.carried != [], Bool.or(page.book.thing != "", page.book.comers != []))))
+        true -> Result.Err("flight AOT currently requires closed Boolean facts without numbers, texts, entities or apart")
+        false -> match page.aheads != []
+            true -> Result.Err("flight AOT: future queries require reachability compilation")
+            false -> buttons(page.buttons, page.moves)
+
+fn buttons(all: List<Program.Button>, moves: List<Program.Move>) -> Result<Bool, String>
+    match all
+        [] -> Result.Ok(true)
+        [first, ..rest] -> match moves
+            [] -> Result.Err("flight AOT: missing move")
+            [move, ..others] -> match Bool.or(first.least != [], Bool.or(first.named, Bool.or(move.about, Bool.or(move.makes, move.side != 0))))
+                true -> Result.Err("flight AOT requires argument-free shared events")
+                false -> buttons(rest, others)
+
+fn acts(all: List<Lives.Act>, size: Int, built: Built) -> Result<Built, String>
+    match all
+        [] -> Result.Ok(built)
+        [first, ..rest] -> match first.who
+            Lives.Who.Person(_) -> Result.Err("flight AOT cannot compile separate participants")
+            Lives.Who.Together -> act(rest, size, built, first, word(first.needs, Vector.fromList([]), [], size, built.pool)?)
+
+fn act(rest: List<Lives.Act>, size: Int, built: Built, value: Lives.Act, guard: Named) -> Result<Built, String>
+    acts(rest, size, Built.update(built, pool = guard.pool, guards = List.prepend(guard.id, built.guards), writes = List.prepend(writes(value.writes, size, 0, "facts", [])?, built.writes)))
+
+fn writes(all: List<Apart.Write>, size: Int, index: Int, previous: String, done: List<String>) -> Result<String, String>
+    match all
+        [] -> Result.Ok(String.join(List.reverse(List.prepend("    {previous}", done)), "\n"))
+        [first, ..rest] -> match Bool.or(first.place < 0, first.place >= size)
+            true -> Result.Err("flight AOT: write outside the fact layout")
+            false -> writes(rest, size, index + 1, "f{index}", List.prepend("    f{index} = AotStore.fact({previous}, {first.place}, {first.value})", done))
+
+fn questions(all: List<Program.Asked>, selectors: List<Lives.Question>, size: Int, built: Built) -> Result<Built, String>
+    match all
+        [] -> Result.Ok(built)
+        [first, ..rest] -> match Bool.or(first.side != 0, Bool.or(first.about, Bool.or(first.closes, first.ahead != [])))
+            true -> Result.Err("flight AOT requires shared questions without future queries or closing predicates")
+            false -> question(rest, first.answers, selectors, size, built)
+
+fn question(rest: List<Program.Asked>, all: List<Program.Said>, selectors: List<Lives.Question>, size: Int, built: Built) -> Result<Built, String>
+    match all
+        [Program.Said.Word(text)] -> questions(rest, selectors, size, Built.update(built, answers = List.prepend("    [{AotEmit.literal(text)}]", built.answers)))
+        [_] -> Result.Err("flight AOT requires literal answer alternatives")
+        _ -> alternatives(all, List.take(selectors, List.len(all)), size, built, [], rest, List.drop(selectors, List.len(all)))
+
+fn alternatives(all: List<Program.Said>, selectors: List<Lives.Question>, size: Int, built: Built, values: List<Tuple<Int, String>>, rest: List<Program.Asked>, remaining: List<Lives.Question>) -> Result<Built, String>
+    match all
+        [] -> questions(rest, remaining, size, Built.update(built, answers = List.prepend(answerBody(values, 0, "[]", []), built.answers)))
+        [Program.Said.Word(text), ..tail] -> match selectors
+            [] -> Result.Err("flight AOT: missing answer selector")
+            [selector, ..others] -> alternative(tail, others, size, built, values, rest, remaining, text, word(selector.word, Vector.fromList([]), [], size, built.pool)?)
+        _ -> Result.Err("flight AOT requires literal answer alternatives")
+
+fn alternative(tail: List<Program.Said>, others: List<Lives.Question>, size: Int, built: Built, values: List<Tuple<Int, String>>, rest: List<Program.Asked>, remaining: List<Lives.Question>, text: String, selector: Named) -> Result<Built, String>
+    alternatives(tail, others, size, Built.update(built, pool = selector.pool), List.prepend((selector.id, text), values), rest, remaining)
+
+fn answerBody(values: List<Tuple<Int, String>>, at: Int, previous: String, done: List<String>) -> String
+    match values
+        [] -> String.join(List.reverse(List.prepend("    AotStore.unique({previous})", done)), "\n")
+        [(id, value), ..rest] -> answerBody(rest, at + 1, "a{at}", List.prepend("    a{at} = AotStore.choose(w{id}(facts), {AotEmit.literal(value)}, {previous})", done))
+
+fn emitted(page: Program.Page, built: Built) -> String
+    header = "module Compiled\n    intent = \"Generated flight functions; no situation graph or rule interpreter.\"\n    exposes [State, load, start, state, withNumber, part0, stored, may, happen, answers, view]\n    depends [AotStore, AotTables, Numeric]\n    effects []\n\nrecord State\n    facts: Map<Int, Int>\n\nfn load() -> Int\n    0\n\nfn start() -> State\n    State(facts = \{\})\n\nfn state(unused: Int) -> State\n    start()\n\nfn withNumber(now: State, slot: Int, value: Int) -> State\n    State(facts = AotStore.fact(now.facts, slot, value))\n\nfn part0(now: State) -> Int\n    0\n\nfn stored(now: State) -> String\n    AotStore.entries(now.facts)\n\nfn may(tables: Int, now: State, event: Int) -> Bool\n    permit(event, now.facts)\n\nfn happen(tables: Int, now: State, event: Int) -> State\n    match may(tables, now, event)\n        false -> now\n        true -> State(facts = changed(event, now.facts))\n\nfn answers(tables: Int, now: State) -> List<AotTables.Seen>\n{answerLines(List.reverse(page.asked), List.len(page.asked) - 1, "[]", [])}\n\nfn view(tables: Int, now: State) -> String\n    AotTables.view(answers(tables, now))\n\nfn include(who: String, label: String, values: List<String>, rest: List<AotTables.Seen>) -> List<AotTables.Seen>\n    match values\n        [] -> rest\n        _ -> List.prepend(AotTables.Seen(who = who, label = label, answers = values), rest)\n\n"
+    header + definitions("w", "Bool", List.reverse(built.pool.bodies), 0, true, []) + definitions("q", "List<String>", List.reverse(built.answers), 0, false, []) + definitions("change", "Map<Int, Int>", List.reverse(built.writes), 0, false, []) + dispatch("permit", "Bool", "false", guardCalls(List.reverse(built.guards), [])) + dispatch("changed", "Map<Int, Int>", "facts", changeCalls(List.reverse(built.writes), 0, []))
+
+fn answerLines(all: List<Program.Asked>, at: Int, previous: String, done: List<String>) -> String
+    match all
+        [] -> String.join(List.reverse(List.prepend("    {previous}", done)), "\n")
+        [first, ..rest] -> answerLines(rest, at - 1, "a{at}", List.prepend("    a{at} = include({AotEmit.literal(first.who)}, {AotEmit.literal(first.text)}, q{at}(now.facts), {previous})", done))
+
+fn definitions(name: String, result: String, bodies: List<String>, at: Int, indent: Bool, done: List<String>) -> String
+    match bodies
+        [] -> String.join(List.reverse(done), "")
+        [first, ..rest] -> definitions(name, result, rest, at + 1, indent, List.prepend("fn {name}{at}(facts: Map<Int, Int>) -> {result}\n{indented(first, indent)}\n\n", done))
+
+fn indented(body: String, needed: Bool) -> String
+    match needed
+        true -> "    {body}"
+        false -> body
+
+fn guardCalls(ids: List<Int>, done: List<String>) -> List<String>
+    match ids
+        [] -> List.reverse(done)
+        [first, ..rest] -> guardCalls(rest, List.prepend("w{first}(facts)", done))
+
+fn changeCalls(bodies: List<String>, at: Int, done: List<String>) -> List<String>
+    match bodies
+        [] -> List.reverse(done)
+        [_, ..rest] -> changeCalls(rest, at + 1, List.prepend("change{at}(facts)", done))
+
+fn dispatch(name: String, result: String, default: String, calls: List<String>) -> String
+    groups(name, result, default, calls, 0, [], [])
+
+fn groups(name: String, result: String, default: String, calls: List<String>, at: Int, outer: List<String>, sources: List<String>) -> String
+    match calls
+        [] -> "fn {name}(event: Int, facts: Map<Int, Int>) -> {result}\n    match Int.div(event, 32)\n{String.join(List.reverse(outer), "\n")}\n        _ -> {default}\n\n" + String.join(List.reverse(sources), "")
+        _ -> groups(name, result, default, List.drop(calls, 32), at + 32, List.prepend("        {Int.div(at, 32)} -> {name}Group{Int.div(at, 32)}(event, facts)", outer), List.prepend("fn {name}Group{Int.div(at, 32)}(event: Int, facts: Map<Int, Int>) -> {result}\n    match event\n{String.join(cases(List.take(calls, 32), at, []), "\n")}\n        _ -> {default}\n\n", sources))
+
+fn cases(calls: List<String>, at: Int, done: List<String>) -> List<String>
+    match calls
+        [] -> List.reverse(done)
+        [first, ..rest] -> cases(rest, at + 1, List.prepend("        {at} -> {first}", done))
+
+fn metadata(page: Program.Page, built: Built) -> String
+    MemoryJson.object([("format", "2"), ("mode", MemoryJson.quote("flight")), ("events", AotData.strings(AotData.names(page.buttons, []))), ("start", "0"), ("initial", "[]"), ("situations", "0"), ("facts", String.fromInt(page.program.places)), ("wordFunctions", String.fromInt(Map.len(built.pool.ids))), ("guards", AotData.numbers(List.reverse(built.guards))), ("questions", MemoryJson.array(labels(page.asked, [])))])
+
+fn labels(all: List<Program.Asked>, done: List<String>) -> List<String>
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> labels(rest, List.prepend(MemoryJson.object([("who", MemoryJson.quote(first.who)), ("label", MemoryJson.quote(first.text))]), done))
+
+verify word
+    word(Lives.Word.Fix(0, Vector.fromList([Lives.Word.Line(0)]), false), Vector.fromList([]), [], 1, Pool(ids = {}, bodies = [])) => Result.Err("flight AOT: recursive word requires fixed-point compilation")
+    word(Lives.Word.Is(-1, 1), Vector.fromList([]), [], 1, Pool(ids = {}, bodies = [])) => Result.Ok(Named(id = 0, pool = Pool(ids = {"false" => 0}, bodies = ["false"])))
