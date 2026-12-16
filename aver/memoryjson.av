@@ -1,0 +1,75 @@
+module MemoryJson
+    intent = "Small, lossless JSON for the read-only memory snapshot. Integers travel as decimal strings."
+    exposes [quote, number, array, object, bool]
+    depends []
+    effects []
+
+fn quote(value: String) -> String
+    ? "Escape every JSON control character, walking the text with a tail call."
+    "\"" + String.join(List.reverse(escaped(String.chars(value), [])), "") + "\""
+
+verify quote
+    quote("a\n\t\r\"\\") => "\"a\\n\\t\\r\\\"\\\\\""
+    quote("żółw 🐢") => "\"żółw 🐢\""
+    quote(Option.withDefault(String.fromCodePoint(0), "")) => "\"\\u0000\""
+    quote(Option.withDefault(String.fromCodePoint(31), "")) => "\"\\u001f\""
+
+fn escaped(chars: List<String>, done: List<String>) -> List<String>
+    ? "Collect pieces without growing a prefix."
+    match chars
+        [] -> done
+        [first, ..rest] -> escaped(rest, List.prepend(escape(first), done))
+
+fn escape(char: String) -> String
+    ? "JSON's escapes, including controls without a short spelling."
+    match char
+        "\"" -> "\\\""
+        "\\" -> "\\\\"
+        "\n" -> "\\n"
+        "\r" -> "\\r"
+        "\t" -> "\\t"
+        _ -> match Option.withDefault(String.firstCodePoint(char), 32) < 32
+            false -> char
+            true -> control(Option.withDefault(String.firstCodePoint(char), 0))
+
+fn control(code: Int) -> String
+    ? "A control is at most 001f."
+    high = Int.div(code, 16)
+    low = Int.mod(code, 16)
+    "\\u00{Option.withDefault(String.charAt("0123456789abcdef", high), "0")}{Option.withDefault(String.charAt("0123456789abcdef", low), "0")}"
+
+fn number(value: Int) -> String
+    ? "JavaScript must not round a large integer."
+    quote(String.fromInt(value))
+
+verify number
+    number(9007199254740993) => "\"9007199254740993\""
+
+fn array(values: List<String>) -> String
+    ? "Already encoded values."
+    "[" + String.join(values, ",") + "]"
+
+verify array
+    array([number(1), quote("x")]) => "[\"1\",\"x\"]"
+
+fn object(fields: List<Tuple<String, String>>) -> String
+    ? "Field values are encoded; names are escaped here."
+    "\{" + String.join(List.reverse(members(fields, [])), ",") + "\}"
+
+fn members(fields: List<Tuple<String, String>>, done: List<String>) -> List<String>
+    ? "Preserve a predictable field order."
+    match fields
+        [] -> done
+        [(key, value), ..rest] -> members(rest, List.prepend(quote(key) + ":" + value, done))
+
+verify object
+    object([("n", number(-2))]) => "\{\"n\":\"-2\"\}"
+
+fn bool(value: Bool) -> String
+    ? "A JSON boolean."
+    match value
+        true -> "true"
+        false -> "false"
+
+verify bool
+    bool(false) => "false"

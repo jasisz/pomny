@@ -1,0 +1,223 @@
+module MemoryValues
+    intent = "Describe actual numeric fields from their current linear combinations, never from answer values."
+    exposes [Catalog, Source, cache, numbers, texts, rawTexts, sensitive]
+    depends [Grammar, Machine, MemoryFacts, MemoryJson, MemoryNames, Program, Remember, Text]
+    effects []
+
+record Source
+    label: String
+    expression: String
+    square: List<String>
+    family: Int
+    apart: Bool
+
+record Catalog
+    sources: Vector<Source>
+    names: Map<List<Tuple<Int, Int>>, MemoryNames.Name>
+
+fn cache(page: Program.Page) -> Catalog
+    ? "Source expressions and exact single-sum names do not change between events."
+    Catalog(sources = Vector.fromList(cachedSources(page, page.added, 0, {}, [])), names = MemoryNames.cache(page))
+
+fn cachedSources(page: Program.Page, all: List<Grammar.Expr>, at: Int, families: Map<Grammar.Expr, Int>, done: List<Source>) -> List<Source>
+    ? "Family identity comes from the expression tree with X/Y placeholders."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> sourceNext(page, rest, at, families, done, first, shape(page.book, first))
+
+fn sourceNext(page: Program.Page, rest: List<Grammar.Expr>, at: Int, families: Map<Grammar.Expr, Int>, done: List<Source>, expr: Grammar.Expr, shaped: Grammar.Expr) -> List<Source>
+    ? "Assign a small stable structural family number at open."
+    family = Option.withDefault(Map.get(families, shaped), Map.len(families))
+    one = Source(label = exactName(page.asked, at), expression = expression(page.book, expr), square = squareOf(page.book, expr), family = family, apart = page.apart)
+    cachedSources(page, rest, at + 1, Map.set(families, shaped, family), List.prepend(one, done))
+
+fn exactName(asked: List<Program.Asked>, sum: Int) -> String
+    ? "Only an unconditional, single source sum with unit coefficient and no offset is an alias."
+    match asked
+        [] -> ""
+        [first, ..rest] -> match first.answers
+            [Program.Said.Count([part], 0)] -> match Bool.and(part.what == Program.Thing.Sum(sum), Bool.and(part.times == 1, Bool.not(first.hides)))
+                true -> first.text
+                false -> exactName(rest, sum)
+            _ -> exactName(rest, sum)
+
+verify exactName
+    exactName([], 0) => ""
+
+fn expression(book: Grammar.Book, expr: Grammar.Expr) -> String
+    ? "The cached expanded sum, including reset alternatives and weight bindings."
+    match expr
+        Grammar.Expr.Sum(weight, one, resets, vars) -> "sum of {Text.fill(weight, vars)} over {Remember.event(book, one.event, one.binds)}{resetText(book, resets)}"
+        _ -> "retained count"
+
+fn resetText(book: Grammar.Book, resets: List<Grammar.Match>) -> String
+    ? "Parenthesize reset alternatives."
+    match resets
+        [] -> ""
+        _ -> " since last " + Remember.alternatives(Remember.matches(book, resets, []))
+
+fn squareOf(book: Grammar.Book, expr: Grammar.Expr) -> List<String>
+    ? "A square field can count a bound event or have square-bound resets."
+    match expr
+        Grammar.Expr.Sum(_, one, resets, _) -> match MemoryFacts.point(book, one)
+            [] -> MemoryFacts.points(book, resets)
+            square -> match MemoryFacts.points(book, resets)
+                [] -> square
+                other -> match square == other
+                    true -> square
+                    false -> []
+        _ -> []
+
+fn shape(book: Grammar.Book, expr: Grammar.Expr) -> Grammar.Expr
+    ? "Coordinates are removed only in structurally declared argument roles."
+    match expr
+        Grammar.Expr.Sum(weight, one, resets, vars) -> Grammar.Expr.Sum(weight, Grammar.Match.update(one, binds = MemoryFacts.bindings(book, one)), shapedMatches(book, resets, []), vars)
+        _ -> expr
+
+fn shapedMatches(book: Grammar.Book, all: List<Grammar.Match>, done: List<Grammar.Match>) -> List<Grammar.Match>
+    ? "Reset structure also participates in the family identity."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> shapedMatches(book, rest, List.prepend(Grammar.Match.update(first, binds = MemoryFacts.bindings(book, first)), done))
+
+fn source(all: Vector<Source>, sum: Int) -> Source
+    ? "Counts of discarded identities occupy slots after the source sums."
+    Option.withDefault(Vector.get(all, sum), Source(label = "", expression = "count of forgotten things in situation {sum - Vector.len(all) + 1}", square = [], family = sum, apart = false))
+
+fn numbers(sources: Catalog, lines: List<List<Machine.Cell>>, values: List<Int>, at: Int, done: List<String>) -> List<String>
+    ? "Read the current situation's fields, including zeros."
+    match values
+        [] -> List.reverse(done)
+        [first, ..rest] -> match lines
+            [line, ..others] -> numbers(sources, others, rest, at + 1, List.prepend(number(sources, line, first, at), done))
+            [] -> numbers(sources, [], rest, at + 1, List.prepend(number(sources, [], first, at), done))
+
+fn number(catalog: Catalog, line: List<Machine.Cell>, value: Int, at: Int) -> String
+    ? "A combination has a neutral name unless a single exact alias is proved."
+    sources = catalog.sources
+    alias = MemoryNames.find(catalog.names, line)
+    label = match alias.label
+        "" -> named(sources, line)
+        _ -> alias.label
+    name = match label
+        "" -> "number {at + 1}"
+        _ -> label
+    key = match line
+        [] -> "slot/{at}"
+        _ -> String.join(identities(line, false, sources, []), ";")
+    square = lineSquare(sources, line)
+    groupName = match square == alias.square
+        true -> alias.group
+        false -> ""
+    group = match square
+        [] -> ""
+        _ -> String.join(identities(line, true, sources, []), ";")
+    MemoryJson.object([("key", MemoryJson.quote("number/" + key)), ("name", MemoryJson.quote(name)), ("value", MemoryJson.number(value)), ("default", MemoryJson.bool(value == 0)), ("expression", MemoryJson.quote(String.join(terms(sources, line, []), " + "))), ("terms", MemoryJson.array(coefficients(line, []))), ("square", MemoryJson.array(strings(square, []))), ("group", MemoryJson.quote(group)), ("groupName", MemoryJson.quote(groupName))])
+
+fn named(sources: Vector<Source>, line: List<Machine.Cell>) -> String
+    ? "Apart components are not interchangeable with a whole answer."
+    match line
+        [cell] -> match Bool.and(cell.times == 1, Bool.and(cell.part == 0, Bool.not(source(sources, cell.sum).apart)))
+            true -> source(sources, cell.sum).label
+            false -> ""
+        _ -> ""
+
+verify named
+    named(Vector.fromList([Source(label = "money", expression = "sum of N over put", square = [], family = 0, apart = false)]), [Machine.Cell(sum = 0, part = 0, times = 2)]) => ""
+    named(Vector.fromList([Source(label = "money", expression = "sum of N over put", square = [], family = 0, apart = false)]), [Machine.Cell(sum = 0, part = 0, times = 1)]) => "money"
+    named(Vector.fromList([Source(label = "pot", expression = "sum of N over put", square = [], family = 0, apart = true)]), [Machine.Cell(sum = 0, part = 0, times = 1)]) => ""
+
+fn identities(line: List<Machine.Cell>, family: Bool, sources: Vector<Source>, done: List<String>) -> List<String>
+    ? "Keys are source index, view index and coefficient, never display text."
+    match line
+        [] -> List.reverse(done)
+        [first, ..rest] -> match family
+            false -> identities(rest, family, sources, List.prepend("{first.sum}/{first.part}/{first.times}", done))
+            true -> identities(rest, family, sources, List.prepend("{source(sources, first.sum).family}/{first.part}/{first.times}", done))
+
+fn terms(sources: Vector<Source>, line: List<Machine.Cell>, done: List<String>) -> List<String>
+    ? "Keep all signs, coefficients and scope components explicit."
+    match line
+        [] -> List.reverse(done)
+        [first, ..rest] -> terms(sources, rest, List.prepend("{first.times} × ({source(sources, first.sum).expression}){scope(source(sources, first.sum).apart, first.part)}", done))
+
+fn scope(apart: Bool, part: Int) -> String
+    ? "A local change since a meeting is not a shared total."
+    match apart
+        false -> ""
+        true -> match part
+            0 -> " [shared at the last meeting]"
+            _ -> " [view {part}, change since the last meeting]"
+
+fn coefficients(line: List<Machine.Cell>, done: List<String>) -> List<String>
+    ? "Machine-readable provenance accompanies the exact expression."
+    match line
+        [] -> List.reverse(done)
+        [first, ..rest] -> coefficients(rest, List.prepend(MemoryJson.object([("source", MemoryJson.number(first.sum)), ("view", MemoryJson.number(first.part)), ("coefficient", MemoryJson.number(first.times))]), done))
+
+fn lineSquare(sources: Vector<Source>, line: List<Machine.Cell>) -> List<String>
+    ? "Every term must refer to the same square for the field to join a grid."
+    match line
+        [] -> []
+        [first, ..rest] -> sameSquare(sources, rest, source(sources, first.sum).square)
+
+fn sameSquare(sources: Vector<Source>, line: List<Machine.Cell>, point: List<String>) -> List<String>
+    ? "Mixed or unbound fields stay ordinary rows."
+    match line
+        [] -> point
+        [first, ..rest] -> match source(sources, first.sum).square == point
+            true -> sameSquare(sources, rest, point)
+            false -> []
+
+fn strings(all: List<String>, done: List<String>) -> List<String>
+    ? "Encode literal coordinates."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> strings(rest, List.prepend(MemoryJson.quote(first), done))
+
+fn sensitive(asked: List<Program.Asked>) -> Bool
+    ? "Without selecting a reader, keep texts behind an engine disclosure when views can hide answers."
+    match asked
+        [] -> false
+        [first, ..rest] -> match first.hides
+            true -> true
+            false -> sensitive(rest)
+
+fn texts(all: List<String>, hidden: Bool, at: Int, done: List<String>) -> List<String>
+    ? "Mapped slots are retained values, including literal empty text."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> texts(rest, hidden, at + 1, List.prepend(textRow(first, hidden, at, "value"), done))
+
+fn rawTexts(all: List<String>, hidden: Bool, present: Vector<Bool>, apart: Bool, at: Int, done: List<String>) -> List<String>
+    ? "Raw flight reserves text fields before a value exists. Do not call those empty quotations."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> rawTexts(rest, hidden, present, apart, at + 1, List.prepend(textRow(first, hidden, at, textState(first, present, apart, at)), done))
+
+fn textState(value: String, present: Vector<Bool>, apart: Bool, at: Int) -> String
+    ? "Separate or alternative pasts stay explicitly unresolved in this first inspection slice."
+    match value != ""
+        true -> "value"
+        false -> match apart
+            true -> "folded"
+            false -> match Vector.get(present, Int.div(at, 2))
+                Option.None -> "folded"
+                Option.Some(true) -> "value"
+                Option.Some(false) -> "unset"
+
+fn textRow(value: String, hidden: Bool, at: Int, state: String) -> String
+    ? "The payload remains literal; presence is a separate property."
+    MemoryJson.object([("key", MemoryJson.quote("text/{at}")), ("name", MemoryJson.quote("Stored text {at + 1}")), ("value", MemoryJson.quote(value)), ("state", MemoryJson.quote(state)), ("empty", MemoryJson.bool(Bool.and(value == "", state == "value"))), ("restricted", MemoryJson.bool(hidden))])
+
+verify texts
+    List.len(texts(["", "none", "a\n\"b"], true, 0, [])) => 3
+
+verify textState
+    textState("", Vector.fromList([false]), false, 0) => "unset"
+    textState("", Vector.fromList([true]), false, 0) => "value"
+    textState("none", Vector.fromList([true]), false, 0) => "value"
+    textState("", Vector.fromList([]), true, 0) => "folded"
+
+verify numbers
+    List.len(numbers(Catalog(sources = Vector.fromList([]), names = {}), [], [0, 9007199254740993], 0, [])) => 2

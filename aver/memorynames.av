@@ -1,0 +1,169 @@
+module MemoryNames
+    intent = "Prove display names against expanded program words and the actual retained linear fields."
+    exposes [Name, cache, find]
+    depends [Grammar, Machine, Program, Worth]
+    effects []
+
+record Name
+    label: String
+    group: String
+    square: List<String>
+
+fn cache(page: Program.Page) -> Map<List<Tuple<Int, Int>>, Name>
+    ? "Expand numeric definitions once at open; never inspect answers or search situations."
+    match page.apart
+        true -> {}
+        false -> definitions(page, page.book.words, indexed(page.added, 0, {}), {})
+
+fn indexed(all: List<Grammar.Expr>, at: Int, done: Map<Grammar.Expr, Int>) -> Map<Grammar.Expr, Int>
+    ? "Use the exact source expression, including every binding and reset."
+    match all
+        [] -> done
+        [first, ..rest] -> indexed(rest, at + 1, Map.set(done, first, at))
+
+fn definitions(page: Program.Page, all: List<Grammar.Meaning>, sources: Map<Grammar.Expr, Int>, done: Map<List<Tuple<Int, Int>>, Name>) -> Map<List<Tuple<Int, Int>>, Name>
+    ? "Direct sum definitions are sufficient; other words keep the existing conservative answer alias."
+    match all
+        [] -> done
+        [first, ..rest] -> match String.contains(first.text, "sum of")
+            false -> definitions(page, rest, sources, done)
+            true -> definitions(page, rest, sources, instances(page, first, bindings(page.book, first.name, [[]]), sources, done))
+
+fn bindings(book: Grammar.Book, pieces: List<Grammar.Piece>, all: List<List<Tuple<String, String>>>) -> List<List<Tuple<String, String>>>
+    ? "Only finite declared arguments are expanded. Unbounded and instance arguments stay unnamed here."
+    match pieces
+        [] -> all
+        [first, ..rest] -> match first.held
+            Grammar.Held.Param(var, kind) -> bindings(book, rest, choices(all, Grammar.kindNamed(book.kinds, kind), var, []))
+            Grammar.Held.Nothing -> bindings(book, rest, all)
+            _ -> []
+
+fn choices(all: List<List<Tuple<String, String>>>, values: List<String>, var: String, done: List<List<Tuple<String, String>>>) -> List<List<Tuple<String, String>>>
+    ? "Build bindings without a recursive call per combination on the stack."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> choices(rest, values, var, eachChoice(values, var, first, done))
+
+fn eachChoice(values: List<String>, var: String, base: List<Tuple<String, String>>, done: List<List<Tuple<String, String>>>) -> List<List<Tuple<String, String>>>
+    ? "Every finite value is literal."
+    match values
+        [] -> done
+        [first, ..rest] -> eachChoice(rest, var, base, List.prepend(List.prepend((var, first), base), done))
+
+fn instances(page: Program.Page, word: Grammar.Meaning, all: List<List<Tuple<String, String>>>, sources: Map<Grammar.Expr, Int>, done: Map<List<Tuple<Int, Int>>, Name>) -> Map<List<Tuple<Int, Int>>, Name>
+    ? "The parser expands the whole word; offsets, comparisons and visibility are never discarded silently."
+    match all
+        [] -> done
+        [vars, ..rest] -> match Grammar.parse(Grammar.show(word.name), page.book, vars)
+            Result.Err(_) -> instances(page, word, rest, sources, done)
+            Result.Ok(expr) -> instances(page, word, rest, sources, candidate(page.book, word, vars, expr, sources, done))
+
+fn candidate(book: Grammar.Book, word: Grammar.Meaning, vars: List<Tuple<String, String>>, expr: Grammar.Expr, sources: Map<Grammar.Expr, Int>, done: Map<List<Tuple<Int, Int>>, Name>) -> Map<List<Tuple<Int, Int>>, Name>
+    ? "A positive count test may name its count, never claim that the count is the yes/no answer."
+    match expr
+        Grammar.Expr.Compare(">", inner, Grammar.Expr.Const("0"), _) -> fromCases(word, vars, Worth.cases(book, inner), true, sources, done)
+        _ -> fromCases(word, vars, Worth.cases(book, expr), false, sources, done)
+
+fn fromCases(word: Grammar.Meaning, vars: List<Tuple<String, String>>, cases: List<Worth.Case>, count: Bool, sources: Map<Grammar.Expr, Int>, done: Map<List<Tuple<Int, Int>>, Name>) -> Map<List<Tuple<Int, Int>>, Name>
+    ? "Only one unconditional linear expression is a proof."
+    match cases
+        [one] -> match one.when == Grammar.Expr.Known(true)
+            true -> fromAnswer(word, vars, one.answer, count, sources, done)
+            false -> done
+        _ -> done
+
+fn fromAnswer(word: Grammar.Meaning, vars: List<Tuple<String, String>>, answer: Worth.Answer, count: Bool, sources: Map<Grammar.Expr, Int>, done: Map<List<Tuple<Int, Int>>, Name>) -> Map<List<Tuple<Int, Int>>, Name>
+    ? "Match both signs and coefficients, not merely the sources mentioned."
+    match answer
+        Worth.Answer.Count(terms, offset) -> match Bool.or(Bool.not(count), Bool.and(offset == 0, unitCounts(terms)))
+            false -> done
+            true -> match termKey(terms, sources, {})
+                Option.None -> done
+                Option.Some([]) -> done
+                Option.Some(key) -> match Map.has(done, key)
+                    true -> done
+                    false -> Map.set(done, key, Name(label = qualified(title(word.name, vars, []), count, offset), group = qualified(groupTitle(word.name), count, offset), square = [binding(vars, "X"), binding(vars, "Y")]))
+        _ -> done
+
+fn binding(vars: List<Tuple<String, String>>, name: String) -> String
+    ? "Look up a definition argument, without substituting a coordinate from another role."
+    match vars
+        [] -> ""
+        [(key, value), ..rest] -> match key == name
+            true -> value
+            false -> binding(rest, name)
+
+fn unitCounts(terms: List<Worth.Term>) -> Bool
+    ? "A count qualifier is allowed only for positive unit event counts."
+    match terms
+        [] -> true
+        [first, ..rest] -> match (first.what, first.times)
+            (Grammar.Expr.Sum("1", _, _, _), 1) -> unitCounts(rest)
+            _ -> false
+
+fn qualified(label: String, count: Bool, offset: Int) -> String
+    ? "Keep a known offset visible instead of naming a partial value as the whole word."
+    match label
+        "" -> ""
+        _ -> match count
+            true -> label + " count"
+            false -> match offset
+                0 -> label
+                _ -> match offset > 0
+                    true -> "{label} − {offset}"
+                    false -> "{label} + {0 - offset}"
+
+fn title(pieces: List<Grammar.Piece>, vars: List<Tuple<String, String>>, done: List<Grammar.Piece>) -> String
+    ? "The full individual label preserves arguments."
+    match pieces
+        [] -> Grammar.show(List.reverse(done))
+        [first, ..rest] -> match first.held
+            Grammar.Held.Param(var, _) -> title(rest, vars, List.prepend(Grammar.Piece.update(first, held = Grammar.Held.Of(binding(vars, var))), done))
+            _ -> title(rest, vars, List.prepend(first, done))
+
+fn groupTitle(pieces: List<Grammar.Piece>) -> String
+    ? "Only the explicit X/Y word shape can supply a short square-group name."
+    match pieces
+        [first, second] -> match Bool.and(first.held == Grammar.Held.Param("X", "X"), Bool.and(second.word == "by", second.held == Grammar.Held.Param("Y", "Y")))
+            true -> first.word
+            false -> ""
+        _ -> ""
+
+fn termKey(terms: List<Worth.Term>, sources: Map<Grammar.Expr, Int>, done: Map<Int, Int>) -> Option<List<Tuple<Int, Int>>>
+    ? "Every term must be a retained source, with the exact coefficient."
+    match terms
+        [] -> Option.Some(nonzero(Map.entries(done), []))
+        [first, ..rest] -> match Map.get(sources, first.what)
+            Option.None -> Option.None
+            Option.Some(at) -> termKey(rest, sources, Map.set(done, at, Option.withDefault(Map.get(done, at), 0) + first.times))
+
+fn nonzero(all: List<Tuple<Int, Int>>, done: List<Tuple<Int, Int>>) -> List<Tuple<Int, Int>>
+    ? "Canonical ascending source keys compare coefficients, independent of order."
+    match all
+        [] -> List.reverse(done)
+        [(_, 0), ..rest] -> nonzero(rest, done)
+        [first, ..rest] -> nonzero(rest, List.prepend(first, done))
+
+fn lineKey(line: List<Machine.Cell>, done: Map<Int, Int>) -> Option<List<Tuple<Int, Int>>>
+    ? "A separate view is never interchangeable with the whole word."
+    match line
+        [] -> Option.Some(nonzero(Map.entries(done), []))
+        [first, ..rest] -> match first.part == 0
+            false -> Option.None
+            true -> lineKey(rest, Map.set(done, first.sum, Option.withDefault(Map.get(done, first.sum), 0) + first.times))
+
+fn find(names: Map<List<Tuple<Int, Int>>, Name>, line: List<Machine.Cell>) -> Name
+    ? "The current field must equal the proved linear combination."
+    match lineKey(line, {})
+        Option.None -> Name(label = "", group = "", square = [])
+        Option.Some(key) -> Option.withDefault(Map.get(names, key), Name(label = "", group = "", square = []))
+
+verify qualified
+    qualified("money", false, 0) => "money"
+    qualified("length", false, 1) => "length − 1"
+    qualified("food", true, 0) => "food count"
+
+verify find
+    find({[(0, 1), (1, -1)] => Name(label = "money", group = "", square = [])}, [Machine.Cell(sum = 1, part = 0, times = -1), Machine.Cell(sum = 0, part = 0, times = 1)]).label => "money"
+    find({[(0, 1)] => Name(label = "money", group = "", square = [])}, [Machine.Cell(sum = 0, part = 0, times = 2)]).label => ""
+    find({[(0, 1)] => Name(label = "money", group = "", square = [])}, [Machine.Cell(sum = 0, part = 1, times = 1)]).label => ""

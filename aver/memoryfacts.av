@@ -1,0 +1,196 @@
+module MemoryFacts
+    intent = "Cache descriptions of retained places, with coordinates taken only from bound arguments."
+    exposes [Fact, cache, rows, point, points, bindings]
+    depends [Grammar, MemoryJson, Program, Remember]
+    effects []
+
+record Fact
+    group: String
+    label: String
+    detail: String
+    last: Bool
+    square: List<String>
+
+fn cache(page: Program.Page) -> List<Fact>
+    ? "Fixed descriptions are prepared once when the program opens."
+    prepared(page.book, page.places.at, [])
+
+fn prepared(book: Grammar.Book, places: List<Grammar.Expr>, done: List<Fact>) -> List<Fact>
+    ? "One descriptor per storage place."
+    match places
+        [] -> List.reverse(done)
+        [first, ..rest] -> prepared(book, rest, List.prepend(describe(book, first), done))
+
+fn describe(book: Grammar.Book, expr: Grammar.Expr) -> Fact
+    ? "Recognise only event patterns with the stated meaning."
+    match expr
+        Grammar.Expr.Since(all, resets) -> since(book, all, resets)
+        Grammar.Expr.Last(picks) -> last(book, picks)
+        _ -> Fact(group = "", label = "Retained place", detail = "", last = false, square = [])
+
+fn since(book: Grammar.Book, all: List<Grammar.Match>, resets: List<Grammar.Match>) -> Fact
+    ? "Coordinates and event structure determine the readable grouping."
+    square = points(book, all)
+    names = eventNames(all, [])
+    ends = eventNames(resets, [])
+    detail = Remember.since(book, all, resets)
+    tag = category(names, ends, square != [])
+    Fact(group = tag, label = readable(tag, book, all, square, detail), detail = detail, last = false, square = square)
+
+fn category(names: List<String>, ends: List<String>, square: Bool) -> String
+    ? "A global entry never acquires the square of a different entry."
+    match (names, ends, square)
+        (["plant"], [], true) -> "planted"
+        (["plant"], [], false) -> "planter"
+        (["put"], [], false) -> "turn"
+        (["pick", "take"], [], true) -> "touched"
+        (["put"], ["pick", "take"], true) -> "placed"
+        (["pick"], ["put"], _) -> "held"
+        (["dig"], ["fill"], true) -> "dug"
+        (["tap"], ["untap"], true) -> "tapped"
+        _ -> ""
+
+verify category
+    category(["pick"], ["put"], false) => "held"
+    category(["pick", "take"], [], false) => ""
+
+fn readable(tag: String, book: Grammar.Book, all: List<Grammar.Match>, square: List<String>, fallback: String) -> String
+    ? "The exact expression remains available separately."
+    match tag
+        "planter" -> "Also kept: a plant happened"
+        "turn" -> "Also kept: a put happened"
+        "held" -> match square
+            [] -> "Also kept: pick since last put"
+            _ -> "At {coordinate(square)}"
+        "placed" -> match all
+            [one] -> "{roleValue(book, one, "P")} at {coordinate(square)}"
+            _ -> fallback
+        "" -> fallback
+        _ -> coordinate(square)
+
+fn coordinate(square: List<String>) -> String
+    ? "Only a complete declared X/Y binding is a square."
+    "(" + String.join(square, ",") + ")"
+
+fn last(book: Grammar.Book, picks: List<Grammar.Pick>) -> Fact
+    ? "A last actor is separate from all square facts."
+    match picks
+        [] -> Fact(group = "", label = "Last value", detail = "", last = true, square = [])
+        [first, .._] -> lastOf(book, picks, first)
+
+fn lastOf(book: Grammar.Book, picks: List<Grammar.Pick>, first: Grammar.Pick) -> Fact
+    ? "Keep all alternatives in the detailed expression."
+    role = roleAt(Grammar.argsOf(book.events, first.event), first.place)
+    tag = match (first.event, role)
+        ("plant", "P") -> "planter"
+        ("put", "P") -> "turn"
+        _ -> ""
+    label = match tag
+        "planter" -> "Last planter"
+        "turn" -> "Last player to put"
+        _ -> "Last {role}"
+    Fact(group = tag, label = label, detail = "{role} of last {Remember.alternatives(pickNames(book, picks, []))}", last = true, square = [])
+
+fn roleAt(args: List<Grammar.Arg>, index: Int) -> String
+    ? "Role of a retained last value."
+    match List.drop(args, index)
+        [] -> "value"
+        [first, .._] -> first.role
+
+fn pickNames(book: Grammar.Book, picks: List<Grammar.Pick>, done: List<String>) -> List<String>
+    ? "Event alternatives in declaration order."
+    match picks
+        [] -> List.reverse(done)
+        [first, ..rest] -> pickNames(book, rest, List.prepend(Remember.event(book, first.event, first.binds), done))
+
+fn eventNames(all: List<Grammar.Match>, done: List<String>) -> List<String>
+    ? "Structural tags, never parsed display strings."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> eventNames(rest, List.prepend(first.event, done))
+
+fn points(book: Grammar.Book, all: List<Grammar.Match>) -> List<String>
+    ? "Every alternative must name the same complete square."
+    match all
+        [] -> []
+        [first, ..rest] -> samePoints(book, rest, point(book, first))
+
+fn samePoints(book: Grammar.Book, rest: List<Grammar.Match>, square: List<String>) -> List<String>
+    ? "A global alternative makes the whole pattern global."
+    match rest
+        [] -> square
+        [first, ..others] -> match point(book, first) == square
+            true -> samePoints(book, others, square)
+            false -> []
+
+fn point(book: Grammar.Book, one: Grammar.Match) -> List<String>
+    ? "The supported board mapping uses the declared roles X and Y."
+    x = roleValue(book, one, "X")
+    y = roleValue(book, one, "Y")
+    match Bool.or(x == "", y == "")
+        true -> []
+        false -> [x, y]
+
+verify point
+    point(Grammar.marriage(), Grammar.Match(event = "marry", binds = [])) => []
+
+fn roleValue(book: Grammar.Book, one: Grammar.Match, role: String) -> String
+    ? "Find a bound argument by declaration, without guessing missing values."
+    valueAt(Grammar.argsOf(book.events, one.event), one.binds, role, 0)
+
+fn valueAt(args: List<Grammar.Arg>, binds: List<Tuple<Int, String>>, role: String, at: Int) -> String
+    ? "Argument position belongs to the event, not to the rendered text."
+    match args
+        [] -> ""
+        [first, ..rest] -> match first.role == role
+            true -> Remember.bound(binds, at)
+            false -> valueAt(rest, binds, role, at + 1)
+
+fn bindings(book: Grammar.Book, one: Grammar.Match) -> List<Tuple<Int, String>>
+    ? "Replace square coordinates with markers to identify a repeated field family."
+    shaped(Grammar.argsOf(book.events, one.event), one.binds, 0, [])
+
+fn shaped(args: List<Grammar.Arg>, binds: List<Tuple<Int, String>>, at: Int, done: List<Tuple<Int, String>>) -> List<Tuple<Int, String>>
+    ? "Other arguments remain part of the structural family."
+    match args
+        [] -> List.reverse(done)
+        [first, ..rest] -> match Remember.bound(binds, at)
+            "" -> shaped(rest, binds, at + 1, done)
+            value -> match Bool.or(first.role == "X", first.role == "Y")
+                true -> shaped(rest, binds, at + 1, List.prepend((at, "#" + first.role), done))
+                false -> shaped(rest, binds, at + 1, List.prepend((at, value), done))
+
+fn rows(facts: List<Fact>, names: Vector<String>, store: List<Int>, at: Int, done: List<String>) -> List<String>
+    ? "Only present places become entries; their keys are storage positions."
+    match (facts, store)
+        ([fact, ..rest], [value, ..others]) -> match value <= 0
+            true -> rows(rest, names, others, at + 1, done)
+            false -> rows(rest, names, others, at + 1, List.prepend(row(fact, Option.withDefault(Vector.get(names, value - 1), ""), at), done))
+        _ -> List.reverse(done)
+
+fn row(fact: Fact, value: String, at: Int) -> String
+    ? "A changed last value updates the same place."
+    label = match fact.last
+        true -> match String.startsWith(value, "#")
+            true -> fact.label + ": text present"
+            false -> fact.label + ": " + value
+        false -> fact.label
+    detail = match fact.last
+        true -> match String.startsWith(value, "#")
+            true -> fact.detail + " has a text value"
+            false -> fact.detail + " = " + Program.quoted(value)
+        false -> fact.detail
+    group = match fact.group
+        "" -> "place/{at}"
+        other -> other
+    MemoryJson.object([("key", MemoryJson.quote("fact/{at}")), ("group", MemoryJson.quote(group)), ("label", MemoryJson.quote(label)), ("expression", MemoryJson.quote(detail)), ("subordinate", MemoryJson.bool(Bool.and(Bool.not(fact.last), Bool.and(fact.square == [], fact.group != "")))), ("square", MemoryJson.array(quoted(fact.square, [])))])
+
+fn quoted(all: List<String>, done: List<String>) -> List<String>
+    ? "Coordinates are strings too."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> quoted(rest, List.prepend(MemoryJson.quote(first), done))
+
+verify rows
+    rows([], Vector.fromList([]), [], 0, []) => []
+    rows([Fact(group = "held", label = "pick since last put", detail = "pick since last put", last = false, square = [])], Vector.fromList([]), [0], 0, []) => []

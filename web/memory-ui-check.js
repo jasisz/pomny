@@ -1,0 +1,40 @@
+const result=[],check=(truth,why)=>{if(!truth)throw Error(why);result.push(why)},wait=ms=>new Promise(r=>setTimeout(r,ms)),byKey=(root,key)=>[...root.querySelectorAll("[data-memory-key]")].find(n=>n.dataset.memoryKey===key);
+function render(name,index,action=true){asked=name;now.memory=snapshots[name][index<0?snapshots[name].length-1:index];acting=action;drawMemory()}
+const current=root=>[...root.querySelectorAll("[data-memory-key]")].filter(n=>!n.closest('.gone,.technical,details:not([open])'));
+(async()=>{try{
+ render("boxes",1,false);check(document.getAnimations().length===0,"initial baseline has no animation");
+ const thing=byKey($("memory"),'thing/'+JSON.stringify(["B","box"])),number=byKey(thing,"number/0/0/1;1/0/-1"),amount=byKey(number,"amount"),details=$("memory").querySelector("details");details.open=true;details.querySelector("summary").focus();
+ render("boxes",2);check(byKey(thing,"number/0/0/1;1/0/-1")===number&&byKey(number,"amount")===amount,"changed numeric value keeps its DOM identity");check(amount.textContent==="12","changed number displays the new value");check(details.open&&document.activeElement===details.querySelector("summary"),"bottom disclosure and keyboard focus survive updates");check(amount.getAnimations().length===1,"changed value highlights in place");
+ await wait(300);render("boxes",2);check(document.getAnimations().length===0,"unchanged snapshot causes no animation");
+ render("boxes",0);check(thing.getAttribute("aria-hidden")==="true"&&thing.inert,"forgotten whole object leaves accessible current memory immediately");check($("where").textContent==="Starting memory","empty state is one short line and totals update immediately");
+ await wait(100);render("boxes",2);check(byKey($("memory"),'thing/'+JSON.stringify(["B","box"]))===thing&&!thing.inert,"undo during fade restores the same object");
+ render("boxes",0);await wait(380);check(!thing.isConnected,"forgotten object removed after 350 ms");check($("memory").children.length===1,"empty boxes has only the quiet Details row");
+ render("boxes",-1,false);check($("where").textContent.includes("2 boxes: box, spare"),"things are counted once with their names");check($("memory").querySelectorAll('li>.memory-heading>.badge').length===2,"each thing has its situation inline with its name");
+ render("chat",3,false);const text=byKey($("memory"),"text/0");render("chat",4);check(byKey($("memory"),"text/0")===text&&byKey($("memory").querySelector(".technical"),"text/0").textContent.includes("Hello again"),"edited text replaces the existing text field");
+ for(const name of Object.keys(snapshots)){
+  render(name,-1,false);check($("memory").children.length>0&&(current($("memory")).length>0||$("where").textContent.length>0),name+" has a nonblank panel");
+  check([...$("memory").querySelectorAll("summary")].filter(n=>n.textContent==="Details").length===1,name+" has one bottom Details disclosure");
+  check($("memory").scrollWidth<=$("memory").clientWidth,name+" fits a 390px container");
+ }
+ render("meadow",-1,false);check($("memory").querySelectorAll(".fact-list").length===2,"meadow has two readable fact groups");check([...$("memory").querySelectorAll(".fact-list")].every(n=>!/[XY]:/.test(n.textContent)),"meadow preview has plain coordinates");check($("memory").querySelector(".subordinate")!==null,"plant flag is subordinate");
+ render("checkers",3,false);const held=byKey($("memory"),"facts/held");check(held.textContent.includes("At (4,3)")&&held.textContent.includes("pick since last put"),"held piece keeps both entries without a fabricated global square");
+ render("checkers",4,false);check($("memory").querySelectorAll(".fact-list").length===3,"checkers has three fact groups after put");
+ render("trial",-1,false);check([...$("memory").querySelectorAll('[data-memory-key="zero-numbers"]')].length===3,"large runs of default fields collapse with exact counts");check(current($("memory")).filter(n=>n.classList.contains('memory-row')).length===1,"trial keeps its one changing number prominent");
+ render("coffee",-1,false);check(byKey($("memory"),"number/0/0/1;1/0/-1").textContent==="money7","coffee uses the proved exact sum name");check(!current($("memory")).some(n=>n.classList.contains('badge')&&n.textContent.includes('of 1')),"Situation 1 of 1 is hidden");check($("memory").querySelector('.technical pre').textContent.includes('sum of N over put'),"coffee retains the exact expression under Details");
+ render("snake",0,false);check($("memory").querySelectorAll(".number-grid").length===0,"all-zero square groups have no grids");const zeroGroups=[...$("memory").querySelectorAll(".number-group")];check(zeroGroups.map(n=>n.textContent).join('|')==="ago: all 0|food count: all 0","zero groups have distinct proved program names");check(current($("memory")).some(n=>n.textContent==="length − 1")&&current($("memory")).some(n=>n.textContent==="growing count"),"single snake fields carry their exact input names");
+ render("snake",-1);check($("memory").querySelectorAll(".number-grid").length===2,"nonzero square groups expand automatically");check(byKey($("memory"),zeroGroups[0].dataset.memoryKey)===zeroGroups[0],"group identity survives collapse and expansion");check($("memory").querySelectorAll("td.default").length>0,"grid zeros are faint");check([...$("memory").querySelectorAll('td')].every(n=>n.getAnimations().length===0),"snake pulses the group rather than individual cells");
+ render("snake",0);check($("memory").querySelectorAll(".number-grid").length===0,"undo to all zeros collapses grids immediately");
+ const original=snapshots.snake[0];snapshots.snake[0]=JSON.parse(JSON.stringify(original));for(const s of snapshots.snake[0].scopes)for(const n of s.numbers)n.groupName="";render("snake",0,false);check([...$("memory").querySelectorAll(".number-group")].map(n=>n.textContent).join('|')==="Numbers by square 1: all 0|Numbers by square 2: all 0","unnamed square groups remain distinguishable");snapshots.snake[0]=original;
+ render("lights",0,false);render("lights",1);const lit=byKey($("memory"),"facts/tapped");await wait(320);check(lit.getAnimations().length===0,"light highlight finishes with no active animation");check(getComputedStyle(lit).backgroundColor==="rgba(0, 0, 0, 0)","light fact returns to the normal panel background");check(getComputedStyle($("kept")).backgroundColor!=="rgb(255, 200, 61)","panel does not retain yellow in this theme");
+ $("kept").style.transform="translateY(2000px)";render("lights",2);await wait(320);$("kept").style.transform="";check(current($("memory")).every(n=>n.getAnimations().length===0),"offscreen highlights also finish");check(getComputedStyle(lit).backgroundColor==="rgba(0, 0, 0, 0)","offscreen fact returns to normal background");
+ const media=window.matchMedia;window.matchMedia=q=>({matches:q.includes("prefers-reduced-motion")});render("boxes",2,false);render("boxes",0);check(!$("memory").querySelector(".gone")&&document.getAnimations().length===0,"reduced motion is immediate without highlights");window.matchMedia=media;
+ render("grammar",-1,false);check($("memory").querySelectorAll('.scope>.memory-heading>.badge').length===3,"independent situations each have their own line");
+ $("result").textContent="PASS "+result.length+" UI checks\n"+result.join("\n");
+ const show=new URLSearchParams(location.search).get("show");
+ if(show==="all"){
+  const sheet=document.createElement("main");sheet.style="display:grid;grid-template-columns:repeat(4,360px);gap:20px;align-items:start;padding:20px;background:var(--field)";
+  for(const name of Object.keys(snapshots)){render(name,-1,false);const section=document.createElement("section"),label=el("h2",name);label.style="color:white;font-size:14px;margin-bottom:8px";section.append(label,$("kept").cloneNode(true));sheet.append(section)}
+  document.body.replaceChildren(sheet);document.body.style="display:block;width:1540px";
+ }else if(show){render(show,Number(new URLSearchParams(location.search).get("step")||-1),false);$("result").style.display="none"}
+
+}catch(e){$("result").textContent="FAIL "+e.stack}})();

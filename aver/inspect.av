@@ -1,0 +1,241 @@
+module Inspect
+    intent = "One read-only, versioned memory snapshot. Walk stored scopes; never search the state space."
+    exposes [Catalog, cache, snapshot]
+    depends [Board, Company, Flight, Grammar, Machine, MemoryFacts, MemoryJson, MemoryValues, Program, Room]
+    effects []
+
+record Meta
+    sources: MemoryValues.Catalog
+    facts: List<MemoryFacts.Fact>
+    names: Vector<String>
+    hidden: Bool
+    apart: Bool
+    textPlaces: Vector<Int>
+
+record Catalog
+    shared: List<Meta>
+    views: Vector<List<Meta>>
+
+record Scope
+    key: String
+    owner: String
+    other: String
+    kind: String
+    part: Int
+    form: String
+    at: Int
+    size: Int
+    starting: Bool
+    numbers: List<String>
+    texts: List<String>
+    facts: List<String>
+    numberCount: Int
+    nonzero: Int
+    marks: Int
+    folded: Bool
+
+fn cache(company: Company.Company) -> Catalog
+    ? "Cache only fixed metadata at open, not a traversal of situations."
+    Catalog(shared = roomMeta(company.board), views = Vector.fromList(viewMeta(company.views, [])))
+
+fn roomMeta(room: Room.Room) -> List<Meta>
+    ? "A flight's future map uses the same source numbering."
+    match room
+        Room.Room.Mapped(board) -> partMeta(board.parts, [])
+        Room.Room.Aloft(flight) -> [pageMeta(flight.page)]
+
+fn pageMeta(page: Program.Page) -> Meta
+    ? "Expressions and aliases are immutable."
+    Meta(sources = MemoryValues.cache(page), facts = MemoryFacts.cache(page), names = Vector.fromList(page.places.names), hidden = MemoryValues.sensitive(page.asked), apart = page.apart, textPlaces = Vector.fromList(textPlaces(page.carried, page.places.at, [])))
+
+fn partMeta(parts: List<Board.Part>, done: List<Meta>) -> List<Meta>
+    ? "Independent parts keep their own source indices."
+    match parts
+        [] -> List.reverse(done)
+        [first, ..rest] -> partMeta(rest, List.prepend(pageMeta(first.machine.world.page), done))
+
+fn viewMeta(views: List<Company.View>, done: List<List<Meta>>) -> List<List<Meta>>
+    ? "Indexed once for the real company cells."
+    match views
+        [] -> List.reverse(done)
+        [first, ..rest] -> viewMeta(rest, List.prepend(roomMeta(first.board), done))
+
+fn snapshot(company: Company.Company, now: Company.Now, catalog: Catalog, mark: Int) -> String
+    ? "The page gets identities, scopes and exact totals from a single export."
+    shared = walk(company.board, now.memory, catalog.shared, "shared", "", "", "shared")
+    scopes = List.concat(shared, cells(company.views, now.cells, catalog.views, []))
+    MemoryJson.object([("version", MemoryJson.number(1)), ("program", MemoryJson.number(mark)), ("entities", MemoryJson.array(entities(company, now))), ("kinds", MemoryJson.array(kinds(company.page.book))), ("pairs", MemoryJson.number(Company.pairs(now))), ("bookkeeping", MemoryJson.number(Company.made(now))), ("totals", totals(scopes, 0, 0, 0, 0, 0, 0, true)), ("scopes", MemoryJson.array(encoded(scopes, [])))])
+
+fn walk(room: Room.Room, mind: Room.Mind, metas: List<Meta>, key: String, owner: String, other: String, kind: String) -> List<Scope>
+    ? "Known, near, and far are all real retained representations."
+    match mind
+        Room.Mind.Known(memories) -> mapped(Room.board(room).parts, memories, metas, key, owner, other, kind, 0, [])
+        Room.Mind.Up(place) -> match place
+            Flight.Place.Near(machine, memory) -> nearScopes(machineScopes(machine, memory, firstMeta(metas), key + "/near", owner, other, kind, 0), Room.factsKept(mind))
+            Flight.Place.Far(world, machine, memory) -> [far(firstMeta(metas), world.common, machine, memory, key, owner, other, kind, Room.factsKept(mind))]
+            Flight.Place.Stuck(_) -> [Scope(key = key, owner = owner, other = other, kind = kind, part = 0, form = "unavailable", at = 0, size = 0, starting = false, numbers = [], texts = [], facts = [], numberCount = 0, nonzero = 0, marks = 0, folded = true)]
+
+fn firstMeta(metas: List<Meta>) -> Meta
+    ? "Absent metadata never supplies a guessed label."
+    match metas
+        [] -> Meta(sources = MemoryValues.Catalog(sources = Vector.fromList([]), names = {}), facts = [], names = Vector.fromList([]), hidden = true, apart = false, textPlaces = Vector.fromList([]))
+        [first, .._] -> first
+
+fn mapped(parts: List<Board.Part>, memories: List<Machine.Memory>, metas: List<Meta>, key: String, owner: String, other: String, kind: String, at: Int, done: List<Scope>) -> List<Scope>
+    ? "Visit only the current part records."
+    match (parts, memories)
+        ([part, ..rest], [memory, ..others]) -> mapped(rest, others, List.drop(metas, 1), key, owner, other, kind, at + 1, List.concat(List.reverse(machineScopes(part.machine, memory, firstMeta(metas), key + "/part/{at}", owner, other, kind, at)), done))
+        _ -> List.reverse(done)
+
+fn machineScopes(machine: Machine.Machine, memory: Machine.Memory, meta: Meta, key: String, owner: String, other: String, kind: String, part: Int) -> List<Scope>
+    ? "Things use the same local table but carry their own actual indices and fields."
+    one = mappedScope(machine, memory.at, memory.numbers, memory.texts, meta, key, owner, other, kind, part)
+    List.prepend(one, things(machine, memory.things, meta, key, part, []))
+
+fn mappedScope(machine: Machine.Machine, at: Int, numbers: List<Int>, texts: List<String>, meta: Meta, key: String, owner: String, other: String, kind: String, part: Int) -> Scope
+    ? "No table enumeration: vector length and current field combinations suffice."
+    Scope(key = key, owner = owner, other = other, kind = kind, part = part, form = "situation", at = at + 1, size = Vector.len(machine.world.spots), starting = at == machine.start, numbers = MemoryValues.numbers(meta.sources, Machine.linesAt(machine, at), numbers, 0, []), texts = MemoryValues.texts(texts, meta.hidden, 0, []), facts = [], numberCount = List.len(numbers), nonzero = countNonzero(numbers, 0), marks = 0, folded = false)
+
+fn things(machine: Machine.Machine, all: List<Machine.One>, meta: Meta, key: String, part: Int, done: List<Scope>) -> List<Scope>
+    ? "A thing's name is its engine identity, not its displayed card text."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> things(machine, rest, meta, key, part, List.prepend(mappedScope(machine, first.at, first.numbers, first.texts, meta, key + "/thing/" + MemoryJson.quote(first.name), first.name, "", "thing", part), done))
+
+fn far(meta: Meta, common: List<List<Int>>, machine: Machine.Machine, memory: Machine.Memory, key: String, owner: String, other: String, kind: String, marks: Int) -> Scope
+    ? "Step one folds separate views and correlated alternatives, reporting their honest total."
+    facts = match (Bool.or(meta.apart, kind != "shared"), common)
+        (false, [store]) -> MemoryFacts.rows(meta.facts, meta.names, store, 0, [])
+        _ -> []
+    Scope(key = key + "/flight", owner = owner, other = other, kind = kind, part = 0, form = "facts", at = 0, size = 0, starting = marks == 0, numbers = MemoryValues.numbers(meta.sources, Machine.linesAt(machine, memory.at), memory.numbers, 0, []), texts = MemoryValues.rawTexts(memory.texts, meta.hidden, presence(meta, common), meta.apart, 0, []), facts = facts, numberCount = List.len(memory.numbers), nonzero = countNonzero(memory.numbers, 0), marks = marks, folded = marks != List.len(facts))
+
+fn cells(views: List<Company.View>, all: List<Company.Cell>, metas: Vector<List<Meta>>, done: List<Scope>) -> List<Scope>
+    ? "Match existing cells to their boards; do not construct new pairs."
+    cellWalk(Vector.fromList(views), all, metas, done)
+
+fn cellWalk(views: Vector<Company.View>, all: List<Company.Cell>, metas: Vector<List<Meta>>, done: List<Scope>) -> List<Scope>
+    ? "Templates, individuals and pairs keep distinct identities."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> match Vector.get(views, first.view)
+            Option.None -> cellWalk(views, rest, metas, done)
+            Option.Some(view) -> cellWalk(views, rest, metas, List.concat(List.reverse(walk(view.board, first.memory, Option.withDefault(Vector.get(metas, first.view), []), "view/{first.view}/" + MemoryJson.quote(first.me) + "/" + MemoryJson.quote(first.you), first.me, first.you, cellKind(first))), done))
+
+fn cellKind(cell: Company.Cell) -> String
+    ? "An unfilled side is a future-arrival scope, not a current pair."
+    match (cell.me, cell.you)
+        ("", "") -> "future"
+        (_, "") -> "thing"
+        ("", _) -> "future"
+        _ -> "pair"
+
+fn entities(company: Company.Company, now: Company.Now) -> List<String>
+    ? "Names and kinds come from the actual identity collections."
+    match company.views
+        [] -> thingEntities(Room.things(now.memory), company.page.book.thing, [])
+        _ -> personEntities(now.people, [])
+
+fn thingEntities(all: List<Machine.One>, kind: String, done: List<String>) -> List<String>
+    ? "Independent parts expose each thing once through Room.things."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> thingEntities(rest, kind, List.prepend(entity(first.name, kind), done))
+
+fn personEntities(all: List<Company.Person>, done: List<String>) -> List<String>
+    ? "Do not infer a kind from a name."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> personEntities(rest, List.prepend(entity(first.name, first.kind), done))
+
+fn entity(name: String, kind: String) -> String
+    ? "The UI can use a program's known kind vocabulary without changing identity."
+    MemoryJson.object([("name", MemoryJson.quote(name)), ("kind", MemoryJson.quote(kind))])
+
+fn countNonzero(all: List<Int>, count: Int) -> Int
+    ? "Count fields, not magnitudes or derived answers."
+    match all
+        [] -> count
+        [0, ..rest] -> countNonzero(rest, count)
+        [_, ..rest] -> countNonzero(rest, count + 1)
+
+fn totals(all: List<Scope>, numbers: Int, nonzero: Int, texts: Int, facts: Int, marks: Int, situations: Int, starting: Bool) -> String
+    ? "All scopes contribute, even if a UI disclosure is closed."
+    match all
+        [] -> MemoryJson.object([("numbers", MemoryJson.number(numbers)), ("nonzero", MemoryJson.number(nonzero)), ("texts", MemoryJson.number(texts)), ("facts", MemoryJson.number(facts)), ("marks", MemoryJson.number(marks)), ("situations", MemoryJson.number(situations)), ("starting", MemoryJson.bool(Bool.and(starting, Bool.and(nonzero == 0, texts == 0))))])
+        [first, ..rest] -> totals(rest, numbers + first.numberCount, nonzero + first.nonzero, texts + List.len(first.texts), facts + List.len(first.facts), marks + first.marks, situations + meaningful(first), Bool.and(starting, Bool.and(first.starting, first.owner == "")))
+
+fn meaningful(scope: Scope) -> Int
+    ? "A one-situation map is disclosed but does not crowd the summary."
+    match Bool.and(scope.form == "situation", scope.size > 1)
+        true -> 1
+        false -> 0
+
+fn encoded(all: List<Scope>, done: List<String>) -> List<String>
+    ? "Each row carries a scope key separate from its display."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> encoded(rest, List.prepend(encode(first), done))
+
+fn encode(one: Scope) -> String
+    ? "All integers are decimal strings, including indices and totals."
+    MemoryJson.object([("key", MemoryJson.quote(one.key)), ("owner", MemoryJson.quote(one.owner)), ("other", MemoryJson.quote(one.other)), ("kind", MemoryJson.quote(one.kind)), ("part", MemoryJson.number(one.part)), ("form", MemoryJson.quote(one.form)), ("situation", MemoryJson.number(one.at)), ("size", MemoryJson.number(one.size)), ("starting", MemoryJson.bool(one.starting)), ("numbers", MemoryJson.array(one.numbers)), ("texts", MemoryJson.array(one.texts)), ("facts", MemoryJson.array(one.facts)), ("marks", MemoryJson.number(one.marks)), ("folded", MemoryJson.bool(one.folded))])
+
+verify cache
+    Vector.len(cache(Company.none()).views) => 0
+
+verify snapshot
+    String.startsWith(snapshot(Company.none(), Company.begin(Company.none()), cache(Company.none()), 42), "\{\"version\":\"1\",\"program\":\"42\"") => true
+
+verify countNonzero
+    countNonzero([0, -7, 0, 9], 0) => 2
+
+verify cellKind
+    cellKind(Company.Cell(view = 0, me = "Ola", you = "Jan", memory = Room.Mind.Known([]))) => "pair"
+
+fn nearScopes(scopes: List<Scope>, marks: Int) -> List<Scope>
+    ? "Match the existing neutral flight total, which counts small mapped scopes as memory marks."
+    match scopes
+        [] -> []
+        [first, ..rest] -> List.prepend(Scope.update(first, marks = marks, starting = false), rest)
+
+fn kinds(book: Grammar.Book) -> List<String>
+    ? "Include declared creation kinds even when their current population is zero."
+    match book.comers
+        [] -> match book.thing
+            "" -> []
+            kind -> [MemoryJson.quote(kind)]
+        all -> comerKinds(all, [])
+
+fn comerKinds(all: List<Grammar.Comer>, done: List<String>) -> List<String>
+    ? "One kind per creation declaration."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> match List.contains(done, MemoryJson.quote(first.kind))
+            true -> comerKinds(rest, done)
+            false -> comerKinds(rest, List.prepend(MemoryJson.quote(first.kind), done))
+
+fn textPlaces(carried: List<Grammar.Expr>, places: List<Grammar.Expr>, done: List<Int>) -> List<Int>
+    ? "Match each original text slot to its retained last-value place, once at open."
+    match carried
+        [] -> List.reverse(done)
+        [first, ..rest] -> textPlaces(rest, places, List.prepend(placeOf(places, first, 0), done))
+
+fn placeOf(places: List<Grammar.Expr>, wanted: Grammar.Expr, at: Int) -> Int
+    ? "Minus one means the source place is unavailable."
+    match places
+        [] -> -1
+        [first, ..rest] -> match first == wanted
+            true -> at
+            false -> placeOf(rest, wanted, at + 1)
+
+fn presence(meta: Meta, common: List<List<Int>>) -> Vector<Bool>
+    ? "With one shared past, a last-value marker distinguishes no text from literal empty text."
+    match common
+        [store] -> Vector.fromList(present(meta, Vector.fromList(store), 0, []))
+        _ -> Vector.fromList([])
+
+fn present(meta: Meta, store: Vector<Int>, at: Int, done: List<Bool>) -> List<Bool>
+    ? "Open texts use a numbered marker in the finite facts."
+    match Vector.get(meta.textPlaces, at)
+        Option.None -> List.reverse(done)
+        Option.Some(place) -> present(meta, store, at + 1, List.prepend(String.startsWith(Option.withDefault(Vector.get(meta.names, Option.withDefault(Vector.get(store, place), 0) - 1), ""), "#"), done))

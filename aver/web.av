@@ -3,14 +3,15 @@ module Web
         "What the page talks to: open a program, let things happen, look at what everyone sees."
         "The page holds the program and the memory, and never looks inside."
         "A program with too many situations for a map flies: it looks ahead only from where it is."
-    exposes [flying, texts, Game, main, open, openUpTo, start, happen, step, aloft, may, whyNot, names, view, answers, kept, fits, back]
-    depends [Board, Company, Kept, Machine, Mark, Program, Room, Stamp]
+    exposes [flying, texts, Game, main, open, openUpTo, start, happen, step, aloft, may, whyNot, names, view, answers, kept, remembered, memorySnapshot, fits, back]
+    depends [Board, Company, Flight, Inspect, Kept, Machine, Mark, Program, Remember, Room, Stamp]
     effects [Console.print, Disk.readText]
 
 record Game
     why: String
     board: Company.Company
     mark: Int
+    inspection: Inspect.Catalog
 
 fn main() -> Unit
     ? "Not used by the page. It says what is in program.pomny."
@@ -52,7 +53,7 @@ fn mapOrFlight(text: String, aloftOne: Company.Company, small: Int) -> Game
     match Company.open(text, small)
         Result.Ok(board) -> onMap(board)
         Result.Err(why) -> match why == tooMany(small)
-            true -> Game(why = "", board = aloftOne, mark = Mark.text(2, text))
+            true -> Game(why = "", board = aloftOne, mark = Mark.text(2, text), inspection = Inspect.cache(aloftOne))
             false -> broken(why)
 
 verify mapOrFlight
@@ -77,7 +78,7 @@ verify openUpTo
 fn flying(text: String, near: Int) -> Game
     ? "Only without a map."
     match Company.fly(text, near)
-        Result.Ok(board) -> Game(why = "", board = board, mark = Mark.text(2, text))
+        Result.Ok(board) -> Game(why = "", board = board, mark = Mark.text(2, text), inspection = Inspect.cache(board))
         Result.Err(why) -> broken(why)
 
 verify flying
@@ -85,14 +86,14 @@ verify flying
 
 fn broken(why: String) -> Game
     ? "Nothing to run."
-    Game(why = why, board = Company.none(), mark = 0)
+    Game(why = why, board = Company.none(), mark = 0, inspection = Inspect.cache(Company.none()))
 
 verify broken
     broken("a").why => "a"
 
 fn onMap(board: Company.Company) -> Game
     ? "Every situation is known."
-    Game(why = "", board = board, mark = Stamp.program(board))
+    Game(why = "", board = board, mark = Stamp.program(board), inspection = Inspect.cache(board))
 
 verify onMap
     onMap(Company.none()).why => ""
@@ -104,26 +105,26 @@ fn start(game: Game) -> Company.Now
 verify start
     start(open("")) => Company.begin(Company.none())
 
-fn happen(game: Game, memory: Company.Now, event: String) -> Company.Now
+fn happen(game: Game, now: Company.Now, event: String) -> Company.Now
     ? "The number of the event, then the name of the thing it happens to, then what comes with it. Tabs in between."
     match String.split(event, "\t")
-        [] -> memory
-        [first, ..rest] -> step(game, memory, number(first), rest)
+        [] -> now
+        [first, ..rest] -> step(game, now, number(first), rest)
 
 verify happen
     happen(open(""), start(open("")), "0") => start(open(""))
     view(aloft(), happen(aloft(), start(aloft()), "0")) => "left 1 2\n\n\nx\n0\nyou\ta ever\tyes"
 
-fn step(game: Game, memory: Company.Now, event: Int, args: List<String>) -> Company.Now
+fn step(game: Game, now: Company.Now, event: Int, args: List<String>) -> Company.Now
     ? "The same, already taken apart."
-    Company.happen(game.board, memory, event, args)
+    Company.happen(game.board, now, event, args)
 
 verify step
     step(aloft(), start(aloft()), 0, []) => happen(aloft(), start(aloft()), "0")
 
-fn whyNot(game: Game, memory: Company.Now, event: Int, args: List<String>) -> String
+fn whyNot(game: Game, now: Company.Now, event: Int, args: List<String>) -> String
     ? "What is missing, in the words of the program. Nothing when it may happen."
-    Company.whyNot(game.board, memory, event, args)
+    Company.whyNot(game.board, now, event, args)
 
 verify whyNot
     whyNot(aloft(), start(aloft()), 0, []) => ""
@@ -136,15 +137,58 @@ fn aloft() -> Game
 verify aloft
     names(aloft()) => "person you\nask you|a ever\nbutton |a||not a ever\nsituations "
 
-fn kept(game: Game, memory: Company.Now) -> String
+fn kept(game: Game, now: Company.Now) -> String
     ? "The memory as a text that can be put away. What flies can't be put away yet, so it always looks as at the start."
     match Company.flies(game.board)
-        false -> Kept.write(game.mark, memory)
+        false -> Kept.write(game.mark, now)
         true -> "pomny {game.mark} 0"
 
 verify kept
     kept(open(""), start(open(""))) == "" => false
     kept(aloft(), start(aloft())) == kept(aloft(), happen(aloft(), start(aloft()), "0")) => true
+
+fn remembered(game: Game, now: Company.Now) -> String
+    ? "Legacy text inspection. The page uses memorySnapshot."
+    match game.board.views != []
+        true -> ""
+        false -> match now.memory
+            Room.Mind.Up(Flight.Place.Far(world, _, _)) -> String.join(Remember.facts(game.board.page, world.common), "\n")
+            _ -> ""
+
+verify remembered
+    remembered(switched(), start(switched())) => ""
+    remembered(switched(), happen(switched(), start(switched()), "0")) => "tap since last untap"
+    remembered(switched(), happen(switched(), happen(switched(), start(switched()), "0"), "1")) => ""
+    remembered(aloft(), happen(aloft(), start(aloft()), "0")) => ""
+    remembered(openUpTo("happen a\nask you : a ever", 5), happen(openUpTo("happen a\nask you : a ever", 5), start(openUpTo("happen a\nask you : a ever", 5)), "0")) => ""
+    remembered(lastWritten(), happen(lastWritten(), start(lastWritten()), "1")) => "V of last write = 2"
+
+fn rememberedAfter(source: String, events: List<Tuple<Int, List<String>>>) -> String
+    ? "Read the cards after these events."
+    game = flying(source, 0)
+    match game.why
+        "" -> remembered(game, Company.after(game.board, start(game), events))
+        why -> "error {why}"
+
+verify rememberedAfter
+    rememberedAfter("happen a\nask you : a ever", [(0, [])]) => "a ever"
+    rememberedAfter("happen\n    a\n    b\nask you : a ever, b ever", [(0, []), (1, [])]) => "a ever\nb ever"
+    rememberedAfter("kind U\nhappen come new U\nask U : come U ever", [(0, [])]) => ""
+    rememberedAfter("kind U = Ola, Jan\napart U until sync\nhappen\n    a U\n    sync\nask U : a ever", [(0, []), (2, [])]) => ""
+
+fn switched() -> Game
+    ? "A switch that stays without a map."
+    flying("happen\n    tap\n    untap\nask you : tap since last untap", 0)
+
+verify switched
+    switched().why => ""
+
+fn lastWritten() -> Game
+    ? "The other value is kept even when nobody asks for it."
+    flying("kind V = 1..2\nhappen write V\nask you : V of last write is 1", 0)
+
+verify lastWritten
+    lastWritten().why => ""
 
 fn fits(game: Game, text: String) -> Bool
     ? "Is this what this very program kept, and all of it?"
@@ -174,11 +218,11 @@ verify back
     back(open("happen a\nask you : a ever"), "") => start(open("happen a\nask you : a ever"))
     view(open("happen a\nask you : a ever"), back(open("happen a\nask you : a ever"), later())) => view(open("happen a\nask you : a ever"), happen(open("happen a\nask you : a ever"), start(open("happen a\nask you : a ever")), "0"))
 
-fn may(game: Game, memory: Company.Now, event: String) -> Bool
+fn may(game: Game, now: Company.Now, event: String) -> Bool
     ? "Written the same way."
     match String.split(event, "\t")
         [] -> false
-        [first, ..rest] -> Company.may(game.board, memory, number(first), rest)
+        [first, ..rest] -> Company.may(game.board, now, number(first), rest)
 
 verify may
     may(open(""), start(open("")), "0") => false
@@ -270,57 +314,57 @@ fn texts(all: List<Int>, done: List<String>) -> List<String>
 verify texts
     texts([1], []) => ["1"]
 
-fn view(game: Game, memory: Company.Now) -> String
-    ? "Which situation it is, the numbers and the texts kept, what may happen, every thing on a line of its own, and the answers. Tabs in between."
-    String.join(List.concat([Company.whereabouts(memory), spaced(Board.numbersKept(Company.allMemories(memory), [])), String.join(Board.textsKept(Company.allMemories(memory), []), "\t"), Company.letters(game.board, memory, []), counts(game, memory)], List.concat(things(game, memory, Company.things(game.board, memory), []), told(answers(game, memory), []))), "\n")
+fn view(game: Game, now: Company.Now) -> String
+    ? "Legacy view: events and answers, with a compact memory header."
+    String.join(List.concat([Company.whereabouts(now), spaced(Board.numbersKept(Company.allMemories(now), [])), String.join(Board.textsKept(Company.allMemories(now), []), "\t"), Company.letters(game.board, now, []), counts(game, now)], List.concat(things(game, now, Company.things(game.board, now), []), told(answers(game, now), []))), "\n")
 
 verify view
     view(open(""), start(open(""))) => "0\n\n\n\n0"
 
-fn answers(game: Game, memory: Company.Now) -> List<Machine.Seen>
+fn answers(game: Game, now: Company.Now) -> List<Machine.Seen>
     ? "What everyone is told."
-    Company.answers(game.board, memory)
+    Company.answers(game.board, now)
 
 verify answers
     answers(open(""), start(open(""))) => []
 
-fn things(game: Game, memory: Company.Now, left: List<Machine.One>, done: List<String>) -> List<String>
+fn things(game: Game, now: Company.Now, left: List<Machine.One>, done: List<String>) -> List<String>
     ? "Its name, its situation and what may happen to it."
     match left
         [] -> List.reverse(done)
-        [first, ..rest] -> things(game, memory, rest, List.prepend("{first.name}\t{first.at}\t{lettersFor(game, memory, first)}", done))
+        [first, ..rest] -> things(game, now, rest, List.prepend("{first.name}\t{first.at}\t{lettersFor(game, now, first)}", done))
 
 verify things
     things(open(""), Company.begin(Company.none()), [], []) => []
 
-fn counts(game: Game, memory: Company.Now) -> String
+fn counts(game: Game, now: Company.Now) -> String
     ? "How many things there are. When they can meet, how many pairs as well, and 1 if those yet to come will have to know something."
-    count = List.len(Company.things(game.board, memory))
+    count = List.len(Company.things(game.board, now))
     match game.board.views
         [] -> "{count}"
-        _ -> match Company.waiting(game.board, memory)
-            true -> "{count} {Company.pairs(memory)} 1"
-            false -> "{count} {Company.pairs(memory)} 0"
+        _ -> match Company.waiting(game.board, now)
+            true -> "{count} {Company.pairs(now)} 1"
+            false -> "{count} {Company.pairs(now)} 0"
 
 verify counts
     counts(open(""), Company.begin(Company.none())) => "0"
 
-fn lettersFor(game: Game, memory: Company.Now, one: Machine.One) -> String
+fn lettersFor(game: Game, now: Company.Now, one: Machine.One) -> String
     ? "What may happen to it, and after that to it and each of the others."
     match game.board.views
-        [] -> Board.thingStates(Room.board(game.board.board), Room.memories(memory.memory), one)
-        _ -> String.join(List.prepend(Company.letters(game.board, memory, [one.name]), withOthers(game.board, memory, one.name, memory.people, [])), "\t")
+        [] -> Board.thingStates(Room.board(game.board.board), Room.memories(now.memory), one)
+        _ -> String.join(List.prepend(Company.letters(game.board, now, [one.name]), withOthers(game.board, now, one.name, now.people, [])), "\t")
 
 verify lettersFor
     lettersFor(open(""), Company.begin(Company.none()), Machine.One(name = "n1", at = 0, numbers = [], texts = [])) => ""
 
-fn withOthers(company: Company.Company, memory: Company.Now, name: String, left: List<Company.Person>, done: List<String>) -> List<String>
+fn withOthers(company: Company.Company, now: Company.Now, name: String, left: List<Company.Person>, done: List<String>) -> List<String>
     ? "Their name, and the letters."
     match left
         [] -> List.reverse(done)
         [first, ..rest] -> match first.name == name
-            true -> withOthers(company, memory, name, rest, done)
-            false -> withOthers(company, memory, name, rest, List.prepend(Company.letters(company, memory, [name, first.name]), List.prepend(first.name, done)))
+            true -> withOthers(company, now, name, rest, done)
+            false -> withOthers(company, now, name, rest, List.prepend(Company.letters(company, now, [name, first.name]), List.prepend(first.name, done)))
 
 verify withOthers
     withOthers(Company.none(), Company.begin(Company.none()), "Ola", [Company.Person(name = "Ola", kind = "U")], []) => []
@@ -333,3 +377,11 @@ fn told(all: List<Machine.Seen>, done: List<String>) -> List<String>
 
 verify told
     told([Machine.Seen(who = "Ola", label = "a", answers = ["yes", "no"])], []) => ["Ola\ta\tyes\tno"]
+
+fn memorySnapshot(game: Game, now: Company.Now) -> String
+    ? "Read-only structured inspection. The saved representation is only for save and restore."
+    Inspect.snapshot(game.board, now, game.inspection, game.mark)
+
+verify memorySnapshot
+    String.contains(memorySnapshot(switched(), happen(switched(), start(switched()), "0")), "tap since last untap") => true
+    String.contains(memorySnapshot(switched(), start(switched())), "\"facts\":\"0\"") => true
