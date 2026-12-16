@@ -13,8 +13,13 @@ has a `count` qualifier; a known offset stays visible (`length − 1`).
 square. Otherwise groups receive distinct neutral labels. Text keys identify slots.
 Scope and fact keys are independent of their displayed descriptions.
 
-`totals.numbers` includes zero fields. `totals.nonzero` counts only nonzero
-fields. `totals.texts` counts physical text fields, including unassigned
+`totals.numbers` counts physically stored numeric values. Zero entries are
+omitted and every scope declares `numberDefault: "0"`. Numeric tables use
+layout indices as keys; keys and map nodes are not included in this count.
+`totals.nonzero` therefore equals `totals.numbers`. `cap: "-1"` means exact;
+otherwise `cap` is the saturation value. At that value, `precision` explains
+that only a bound remains, and the panel shows it next to the value or as a
+`>` value in a square grid. `totals.texts` counts physical text fields, including unassigned
 flight defaults. A text's `state` distinguishes `value`, `unset`, and
 `folded` (presence cannot be resolved without the deferred view breakdown).
 An empty string with `state: value` is a literal empty text. The inspector
@@ -34,17 +39,28 @@ Checks, run from the worktree root:
 - `aver verify aver/memorytests.av --module-root aver -j 1` covers the new
   modules and the public export's focused cases.
 - `aver verify aver/tests.av --module-root aver -j 1` covers the engine suite.
+- `aver verify aver/captests.av --module-root aver -j 1` checks threshold
+  boundaries, long increments, resets, exact reads, subtraction, creation,
+  independent participants, sparse defaults, and the history judge.
 - `web/memory-check.js` is a JavaScriptCore script taking Wasm path, example
   path, and move limit (4). It prints the initial snapshot and every accepted
   move, checks totals and expected situations, and checks that inspection
   leaves saved memory, answers and allowed events unchanged. Run each of the
   25 examples separately with `--maxPerThreadStackUsage=250000`; concatenate
-  outputs into `../design/step1-snapshots.txt`.
+  outputs into `reports/number-caps/after-<example>.txt`. Check for `PASS`:
+  some JavaScriptCore builds return status zero even after `quit(1)`.
+- `web/number-caps-diff.js BEFORE.wasm AFTER.wasm EXAMPLE` compares answers,
+  all button probes and concrete sequence events at every prefix, and checks
+  mapped save/restore. Use `snake-long` for the supplied event file.
+- Compile `aver/hunt.av` to Wasm, then run `web/number-caps-judge.js WASM
+  EXAMPLE` for eight short independent judge attempts per example. Longer
+  focused histories are in `captests.av`; no judge semantics were changed.
 - `web/memory-edge-check.js` takes the Wasm path and checks replacement,
   deletion, empty and long text, eight identities with 28 pairs, restoration,
   and a flight-to-map transition on the same small stack.
 - `python3 web/memory-ui-fixture.py /tmp/pomny-memory-ui.html` creates an
   offline fixture using those real snapshots and the production renderer/CSS.
+  Its optional second argument is a snapshot directory or a combined log.
   Open the file in a browser to run `memory-ui-check.js`. The fixture constrains
   the panel to 390 pixels and reports DOM identity, focus, disclosure,
   animation, grouping, and layout checks. Run with both color themes.
@@ -54,8 +70,9 @@ commands one at a time. These checks do not require a network connection.
 
 Presentation uses one surface, inline situation labels, compact value rows,
 and one bottom Details disclosure for all expressions, counts and folded
-views. All-zero square groups remain a single named line until a value is
-nonzero; long runs of other zero fields are counted together. A highlight
+views. Default numeric fields have no rows. Small sparse groups show their
+coordinates; larger groups form grids. Details disclose the proved zero
+default. A highlight
 has an explicit normal end state, no fill, and a 260 ms cancellation timer
 so offscreen captures cannot retain its starting color.
 

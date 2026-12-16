@@ -77,6 +77,7 @@ record Page
     places: Places
     carried: List<Grammar.Expr>
     added: List<Grammar.Expr>
+    caps: Vector<Int>
 
 record Sight
     draft: Reader.Draft
@@ -109,7 +110,7 @@ record Acts
 
 fn empty() -> Page
     ? "Nothing happens and nobody asks."
-    Page(program = Lives.Program(people = 0, places = 0, acts = [], asked = []), buttons = [], asked = [], moves = [], people = [], aheads = [], apart = false, own = [], early = [], sums = 0, flags = [], book = Reader.nothing().book, places = Places(at = [], names = [], lines = [], pool = Lives.Word.Known(false)), carried = [], added = [])
+    Page(program = Lives.Program(people = 0, places = 0, acts = [], asked = []), buttons = [], asked = [], moves = [], people = [], aheads = [], apart = false, own = [], early = [], sums = 0, flags = [], book = Reader.nothing().book, places = Places(at = [], names = [], lines = [], pool = Lives.Word.Known(false)), carried = [], added = [], caps = Vector.fromList([]))
 
 verify empty
     empty().sums => 0
@@ -201,7 +202,8 @@ fn written(found: Reader.Found, sums: List<Grammar.Expr>, aheads: List<Grammar.E
     words = built(wordsOf(extra, []), pooledIn(draft.book, known)?, [])?
     conditions = built(plains(found.needs, []), words.places, [])?
     done = acts(draft, found.happenings, conditions.words, conditions.places.at, conditions.places.names, [])
-    Result.Ok(Page(program = Lives.Program(people = people, places = List.len(conditions.places.at), acts = done.acts, asked = posing(extra, words.words, [])), buttons = buttons(draft, found.happenings, found.needs, []), asked = labels(draft, tasks, []), moves = moves(all, sight, []), people = shown(draft, found.queries), aheads = eventsOf(aheads, found.happenings, []), apart = draft.apart != "", own = ownSums(sums, 0), early = earlySums(sums, 0), sums = List.len(sums), flags = flags, book = draft.book, places = Places.update(conditions.places, names = done.names), carried = sight.carried, added = sums))
+    ready = Page(program = Lives.Program(people = people, places = List.len(conditions.places.at), acts = done.acts, asked = posing(extra, words.words, [])), buttons = buttons(draft, found.happenings, found.needs, []), asked = labels(draft, tasks, []), moves = moves(all, sight, []), people = shown(draft, found.queries), aheads = eventsOf(aheads, found.happenings, []), apart = draft.apart != "", own = ownSums(sums, 0), early = earlySums(sums, 0), sums = List.len(sums), flags = flags, book = draft.book, places = Places.update(conditions.places, names = done.names), carried = sight.carried, added = sums, caps = Vector.fromList([]))
+    Result.Ok(Page.update(ready, caps = Vector.fromList(capsFor(ready, 0, []))))
 
 verify written
     written(Reader.Found(draft = Reader.nothing(), happenings = [], needs = [], queries = []), [], [], [], Places(at = [], names = [], lines = [], pool = Lives.Word.Known(false))) => page(Reader.Found(draft = Reader.nothing(), happenings = [], needs = [], queries = []))
@@ -1416,3 +1418,162 @@ fn askers(queries: List<Reader.Query>, done: List<String>) -> List<String>
 
 verify askers
     askers([], []) => []
+
+fn capsFor(ready: Page, sum: Int, done: List<Int>) -> List<Int>
+    ? "A global proof for each source, before lean discards gain alternatives. Minus one keeps it exact."
+    match sum >= ready.sums
+        true -> List.reverse(done)
+        false -> capsFor(ready, sum + 1, List.prepend(capFor(ready, sum), done))
+
+fn capFor(ready: Page, sum: Int) -> Int
+    ? "Separate participant deltas require a different proof. Every other source starts at zero and resets before addition."
+    match Bool.or(ready.apart, Bool.or(sum < 0, sum >= ready.sums))
+        true -> -1
+        false -> capMoves(ready.moves, ready.buttons, sum, capAsked(ready.asked, sum, 1))
+
+fn capAsked(all: List<Asked>, sum: Int, cap: Int) -> Int
+    ? "All alternatives, including conditional and hidden exact answers."
+    match Bool.or(cap < 0, all == [])
+        true -> cap
+        false -> match all
+            [] -> cap
+            [first, ..rest] -> capAsked(rest, sum, capReads(first.answers, sum, cap))
+
+fn capReads(all: List<Said>, sum: Int, cap: Int) -> Int
+    ? "An explicit worklist: only a single unit source against a constant can discard excess."
+    match cap < 0
+        true -> cap
+        false -> match all
+            [] -> cap
+            [Said.All(more), ..rest] -> capReads(List.concat(more, rest), sum, cap)
+            [Said.Any(more), ..rest] -> capReads(List.concat(more, rest), sum, cap)
+            [Said.Count(parts, _), ..rest] -> match mentions(parts, sum)
+                true -> -1
+                false -> capReads(rest, sum, cap)
+            [Said.Check(_, parts, known), ..rest] -> match mentions(parts, sum)
+                false -> capReads(rest, sum, cap)
+                true -> match parts
+                    [part] -> match Bool.and(part.what == Thing.Sum(sum), Bool.or(part.times == 1, part.times == -1))
+                        true -> capReads(rest, sum, Int.max(cap, 0 - known * part.times + 1))
+                        false -> -1
+                    _ -> -1
+            [_, ..rest] -> capReads(rest, sum, cap)
+
+fn mentions(parts: List<Part>, sum: Int) -> Bool
+    ? "Counts of things are not ordinary running sums, so any such use also prevents saturation."
+    match parts
+        [] -> false
+        [first, ..rest] -> match Bool.or(first.what == Thing.Sum(sum), first.what == Thing.Number(sum))
+            true -> true
+            false -> mentions(rest, sum)
+
+fn capMoves(all: List<Move>, controls: List<Button>, sum: Int, cap: Int) -> Int
+    ? "Every guard, every gain consumer, and every possible increment, even on currently unreachable events."
+    match cap < 0
+        true -> cap
+        false -> match all
+            [] -> cap
+            [first, ..rest] -> capMoves(rest, List.drop(controls, 1), sum, capGains(first.gains, sum, leastForCap(controls), capLimits(first.limits, sum, cap)))
+
+fn leastForCap(controls: List<Button>) -> List<Option<Int>>
+    ? "These bounds are enforced before an event is accepted."
+    match controls
+        [] -> []
+        [first, .._] -> first.least
+
+fn capLimits(all: List<List<Said>>, sum: Int, cap: Int) -> Int
+    ? "Every guard alternative."
+    match Bool.or(cap < 0, all == [])
+        true -> cap
+        false -> match all
+            [] -> cap
+            [first, ..rest] -> capLimits(rest, sum, capReads(first, sum, cap))
+
+fn capGains(all: List<Gain>, sum: Int, least: List<Option<Int>>, cap: Int) -> Int
+    ? "A count used as an amount needs its exact value. Unknown or negative increments reject the proof."
+    match cap < 0
+        true -> cap
+        false -> match all
+            [] -> cap
+            [first, ..rest] -> match Bool.and(first.sum == sum, Bool.not(nonnegative(first.amounts, least)))
+                true -> -1
+                false -> capGains(rest, sum, least, capReads(first.amounts, sum, cap))
+
+fn nonnegative(all: List<Said>, least: List<Option<Int>>) -> Bool
+    ? "All possible amounts must have a proved nonnegative lower bound."
+    match all
+        [] -> true
+        [first, ..rest] -> match lowerAmount(first, least)
+            Option.Some(low) -> match low >= 0
+                true -> nonnegative(rest, least)
+                false -> false
+            Option.None -> false
+
+fn lowerAmount(answer: Said, least: List<Option<Int>>) -> Option<Int>
+    ? "Literal amounts or nonnegative multiples of bounded inputs. No guesses from event guards."
+    match answer
+        Said.Word(text) -> match Int.fromString(text)
+            Result.Ok(value) -> Option.Some(value)
+            Result.Err(_) -> Option.None
+        Said.Count(parts, known) -> lowerParts(parts, least, known)
+        _ -> Option.None
+
+fn lowerParts(parts: List<Part>, least: List<Option<Int>>, low: Int) -> Option<Int>
+    ? "A negative coefficient would require an upper bound, which this analysis does not claim."
+    match parts
+        [] -> Option.Some(low)
+        [first, ..rest] -> match first.what
+            Thing.Given(at) -> match Bool.and(first.times >= 0, at >= 0)
+                false -> Option.None
+                true -> match List.drop(least, at)
+                    [Option.Some(bound), .._] -> lowerParts(rest, least, low + first.times * bound)
+                    _ -> Option.None
+            _ -> Option.None
+
+verify capReads
+    capReads([Said.Check(">=", [Part(what = Thing.Sum(0), times = 1)], -3)], 0, 1) => 4
+    capReads([Said.Count([Part(what = Thing.Sum(0), times = 1)], 0)], 0, 1) => -1
+    capReads([Said.Check(">", [Part(what = Thing.Sum(0), times = 1), Part(what = Thing.Sum(1), times = -1)], 0)], 0, 1) => -1
+    capReads([Said.Check("<", [Part(what = Thing.Sum(0), times = -1)], 3)], 0, 1) => 4
+
+verify lowerAmount
+    lowerAmount(Said.Count([Part(what = Thing.Given(0), times = 1)], 0), [Option.Some(0)]) => Option.Some(0)
+    lowerAmount(Said.Count([Part(what = Thing.Given(0), times = -1)], 0), [Option.Some(0)]) => Option.None
+    lowerAmount(Said.Word("-1"), []) => Option.Some(-1)
+
+verify capFor
+    capFor(opened(), 0) => -1
+    capFor(Result.withDefault(make("happen tick\nask you : sum of 1 over tick > 0"), empty()), 0) => 1
+    capFor(Result.withDefault(make("happen tick\nask you : sum of 1 over tick >= 3"), empty()), 0) => 4
+    capFor(Result.withDefault(make("happen tick\nask you : sum of (0 - 1) over tick > 0"), empty()), 0) => -1
+
+verify capsFor
+    capsFor(empty(), 0, []) => []
+
+verify capAsked
+    capAsked([], 0, 3) => 3
+
+verify mentions
+    mentions([Part(what = Thing.Sum(2), times = -1)], 2) => true
+    mentions([Part(what = Thing.Given(2), times = 1)], 2) => false
+
+verify capMoves
+    capMoves([], [], 0, 3) => 3
+
+verify leastForCap
+    leastForCap([]) => []
+
+verify capLimits
+    capLimits([[Said.Check(">", [Part(what = Thing.Sum(0), times = 1)], -5)]], 0, 1) => 6
+
+verify capGains
+    capGains([Gain(sum = 0, weight = "-1", amounts = [Said.Word("-1")])], 0, [], 1) => -1
+    capGains([Gain(sum = 1, weight = "x", amounts = [Said.Count([Part(what = Thing.Sum(0), times = 1)], 0)])], 0, [], 1) => -1
+
+verify nonnegative
+    nonnegative([Said.Word("0"), Said.Word("2")], []) => true
+    nonnegative([Said.Word("-1")], []) => false
+
+verify lowerParts
+    lowerParts([Part(what = Thing.Sum(0), times = 1)], [], 0) => Option.None
+    lowerParts([Part(what = Thing.Given(0), times = 1)], [Option.None], 0) => Option.None

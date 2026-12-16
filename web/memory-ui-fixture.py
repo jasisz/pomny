@@ -4,12 +4,15 @@ import sys
 from pathlib import Path
 
 snapshots = {}
-for line in Path("../design/step1-snapshots.txt").read_text().splitlines():
-    if line.startswith("== "):
-        name = line[3:]
-        snapshots[name] = []
-    elif line.startswith(("initial ", "after ")):
-        snapshots[name].append(json.loads(line[line.index("{"):]))
+snapshot_source = Path(sys.argv[2] if len(sys.argv) > 2 else "reports/number-caps")
+paths = sorted(snapshot_source.glob("after-*.txt")) if snapshot_source.is_dir() else [snapshot_source]
+for path in paths:
+    for line in path.read_text().splitlines():
+        if line.startswith("== "):
+            name = line[3:]
+            snapshots[name] = []
+        elif line.startswith(("initial ", "after ")):
+            snapshots[name].append(json.loads(line[line.index("{"):]))
 page = Path("web/page.html").read_text()
 css = page.split("<style>")[1].split("</style>")[0]
 panel = page[page.index("// A small keyed tree"):page.index("// thing: what it happens")]

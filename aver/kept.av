@@ -3,7 +3,7 @@ module Kept
         "What a program remembers, written down, so that it can go on another day."
         "Only the memory is written. What happened is not in it, because it was forgotten long ago."
     exposes [write, read]
-    depends [Company, Machine, Mark, Room]
+    depends [Numeric, Company, Machine, Mark, Room]
     effects []
 
 record Open
@@ -43,7 +43,7 @@ fn memories(all: List<Machine.Memory>) -> List<String>
         [first, ..rest] -> List.prepend("part\t{first.at}\t{first.made}\t{numbers(first.numbers)}{texts(first.texts)}", List.concat(things(first.things), memories(rest)))
 
 verify memories
-    memories([Machine.Memory(at = 2, numbers = [5, -7], texts = ["a b"], things = [], made = 1)]) => ["part\t2\t1\t5 -7\ta b"]
+    memories([Machine.Memory(at = 2, numbers = Numeric.store([5, -7]), texts = ["a b"], things = [], made = 1)]) => ["part\t2\t1\t0:5 1:-7\ta b"]
 
 fn things(all: List<Machine.One>) -> List<String>
     ? "One on a line."
@@ -52,7 +52,7 @@ fn things(all: List<Machine.One>) -> List<String>
         [first, ..rest] -> List.prepend("thing\t{first.name}\t{first.at}\t{numbers(first.numbers)}{texts(first.texts)}", things(rest))
 
 verify things
-    things([Machine.One(name = "n1", at = 3, numbers = [], texts = [])]) => ["thing\tn1\t3\t"]
+    things([Machine.One(name = "n1", at = 3, numbers = {}, texts = [])]) => ["thing\tn1\t3\t"]
 
 fn cells(all: List<Company.Cell>, done: List<String>) -> List<String>
     ? "Whose memory it is, and the memory. There can be many, so this one goes round."
@@ -63,12 +63,12 @@ fn cells(all: List<Company.Cell>, done: List<String>) -> List<String>
 verify cells
     cells([Company.Cell(view = 1, me = "Ola", you = "", memory = Room.Mind.Known([]))], []) => ["about\t1\tOla\t"]
 
-fn numbers(all: List<Int>) -> String
+fn numbers(all: Map<Int, Int>) -> String
     ? "With spaces in between."
-    String.join(inDigits(all), " ")
+    String.join(fields(Map.entries(all), []), " ")
 
 verify numbers
-    numbers([1, -2]) => "1 -2"
+    numbers({0 => 1, 1 => -2}) => "0:1 1:-2"
 
 fn inDigits(all: List<Int>) -> List<String>
     ? "As written."
@@ -104,8 +104,8 @@ verify read
 
 fn full() -> Company.Now
     ? "A bit of everything. For the example above."
-    one = Machine.Memory(at = 4, numbers = [10, -3], texts = ["a\tb\nc", "", "5% %09"], things = [Machine.One(name = "n1", at = 2, numbers = [7], texts = ["x"]), Machine.One(name = "box", at = 0, numbers = [], texts = [])], made = 3)
-    two = Machine.Memory(at = 0, numbers = [], texts = [], things = [], made = 0)
+    one = Machine.Memory(at = 4, numbers = Numeric.store([10, -3]), texts = ["a\tb\nc", "", "5% %09"], things = [Machine.One(name = "n1", at = 2, numbers = Numeric.store([7]), texts = ["x"]), Machine.One(name = "box", at = 0, numbers = {}, texts = [])], made = 3)
+    two = Machine.Memory(at = 0, numbers = {}, texts = [], things = [], made = 0)
     Company.Now(memory = Room.Mind.Known([one, two]), cells = [Company.Cell(view = 0, me = "Ola", you = "", memory = Room.Mind.Known([two])), Company.Cell(view = 1, me = "Ola", you = "Jan", memory = Room.Mind.Known([one, two])), Company.Cell(view = 1, me = "", you = "", memory = Room.Mind.Known([]))], people = [Company.Person(name = "Ola", kind = "U"), Company.Person(name = "Jan", kind = "U")], made = 7, tally = {})
 
 verify full
@@ -140,15 +140,15 @@ fn number(word: String) -> Int
 verify number
     number("-3") => -3
 
-fn digits(word: String) -> List<Int>
+fn digits(word: String) -> Map<Int, Int>
     ? "None when there is nothing."
     match word
-        "" -> []
-        _ -> numbered(String.split(word, " "))
+        "" -> {}
+        _ -> readFields(String.split(word, " "), 0, {})
 
 verify digits
-    digits("") => []
-    digits("1 -2") => [1, -2]
+    digits("") => {}
+    digits("1 -2") => {0 => 1, 1 => -2}
 
 fn numbered(all: List<String>) -> List<Int>
     ? "One by one."
@@ -168,3 +168,26 @@ fn whole(all: List<String>) -> List<String>
 verify whole
     whole(["a%09b", "5%25"]) => ["a\tb", "5%"]
     whole(["%2509"]) => ["%09"]
+
+fn fields(all: List<Tuple<Int, Int>>, done: List<String>) -> List<String>
+    ? "Layout indices make omitted zero fields unambiguous."
+    match all
+        [] -> List.reverse(done)
+        [(at, value), ..rest] -> fields(rest, List.prepend("{at}:{value}", done))
+
+fn readFields(all: List<String>, at: Int, done: Map<Int, Int>) -> Map<Int, Int>
+    ? "Indexed fields, or the old dense spelling when reading a standalone memory."
+    match all
+        [] -> done
+        [first, ..rest] -> match String.split(first, ":")
+            [key, value] -> readFields(rest, at + 1, Numeric.put(done, number(key), number(value)))
+            _ -> readFields(rest, at + 1, Numeric.put(done, at, number(first)))
+
+verify fields
+    fields([(2, 5), (7, -1)], []) => ["2:5", "7:-1"]
+
+verify readFields
+    readFields(["2:5", "7:-1"], 0, {}) => {2 => 5, 7 => -1}
+
+verify read
+    read(5, write(5, Company.Now.update(full(), memory = Room.Mind.Known([Machine.Memory(at = 0, numbers = {3 => 1, 63 => 4}, texts = [], things = [], made = 0)])))) => Option.Some(Company.Now.update(full(), memory = Room.Mind.Known([Machine.Memory(at = 0, numbers = {3 => 1, 63 => 4}, texts = [], things = [], made = 0)])))

@@ -2,7 +2,7 @@ module Hunt
     intent =
         "Looks for a disagreement between the engine and the slow judge, which keeps the whole history."
         "hunt SEED PROGRAMS STORIES  |  hunt limits SEED PROGRAMS STORIES  |  hunt files SEED STORIES a.pomny b.pomny  |  hunt fly NEAR and then SEED or files, without maps  |  hunt show [limits] SEED"
-    exposes [main, program, score, Score]
+    exposes [smoke, differ, main, program, score, Score]
     depends [Company, Dice, Judge, Machine, Program, Reader, Grammar, Text, Web]
     effects [Args.get, Console.print, Disk.readText]
 
@@ -32,6 +32,7 @@ fn main() -> Result<Unit, String>
         ["show", seed] -> shown(Dice.program(number(seed)))
         ["show", "limits", seed] -> shown(Dice.limits(number(seed)))
         ["files", seed, stories, ..paths] -> files(paths, number(seed), number(stories), 200000)
+        ["auto", "files", seed, stories, ..paths] -> files(paths, number(seed), number(stories), 0)
         ["fly", near, "files", seed, stories, ..paths] -> files(paths, number(seed), number(stories), -1 - number(near))
         ["fly", near, seed, programs, stories] -> searched(Dice.program, number(seed), number(programs), number(stories), -1 - number(near), score())
         ["limits", seed, programs, stories] -> searched(Dice.limits, number(seed), number(programs), number(stories), 1500, score())
@@ -102,7 +103,9 @@ fn program(text: String, seed: Int, stories: Int, most: Int, so: Score) -> Score
     match game.why
         "" -> match byName(text, guestsIn(game))
             Result.Err(why) -> Score.update(so, trouble = why)
-            Result.Ok(found) -> many(game, found, Dice.child(seed, 99), stories, Score.update(so, played = so.played + 1))
+            Result.Ok(found) -> match most
+                0 -> manySteps(game, found, Dice.child(seed, 99), stories, 4, Score.update(so, played = so.played + 1))
+                _ -> many(game, found, Dice.child(seed, 99), stories, Score.update(so, played = so.played + 1))
         _ -> Score.update(so, refused = so.refused + 1)
 
 verify program
@@ -110,13 +113,16 @@ verify program
     program("happen a", 1, 2, 100, score()).refused => 1
 
 fn ready(text: String, most: Int) -> Web.Game
-    ? "With a map of at most so many situations. Below zero there is no map: -1 looks no further than it has to, -6 five situations further."
-    match most < 0
-        false -> Web.openUpTo(text, most)
-        true -> aboveMap(text, Web.openUpTo(text, 1500).why, -1 - most)
+    ? "With a map of at most so many situations. Zero uses the public open policy. Below zero there is no map: -1 looks no further than it has to, -6 five situations further."
+    match most
+        0 -> Web.open(text)
+        _ -> match most < 0
+            false -> Web.openUpTo(text, most)
+            true -> aboveMap(text, Web.openUpTo(text, 1500).why, -1 - most)
 
 verify ready
     ready("happen a", -1).why == "" => false
+    ready("happen a\nask you : a ever", 0).why => ""
 
 fn aboveMap(text: String, why: String, near: Int) -> Web.Game
     ? "What is wrong with a program is seen on a map at once, and in flight only on the way there. So the map looks first."
@@ -157,10 +163,17 @@ verify threeEach
     threeEach([], 1) => []
 
 fn many(game: Web.Game, found: Reader.Found, seed: Int, left: Int, so: Score) -> Score
-    ? "Story by story."
+    ? "Story by story at the usual history depth."
+    manySteps(game, found, seed, left, lengthOf(found), so)
+
+fn manySteps(game: Web.Game, found: Reader.Found, seed: Int, left: Int, steps: Int, so: Score) -> Score
+    ? "An explicit history length lets all-example smoke checks stay light. Auto mode uses four attempts per story."
     match Bool.or(left == 0, so.trouble != "")
         true -> so
-        false -> many(game, found, Dice.child(seed, 1), left - 1, story(Tale(game = game, memory = Web.start(game), world = Judge.world(found, 4), told = [], names = []), Dice.child(seed, 2), lengthOf(found), so))
+        false -> manySteps(game, found, Dice.child(seed, 1), left - 1, steps, story(Tale(game = game, memory = Web.start(game), world = Judge.world(found, 4), told = [], names = []), Dice.child(seed, 2), steps, so))
+
+verify manySteps
+    manySteps(Web.open(""), noone(), 1, 0, 4, score()) => score()
 
 verify many
     many(Web.open(""), noone(), 1, 0, score()) => score()
@@ -553,3 +566,13 @@ fn inside(one: List<String>, two: List<String>) -> Bool
 
 verify inside
     inside([], ["a"]) => true
+
+fn smoke(source: String) -> String
+    ? "Eight deterministic attempts through the public open policy, callable by the compiled all-example harness."
+    found = program(source, 17, 2, 0, score())
+    match Bool.and(found.trouble == "", Bool.and(found.checked > 0, found.refused == 0))
+        true -> "PASS {found.checked} steps the same"
+        false -> "FAIL checked={found.checked} refused={found.refused}: {found.trouble}"
+
+verify smoke
+    smoke("happen a\nask you : a ever") => "PASS 8 steps the same"

@@ -3,8 +3,8 @@ module Machine
         "A program ready to run: its situations, and for each of them the numbers and texts worth keeping there."
         "The engine answers yes or no. Here the marks are read back as answers, limits and amounts."
         "What all things share is one situation. Every thing made with 'new' has a small one of its own."
-    exposes [Cell, linesAt, marksFor, Landed, glance, rawBegin, landing, lineMark, whyNot, allDead, isDead, Machine, Memory, One, Spot, Step, Add, build, none, begin, may, happen, answers, states, thingStates, Seen, textsKept, numbersKept]
-    depends [Mark, Parts, Program, Rows, Text, Worth]
+    exposes [capLine, Cell, linesAt, marksFor, Landed, glance, rawBegin, landing, lineMark, whyNot, allDead, isDead, Machine, Memory, One, Spot, Step, Add, build, none, begin, may, happen, answers, states, thingStates, Seen, textsKept, numbersKept]
+    depends [Mark, Numeric, Parts, Program, Rows, Text, Worth]
     effects []
 
 record Add
@@ -49,12 +49,12 @@ record Machine
 record One
     name: String
     at: Int
-    numbers: List<Int>
+    numbers: Map<Int, Int>
     texts: List<String>
 
 record Memory
     at: Int
-    numbers: List<Int>
+    numbers: Map<Int, Int>
     texts: List<String>
     things: List<One>
     made: Int
@@ -144,19 +144,26 @@ verify built
 fn landing(page: Program.Page, small: Parts.Small, memory: Memory) -> Result<Landed, String>
     ? "From everything that was kept to a map, and only what the map needs."
     map = built(page, small, 0)?
-    Result.Ok(Landed(machine = map.machine, memory = Memory(at = map.machine.start, numbers = recounted(linesAt(map.machine, map.machine.start), rawLines(page), memory.numbers), texts = chosenTexts(map.first, memory.texts), things = [], made = 0)))
+    Result.Ok(Landed(machine = map.machine, memory = Memory(at = map.machine.start, numbers = Numeric.store(recounted(linesAt(map.machine, map.machine.start), rawLines(page), memory.numbers)), texts = chosenTexts(map.first, memory.texts), things = [], made = 0)))
 
 verify landing
-    landing(purse(), onePurse(), Memory.update(rawBegin(purse()), numbers = [7])) => Result.Ok(Landed(machine = working(), memory = Memory.update(begin(working()), numbers = [7])))
+    landing(purse(), onePurse(), Memory.update(rawBegin(purse()), numbers = Numeric.store([7]))) => Result.Ok(Landed(machine = working(), memory = Memory.update(begin(working()), numbers = Numeric.store([7]))))
 
-fn recounted(lines: List<List<Cell>>, old: List<List<Cell>>, numbers: List<Int>) -> List<Int>
+fn recounted(lines: List<List<Cell>>, old: List<List<Cell>>, numbers: Map<Int, Int>) -> List<Int>
     ? "Each number the map wants, from those that were kept."
+    recount(lines, old, numbers, [])
+
+fn recount(lines: List<List<Cell>>, old: List<List<Cell>>, numbers: Map<Int, Int>, done: List<Int>) -> List<Int>
+    ? "Explicit output accumulator bounds the stack when a large family lands."
     match lines
-        [] -> []
-        [first, ..rest] -> List.prepend(value(first, old, numbers), recounted(rest, old, numbers))
+        [] -> List.reverse(done)
+        [first, ..rest] -> recount(rest, old, numbers, List.prepend(value(first, old, numbers), done))
+
+verify recount
+    recount([], [], {}, []) => []
 
 verify recounted
-    recounted([[Cell(sum = 0, part = 0, times = 2)]], [[Cell(sum = 0, part = 0, times = 1)]], [4]) => [8]
+    recounted([[Cell(sum = 0, part = 0, times = 2)]], [[Cell(sum = 0, part = 0, times = 1)]], {0 => 4}) => [8]
 
 fn chosenTexts(places: List<Int>, texts: List<String>) -> List<String>
     ? "These, in this order."
@@ -169,10 +176,10 @@ verify chosenTexts
 
 fn rawBegin(page: Program.Page) -> Memory
     ? "Without a map every sum is kept, and every last text."
-    Memory(at = 0, numbers = nothing(rawLines(page), []), texts = blank(rawKeeps(page)), things = [], made = 0)
+    Memory(at = 0, numbers = {}, texts = blank(rawKeeps(page)), things = [], made = 0)
 
 verify rawBegin
-    rawBegin(purse()).numbers => [0]
+    rawBegin(purse()).numbers => {}
 
 fn blank(keeps: List<Keep>) -> List<String>
     ? "Nothing written yet."
@@ -316,10 +323,10 @@ verify finished
 
 fn lineMark(so: Int, machine: Machine) -> Int
     ? "What the numbers kept in every situation stand for, as one number."
-    lineMarks(so, machine.lines, 0)
+    lineMarks(capMarks(Mark.number(so, 2), machine.world.page.caps, 0), machine.lines, 0)
 
 verify lineMark
-    lineMark(1, none()) => lineMarks(1, none().lines, 0)
+    lineMark(1, none()) => lineMarks(Mark.number(1, 2), none().lines, 0)
 
 fn lineMarks(so: Int, all: Vector<List<List<Cell>>>, at: Int) -> Int
     ? "Situation by situation."
@@ -2110,19 +2117,10 @@ verify oldNumber
 
 fn begin(machine: Machine) -> Memory
     ? "Nothing has happened, so every number is zero and there are no things."
-    Memory(at = machine.start, numbers = nothing(linesAt(machine, machine.start), []), texts = [], things = [], made = 0)
+    Memory(at = machine.start, numbers = {}, texts = [], things = [], made = 0)
 
 verify begin
-    begin(working()) => Memory(at = 0, numbers = [0], texts = [], things = [], made = 0)
-
-fn nothing(lines: List<List<Cell>>, done: List<Int>) -> List<Int>
-    ? "A zero for each."
-    match lines
-        [] -> List.reverse(done)
-        [_, ..rest] -> nothing(rest, List.prepend(0, done))
-
-verify nothing
-    nothing([[], []], []) => [0, 0]
+    begin(working()) => Memory(at = 0, numbers = {}, texts = [], things = [], made = 0)
 
 fn linesAt(machine: Machine, at: Int) -> List<List<Cell>>
     ? "The numbers kept in this situation."
@@ -2142,24 +2140,26 @@ fn stepAt(steps: List<Step>, event: Int) -> Option<Step>
 verify stepAt
     stepAt([], 0) => Option.None
 
-fn value(line: List<Cell>, lines: List<List<Cell>>, numbers: List<Int>) -> Int
+fn value(line: List<Cell>, lines: List<List<Cell>>, numbers: Map<Int, Int>) -> Int
     ? "Counted back from the numbers kept."
-    valueFrom(line, lines, numbers, 0, 1)
+    valueFrom(line, lines, numbers, 0, 1, 0)
 
 verify value
-    value([Cell(sum = 0, part = 0, times = 1), Cell(sum = 1, part = 0, times = 1)], [[Cell(sum = 0, part = 0, times = 1)], [Cell(sum = 1, part = 0, times = 1)]], [7, 2]) => 9
-    value([Cell(sum = 0, part = 0, times = 1), Cell(sum = 1, part = 0, times = 1)], [[Cell(sum = 0, part = 0, times = 2), Cell(sum = 1, part = 0, times = 2)]], [8]) => 4
+    value([Cell(sum = 0, part = 0, times = 1), Cell(sum = 1, part = 0, times = 1)], [[Cell(sum = 0, part = 0, times = 1)], [Cell(sum = 1, part = 0, times = 1)]], {0 => 7, 1 => 2}) => 9
+    value([Cell(sum = 0, part = 0, times = 1), Cell(sum = 1, part = 0, times = 1)], [[Cell(sum = 0, part = 0, times = 2), Cell(sum = 1, part = 0, times = 2)]], {0 => 8}) => 4
 
-fn valueFrom(line: List<Cell>, lines: List<List<Cell>>, numbers: List<Int>, top: Int, bottom: Int) -> Int
+fn valueFrom(line: List<Cell>, lines: List<List<Cell>>, numbers: Map<Int, Int>, top: Int, bottom: Int, at: Int) -> Int
     ? "A fraction on the way, a whole number in the end."
     match lines
         [] -> Result.withDefault(Int.div(top, bottom), 0)
         [first, ..rest] -> match first
-            [] -> valueFrom(line, rest, List.drop(numbers, 1), top, bottom)
-            [lead, .._] -> valueFrom(line, rest, List.drop(numbers, 1), top * lead.times + timesOf(line, lead.sum, lead.part) * nth(numbers, 0) * bottom, bottom * lead.times)
+            [] -> valueFrom(line, rest, numbers, top, bottom, at + 1)
+            [lead, .._] -> match timesOf(line, lead.sum, lead.part)
+                0 -> valueFrom(line, rest, numbers, top, bottom, at + 1)
+                coefficient -> valueFrom(line, rest, numbers, top * lead.times + coefficient * Numeric.get(numbers, at) * bottom, bottom * lead.times, at + 1)
 
 verify valueFrom
-    valueFrom([], [], [], 6, 2) => 3
+    valueFrom([], [], {}, 6, 2, 0) => 3
 
 fn brought(parts: List<Program.Part>, args: List<String>) -> Int
     ? "What came with the event."
@@ -2202,7 +2202,7 @@ fn counted(parts: List<Program.Part>, side: Int, machine: Machine, memory: Memor
     brought(parts, args) + value(cells(parts, side, machine.world, memory.at), linesAt(machine, memory.at), memory.numbers) + ofThing(parts, side, machine, thing) + living(parts, side, machine.world, memory.things)
 
 verify counted
-    counted([Program.Part(what = Program.Thing.Sum(0), times = 2)], 0, working(), Memory.update(begin(working()), numbers = [4]), Option.None, []) => 8
+    counted([Program.Part(what = Program.Thing.Sum(0), times = 2)], 0, working(), Memory.update(begin(working()), numbers = Numeric.store([4])), Option.None, []) => 8
 
 fn ofThing(parts: List<Program.Part>, side: Int, machine: Machine, thing: Option<One>) -> Int
     ? "Nothing when it is not about one."
@@ -2454,7 +2454,7 @@ fn making(machine: Machine, memory: Memory, move: Program.Move, step: Step, args
     made = nextMade(machine.world.page, memory, called)
     name = Text.firstOf(List.concat(called, ["n{made}"]))
     new = One(name = name, at = step.target, numbers = after(machine, step, memory.at, memory.numbers, move, args), texts = textsAfter(step.names, memory.texts, args, []))
-    placed(machine, Memory.update(memory, made = made, numbers = grown(linesAt(machine, memory.at), memory.numbers, step.adds, move.side, args, [])), memory.things, new, [])
+    placed(machine, Memory.update(memory, made = made, numbers = grown(linesAt(machine, memory.at), memory.numbers, step.adds, move.side, args, machine.world.page.caps, 0, {})), memory.things, new, [])
 
 verify making
     making(none(), begin(none()), moveAt(Vector.fromList([]), 0), Step(event = 0, target = 0, names = [], limits = [], adds = []), [], []).made => 1
@@ -2477,7 +2477,7 @@ fn freeFrom(page: Program.Page, things: List<One>, number: Int) -> Int
         true -> freeFrom(page, things, number + 1)
 
 verify freeFrom
-    freeFrom(none().world.page, [One(name = "n1", at = 0, numbers = [], texts = [])], 1) => 2
+    freeFrom(none().world.page, [One(name = "n1", at = 0, numbers = {}, texts = [])], 1) => 2
 
 fn touching(machine: Machine, memory: Memory, move: Program.Move, event: Int, args: List<String>) -> Memory
     ? "Something happens to one thing."
@@ -2502,53 +2502,53 @@ verify touched
 fn touchedOne(machine: Machine, memory: Memory, move: Program.Move, step: Step, one: One, args: List<String>, older: List<One>, younger: List<One>) -> Memory
     ? "Its own numbers and texts change, and what it adds to the shared ones."
     new = One(name = one.name, at = step.target, numbers = after(machine, step, one.at, one.numbers, move, args), texts = textsAfter(step.names, one.texts, args, []))
-    placed(machine, Memory.update(memory, numbers = grown(linesAt(machine, memory.at), memory.numbers, step.adds, move.side, args, [])), older, new, younger)
+    placed(machine, Memory.update(memory, numbers = grown(linesAt(machine, memory.at), memory.numbers, step.adds, move.side, args, machine.world.page.caps, 0, {})), older, new, younger)
 
 verify touchedOne
-    touchedOne(none(), begin(none()), moveAt(Vector.fromList([]), 0), Step(event = 0, target = 0, names = [], limits = [], adds = []), One(name = "n1", at = 0, numbers = [], texts = []), [], [], []).made => 0
+    touchedOne(none(), begin(none()), moveAt(Vector.fromList([]), 0), Step(event = 0, target = 0, names = [], limits = [], adds = []), One(name = "n1", at = 0, numbers = {}, texts = []), [], [], []).made => 0
 
 fn placed(machine: Machine, memory: Memory, older: List<One>, one: One, younger: List<One>) -> Memory
     ? "A thing nobody can see or touch again is forgotten. Only a number stays, if somebody still counts it."
     match isDead(machine.world.dead, one.at)
         false -> Memory.update(memory, things = List.concat(older, List.prepend(one, younger)))
-        true -> Memory.update(memory, things = List.concat(older, younger), numbers = buried(linesAt(machine, memory.at), memory.numbers, machine.world.page.sums + one.at, []))
+        true -> Memory.update(memory, things = List.concat(older, younger), numbers = buried(linesAt(machine, memory.at), memory.numbers, machine.world.page.sums + one.at, 0, {}))
 
 verify placed
-    placed(none(), begin(none()), [], One(name = "n1", at = 0, numbers = [], texts = []), []).things => [One(name = "n1", at = 0, numbers = [], texts = [])]
+    placed(none(), begin(none()), [], One(name = "n1", at = 0, numbers = {}, texts = []), []).things => [One(name = "n1", at = 0, numbers = {}, texts = [])]
 
-fn buried(lines: List<List<Cell>>, numbers: List<Int>, sum: Int, done: List<Int>) -> List<Int>
+fn buried(lines: List<List<Cell>>, numbers: Map<Int, Int>, sum: Int, index: Int, done: Map<Int, Int>) -> Map<Int, Int>
     ? "One more forgotten thing of this kind."
     match lines
-        [] -> List.reverse(done)
-        [first, ..rest] -> buried(rest, List.drop(numbers, 1), sum, List.prepend(nth(numbers, 0) + timesOf(first, sum, 0), done))
+        [] -> done
+        [first, ..rest] -> buried(rest, numbers, sum, index + 1, Numeric.put(done, index, Numeric.get(numbers, index) + timesOf(first, sum, 0)))
 
 verify buried
-    buried([[Cell(sum = 3, part = 0, times = 2)]], [5], 3, []) => [7]
+    buried([[Cell(sum = 3, part = 0, times = 2)]], {0 => 5}, 3, 0, {}) => {0 => 7}
 
-fn grown(lines: List<List<Cell>>, numbers: List<Int>, all: List<Add>, side: Int, args: List<String>, done: List<Int>) -> List<Int>
+fn grown(lines: List<List<Cell>>, numbers: Map<Int, Int>, all: List<Add>, side: Int, args: List<String>, caps: Vector<Int>, index: Int, done: Map<Int, Int>) -> Map<Int, Int>
     ? "The same numbers and what the event adds to them."
     match lines
-        [] -> List.reverse(done)
-        [first, ..rest] -> grown(rest, List.drop(numbers, 1), all, side, args, List.prepend(nth(numbers, 0) + gained(first, all, side, args), done))
+        [] -> done
+        [first, ..rest] -> grown(rest, numbers, all, side, args, caps, index + 1, Numeric.put(done, index, cut(first, caps, Numeric.get(numbers, index) + gained(first, all, side, args))))
 
 verify grown
-    grown([[Cell(sum = 0, part = 0, times = 1)]], [5], [Add(sum = 0, amount = Program.Said.Word("3"))], 0, [], []) => [8]
+    grown([[Cell(sum = 0, part = 0, times = 1)]], {0 => 5}, [Add(sum = 0, amount = Program.Said.Word("3"))], 0, [], Vector.fromList([]), 0, {}) => {0 => 8}
 
-fn after(machine: Machine, step: Step, at: Int, numbers: List<Int>, move: Program.Move, args: List<String>) -> List<Int>
+fn after(machine: Machine, step: Step, at: Int, numbers: Map<Int, Int>, move: Program.Move, args: List<String>) -> Map<Int, Int>
     ? "What each was before, and what the event adds."
-    afterEach(linesAt(machine, step.target), step, machine.world, at, linesAt(machine, at), numbers, move, args, [])
+    Numeric.store(afterEach(linesAt(machine, step.target), step, machine.world, at, linesAt(machine, at), numbers, move, args, []))
 
 verify after
-    after(none(), Step(event = 0, target = 0, names = [], limits = [], adds = []), 0, [], moveAt(Vector.fromList([]), 0), []) => []
+    after(none(), Step(event = 0, target = 0, names = [], limits = [], adds = []), 0, {}, moveAt(Vector.fromList([]), 0), []) => {}
 
-fn afterEach(new: List<List<Cell>>, step: Step, world: World, at: Int, old: List<List<Cell>>, numbers: List<Int>, move: Program.Move, args: List<String>, done: List<Int>) -> List<Int>
+fn afterEach(new: List<List<Cell>>, step: Step, world: World, at: Int, old: List<List<Cell>>, numbers: Map<Int, Int>, move: Program.Move, args: List<String>, done: List<Int>) -> List<Int>
     ? "Line by line."
     match new
         [] -> List.reverse(done)
-        [first, ..rest] -> afterEach(rest, step, world, at, old, numbers, move, args, List.prepend(value(pulled(first, byRoad(step, move, step.event), world, at), old, numbers) + gained(first, step.adds, move.side, args), done))
+        [first, ..rest] -> afterEach(rest, step, world, at, old, numbers, move, args, List.prepend(cut(first, world.page.caps, value(pulled(first, byRoad(step, move, step.event), world, at), old, numbers) + gained(first, step.adds, move.side, args)), done))
 
 verify afterEach
-    afterEach([], Step(event = 0, target = 0, names = [], limits = [], adds = []), none().world, 0, [], [], moveAt(Vector.fromList([]), 0), [], []) => []
+    afterEach([], Step(event = 0, target = 0, names = [], limits = [], adds = []), none().world, 0, [], {}, moveAt(Vector.fromList([]), 0), [], []) => []
 
 fn sharing(machine: Machine, memory: Memory, move: Program.Move, step: Step, args: List<String>) -> Memory
     ? "Something happens to all of them."
@@ -2572,7 +2572,7 @@ fn movedOne(machine: Machine, memory: Memory, move: Program.Move, step: Step, ar
     placed(machine, memory, memory.things, One(name = one.name, at = step.target, numbers = after(machine, step, one.at, one.numbers, move, args), texts = textsAfter(step.names, one.texts, args, [])), [])
 
 verify movedOne
-    movedOne(none(), begin(none()), moveAt(Vector.fromList([]), 0), Step(event = 0, target = 0, names = [], limits = [], adds = []), [], One(name = "n1", at = 0, numbers = [], texts = [])).made => 0
+    movedOne(none(), begin(none()), moveAt(Vector.fromList([]), 0), Step(event = 0, target = 0, names = [], limits = [], adds = []), [], One(name = "n1", at = 0, numbers = {}, texts = [])).made => 0
 
 fn textsAfter(names: List<Int>, old: List<String>, args: List<String>, done: List<String>) -> List<String>
     ? "Brought by the event, or kept from before."
@@ -2715,7 +2715,7 @@ fn thingStates(machine: Machine, memory: Memory, one: One) -> String
     lettered(machine.world.page.moves, machine, memory, one.at, Option.Some(one), futureAt(machine, one.at), 0, [])
 
 verify thingStates
-    thingStates(working(), begin(working()), One(name = "n1", at = 0, numbers = [], texts = [])) => "-"
+    thingStates(working(), begin(working()), One(name = "n1", at = 0, numbers = {}, texts = [])) => "-"
 
 fn futureAt(machine: Machine, at: Int) -> List<Bool>
     ? "What can still happen from here."
@@ -2775,26 +2775,16 @@ verify hasGiven
 
 fn numbersKept(memory: Memory) -> List<Int>
     ? "A number that is zero need not be kept."
-    List.concat(notZero(memory.numbers, []), theirNumbers(memory.things, []))
+    List.concat(Map.values(memory.numbers), theirNumbers(memory.things, []))
 
 verify numbersKept
-    numbersKept(Memory(at = 0, numbers = [0, 3], texts = [], things = [], made = 0)) => [3]
-
-fn notZero(all: List<Int>, done: List<Int>) -> List<Int>
-    ? "The others."
-    match all
-        [] -> List.reverse(done)
-        [0, ..rest] -> notZero(rest, done)
-        [first, ..rest] -> notZero(rest, List.prepend(first, done))
-
-verify notZero
-    notZero([0, 1], []) => [1]
+    numbersKept(Memory(at = 0, numbers = Numeric.store([0, 3]), texts = [], things = [], made = 0)) => [3]
 
 fn theirNumbers(things: List<One>, done: List<Int>) -> List<Int>
     ? "What the things carry."
     match things
         [] -> List.reverse(done)
-        [first, ..rest] -> theirNumbers(rest, List.concat(List.reverse(notZero(first.numbers, [])), done))
+        [first, ..rest] -> theirNumbers(rest, List.concat(List.reverse(Map.values(first.numbers)), done))
 
 verify theirNumbers
     theirNumbers([], []) => []
@@ -2824,3 +2814,50 @@ fn theirTexts(things: List<One>, done: List<String>) -> List<String>
 
 verify theirTexts
     theirTexts([], []) => []
+
+fn capLine(line: List<Cell>, caps: Vector<Int>) -> Int
+    ? "The global use proof isolates these sources from every other basis line. Never clip a combination."
+    match line
+        [cell] -> match Bool.and(cell.part == 0, cell.times == 1)
+            true -> Option.withDefault(Vector.get(caps, cell.sum), -1)
+            false -> -1
+        _ -> -1
+
+fn cut(line: List<Cell>, caps: Vector<Int>, amountNow: Int) -> Int
+    ? "All values above the last constant are observationally equal. Exact lines retain every bit."
+    cap = capLine(line, caps)
+    match cap < 0
+        true -> amountNow
+        false -> Int.min(amountNow, cap)
+
+verify cut
+    cut([Cell(sum = 0, part = 0, times = 1)], Vector.fromList([4]), 100) => 4
+    cut([Cell(sum = 0, part = 0, times = 1)], Vector.fromList([-1]), 100) => 100
+    cut([Cell(sum = 0, part = 0, times = 1)], Vector.fromList([4]), 0) => 0
+    cut([Cell(sum = 0, part = 1, times = 1)], Vector.fromList([4]), 100) => 100
+
+verify cut law nonnegativeAddition
+    given before: Int = [0, 1, 3, 4, 5, 100000000000000000000]
+    given increment: Int = [0, 1, 3, 100000000000000000000]
+    given ceiling: Int = [1, 4, 11]
+    cut([Cell(sum = 0, part = 0, times = 1)], Vector.fromList([ceiling]), before + increment) => cut([Cell(sum = 0, part = 0, times = 1)], Vector.fromList([ceiling]), cut([Cell(sum = 0, part = 0, times = 1)], Vector.fromList([ceiling]), before) + increment)
+
+verify cut law constantComparisons
+    given before: Int = [0, 1, 2, 3, 4, 5, 100000000000000000000]
+    given boundary: Int = [0, 3]
+    given coefficient: Int = [-1, 1]
+    given sign: String = ["<", "<=", ">", ">="]
+    Worth.met(sign, coefficient * (cut([Cell(sum = 0, part = 0, times = 1)], Vector.fromList([boundary + 1]), before) - boundary)) => Worth.met(sign, coefficient * (before - boundary))
+
+verify capLine
+    capLine([Cell(sum = 0, part = 0, times = 1)], Vector.fromList([4])) => 4
+    capLine([Cell(sum = 0, part = 0, times = 1), Cell(sum = 1, part = 0, times = 1)], Vector.fromList([4, 4])) => -1
+
+fn capMarks(so: Int, caps: Vector<Int>, at: Int) -> Int
+    ? "The save stamp includes each source's precision."
+    match Vector.get(caps, at)
+        Option.None -> so
+        Option.Some(cap) -> capMarks(Mark.number(so, cap), caps, at + 1)
+
+verify capMarks
+    capMarks(1, Vector.fromList([4, -1]), 0) => Mark.number(Mark.number(1, 4), -1)

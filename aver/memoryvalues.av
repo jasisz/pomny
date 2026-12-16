@@ -10,6 +10,7 @@ record Source
     square: List<String>
     family: Int
     apart: Bool
+    cap: Int
 
 record Catalog
     sources: Vector<Source>
@@ -28,7 +29,7 @@ fn cachedSources(page: Program.Page, all: List<Grammar.Expr>, at: Int, families:
 fn sourceNext(page: Program.Page, rest: List<Grammar.Expr>, at: Int, families: Map<Grammar.Expr, Int>, done: List<Source>, expr: Grammar.Expr, shaped: Grammar.Expr) -> List<Source>
     ? "Assign a small stable structural family number at open."
     family = Option.withDefault(Map.get(families, shaped), Map.len(families))
-    one = Source(label = exactName(page.asked, at), expression = expression(page.book, expr), square = squareOf(page.book, expr), family = family, apart = page.apart)
+    one = Source(label = exactName(page.asked, at), expression = expression(page.book, expr), square = squareOf(page.book, expr), family = family, apart = page.apart, cap = Option.withDefault(Vector.get(page.caps, at), -1))
     cachedSources(page, rest, at + 1, Map.set(families, shaped, family), List.prepend(one, done))
 
 fn exactName(asked: List<Program.Asked>, sum: Int) -> String
@@ -82,15 +83,15 @@ fn shapedMatches(book: Grammar.Book, all: List<Grammar.Match>, done: List<Gramma
 
 fn source(all: Vector<Source>, sum: Int) -> Source
     ? "Counts of discarded identities occupy slots after the source sums."
-    Option.withDefault(Vector.get(all, sum), Source(label = "", expression = "count of forgotten things in situation {sum - Vector.len(all) + 1}", square = [], family = sum, apart = false))
+    Option.withDefault(Vector.get(all, sum), Source(label = "", expression = "count of forgotten things in situation {sum - Vector.len(all) + 1}", square = [], family = sum, apart = false, cap = -1))
 
-fn numbers(sources: Catalog, lines: List<List<Machine.Cell>>, values: List<Int>, at: Int, done: List<String>) -> List<String>
-    ? "Read the current situation's fields, including zeros."
-    match values
+fn numbers(sources: Catalog, lines: List<List<Machine.Cell>>, values: Map<Int, Int>, at: Int, done: List<String>) -> List<String>
+    ? "Only physically retained entries. Layout indices still identify their original combinations."
+    match lines
         [] -> List.reverse(done)
-        [first, ..rest] -> match lines
-            [line, ..others] -> numbers(sources, others, rest, at + 1, List.prepend(number(sources, line, first, at), done))
-            [] -> numbers(sources, [], rest, at + 1, List.prepend(number(sources, [], first, at), done))
+        [line, ..rest] -> match Map.get(values, at)
+            Option.None -> numbers(sources, rest, values, at + 1, done)
+            Option.Some(value) -> numbers(sources, rest, values, at + 1, List.prepend(number(sources, line, value, at), done))
 
 fn number(catalog: Catalog, line: List<Machine.Cell>, value: Int, at: Int) -> String
     ? "A combination has a neutral name unless a single exact alias is proved."
@@ -112,7 +113,11 @@ fn number(catalog: Catalog, line: List<Machine.Cell>, value: Int, at: Int) -> St
     group = match square
         [] -> ""
         _ -> String.join(identities(line, true, sources, []), ";")
-    MemoryJson.object([("key", MemoryJson.quote("number/" + key)), ("name", MemoryJson.quote(name)), ("value", MemoryJson.number(value)), ("default", MemoryJson.bool(value == 0)), ("expression", MemoryJson.quote(String.join(terms(sources, line, []), " + "))), ("terms", MemoryJson.array(coefficients(line, []))), ("square", MemoryJson.array(strings(square, []))), ("group", MemoryJson.quote(group)), ("groupName", MemoryJson.quote(groupName))])
+    cap = lineCap(sources, line)
+    precision = match Bool.and(cap >= 0, value >= cap)
+        true -> "kept only as more than {cap - 1}"
+        false -> ""
+    MemoryJson.object([("key", MemoryJson.quote("number/" + key)), ("name", MemoryJson.quote(name)), ("value", MemoryJson.number(value)), ("default", MemoryJson.bool(value == 0)), ("expression", MemoryJson.quote(String.join(terms(sources, line, []), " + "))), ("terms", MemoryJson.array(coefficients(line, []))), ("square", MemoryJson.array(strings(square, []))), ("group", MemoryJson.quote(group)), ("groupName", MemoryJson.quote(groupName)), ("cap", MemoryJson.number(cap)), ("precision", MemoryJson.quote(precision))])
 
 fn named(sources: Vector<Source>, line: List<Machine.Cell>) -> String
     ? "Apart components are not interchangeable with a whole answer."
@@ -123,9 +128,9 @@ fn named(sources: Vector<Source>, line: List<Machine.Cell>) -> String
         _ -> ""
 
 verify named
-    named(Vector.fromList([Source(label = "money", expression = "sum of N over put", square = [], family = 0, apart = false)]), [Machine.Cell(sum = 0, part = 0, times = 2)]) => ""
-    named(Vector.fromList([Source(label = "money", expression = "sum of N over put", square = [], family = 0, apart = false)]), [Machine.Cell(sum = 0, part = 0, times = 1)]) => "money"
-    named(Vector.fromList([Source(label = "pot", expression = "sum of N over put", square = [], family = 0, apart = true)]), [Machine.Cell(sum = 0, part = 0, times = 1)]) => ""
+    named(Vector.fromList([Source(label = "money", expression = "sum of N over put", square = [], family = 0, apart = false, cap = -1)]), [Machine.Cell(sum = 0, part = 0, times = 2)]) => ""
+    named(Vector.fromList([Source(label = "money", expression = "sum of N over put", square = [], family = 0, apart = false, cap = -1)]), [Machine.Cell(sum = 0, part = 0, times = 1)]) => "money"
+    named(Vector.fromList([Source(label = "pot", expression = "sum of N over put", square = [], family = 0, apart = true, cap = -1)]), [Machine.Cell(sum = 0, part = 0, times = 1)]) => ""
 
 fn identities(line: List<Machine.Cell>, family: Bool, sources: Vector<Source>, done: List<String>) -> List<String>
     ? "Keys are source index, view index and coefficient, never display text."
@@ -220,4 +225,15 @@ verify textState
     textState("", Vector.fromList([]), true, 0) => "folded"
 
 verify numbers
-    List.len(numbers(Catalog(sources = Vector.fromList([]), names = {}), [], [0, 9007199254740993], 0, [])) => 2
+    List.len(numbers(Catalog(sources = Vector.fromList([]), names = {}), [[], []], {1 => 9007199254740993}, 0, [])) => 1
+
+fn lineCap(sources: Vector<Source>, line: List<Machine.Cell>) -> Int
+    ? "The same singleton condition the runtime uses."
+    match line
+        [cell] -> match Bool.and(cell.times == 1, cell.part == 0)
+            true -> source(sources, cell.sum).cap
+            false -> -1
+        _ -> -1
+
+verify lineCap
+    lineCap(Vector.fromList([]), []) => -1

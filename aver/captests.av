@@ -1,0 +1,189 @@
+module CapTests
+    intent = "Constant saturation and zero elision compared with the independent history judge at every prefix."
+    exposes []
+    depends [Board, Company, Hunt, Judge, Machine, Program, Reader, Web]
+    effects []
+
+fn plain(at: Int, name: String) -> Tuple<String, Judge.Fact>
+    ? "The public event encoding paired with a history fact."
+    ("{at}", Judge.Fact(name = name, values = [], thing = "", who = ""))
+
+verify plain
+    plain(0, "tick") => ("0", Judge.Fact(name = "tick", values = [], thing = "", who = ""))
+
+fn trace(source: String, probes: List<Tuple<String, Judge.Fact>>, steps: List<Int>, mode: Int) -> String
+    ? "Mode -1 stays in flight, mode 1 can land, mode 0 uses a map. Refusal to open is a failure."
+    game = match mode
+        0 -> Web.openUpTo(source, 300)
+        _ -> Web.flying(source, Int.max(0, mode))
+    match (game.why, Reader.read(source))
+        ("", Result.Ok(found)) -> walk(game, Web.start(game), Judge.world(found, 2), probes, steps)
+        (why, _) -> "could not open: {why}"
+
+fn walk(game: Web.Game, now: Company.Now, history: Judge.World, probes: List<Tuple<String, Judge.Fact>>, steps: List<Int>) -> String
+    ? "Check every answer and every probe before each event, including refused attempts and the final prefix."
+    match Hunt.differ(Web.answers(game, now), Judge.answers(history))
+        "" -> match allowed(game, now, history, probes)
+            false -> "allowed events differ"
+            true -> match restored(game, now)
+                false -> "save/restore differs"
+                true -> match steps
+                    [] -> ""
+                    [first, ..rest] -> match List.drop(probes, first)
+                        [] -> "missing probe"
+                        [(event, fact), .._] -> match Web.may(game, now, event)
+                            true -> walk(game, Web.happen(game, now, event), Judge.add(history, fact), probes, rest)
+                            false -> walk(game, now, history, probes, rest)
+        why -> why
+
+fn allowed(game: Web.Game, now: Company.Now, history: Judge.World, probes: List<Tuple<String, Judge.Fact>>) -> Bool
+    ? "Check both permitted and refused actions at the same prefix."
+    match probes
+        [] -> true
+        [(event, fact), ..rest] -> match Web.may(game, now, event) == Judge.may(history, fact)
+            true -> allowed(game, now, history, rest)
+            false -> false
+
+fn restored(game: Web.Game, now: Company.Now) -> Bool
+    ? "Flight persistence was never supported; mapped saves preserve answers, events and inspection."
+    match Company.flies(game.board)
+        true -> true
+        false -> match Web.fits(game, Web.kept(game, now))
+            false -> false
+            true -> Bool.and(Web.view(game, now) == Web.view(game, Web.back(game, Web.kept(game, now))), Web.memorySnapshot(game, now) == Web.memorySnapshot(game, Web.back(game, Web.kept(game, now))))
+
+fn thresholds(exact: Bool) -> String
+    ? "Several boundaries and a guard consume the same resettable sum."
+    ending = match exact
+        true -> ", n"
+        false -> ""
+    "happen\n    tick\n    clear\n    gate if n >= 3\nword n = sum of 1 over tick since last clear\nask you : n > 0, n >= 3, n > 3, n < 3, n <= 3{ending}"
+
+fn crossing() -> List<Int>
+    ? "Below, at, and past every threshold, a reset, and another crossing."
+    [2, 0, 0, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 2, 1, 2, 0, 0, 0, 2]
+
+fn retained(source: String, events: List<Tuple<Int, List<String>>>) -> List<Int>
+    ? "Actual non-default values, including those carried by created things."
+    game = Web.openUpTo(source, 300)
+    match game.why
+        "" -> Board.numbersKept(Company.allMemories(Company.after(game.board, Web.start(game), events)), [])
+        _ -> [-999]
+
+fn many(event: Int, count: Int, done: List<Tuple<Int, List<String>>>) -> List<Tuple<Int, List<String>>>
+    ? "A long accepted run without a recursive call stack."
+    args: List<String> = []
+    match count <= 0
+        true -> done
+        false -> many(event, count - 1, List.prepend((event, args), done))
+
+verify trace
+    trace(thresholds(false), [plain(0, "tick"), plain(1, "clear"), plain(2, "gate")], crossing(), 0) => ""
+    trace(thresholds(false), [plain(0, "tick"), plain(1, "clear"), plain(2, "gate")], crossing(), -1) => ""
+    trace(thresholds(true), [plain(0, "tick"), plain(1, "clear"), plain(2, "gate")], crossing(), 0) => ""
+    trace("happen\n    add\n    take\nword n = sum of 1 over add - sum of 1 over take\nask you : n > 3", [plain(0, "add"), plain(1, "take")], [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1], 0) => ""
+    trace("happen tick\nask you : sum of (0 - 1) over tick > 0", [plain(0, "tick")], [0, 0, 0], 0) => ""
+    trace("happen\n    tick if not stop ever\n    stop\n    clear if stop ever\nword n = sum of 1 over tick since last clear\nask you : n >= 3, stop ever", [plain(0, "tick"), plain(1, "stop"), plain(2, "clear")], [0, 0, 0, 0, 0, 0, 1, 0, 2], 1) => ""
+    trace("happen tick\nword n = sum of 1 over tick since last tick\nask you : n > 0, n > 1", [plain(0, "tick")], [0, 0, 0, 0], 0) => ""
+
+verify retained
+    retained(thresholds(false), many(0, 100, [])) => [4]
+    retained(thresholds(false), List.concat(many(0, 100, []), [(1, [])])) => []
+    retained(thresholds(true), many(0, 100, [])) => [100]
+    retained("happen\n    add\n    take\nask you : sum of 1 over add - sum of 1 over take > 0", many(0, 100, [])) => [100]
+    retained("kind N = 0..\nhappen put N\nask you : sum of N over put >= 3", [(0, ["100000000000000000000"])]) => [4]
+    retained("happen tick\nask you : sum of (0 - 1) over tick > 0", many(0, 10, [])) => [-10]
+
+fn apart() -> String
+    ? "Independent changes stay exact across meetings."
+    "kind U = Ola, Jan\napart U until sync\nhappen\n    tick U\n    sync\nword n = sum of 1 over tick\nask U : n > 3"
+
+fn apartProbes() -> List<Tuple<String, Judge.Fact>>
+    ? "The two participants and their shared events."
+    [("0", Judge.Fact(name = "tick", values = ["Ola"], thing = "", who = "Ola")), ("1", Judge.Fact(name = "tick", values = ["Jan"], thing = "", who = "Jan")), plain(2, "sync")]
+
+verify trace
+    trace(apart(), apartProbes(), [0, 0, 0, 0, 0, 1, 1, 2, 0, 1, 2], 0) => ""
+    trace(apart(), apartProbes(), [0, 0, 0, 0, 0, 1, 1, 2, 0, 1, 2], -1) => ""
+
+verify retained
+    retained(apart(), many(0, 10, [])) => [10]
+
+fn created() -> String
+    ? "Each new box has its own counter, reset and constant guard."
+    "kind B\nhappen\n    make new B\n    tick B\n    clear B\n    pass B if n(B) >= 3\nword n(B) = sum of 1 over tick B since last clear B\nask B : (n(B) > 0, while make B ever), (n(B) >= 3, while make B ever)"
+
+verify created
+    Web.openUpTo(created(), 300).why => ""
+
+verify retained
+    retained(created(), [(0, ["box"]), (1, ["box"]), (1, ["box"]), (1, ["box"]), (1, ["box"]), (1, ["box"]), (0, ["spare"]), (1, ["spare"])]) => [4, 1]
+    retained(created(), [(0, ["box"]), (1, ["box"]), (2, ["box"])]) => []
+
+fn hunted(source: String, mode: Int) -> String
+    ? "Additional creation histories use Hunt's independent handling of names and possible events."
+    score = Hunt.program(source, 7, 4, mode, Hunt.score())
+    match Bool.and(score.checked > 0, score.refused == 0)
+        true -> score.trouble
+        false -> "nothing checked"
+
+verify hunted
+    hunted(created(), 300) => ""
+    hunted(thresholds(false), 300) => ""
+    hunted(apart(), 300) => ""
+
+verify walk
+    walk(Web.open(""), Web.start(Web.open("")), Judge.world(Reader.Found(draft = Reader.nothing(), happenings = [], needs = [], queries = []), 0), [], []) => ""
+
+verify allowed
+    allowed(Web.open(""), Web.start(Web.open("")), Judge.world(Reader.Found(draft = Reader.nothing(), happenings = [], needs = [], queries = []), 0), []) => true
+
+verify restored
+    restored(Web.open(""), Web.start(Web.open(""))) => true
+
+verify thresholds
+    Web.openUpTo(thresholds(false), 300).why => ""
+
+verify crossing
+    List.len(crossing()) => 21
+
+verify many
+    many(0, 2, []) => [(0, []), (0, [])]
+
+verify apart
+    Web.openUpTo(apart(), 300).why => ""
+
+verify apartProbes
+    List.len(apartProbes()) => 3
+
+fn squares() -> String
+    ? "Several squares may differ from zero at once. No cardinality assumption is used."
+    "kind X = 1..2\nkind Y = 1..2\nhappen\n    tick X Y\n    clear X Y\n    reset\nword n(X)-at(Y) = sum of 1 over tick X Y since last clear X Y or reset\nask Y : each X: n(X)-at(Y) > 0"
+
+verify squares
+    Web.openUpTo(squares(), 300).why => ""
+
+verify retained
+    retained(squares(), [(0, []), (0, []), (1, []), (3, [])]) => [1, 1, 1]
+    retained(squares(), [(0, []), (1, []), (3, []), (4, [])]) => [1, 1]
+    retained(squares(), [(0, []), (1, []), (3, []), (8, [])]) => []
+    retained("happen\n    tick\n    show\nword n = sum of 1 over tick\nask you : n > 0, (n, visible while show ever)", many(0, 100, [])) => [100]
+
+verify hunted
+    hunted(squares(), 300) => ""
+    hunted(squares(), -1) => ""
+
+fn inspected(source: String, events: List<Tuple<Int, List<String>>>, wanted: String) -> Bool
+    ? "The public panel describes saturation and counts actual sparse entries."
+    game = Web.openUpTo(source, 300)
+    Bool.and(game.why == "", String.contains(Web.memorySnapshot(game, Company.after(game.board, Web.start(game), events)), wanted))
+
+verify inspected
+    inspected(thresholds(false), many(0, 100, []), "\"precision\":\"kept only as more than 3\"") => true
+    inspected(thresholds(true), many(0, 100, []), "\"cap\":\"-1\",\"precision\":\"\"") => true
+    inspected(squares(), [], "\"numbers\":\"0\"") => true
+    inspected(squares(), [(0, []), (1, []), (3, [])], "\"numbers\":\"3\"") => true
+    inspected(squares(), [(0, []), (8, [])], "\"numbers\":\"0\"") => true
+
+verify retained
+    retained("happen\n    tick\n    other\nword n = sum of 1 over tick\nword m = sum of 1 over other\nask you : n > 0, n > m", many(0, 100, [])) => [100]

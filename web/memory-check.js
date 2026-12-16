@@ -37,10 +37,10 @@ function checkSnapshot(s){
  assert(String(texts.length)===s.totals.texts,"text field count");
  assert(String(facts.length)===s.totals.facts,"fact count");
  assert(new Set(s.scopes.map(r=>r.key)).size===s.scopes.length,"unique scope keys");
- for(const row of s.scopes){assert(new Set(row.numbers.map(v=>v.key)).size===row.numbers.length,"unique number keys");for(const v of row.numbers)assert(v.default===(v.value==="0"),"zero marking")}
+ for(const row of s.scopes){assert(row.numberDefault==="0","proved numeric default");assert(new Set(row.numbers.map(v=>v.key)).size===row.numbers.length,"unique number keys");for(const v of row.numbers){assert(!v.default&&v.value!=="0","no default entry retained");if(BigInt(v.cap)>=0n){assert(BigInt(v.value)<=BigInt(v.cap),"cap respected");assert(v.precision===(v.value===v.cap?`kept only as more than ${BigInt(v.cap)-1n}`:""),"honest precision")}}}
  return s;
 }
-const expected={coffee:["1","1","0"],marriage:["0","0","0"],fridge:["0","0","0"],water:["0","0","3"],purse:["3","2","0"],letter:["0","0","0"],bank:["3","2","0"],party:["2","1","0"],love:["3","1","0"],wedding:["0","0","0"],chat:["0","0","0"],boxes:["3","2","0"],lights:["0","0","1"],tictactoe:["0","0","0"],rows:["1","0","0"],snake:["130","66","0"],meadow:["0","0","5"],checkers:["2","0","6"],cards:["0","0","0"],flight:["0","0","0"],robot:["1","1","0"],grammar:["0","0","0"]};
+const expected={"coffee":["1","1","0"],"marriage":["0","0","0"],"fridge":["0","0","0"],"water":["0","0","3"],"bills":["1","1","0"],"purse":["2","2","0"],"letter":["0","0","0"],"bank":["2","2","0"],"party":["1","1","0"],"dance":["0","0","0"],"love":["1","1","0"],"wedding":["0","0","0"],"chat":["0","0","0"],"boxes":["2","2","0"],"lights":["0","0","1"],"tictactoe":["0","0","0"],"rows":["0","0","0"],"snake":["66","66","0"],"meadow":["0","0","5"],"checkers":["0","0","6"],"cards":["0","0","0"],"trial":["1","1","0"],"flight":["0","0","0"],"robot":["1","1","0"],"grammar":["0","0","0"]};
 function checkFinal(name,s){
  if(expected[name])assert(JSON.stringify([s.totals.numbers,s.totals.nonzero,s.totals.facts])===JSON.stringify(expected[name]),"expected field/fact totals for "+name);
  const situations={marriage:["2","2"],fridge:["15","19"],bank:["5","8"],wedding:["7","7"],tictactoe:["431","4523"],snake:["38","66"],cards:["48","49"],robot:["5","11"]};
@@ -48,7 +48,7 @@ function checkFinal(name,s){
  if(name==="grammar")assert(JSON.stringify(s.scopes.map(r=>[r.situation,r.size]))===JSON.stringify([["2","2"],["12","12"],["2","2"]]),"independent parts");
  if(name==="meadow"||name==="checkers")assert(new Set(s.scopes[0].facts.map(f=>f.group)).size===(name==="meadow"?2:3),"readable fact groups");
  if(name==="trial"){assert(s.totals.marks==="23","neutral trial total");assert(s.entities.length===2&&s.pairs==="1","trial identities/pair");assert(s.scopes.flatMap(r=>r.texts).every(t=>t.state==="unset"),"unassigned trial texts")}
- if(name==="snake"){const groups={};for(const n of s.scopes[0].numbers)if(n.group)groups[n.group]=(groups[n.group]||0)+1;assert(JSON.stringify(Object.values(groups))==="[64,64]","two square grids")}
+ if(name==="snake"){const groups={};for(const n of s.scopes[0].numbers)if(n.group)groups[n.group]=(groups[n.group]||0)+1;assert(JSON.stringify(Object.values(groups).sort((a,b)=>a-b))==="[1,64]","one food entry and exact ages")}
 }
 Error.stackTraceLimit=100000;
 try{
