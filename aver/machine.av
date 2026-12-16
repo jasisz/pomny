@@ -3,8 +3,8 @@ module Machine
         "A program ready to run: its situations, and for each of them the numbers and texts worth keeping there."
         "The engine answers yes or no. Here the marks are read back as answers, limits and amounts."
         "What all things share is one situation. Every thing made with 'new' has a small one of its own."
-    exposes [capLine, Cell, linesAt, marksFor, Landed, glance, rawBegin, landing, lineMark, whyNot, allDead, isDead, Machine, Memory, One, Spot, Step, Add, build, none, begin, may, happen, answers, states, thingStates, Seen, textsKept, numbersKept]
-    depends [Mark, MemorySituations, Numeric, Parts, Program, Rows, Text, Worth]
+    exposes [boundsAt, capLine, Cell, linesAt, marksFor, Landed, glance, rawBegin, landing, lineMark, whyNot, allDead, isDead, Machine, Memory, One, Spot, Step, Add, build, none, begin, may, happen, answers, states, thingStates, Seen, textsKept, numbersKept]
+    depends [Mark, MemorySituations, Numeric, Parts, Program, Relative, Rows, Text, Worth]
     effects []
 
 record Add
@@ -44,6 +44,7 @@ record World
 record Machine
     world: World
     lines: Vector<List<List<Cell>>>
+    bounds: Vector<Map<Int, Relative.Bound>>
     futures: Vector<List<Bool>>
     start: Int
 
@@ -137,7 +138,7 @@ fn built(page: Program.Page, small: Parts.Small, since: Int) -> Result<Built, St
     start = placeIn(found.places, 0)
     texts = numbering(found.spots, moves, page.apart, start, since >= 0)
     again = settle(texts.spots, zeros(found.spots, []))
-    Result.Ok(Built(machine = finished(Program.lean(page), again.spots, placeIn(again.places, start)), first = texts.first))
+    Result.Ok(Built(machine = finished(page, again.spots, placeIn(again.places, start)), first = texts.first))
 
 verify built
     built(purse(), Parts.Small(rows = [], start = 0), -1) => Result.Ok(Built(machine = Result.withDefault(build(purse(), Parts.Small(rows = [], start = 0)), none()), first = []))
@@ -145,7 +146,7 @@ verify built
 fn landing(page: Program.Page, small: Parts.Small, memory: Memory) -> Result<Landed, String>
     ? "From everything that was kept to a map, and only what the map needs."
     map = built(page, small, 0)?
-    Result.Ok(Landed(machine = map.machine, memory = Memory(at = map.machine.start, numbers = Numeric.store(recounted(linesAt(map.machine, map.machine.start), rawLines(page), memory.numbers)), texts = chosenTexts(map.first, memory.texts), things = [], made = 0)))
+    Result.Ok(Landed(machine = map.machine, memory = Memory(at = map.machine.start, numbers = Relative.pack(recounted(linesAt(map.machine, map.machine.start), rawLines(page), memory.numbers), boundsAt(map.machine, map.machine.start)), texts = chosenTexts(map.first, memory.texts), things = [], made = 0)))
 
 verify landing
     landing(purse(), onePurse(), Memory.update(rawBegin(purse()), numbers = Numeric.store([7]))) => Result.Ok(Landed(machine = working(), memory = Memory.update(begin(working()), numbers = Numeric.store([7]))))
@@ -268,7 +269,7 @@ fn glance(page: Program.Page, marks: List<Bool>, future: List<Bool>) -> Result<M
     steps = stepsHere(Rows.Row(shows = marks, ways = []), false, page, {})?
     plain = spotOf(false, marks, rawSteps(steps, moves, page.apart, keeps, upTo(List.len(keeps), []), []), factsOf(page.aheads, future, []), page)?
     world = World(page = Program.lean(page), moves = moves, spots = Vector.fromList([Spot.update(plain, answers = rawTexts(plain.answers, keeps, inAnswers(plain.answers, keeps, upTo(List.len(keeps), []), []), []))]), gone = Vector.fromList([goneIn(none().world, 0)]), dead = Vector.fromList([false]), endings = {})
-    Result.Ok(Machine(world = world, lines = Vector.fromList([rawLines(page)]), futures = Vector.fromList([future]), start = 0))
+    Result.Ok(Machine(world = world, lines = Vector.fromList([rawLines(page)]), bounds = Vector.fromList([]), futures = Vector.fromList([future]), start = 0))
 
 verify glance
     Result.withDefault(glance(purse(), [true, true, true, true, true, true, true], [true]), none()).lines => Vector.fromList([rawLines(purse())])
@@ -310,14 +311,17 @@ verify placeIn
 
 fn finished(page: Program.Page, spots: List<Spot>, start: Int) -> Machine
     ? "Everything that can be worked out before the first event."
-    moves = Vector.fromList(page.moves)
+    lean = Program.lean(page)
+    moves = Vector.fromList(lean.moves)
     at = Vector.fromList(spots)
     size = List.len(spots)
     pairs = paired(firstPairs(spots, moves, size, 0, []), at, moves, size, {})
     dead = allDead(spots, startDead(spots, moves, []))
     lost = Vector.fromList(dead)
-    world = World(page = page, moves = moves, spots = at, dead = lost, gone = Vector.fromList(goneAt(pairs, lost, size, 0, [])), endings = MemorySituations.cache(page.asked, endings(spots, 0, [])))
-    Machine(world = world, lines = Vector.fromList(needed(spots, world, own(spots, world, pairs, 0, []))), futures = Vector.fromList(futures(stepsOf(spots, []), madeOnes(spots, []), moves, false)), start = start)
+    world = World(page = lean, moves = moves, spots = at, dead = lost, gone = Vector.fromList(goneAt(pairs, lost, size, 0, [])), endings = MemorySituations.cache(page.asked, endings(spots, 0, [])))
+    lines = Vector.fromList(needed(spots, world, own(spots, world, pairs, 0, [])))
+    rules = relativeRules(Relative.rules(page), lines)
+    Machine(world = world, lines = lines, bounds = boundLayouts(lines, rules), futures = Vector.fromList(futures(stepsOf(spots, []), madeOnes(spots, []), moves, false)), start = start)
 
 verify finished
     finished(Program.empty(), [], 3).start => 3
@@ -335,7 +339,7 @@ verify endings
 
 fn lineMark(so: Int, machine: Machine) -> Int
     ? "What the numbers kept in every situation stand for, as one number."
-    lineMarks(capMarks(Mark.number(so, 2), machine.world.page.caps, 0), machine.lines, 0)
+    boundMarks(lineMarks(capMarks(Mark.number(so, 2), machine.world.page.caps, 0), machine.lines, 0), machine.bounds, 0, {})
 
 verify lineMark
     lineMark(1, none()) => lineMarks(Mark.number(1, 2), none().lines, 0)
@@ -2129,7 +2133,7 @@ verify oldNumber
 
 fn begin(machine: Machine) -> Memory
     ? "Nothing has happened, so every number is zero and there are no things."
-    Memory(at = machine.start, numbers = {}, texts = [], things = [], made = 0)
+    Memory(at = machine.start, numbers = Relative.pack(zeroLines(linesAt(machine, machine.start), []), boundsAt(machine, machine.start)), texts = [], things = [], made = 0)
 
 verify begin
     begin(working()) => Memory(at = 0, numbers = {}, texts = [], things = [], made = 0)
@@ -2211,7 +2215,7 @@ verify nth
 
 fn counted(parts: List<Program.Part>, side: Int, machine: Machine, memory: Memory, thing: Option<One>, args: List<String>) -> Int
     ? "What came with the event, what is shared, what the thing carries, and the things that count."
-    brought(parts, args) + value(cells(parts, side, machine.world, memory.at), linesAt(machine, memory.at), memory.numbers) + ofThing(parts, side, machine, thing) + living(parts, side, machine.world, memory.things)
+    brought(parts, args) + relativeValue(cells(parts, side, machine.world, memory.at), linesAt(machine, memory.at), memory.numbers, boundsAt(machine, memory.at), 0, 1, 0) + ofThing(parts, side, machine, thing) + living(parts, side, machine.world, memory.things)
 
 verify counted
     counted([Program.Part(what = Program.Thing.Sum(0), times = 2)], 0, working(), Memory.update(begin(working()), numbers = Numeric.store([4])), Option.None, []) => 8
@@ -2548,7 +2552,7 @@ verify grown
 
 fn after(machine: Machine, step: Step, at: Int, numbers: Map<Int, Int>, move: Program.Move, args: List<String>) -> Map<Int, Int>
     ? "What each was before, and what the event adds."
-    Numeric.store(afterEach(linesAt(machine, step.target), step, machine.world, at, linesAt(machine, at), numbers, move, args, []))
+    Relative.pack(afterEach(linesAt(machine, step.target), step, machine.world, at, linesAt(machine, at), Relative.expand(numbers, boundsAt(machine, at)), move, args, []), boundsAt(machine, step.target))
 
 verify after
     after(none(), Step(event = 0, target = 0, names = [], limits = [], adds = []), 0, {}, moveAt(Vector.fromList([]), 0), []) => {}
@@ -2873,3 +2877,139 @@ fn capMarks(so: Int, caps: Vector<Int>, at: Int) -> Int
 
 verify capMarks
     capMarks(1, Vector.fromList([4, -1]), 0) => Mark.number(Mark.number(1, 4), -1)
+
+fn boundsAt(machine: Machine, at: Int) -> Map<Int, Relative.Bound>
+    ? "No plan means ordinary exact or constant-capped fields."
+    Option.withDefault(Vector.get(machine.bounds, at), {})
+
+fn relativeRules(rules: List<Relative.Rule>, lines: Vector<List<List<Cell>>>) -> List<Relative.Rule>
+    ? "Many situations share the same numeric basis. Prove each distinct layout once."
+    match rules
+        [] -> []
+        _ -> layoutRules(rules, Vector.fromList(Map.keys(distinctLayouts(lines, 0, {}))), [])
+
+fn distinctLayouts(lines: Vector<List<List<Cell>>>, at: Int, done: Map<List<List<Cell>>, Bool>) -> Map<List<List<Cell>>, Bool>
+    ? "Layout identity is structural, never inferred from a particular event history."
+    match Vector.get(lines, at)
+        Option.None -> done
+        Option.Some(here) -> distinctLayouts(lines, at + 1, Map.set(done, here, true))
+
+fn layoutRules(rules: List<Relative.Rule>, lines: Vector<List<List<Cell>>>, done: List<Relative.Rule>) -> List<Relative.Rule>
+    ? "A capped whole must stay isolated in every basis, and its threshold must remain exact."
+    match rules
+        [] -> List.reverse(done)
+        [first, ..rest] -> match Bool.and(exactThreshold(first.threshold, List.concat(rest, done)), safeLayouts(lines, first, 0))
+            true -> layoutRules(rest, lines, List.prepend(first, done))
+            false -> layoutRules(rest, lines, done)
+
+fn exactThreshold(sum: Int, rules: List<Relative.Rule>) -> Bool
+    ? "Never chain relative caps."
+    match rules
+        [] -> true
+        [first, ..rest] -> match List.contains(first.sums, sum)
+            true -> false
+            false -> exactThreshold(sum, rest)
+
+fn ruleLine(sums: List<Int>, done: List<Cell>) -> List<Cell>
+    ? "The proved counter is the positive unit combination."
+    match sums
+        [] -> List.reverse(done)
+        [first, ..rest] -> ruleLine(rest, List.prepend(Cell(sum = first, part = 0, times = 1), done))
+
+fn safeLayouts(all: Vector<List<List<Cell>>>, rule: Relative.Rule, at: Int) -> Bool
+    ? "A missing whole is harmless; a partial or mixed basis cannot be clipped."
+    match Vector.get(all, at)
+        Option.None -> true
+        Option.Some(lines) -> match safeLines(lines, rule.sums, ruleLine(rule.sums, []))
+            false -> false
+            true -> match Bool.or(relativeSlot(lines, ruleLine(rule.sums, []), 0) < 0, relativeSlot(lines, [Cell(sum = rule.threshold, part = 0, times = 1)], 0) >= 0)
+                true -> safeLayouts(all, rule, at + 1)
+                false -> false
+
+fn safeLines(lines: List<List<Cell>>, sums: List<Int>, complete: List<Cell>) -> Bool
+    ? "No other retained field may include any component of the clipped counter."
+    match lines
+        [] -> true
+        [first, ..rest] -> match Bool.and(touchesLine(first, sums), first != complete)
+            true -> false
+            false -> safeLines(rest, sums, complete)
+
+fn touchesLine(line: List<Cell>, sums: List<Int>) -> Bool
+    ? "Include every participant component when checking isolation."
+    match line
+        [] -> false
+        [first, ..rest] -> match List.contains(sums, first.sum)
+            true -> true
+            false -> touchesLine(rest, sums)
+
+fn relativeSlot(lines: List<List<Cell>>, wanted: List<Cell>, at: Int) -> Int
+    ? "Only an identical whole field is a suitable slot."
+    match lines
+        [] -> -1
+        [first, ..rest] -> match first == wanted
+            true -> at
+            false -> relativeSlot(rest, wanted, at + 1)
+
+fn boundLayouts(lines: Vector<List<List<Cell>>>, rules: List<Relative.Rule>) -> Vector<Map<Int, Relative.Bound>>
+    ? "Do no extra layout work for programs without a proof."
+    match rules
+        [] -> Vector.fromList([])
+        _ -> Vector.fromList(boundEach(lines, rules, 0, {}, []))
+
+fn boundEach(lines: Vector<List<List<Cell>>>, rules: List<Relative.Rule>, at: Int, cache: Map<List<List<Cell>>, Map<Int, Relative.Bound>>, done: List<Map<Int, Relative.Bound>>) -> List<Map<Int, Relative.Bound>>
+    ? "Compile source identities into direct runtime indices."
+    match Vector.get(lines, at)
+        Option.None -> List.reverse(done)
+        Option.Some(here) -> match Map.get(cache, here)
+            Option.Some(bounds) -> boundEach(lines, rules, at + 1, cache, List.prepend(bounds, done))
+            Option.None -> cachedBounds(lines, rules, at, cache, done, here, boundLines(here, rules, {}))
+
+fn cachedBounds(lines: Vector<List<List<Cell>>>, rules: List<Relative.Rule>, at: Int, cache: Map<List<List<Cell>>, Map<Int, Relative.Bound>>, done: List<Map<Int, Relative.Bound>>, here: List<List<Cell>>, bounds: Map<Int, Relative.Bound>) -> List<Map<Int, Relative.Bound>>
+    ? "Equal layouts share the same immutable direct-index plan."
+    boundEach(lines, rules, at + 1, Map.set(cache, here, bounds), List.prepend(bounds, done))
+
+fn boundLines(lines: List<List<Cell>>, rules: List<Relative.Rule>, done: Map<Int, Relative.Bound>) -> Map<Int, Relative.Bound>
+    ? "The layout proof has already checked the exact threshold slot."
+    match rules
+        [] -> done
+        [first, ..rest] -> match relativeSlot(lines, ruleLine(first.sums, []), 0)
+            -1 -> boundLines(lines, rest, done)
+            at -> boundLines(lines, rest, Map.set(done, at, Relative.Bound(threshold = relativeSlot(lines, [Cell(sum = first.threshold, part = 0, times = 1)], 0), ceiling = first.ceiling)))
+
+fn zeroLines(lines: List<List<Cell>>, done: List<Int>) -> List<Int>
+    ? "Every source starts at zero, even when its sparse default is different."
+    match lines
+        [] -> done
+        [_, ..rest] -> zeroLines(rest, List.prepend(0, done))
+
+fn relativeValue(line: List<Cell>, lines: List<List<Cell>>, numbers: Map<Int, Int>, bounds: Map<Int, Relative.Bound>, top: Int, bottom: Int, at: Int) -> Int
+    ? "Read a representative on demand; do not allocate a dense table for every answer or event probe."
+    match lines
+        [] -> Result.withDefault(Int.div(top, bottom), 0)
+        [first, ..rest] -> match first
+            [] -> relativeValue(line, rest, numbers, bounds, top, bottom, at + 1)
+            [lead, .._] -> match timesOf(line, lead.sum, lead.part)
+                0 -> relativeValue(line, rest, numbers, bounds, top, bottom, at + 1)
+                coefficient -> relativeValue(line, rest, numbers, bounds, top * lead.times + coefficient * Relative.read(numbers, bounds, at) * bottom, bottom * lead.times, at + 1)
+
+fn boundMarks(so: Int, all: Vector<Map<Int, Relative.Bound>>, at: Int, cache: Map<List<Tuple<Int, Relative.Bound>>, Int>) -> Int
+    ? "Hash identical default plans once, while still stamping their place in every situation."
+    match Vector.get(all, at)
+        Option.None -> so
+        Option.Some(bounds) -> boundMarkRows(so, all, at, cache, Map.entries(bounds))
+
+fn boundMarkRows(so: Int, all: Vector<Map<Int, Relative.Bound>>, at: Int, cache: Map<List<Tuple<Int, Relative.Bound>>, Int>, rows: List<Tuple<Int, Relative.Bound>>) -> Int
+    ? "The cached fingerprint includes every index, threshold and offset."
+    match Map.get(cache, rows)
+        Option.Some(mark) -> boundMarks(Mark.number(Mark.number(so, at), mark), all, at + 1, cache)
+        Option.None -> boundMarkNext(so, all, at, cache, rows, markBounds(rows, 1))
+
+fn boundMarkNext(so: Int, all: Vector<Map<Int, Relative.Bound>>, at: Int, cache: Map<List<Tuple<Int, Relative.Bound>>, Int>, rows: List<Tuple<Int, Relative.Bound>>, mark: Int) -> Int
+    ? "Remember the plan fingerprint only during open."
+    boundMarks(Mark.number(Mark.number(so, at), mark), all, at + 1, Map.set(cache, rows, mark))
+
+fn markBounds(all: List<Tuple<Int, Relative.Bound>>, so: Int) -> Int
+    ? "Include both the source slot and the moving ceiling."
+    match all
+        [] -> so
+        [(at, bound), ..rest] -> markBounds(rest, Mark.number(Mark.number(Mark.number(so, at), bound.threshold), bound.ceiling))

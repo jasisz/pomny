@@ -384,8 +384,11 @@ fn validMemory(machine: Machine.Machine, memory: Machine.Memory) -> Bool
     Bool.and(validFields(machine, memory.at, memory.numbers), validThings(machine, memory.things))
 
 fn validFields(machine: Machine.Machine, at: Int, values: Map<Int, Int>) -> Bool
-    ? "Missing fields are zero; every stored index must belong to this situation's layout."
-    Bool.and(Bool.and(at >= 0, at < Int.max(1, Vector.len(machine.world.spots))), validIndices(Map.entries(values), List.len(Machine.linesAt(machine, at))))
+    ? "Validate indices and the layout's proved defaults, including exact zeros below a relative cap."
+    indices = match Map.len(Machine.boundsAt(machine, at))
+        0 -> validIndices(Map.entries(values), List.len(Machine.linesAt(machine, at)))
+        _ -> relativeIndices(Map.entries(values), List.len(Machine.linesAt(machine, at)), machine, at, values)
+    Bool.and(Bool.and(at >= 0, at < Int.max(1, Vector.len(machine.world.spots))), indices)
 
 fn validIndices(all: List<Tuple<Int, Int>>, count: Int) -> Bool
     ? "Sparse cardinality alone cannot validate a layout index."
@@ -428,13 +431,13 @@ fn digits(word: String) -> Result<List<Int>, String>
         _ -> numbered(String.split(word, " "), [])
 
 fn readSparse(word: String) -> Result<Map<Int, Int>, String>
-    ? "Memory numbers use only indexed nonzero fields; old dense saves are not migrated."
+    ? "Memory numbers use indexed non-default fields; the layout validates their defaults."
     match word
         "" -> Result.Ok({})
         _ -> readFields(String.split(word, " "), -1, {})
 
 fn readFields(all: List<String>, previous: Int, done: Map<Int, Int>) -> Result<Map<Int, Int>, String>
-    ? "Increasing indices reject duplicates, and zero entries are never retained."
+    ? "Increasing indices reject duplicates. Relative fields may retain exact zero."
     match all
         [] -> Result.Ok(done)
         [first, ..rest] -> match String.split(first, ":")
@@ -443,7 +446,7 @@ fn readFields(all: List<String>, previous: Int, done: Map<Int, Int>) -> Result<M
 
 fn readField(all: List<String>, previous: Int, done: Map<Int, Int>, at: Int, value: Int) -> Result<Map<Int, Int>, String>
     ? "Keep exactly the layout index and value that were saved."
-    match Bool.and(at > previous, value != 0)
+    match at > previous
         true -> readFields(all, at, Map.set(done, at, value))
         false -> Result.Err("numeric field")
 
@@ -451,7 +454,7 @@ verify readSparse
     readSparse("") => Result.Ok({})
     readSparse("3:5 63:-2") => Result.Ok({3 => 5, 63 => -2})
     readSparse("5 -2") => Result.Err("numeric field")
-    readSparse("0:0") => Result.Err("numeric field")
+    readSparse("0:0") => Result.Ok({0 => 0})
     readSparse("1:2 1:3") => Result.Err("numeric field")
     readSparse("2:1 1:3") => Result.Err("numeric field")
     readSparse("-1:3") => Result.Err("negative")
@@ -467,3 +470,17 @@ fn untexts(all: List<String>, done: List<String>) -> List<String>
     match all
         [] -> List.reverse(done)
         [first, ..rest] -> untexts(rest, List.prepend(whole(first), done))
+
+fn relativeIndices(all: List<Tuple<Int, Int>>, count: Int, machine: Machine.Machine, place: Int, values: Map<Int, Int>) -> Bool
+    ? "A relative entry is an exact nonnegative value strictly below its moving ceiling."
+    match all
+        [] -> true
+        [(at, value), ..rest] -> match Bool.and(at >= 0, at < count)
+            false -> false
+            true -> match Map.get(Machine.boundsAt(machine, place), at)
+                Option.None -> match value != 0
+                    true -> relativeIndices(rest, count, machine, place, values)
+                    false -> false
+                Option.Some(bound) -> match Bool.and(value >= 0, value < Option.withDefault(Map.get(values, bound.threshold), 0) + bound.ceiling)
+                    true -> relativeIndices(rest, count, machine, place, values)
+                    false -> false

@@ -1,7 +1,7 @@
 module CapTests
-    intent = "Constant saturation and zero elision compared with the independent history judge at every prefix."
-    exposes []
-    depends [Board, Company, Hunt, Judge, Machine, Program, Reader, Web]
+    intent = "Constant and relative saturation compared with the independent history judge at every prefix."
+    exposes [finiteTrace]
+    depends [Board, Company, Hunt, Judge, Machine, Program, Reader, Relative, Web]
     effects []
 
 fn plain(at: Int, name: String) -> Tuple<String, Judge.Fact>
@@ -203,3 +203,133 @@ verify inspected
 
 verify retained
     retained("happen\n    tick\n    other\nword n = sum of 1 over tick\nword m = sum of 1 over other\nask you : n > 0, n > m", many(0, 100, [])) => [100]
+
+verify trace
+    trace(relative(1, ""), relativeProbes(), relativeSteps(), 0) => ""
+    trace(relative(1, ""), relativeProbes(), relativeSteps(), -1) => ""
+    trace(relative(1, ""), relativeProbes(), relativeSteps(), 1) => ""
+    trace(relative(2, ""), relativeProbes(), relativeSteps(), 0) => ""
+    trace(relative(1, ", n"), relativeProbes(), relativeSteps(), 0) => ""
+    trace(relative(1, ", limit - n"), relativeProbes(), relativeSteps(), 0) => ""
+    trace(String.replace(relative(1, ""), "sum of 1 over tick since last clear", "sum of (0 - 1) over tick since last clear"), relativeProbes(), relativeSteps(), 0) => ""
+    trace(String.replace(relative(1, ""), "sum of 1 over tick since last clear", "sum of 1 over tick"), relativeProbes(), relativeSteps(), 0) => ""
+
+verify trace
+    trace(relativeLanding(), List.concat(relativeProbes(), [plain(4, "stop")]), [0, 0, 0, 0, 0, 4, 1, 1, 2, 1, 1, 1], 1) => ""
+
+verify trace
+    trace(resetGain(), relativeProbes(), relativeSteps(), 0) => ""
+    trace(resetGain(), relativeProbes(), relativeSteps(), -1) => ""
+
+verify resumedNumbers
+    resumedNumbers(relative(1, ""), many(0, 100, []), 0) => []
+    resumedNumbers(relative(1, ""), many(0, 100, []), -1) => [100]
+    resumedNumbers(relative(1, ""), List.concat(many(0, 100, []), [(2, [])]), 0) => [0]
+    resumedNumbers(relative(2, ""), many(0, 100, []), 0) => [100]
+
+verify resumedNumbers
+    resumedNumbers(resetGain(), List.concat(many(0, 100, []), [(2, [])]), 0) => [1]
+
+verify hunted
+    hunted(relativeApart(), 300) => ""
+    hunted(relativeApart(), -1) => ""
+    hunted(relativeCreated(), 300) => ""
+    hunted(relativeCreated(), 3) => ""
+
+verify inspected
+    inspected(relative(1, ""), many(0, 100, []), "\"numberDefault\":\"mixed\"") => true
+    inspected(relative(1, ""), many(0, 100, []), "the rest are more than limit") => true
+    inspected(relative(1, ""), [(2, [])], "\"value\":\"0\",\"default\":false") => true
+
+fn relative(growth: Int, extra: String) -> String
+    ? "A whole counter with two source sums and a moving threshold; no domain-specific meaning."
+    "happen\n    tick\n    grow\n    clear\n    gate if n >= limit\nword\n    limit = 1 + sum of {growth} over grow\n    n = sum of 1 over tick since last clear + sum of 1 over grow since last clear\nask you : limit, n < limit, n <= limit, n >= limit, n > limit{extra}"
+
+fn relativeProbes() -> List<Tuple<String, Judge.Fact>>
+    ? "All possible events of the focused counter."
+    [plain(0, "tick"), plain(1, "grow"), plain(2, "clear"), plain(3, "gate")]
+
+fn relativeSteps() -> List<Int>
+    ? "Cross, saturate, grow, reset below the threshold, then cross again."
+    [3, 0, 3, 0, 0, 0, 0, 1, 1, 3, 2, 3, 0, 0, 3, 0, 3, 0, 1, 1, 1, 3, 2, 0, 0, 1]
+
+fn plans(source: String) -> Int
+    ? "Check the proof decision independently of whatever basis a map happens to select."
+    List.len(Relative.rules(Result.withDefault(Program.make(source), Program.empty())))
+
+verify plans
+    plans(relative(1, "")) => 1
+    plans(relative(2, "")) => 0
+    plans(relative(1, ", n")) => 0
+    plans(relative(1, ", limit - n")) => 0
+    plans(relative(1, ", (n, visible while gate ever)")) => 0
+    plans(String.replace(relative(1, ""), "1 + sum of 1 over grow", "1 + sum of 1 over grow since last clear")) => 0
+    plans(String.replace(relative(1, ""), "sum of 1 over tick since last clear", "sum of (0 - 1) over tick since last clear")) => 0
+    plans(String.replace(relative(1, ""), "sum of 1 over tick since last clear", "sum of 1 over tick")) => 0
+
+verify plans
+    plans(relativeApart()) => 0
+    plans(relativeCreated()) => 0
+
+fn relativeApart() -> String
+    ? "Every participant keeps exact deltas until a meeting."
+    "kind U = Ola, Jan\napart U until sync\nhappen\n    tick U\n    grow U\n    sync\nword\n    limit = 1 + sum of 1 over grow\n    n = sum of 1 over tick + sum of 1 over grow\nask U : limit, n > limit"
+
+fn relativeCreated() -> String
+    ? "Creation stays conservative even when per-thing counters have matching rates."
+    "kind B\nhappen\n    make new B\n    tick B\n    grow B\n    clear B\nword\n    limit(B) = 1 + sum of 1 over grow B\n    n(B) = sum of 1 over tick B since last clear B + sum of 1 over grow B since last clear B\nask B : (limit(B), while make B ever), (n(B) > limit(B), while make B ever)"
+
+fn finiteTrace(source: String, sequence: String, mode: Int) -> String
+    ? "Compiled harness for finite events: all buttons are probed against the independent judge at every prefix."
+    match Program.make(source)
+        Result.Err(why) -> why
+        Result.Ok(page) -> match finiteSteps(String.split(sequence, "\n"), page.buttons, [])
+            Option.None -> "unknown finite event"
+            Option.Some(steps) -> trace(source, finiteProbes(page.buttons, 0, []), steps, mode)
+
+verify finiteTrace
+    finiteTrace(relative(1, ""), "tick\ngrow\nclear\ngate", 0) => ""
+
+fn finiteProbes(buttons: List<Program.Button>, at: Int, done: List<Tuple<String, Judge.Fact>>) -> List<Tuple<String, Judge.Fact>>
+    ? "Only a finite shared-event fixture may use this helper; names and arguments come directly from buttons."
+    match buttons
+        [] -> List.reverse(done)
+        [first, ..rest] -> match String.split(String.replace(first.name, ":", ""), " ")
+            [] -> []
+            [name, ..values] -> finiteProbes(rest, at + 1, List.prepend(("{at}", Judge.Fact(name = name, values = values, thing = "", who = "")), done))
+
+fn finiteSteps(lines: List<String>, buttons: List<Program.Button>, done: List<Int>) -> Option<List<Int>>
+    ? "Resolve the requested script once, before running either implementation."
+    match lines
+        [] -> Option.Some(List.reverse(done))
+        ["", ..rest] -> finiteSteps(rest, buttons, done)
+        [first, ..rest] -> match finiteIndex(buttons, first, 0)
+            -1 -> Option.None
+            at -> finiteSteps(rest, buttons, List.prepend(at, done))
+
+fn finiteIndex(buttons: List<Program.Button>, wanted: String, at: Int) -> Int
+    ? "Match the same public button labels used by the browser."
+    match buttons
+        [] -> -1
+        [first, ..rest] -> match String.replace(first.name, ":", "") == wanted
+            true -> at
+            false -> finiteIndex(rest, wanted, at + 1)
+
+fn relativeLanding() -> String
+    ? "Two finite states force raw flight first, then a one-state map after stop."
+    String.replace(String.replace(relative(1, ""), "    tick\n", "    tick if not stop ever\n"), "word\n", "    stop\nword\n")
+
+fn resetGain() -> String
+    ? "The reset event also adds one; saturation must preserve the new value of one."
+    String.replace(relative(1, ""), "\nask you", " + sum of 1 over clear since last clear\nask you")
+
+fn landsRelatively() -> Bool
+    ? "Assert the conversion really occurred, as well as comparing its answers with the judge."
+    game = Web.flying(relativeLanding(), 1)
+    start = Web.start(game)
+    before = Company.after(game.board, start, many(0, 10, []))
+    after = Web.happen(game, before, "4")
+    Bool.and(String.contains(Web.memorySnapshot(game, before), "\"form\":\"facts\""), Bool.and(String.contains(Web.memorySnapshot(game, after), "\"numberDefault\":\"mixed\""), restored(game, after)))
+
+verify landsRelatively
+    landsRelatively() => true

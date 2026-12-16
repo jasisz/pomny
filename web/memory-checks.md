@@ -26,16 +26,21 @@ has a `count` qualifier; a known offset stays visible (`length − 1`).
 square. Otherwise groups receive distinct neutral labels. Text keys identify slots.
 Scope and fact keys are independent of their displayed descriptions.
 
-`totals.numbers` counts physically stored numeric values. Zero entries are
-omitted and every scope declares `numberDefault: "0"`. Numeric tables use
-layout indices as keys; keys and map nodes are not included in this count.
-`totals.nonzero` therefore equals `totals.numbers`.
+`totals.numbers` counts physically stored numeric values. Ordinary zero
+entries are omitted. Relative fields omit values above their moving bound
+and retain exact zeros when needed. Such scopes declare `numberDefault:
+"mixed"` and describe the relative families in `numberDefaults`; other
+scopes declare `numberDefault: "0"`. Numeric tables use layout indices as
+keys; keys and map nodes are not included in this count. `totals.nonzero`
+counts only the stored values that are not zero.
 `numberSlots` counts the current numeric layout, including omitted zeros.
 Details explain the zero default only when that layout has numeric slots,
 and omit empty field totals.
 `cap: "-1"` means exact; otherwise `cap` is the saturation value. At that value, `precision` explains
-that only a bound remains, and the panel shows it next to the value or as a
-`>` value in a square grid. `totals.texts` counts physical text fields, including unassigned
+that only a bound remains, and the panel shows `more than N` instead of the
+saturated value, or a `>` value in a square grid. Proven per-square names
+use `name at (X, Y): value`, with a count qualifier for exact counts.
+`totals.texts` counts physical text fields, including unassigned
 flight defaults. A text's `state` distinguishes `value`, `unset`, and
 `folded` (presence cannot be resolved without the deferred view breakdown).
 An empty string with `state: value` is a literal empty text. The inspector
@@ -74,10 +79,19 @@ Checks, run from the worktree root:
   `after-tictactoe-win.txt` and `after-tictactoe-draw.txt` for the UI fixture.
 - `web/number-caps-diff.js BEFORE.wasm AFTER.wasm EXAMPLE` compares answers,
   all button probes and concrete sequence events at every prefix, and checks
-  mapped and flight save/restore. Use `snake-long` for the supplied event file.
+  mapped and flight save/restore. Use `snake-long` for the supplied event file
+  and `snake-growth` for growth to length 20, tail revisits, and two full laps.
+  The latter also prints retained entries at lengths 1, 3 and 6.
+  It includes scripts for the six examples outside the original panel set.
+- `web/number-caps-relative.js BEFORE.wasm AFTER.wasm` checks 11 focused
+  programs in mapped, raw flight and landing modes, including exact reset
+  zeros, unsafe growth, subtraction, partial resets, `apart`, `new`, and old
+  save-stamp compatibility. Use the same small stack as the panel checks.
 - Compile `aver/hunt.av` to Wasm, then run `web/number-caps-judge.js WASM
   EXAMPLE` for eight short independent judge attempts per example. Longer
   focused histories are in `captests.av`; no judge semantics were changed.
+  Compile `aver/captests.av` and pass that Wasm to the same harness with
+  `snake-long` or `snake-growth` to check all 193 events at every prefix.
   Use JavaScriptCore's default stack for the independent judge: its water
   history exceeds 250,000 bytes in both pre-merge and merged builds.
 - `web/memory-edge-check.js` takes the Wasm path and checks replacement,
@@ -98,10 +112,25 @@ commands one at a time. These checks do not require a network connection.
 Presentation uses one surface, inline situation counts, compact value rows,
 and one bottom Details disclosure for all expressions, counts and folded
 views. Default numeric fields have no rows. Small sparse groups show their
-coordinates; larger groups form grids. Details disclose the proved zero
-default. A highlight
+coordinates; larger groups form grids. Relative caps describe their moving
+default in both the main panel and Details, including families with no stored
+entries. Other missing fields are zero. A highlight
 has an explicit normal end state, no fill, and a 260 ms cancellation timer
 so offscreen captures cannot retain its starting color.
 
 The offline UI fixture accepts `?theme=light` or `?theme=dark`, plus
 `&show=snake&step=0` to view a snapshot or `&show=all` for a review sheet.
+
+Relative caps require positive unit sums used only in comparisons with one
+exact threshold, a monotone threshold with literal bounded gains, and whole
+counter resets. On every event without a reset, the smallest counter gain
+must be at least the largest threshold gain. Every map layout must isolate
+the whole counter and retain the threshold as an exact field. Unknown gains,
+exact reads, subtraction consumers, partial resets, separate views and new
+identities keep the existing representation. Raw flight stays exact; landing
+packs its values using the new map's defaults. No population bound is assumed.
+
+Mapped saves include relative defaults in their layout stamp. Older saves for
+changed layouts and older flight saves are rejected rather than interpreting
+an absent old zero as a new bound; there is no migration. Unchanged mapped
+layouts retain their previous stamps.

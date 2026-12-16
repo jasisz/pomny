@@ -1,0 +1,289 @@
+module Relative
+    intent = "Prove that a threshold cannot catch a discarded counter, for every event and every read."
+    exposes [Rule, Bound, rules, read, pack, expand]
+    depends [Numeric, Program, Worth]
+    effects []
+
+record Rule
+    sums: List<Int>
+    threshold: Int
+    ceiling: Int
+
+record Bound
+    threshold: Int
+    ceiling: Int
+
+record Change
+    low: Map<Int, Int>
+    high: Map<Int, Int>
+    resets: List<Int>
+
+fn rules(page: Program.Page) -> List<Rule>
+    ? "Separate views and created identities need an additional scope proof; leave them exact."
+    match Bool.or(page.apart, Bool.or(page.book.thing != "", page.book.comers != []))
+        true -> []
+        false -> fromReads(reads(page), page.moves)
+
+fn fromReads(uses: List<Program.Said>, moves: List<Program.Move>) -> List<Rule>
+    ? "Avoid update analysis entirely when there is no relative comparison."
+    relevant = numericReads(uses, [])
+    match Map.values(candidates(relevant, {}))
+        [] -> []
+        all -> prove(all, relevant, changes(moves, []), [])
+
+fn numericReads(all: List<Program.Said>, done: List<Program.Said>) -> List<Program.Said>
+    ? "Flatten once and omit literal amounts; they cannot consume a stored counter."
+    match all
+        [] -> done
+        [Program.Said.All(more), ..rest] -> numericReads(List.concat(more, rest), done)
+        [Program.Said.Any(more), ..rest] -> numericReads(List.concat(more, rest), done)
+        [first, ..rest] -> match first
+            Program.Said.Check(_, _, _) -> numericReads(rest, List.prepend(first, done))
+            Program.Said.Count(_, _) -> numericReads(rest, List.prepend(first, done))
+            _ -> numericReads(rest, done)
+
+fn reads(page: Program.Page) -> List<Program.Said>
+    ? "Include hidden alternatives, guards and amounts, before Program.lean discards gains."
+    moveReads(page.moves, askedReads(page.asked, []))
+
+fn askedReads(all: List<Program.Asked>, done: List<Program.Said>) -> List<Program.Said>
+    ? "All public alternatives."
+    match all
+        [] -> done
+        [first, ..rest] -> askedReads(rest, List.concat(first.answers, done))
+
+fn moveReads(all: List<Program.Move>, done: List<Program.Said>) -> List<Program.Said>
+    ? "Every event, including events that are currently refused."
+    match all
+        [] -> done
+        [first, ..rest] -> moveReads(rest, gainReads(first.gains, limitReads(first.limits, done)))
+
+fn limitReads(all: List<List<Program.Said>>, done: List<Program.Said>) -> List<Program.Said>
+    ? "Every guard alternative."
+    match all
+        [] -> done
+        [first, ..rest] -> limitReads(rest, List.concat(first, done))
+
+fn gainReads(all: List<Program.Gain>, done: List<Program.Said>) -> List<Program.Said>
+    ? "A number used as an amount must remain exact."
+    match all
+        [] -> done
+        [first, ..rest] -> gainReads(rest, List.concat(first.amounts, done))
+
+fn candidates(all: List<Program.Said>, done: Map<Tuple<List<Int>, Int>, Rule>) -> Map<Tuple<List<Int>, Int>, Rule>
+    ? "Both comparison directions; all bounds on the same pair share the largest ceiling."
+    match all
+        [] -> done
+        [Program.Said.All(more), ..rest] -> candidates(List.concat(more, rest), done)
+        [Program.Said.Any(more), ..rest] -> candidates(List.concat(more, rest), done)
+        [Program.Said.Check(_, parts, known), ..rest] -> candidates(rest, candidate(parts, known, -1, candidate(parts, known, 1, done)))
+        [_, ..rest] -> candidates(rest, done)
+
+fn candidate(parts: List<Program.Part>, known: Int, sign: Int, done: Map<Tuple<List<Int>, Int>, Rule>) -> Map<Tuple<List<Int>, Int>, Rule>
+    ? "A positive unit sum compared with one other unit sum. General linear expressions stay exact."
+    match split(parts, sign, [], -1)
+        Option.None -> done
+        Option.Some((sums, threshold)) -> match Bool.or(sums == [], threshold < 0)
+            true -> done
+            false -> choose(Rule(sums = sums, threshold = threshold, ceiling = 1 - sign * known), done)
+
+fn split(parts: List<Program.Part>, sign: Int, sums: List<Int>, threshold: Int) -> Option<Tuple<List<Int>, Int>>
+    ? "Canonical source order comes from a map; no coefficients, inputs or thing counts are guessed."
+    match parts
+        [] -> Option.Some((Map.keys(indexed(sums, {})), threshold))
+        [first, ..rest] -> match first.what
+            Program.Thing.Sum(sum) -> match first.times * sign
+                1 -> match Bool.or(List.contains(sums, sum), sum == threshold)
+                    true -> Option.None
+                    false -> split(rest, sign, List.prepend(sum, sums), threshold)
+                -1 -> match threshold < 0
+                    true -> match List.contains(sums, sum)
+                        true -> Option.None
+                        false -> split(rest, sign, sums, sum)
+                    false -> Option.None
+                _ -> Option.None
+            _ -> Option.None
+
+fn indexed(all: List<Int>, done: Map<Int, Bool>) -> Map<Int, Bool>
+    ? "Canonical membership without recursion on the call stack."
+    match all
+        [] -> done
+        [first, ..rest] -> indexed(rest, Map.set(done, first, true))
+
+fn choose(rule: Rule, done: Map<Tuple<List<Int>, Int>, Rule>) -> Map<Tuple<List<Int>, Int>, Rule>
+    ? "Discarding starts strictly beyond every comparison boundary."
+    key = (rule.sums, rule.threshold)
+    old = Option.withDefault(Map.get(done, key), rule)
+    Map.set(done, key, Rule.update(rule, ceiling = Int.max(old.ceiling, rule.ceiling)))
+
+fn prove(all: List<Rule>, uses: List<Program.Said>, events: List<Change>, done: List<Rule>) -> List<Rule>
+    ? "No event guards or population invariants are assumed."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> match Bool.and(safeReads(uses, first), safeChanges(events, first))
+            true -> prove(rest, uses, events, List.prepend(first, done))
+            false -> prove(rest, uses, events, done)
+
+fn touches(parts: List<Program.Part>, sums: List<Int>) -> Bool
+    ? "Any use of any component of the candidate requires the whole-counter proof."
+    match parts
+        [] -> false
+        [first, ..rest] -> match first.what
+            Program.Thing.Sum(sum) -> match List.contains(sums, sum)
+                true -> true
+                false -> touches(rest, sums)
+            Program.Thing.Number(sum) -> match List.contains(sums, sum)
+                true -> true
+                false -> touches(rest, sums)
+            _ -> touches(rest, sums)
+
+fn safeReads(all: List<Program.Said>, rule: Rule) -> Bool
+    ? "Exact reads, subtraction consumers and mismatched comparisons all reject saturation."
+    match all
+        [] -> true
+        [Program.Said.All(more), ..rest] -> safeReads(List.concat(more, rest), rule)
+        [Program.Said.Any(more), ..rest] -> safeReads(List.concat(more, rest), rule)
+        [Program.Said.Count(parts, _), ..rest] -> match touches(parts, rule.sums)
+            true -> false
+            false -> safeReads(rest, rule)
+        [Program.Said.Check(_, parts, _), ..rest] -> match touches(parts, rule.sums)
+            false -> safeReads(rest, rule)
+            true -> match Bool.or(split(parts, 1, [], -1) == Option.Some((rule.sums, rule.threshold)), split(parts, -1, [], -1) == Option.Some((rule.sums, rule.threshold)))
+                true -> safeReads(rest, rule)
+                false -> false
+        [_, ..rest] -> safeReads(rest, rule)
+
+fn changes(all: List<Program.Move>, done: List<Change>) -> List<Change>
+    ? "Cache per-event lower and upper gains once, not once per candidate."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> changes(rest, List.prepend(gainBounds(first.gains, Change(low = {}, high = {}, resets = first.resets)), done))
+
+fn gainBounds(all: List<Program.Gain>, done: Change) -> Change
+    ? "Unknown, negative or duplicate contributions reject the affected source."
+    match all
+        [] -> done
+        [first, ..rest] -> match Map.has(done.low, first.sum)
+            true -> gainBounds(rest, Change.update(done, low = Map.set(done.low, first.sum, -1), high = Map.set(done.high, first.sum, -1)))
+            false -> match amountBounds(first.amounts, -1, 0)
+                Option.Some((low, high)) -> gainBounds(rest, Change.update(done, low = Map.set(done.low, first.sum, low), high = Map.set(done.high, first.sum, high)))
+                Option.None -> gainBounds(rest, Change.update(done, low = Map.set(done.low, first.sum, -1), high = Map.set(done.high, first.sum, -1)))
+
+fn amountBounds(all: List<Program.Said>, low: Int, high: Int) -> Option<Tuple<Int, Int>>
+    ? "Only nonnegative literal alternatives have both bounds in this first proof."
+    match all
+        [] -> match low < 0
+            true -> Option.None
+            false -> Option.Some((low, high))
+        [Program.Said.Word(text), ..rest] -> match Int.fromString(text)
+            Result.Ok(value) -> match value < 0
+                true -> Option.None
+                false -> amountBounds(rest, lower(low, value), Int.max(high, value))
+            Result.Err(_) -> Option.None
+        _ -> Option.None
+
+fn lower(low: Int, value: Int) -> Int
+    ? "Start a minimum with the first known alternative."
+    match low < 0
+        true -> value
+        false -> Int.min(low, value)
+
+fn safeChanges(all: List<Change>, rule: Rule) -> Bool
+    ? "The threshold never resets or decreases. Without a whole reset, its largest gain cannot exceed the counter's smallest gain."
+    match all
+        [] -> true
+        [first, ..rest] -> match Bool.or(List.contains(first.resets, rule.threshold), Numeric.get(first.high, rule.threshold) < 0)
+            true -> false
+            false -> match total(rule.sums, first.low, 0)
+                Option.None -> false
+                Option.Some(low) -> match resets(rule.sums, first.resets, 0)
+                    0 -> match low >= Numeric.get(first.high, rule.threshold)
+                        true -> safeChanges(rest, rule)
+                        false -> false
+                    count -> match count == List.len(rule.sums)
+                        true -> safeChanges(rest, rule)
+                        false -> false
+
+fn total(sums: List<Int>, gains: Map<Int, Int>, done: Int) -> Option<Int>
+    ? "Every source has to have a known nonnegative gain."
+    match sums
+        [] -> Option.Some(done)
+        [first, ..rest] -> match Numeric.get(gains, first) < 0
+            true -> Option.None
+            false -> total(rest, gains, done + Numeric.get(gains, first))
+
+fn resets(sums: List<Int>, cleared: List<Int>, done: Int) -> Int
+    ? "Partial resets could expose discarded excess, so count every component."
+    match sums
+        [] -> done
+        [first, ..rest] -> match List.contains(cleared, first)
+            true -> resets(rest, cleared, done + 1)
+            false -> resets(rest, cleared, done)
+
+fn read(values: Map<Int, Int>, bounds: Map<Int, Bound>, at: Int) -> Int
+    ? "An absent relative field means strictly past its threshold; an ordinary absent field is zero."
+    match Map.get(values, at)
+        Option.Some(value) -> value
+        Option.None -> match Map.get(bounds, at)
+            Option.None -> 0
+            Option.Some(bound) -> Numeric.get(values, bound.threshold) + bound.ceiling
+
+verify read
+    read({}, {0 => Bound(threshold = 1, ceiling = 2)}, 0) => 2
+    read({0 => 0, 1 => 5}, {0 => Bound(threshold = 1, ceiling = 2)}, 0) => 0
+
+fn pack(values: List<Int>, bounds: Map<Int, Bound>) -> Map<Int, Int>
+    ? "Use the updated threshold, and retain exact zero when its default is a bound."
+    match Map.len(bounds)
+        0 -> Numeric.store(values)
+        _ -> packed(values, Vector.fromList(values), bounds, 0, {})
+
+verify pack
+    pack([7, 5, 0], {0 => Bound(threshold = 1, ceiling = 2)}) => {1 => 5}
+    pack([0, 5, 0], {0 => Bound(threshold = 1, ceiling = 2)}) => {0 => 0, 1 => 5}
+
+fn packed(values: List<Int>, all: Vector<Int>, bounds: Map<Int, Bound>, at: Int, done: Map<Int, Int>) -> Map<Int, Int>
+    ? "Default fields have no physical entry."
+    match values
+        [] -> done
+        [first, ..rest] -> match Map.get(bounds, at)
+            Option.None -> packed(rest, all, bounds, at + 1, Numeric.put(done, at, first))
+            Option.Some(bound) -> match first >= Option.withDefault(Vector.get(all, bound.threshold), 0) + bound.ceiling
+                true -> packed(rest, all, bounds, at + 1, done)
+                false -> packed(rest, all, bounds, at + 1, Map.set(done, at, first))
+
+fn expand(values: Map<Int, Int>, bounds: Map<Int, Bound>) -> Map<Int, Int>
+    ? "A temporary representative for the existing linear transition calculation. Never retained."
+    expanded(Map.entries(bounds), values, values)
+
+verify expand
+    expand({1 => 5}, {0 => Bound(threshold = 1, ceiling = 2)}) => {0 => 7, 1 => 5}
+
+fn expanded(bounds: List<Tuple<Int, Bound>>, values: Map<Int, Int>, done: Map<Int, Int>) -> Map<Int, Int>
+    ? "Thresholds are exact and cannot themselves have a relative default."
+    match bounds
+        [] -> done
+        [(at, bound), ..rest] -> match Map.has(values, at)
+            true -> expanded(rest, values, done)
+            false -> expanded(rest, values, Map.set(done, at, Numeric.get(values, bound.threshold) + bound.ceiling))
+
+fn representative(value: Int, threshold: Int, offset: Int) -> Int
+    ? "The actual sparse pack/read operations select the clipped representative."
+    bound = {0 => Bound(threshold = 1, ceiling = offset + 1)}
+    read(pack([value, threshold], bound), bound, 0)
+
+verify representative law matchedGrowth
+    given value: Int = [0, 1, 2, 5, 100000000000000000000]
+    given threshold: Int = [0, 1, 3, 10]
+    given offset: Int = [-2, 0, 1, 4]
+    given counterGain: Int = [0, 1, 2, 5]
+    given thresholdGain: Int = [0, 1, 2]
+    when counterGain >= thresholdGain
+    representative(representative(value, threshold, offset) + counterGain, threshold + thresholdGain, offset) => representative(value + counterGain, threshold + thresholdGain, offset)
+
+verify representative law comparisons
+    given value: Int = [0, 1, 2, 5, 100000000000000000000]
+    given threshold: Int = [0, 1, 3, 10]
+    given offset: Int = [-2, 0, 1, 4]
+    given sign: String = ["<", "<=", ">", ">="]
+    Worth.met(sign, representative(value, threshold, offset) - threshold - offset) => Worth.met(sign, value - threshold - offset)

@@ -1,7 +1,7 @@
 module MemoryValues
     intent = "Describe actual numeric fields from their current linear combinations, never from answer values."
-    exposes [Catalog, Source, cache, numbers, texts, rawTexts, sensitive]
-    depends [Grammar, Machine, MemoryFacts, MemoryJson, MemoryNames, Program, Remember, Text]
+    exposes [Catalog, Source, cache, numbers, relativeNumbers, defaults, texts, rawTexts, sensitive]
+    depends [Grammar, Machine, MemoryFacts, MemoryJson, MemoryNames, Program, Relative, Remember, Text]
     effects []
 
 record Source
@@ -91,9 +91,9 @@ fn numbers(sources: Catalog, lines: List<List<Machine.Cell>>, values: Map<Int, I
         [] -> List.reverse(done)
         [line, ..rest] -> match Map.get(values, at)
             Option.None -> numbers(sources, rest, values, at + 1, done)
-            Option.Some(value) -> numbers(sources, rest, values, at + 1, List.prepend(number(sources, line, value, at), done))
+            Option.Some(value) -> numbers(sources, rest, values, at + 1, List.prepend(number(sources, line, value, at, ""), done))
 
-fn number(catalog: Catalog, line: List<Machine.Cell>, value: Int, at: Int) -> String
+fn number(catalog: Catalog, line: List<Machine.Cell>, value: Int, at: Int, absent: String) -> String
     ? "A combination has a neutral name unless a single exact alias is proved."
     sources = catalog.sources
     alias = MemoryNames.find(catalog.names, line)
@@ -117,7 +117,7 @@ fn number(catalog: Catalog, line: List<Machine.Cell>, value: Int, at: Int) -> St
     precision = match Bool.and(cap >= 0, value >= cap)
         true -> "kept only as more than {cap - 1}"
         false -> ""
-    MemoryJson.object([("key", MemoryJson.quote("number/" + key)), ("name", MemoryJson.quote(name)), ("value", MemoryJson.number(value)), ("default", MemoryJson.bool(value == 0)), ("expression", MemoryJson.quote(String.join(terms(sources, line, []), " + "))), ("terms", MemoryJson.array(coefficients(line, []))), ("square", MemoryJson.array(strings(square, []))), ("group", MemoryJson.quote(group)), ("groupName", MemoryJson.quote(groupName)), ("cap", MemoryJson.number(cap)), ("precision", MemoryJson.quote(precision))])
+    MemoryJson.object([("key", MemoryJson.quote("number/" + key)), ("name", MemoryJson.quote(name)), ("value", MemoryJson.number(value)), ("default", MemoryJson.bool(Bool.and(value == 0, absent == ""))), ("expression", MemoryJson.quote(String.join(terms(sources, line, []), " + "))), ("terms", MemoryJson.array(coefficients(line, []))), ("square", MemoryJson.array(strings(square, []))), ("group", MemoryJson.quote(group)), ("groupName", MemoryJson.quote(groupName)), ("cap", MemoryJson.number(cap)), ("precision", MemoryJson.quote(precision)), ("absentAbove", MemoryJson.quote(absent))])
 
 fn named(sources: Vector<Source>, line: List<Machine.Cell>) -> String
     ? "Apart components are not interchangeable with a whole answer."
@@ -237,3 +237,94 @@ fn lineCap(sources: Vector<Source>, line: List<Machine.Cell>) -> Int
 
 verify lineCap
     lineCap(Vector.fromList([]), []) => -1
+
+fn relativeNumbers(catalog: Catalog, lines: List<List<Machine.Cell>>, values: Map<Int, Int>, bounds: Map<Int, Relative.Bound>) -> List<String>
+    ? "Retained relative entries are exact, even when zero. Their absent neighbours have a moving default."
+    relativeRows(catalog, lines, Vector.fromList(lines), values, bounds, 0, [])
+
+fn relativeRows(catalog: Catalog, lines: List<List<Machine.Cell>>, all: Vector<List<Machine.Cell>>, values: Map<Int, Int>, bounds: Map<Int, Relative.Bound>, at: Int, done: List<String>) -> List<String>
+    ? "Walk only the current layout."
+    match lines
+        [] -> List.reverse(done)
+        [line, ..rest] -> match Map.get(values, at)
+            Option.None -> relativeRows(catalog, rest, all, values, bounds, at + 1, done)
+            Option.Some(value) -> relativeRows(catalog, rest, all, values, bounds, at + 1, List.prepend(number(catalog, line, value, at, boundary(catalog, all, Map.get(bounds, at))), done))
+
+fn boundary(catalog: Catalog, lines: Vector<List<Machine.Cell>>, bound: Option<Relative.Bound>) -> String
+    ? "Name the actual comparison boundary, keeping its known offset honest."
+    match bound
+        Option.None -> ""
+        Option.Some(one) -> namedBoundary(catalog, Option.withDefault(Vector.get(lines, one.threshold), []), one.ceiling - 1)
+
+fn namedBoundary(catalog: Catalog, line: List<Machine.Cell>, offset: Int) -> String
+    ? "Cancel only an offset proved from the definition, never one guessed from display text."
+    alias = MemoryNames.find(catalog.names, line)
+    match Bool.and(alias.base != "", alias.offset == offset)
+        true -> alias.base
+        false -> shifted(lineName(catalog, line), offset)
+
+fn lineName(catalog: Catalog, line: List<Machine.Cell>) -> String
+    ? "Use a proved program alias, otherwise the exact source expression."
+    match MemoryNames.find(catalog.names, line).label
+        "" -> match named(catalog.sources, line)
+            "" -> String.join(terms(catalog.sources, line, []), " + ")
+            name -> name
+        name -> name
+
+fn shifted(name: String, offset: Int) -> String
+    ? "An unproved name is literal; keep the arithmetic explicit."
+    match offset
+        0 -> name
+        _ -> "({name}) + {offset}"
+
+verify shifted
+    shifted("length − 1", 1) => "(length − 1) + 1"
+    shifted("limit", 0) => "limit"
+    shifted("limit", 2) => "(limit) + 2"
+
+verify namedBoundary
+    namedBoundary(Catalog(sources = Vector.fromList([]), names = {[(0, 1)] => MemoryNames.Name(label = "length − 1", base = "length", offset = 1, group = "", square = [])}), [Machine.Cell(sum = 0, part = 0, times = 1)], 1) => "length"
+    namedBoundary(Catalog(sources = Vector.fromList([]), names = {[(0, 1)] => MemoryNames.Name(label = "label − 1", base = "label − 1", offset = 0, group = "", square = [])}), [Machine.Cell(sum = 0, part = 0, times = 1)], 1) => "(label − 1) + 1"
+
+record Default
+    name: String
+    above: String
+    kept: Int
+    fields: Int
+    squares: Bool
+
+fn defaults(catalog: Catalog, lines: List<List<Machine.Cell>>, values: Map<Int, Int>, bounds: Map<Int, Relative.Bound>) -> List<String>
+    ? "Describe omitted families too, even when no entry in a family remains."
+    defaultRows(Map.values(defaultGroups(Map.entries(bounds), catalog, Vector.fromList(lines), values, {})), [])
+
+fn defaultGroups(bounds: List<Tuple<Int, Relative.Bound>>, catalog: Catalog, lines: Vector<List<Machine.Cell>>, values: Map<Int, Int>, done: Map<String, Default>) -> Map<String, Default>
+    ? "Group by structural source family and the proved threshold, not by a guessed population invariant."
+    match bounds
+        [] -> done
+        [(at, bound), ..rest] -> defaultGroup(rest, catalog, lines, values, done, at, bound, Option.withDefault(Vector.get(lines, at), []))
+
+fn defaultGroup(rest: List<Tuple<Int, Relative.Bound>>, catalog: Catalog, lines: Vector<List<Machine.Cell>>, values: Map<Int, Int>, done: Map<String, Default>, at: Int, bound: Relative.Bound, line: List<Machine.Cell>) -> Map<String, Default>
+    ? "Every retained entry counts, including exact zero."
+    square = lineSquare(catalog.sources, line)
+    key = String.join(identities(line, square != [], catalog.sources, []), ";") + "/{bound.threshold}/{bound.ceiling}"
+    label = match MemoryNames.find(catalog.names, line).group
+        "" -> lineName(catalog, line)
+        name -> name
+    old = Option.withDefault(Map.get(done, key), Default(name = label, above = boundary(catalog, lines, Option.Some(bound)), kept = 0, fields = 0, squares = square != []))
+    count = match Map.has(values, at)
+        true -> 1
+        false -> 0
+    defaultGroups(rest, catalog, lines, values, Map.set(done, key, Default.update(old, kept = old.kept + count, fields = old.fields + 1)))
+
+fn defaultRows(all: List<Default>, done: List<String>) -> List<String>
+    ? "The main panel and engine details share the same explicit default description."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> defaultRows(rest, List.prepend(defaultRow(first), done))
+
+fn defaultRow(one: Default) -> String
+    ? "An omitted number is a bound, never an exact magnitude."
+    unit = match one.squares
+        true -> "squares"
+        false -> "values"
+    MemoryJson.object([("name", MemoryJson.quote(one.name)), ("above", MemoryJson.quote(one.above)), ("kept", MemoryJson.number(one.kept)), ("fields", MemoryJson.number(one.fields)), ("text", MemoryJson.quote("{one.name}: only {one.kept} of {one.fields} {unit} are kept; the rest are more than {one.above}."))])
