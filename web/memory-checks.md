@@ -37,12 +37,17 @@ Checks, run from the worktree root:
 - `web/memory-check.js` is a JavaScriptCore script taking Wasm path, example
   path, and move limit (4). It prints the initial snapshot and every accepted
   move, checks totals and expected situations, and checks that inspection
-  leaves saved memory, answers and allowed events unchanged. Run each of the
+  leaves saved memory, answers and allowed events unchanged. It also restores
+  every checkpoint, compares answers, allowed events and the complete panel,
+  and continues both the uninterrupted and restored memories through the
+  original, reversed and repeated event sequences. Corrupt and truncated
+  saves must start fresh. Run each of the
   25 examples separately with `--maxPerThreadStackUsage=250000`; concatenate
   outputs into `../design/step1-snapshots.txt`.
 - `web/memory-edge-check.js` takes the Wasm path and checks replacement,
   deletion, empty and long text, eight identities with 28 pairs, restoration,
-  and a flight-to-map transition on the same small stack.
+  a flight-to-map transition, separate lives and correlated alternatives,
+  and malformed records with correct checksums on the same small stack.
 - `python3 web/memory-ui-fixture.py /tmp/pomny-memory-ui.html` creates an
   offline fixture using those real snapshots and the production renderer/CSS.
   Open the file in a browser to run `memory-ui-check.js`. The fixture constrains

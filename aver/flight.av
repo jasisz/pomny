@@ -3,7 +3,7 @@ module Flight
         "Runs a program without a map. It keeps the facts, and looks ahead only from where it is."
         "When little can still happen, it looks to the very end, and forgets what can't matter any more."
         "With 'new' it works only when the whole map is small. Nothing here is proved, but the steps and the answers come from what is."
-    exposes [openRead, mightSay, Flight, Place, open, begin, may, whyNot, happen, answers, states, size, kept, factsKept, whereabouts, memories]
+    exposes [restore, openRead, mightSay, Flight, Place, open, begin, may, whyNot, happen, answers, states, size, kept, factsKept, whereabouts, memories]
     depends [Apart, Find, Lives, Machine, Mix, Parts, Program, Reader]
     effects []
 
@@ -14,7 +14,21 @@ record Flight
 type Place
     Far(Lives.World, Machine.Machine, Machine.Memory)
     Stuck(String)
-    Near(Machine.Machine, Machine.Memory)
+    Near(Lives.World, Machine.Machine, Machine.Memory)
+
+fn restore(flight: Flight, world: Lives.World, memory: Machine.Memory, near: Bool) -> Option<Place>
+    ? "The matching program rebuilds its derived machine. A landed map uses its original world, and the saved memory is already in that map's coordinates."
+    match near
+        false -> match flying(flight, world, memory)
+            Place.Stuck(_) -> Option.None
+            place -> Option.Some(place)
+        true -> match landed(flight, world, Machine.rawBegin(flight.page))
+            Place.Near(_, machine, _) -> Option.Some(Place.Near(world, machine, memory))
+            _ -> Option.None
+
+verify restore
+    restore(Flight(page = Program.empty(), near = 0), Lives.begin(Program.empty().program), Machine.rawBegin(Program.empty()), true) => Option.None
+    restore(Flight(page = Program.empty(), near = 0), Lives.begin(Program.empty().program), Machine.rawBegin(Program.empty()), false) => Option.Some(begin(Flight(page = Program.empty(), near = 0)))
 
 record Walk
     seen: Map<Lives.World, Bool>
@@ -41,7 +55,7 @@ fn ready(page: Program.Page, near: Int) -> Result<Flight, String>
     flight = Flight(page = page, near = near)
     match begin(flight)
         Place.Stuck(why) -> Result.Err(why)
-        Place.Near(_, _) -> Result.Ok(flight)
+        Place.Near(_, _, _) -> Result.Ok(flight)
         Place.Far(_, _, _) -> match page.book.thing
             "" -> match Bool.and(page.aheads != [], limitedAny(page.moves))
                 true -> Result.Err("'still possible' together with limits on numbers can't fly yet")
@@ -75,7 +89,7 @@ fn landed(flight: Flight, world: Lives.World, memory: Machine.Memory) -> Place
         Option.None -> flying(flight, world, memory)
         Option.Some(rows) -> match Machine.landing(flight.page, Parts.Small(rows = rows, start = 0), memory)
             Result.Err(why) -> Place.Stuck(why)
-            Result.Ok(so) -> Place.Near(so.machine, so.memory)
+            Result.Ok(so) -> Place.Near(world, so.machine, so.memory)
 
 verify landed
     size(landed(Flight(page = Program.empty(), near = 0), Lives.begin(Program.empty().program), Machine.rawBegin(Program.empty()))) => 0
@@ -110,7 +124,7 @@ verify seen
 fn size(place: Place) -> Int
     ? "How many situations are on the map. 0 without a map."
     match place
-        Place.Near(machine, _) -> Vector.len(machine.world.spots)
+        Place.Near(_, machine, _) -> Vector.len(machine.world.spots)
         _ -> 0
 
 verify size
@@ -119,7 +133,7 @@ verify size
 fn kept(place: Place) -> List<Int>
     ? "Numbers and texts kept."
     match place
-        Place.Near(_, memory) -> [List.len(Machine.numbersKept(memory)), List.len(Machine.textsKept(memory))]
+        Place.Near(_, _, memory) -> [List.len(Machine.numbersKept(memory)), List.len(Machine.textsKept(memory))]
         Place.Far(_, _, memory) -> [List.len(Machine.numbersKept(memory)), List.len(Machine.textsKept(memory))]
         Place.Stuck(_) -> []
 
@@ -130,7 +144,7 @@ fn may(place: Place, event: Int, args: List<String>) -> Bool
     ? "Can it happen now?"
     match place
         Place.Far(_, machine, memory) -> Machine.may(machine, memory, event, args)
-        Place.Near(machine, memory) -> Machine.may(machine, memory, event, args)
+        Place.Near(_, machine, memory) -> Machine.may(machine, memory, event, args)
         Place.Stuck(_) -> false
 
 verify may
@@ -140,7 +154,7 @@ fn whyNot(place: Place, event: Int, args: List<String>) -> String
     ? "What is missing, in the words of the program. Nothing when it may happen."
     match place
         Place.Far(_, machine, memory) -> Machine.whyNot(machine, memory, event, args)
-        Place.Near(machine, memory) -> Machine.whyNot(machine, memory, event, args)
+        Place.Near(_, machine, memory) -> Machine.whyNot(machine, memory, event, args)
         Place.Stuck(why) -> why
 
 verify whyNot
@@ -150,7 +164,7 @@ fn happen(flight: Flight, place: Place, event: Int, args: List<String>) -> Place
     ? "One step. What can't happen changes nothing."
     match place
         Place.Stuck(_) -> place
-        Place.Near(machine, memory) -> Place.Near(machine, Machine.happen(machine, memory, event, args))
+        Place.Near(origin, machine, memory) -> Place.Near(origin, machine, Machine.happen(machine, memory, event, args))
         Place.Far(world, machine, memory) -> match Machine.may(machine, memory, event, args)
             false -> place
             true -> moved(flight, world, Lives.step(flight.page.program, world, event), machine, Machine.happen(machine, memory, event, args))
@@ -374,7 +388,7 @@ verify met
 fn answers(place: Place) -> List<Machine.Seen>
     ? "Every question."
     match place
-        Place.Near(machine, memory) -> Machine.answers(machine, memory)
+        Place.Near(_, machine, memory) -> Machine.answers(machine, memory)
         Place.Far(_, machine, memory) -> Machine.answers(machine, memory)
         Place.Stuck(why) -> [Machine.Seen(who = "", label = "stuck", answers = [why])]
 
@@ -384,7 +398,7 @@ verify answers
 fn states(place: Place) -> String
     ? "1 it can happen, 0 not now, x never again, ? it depends on the number. Far from the end 0 may stand for x: nobody looked that far."
     match place
-        Place.Near(machine, memory) -> Machine.states(machine, memory)
+        Place.Near(_, machine, memory) -> Machine.states(machine, memory)
         Place.Far(_, machine, memory) -> Machine.states(machine, memory)
         Place.Stuck(_) -> ""
 
@@ -394,7 +408,7 @@ verify states
 fn whereabouts(place: Place) -> String
     ? "How many facts are kept, or which situation of how many there still can be."
     match place
-        Place.Near(machine, memory) -> "left {memory.at} {Vector.len(machine.world.spots)}"
+        Place.Near(_, machine, memory) -> "left {memory.at} {Vector.len(machine.world.spots)}"
         Place.Far(world, _, _) -> "facts {facts(world)}"
         Place.Stuck(why) -> "stuck {why}"
 
@@ -404,7 +418,7 @@ verify whereabouts
 fn factsKept(place: Place) -> Int
     ? "How many facts are kept here. On a small map it is one: where it is."
     match place
-        Place.Near(_, memory) -> Int.min(memory.at, 1)
+        Place.Near(_, _, memory) -> Int.min(memory.at, 1)
         Place.Far(world, _, _) -> facts(world)
         Place.Stuck(_) -> 0
 
@@ -458,7 +472,7 @@ verify writesIn
 fn memories(place: Place) -> List<Machine.Memory>
     ? "The numbers and the texts."
     match place
-        Place.Near(_, memory) -> [memory]
+        Place.Near(_, _, memory) -> [memory]
         Place.Far(_, _, memory) -> [memory]
         Place.Stuck(_) -> []
 
