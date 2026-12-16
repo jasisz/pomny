@@ -56,16 +56,32 @@ try{
  const time=Date.now(),g=x.open(put(read(f))),names=get(x.names(g));assert(!names.startsWith("error"),names);
  let m=x.start(g);get(x.kept(g,m));const opened=Date.now()-time;
  const buttons=names.split("\n").filter(l=>l.startsWith("button ")).map(l=>l.split("|")[1]),example=f.split("/").pop().replace(".pomny","");
+ if(stage==="open"){print("OPEN "+example+" open_ms="+opened);quit()}
  if(stage==="names"){print(names);quit()}
  const normalize=s=>s.replace(/@2/g,"@").replace(/:/g," ").replace(/\s+/g," ").trim();
- const snap=()=>{const saved=get(x.kept(g,m)),view=get(x.view(g,m)),before=Date.now(),raw=get(x.memorySnapshot(g,m)),ms=Date.now()-before,s=checkSnapshot(JSON.parse(raw));assert(get(x.kept(g,m))===saved,"inspection changed saved memory");assert(get(x.view(g,m))===view,"inspection changed answers or allowed events");return {s,raw,ms}};
+ let restores=0,probes=0,restoreMs=0;
+ const events=sequences[example].slice(0,+moves).map(([name,...args])=>{const i=buttons.findIndex(b=>normalize(b)===normalize(name));assert(i>=0,"missing button "+name);return [i,...args].join("\t")});
+ const equal=(one,two)=>{assert(get(x.view(g,one))===get(x.view(g,two)),"restored view/answers/allowed states");assert(get(x.memorySnapshot(g,one))===get(x.memorySnapshot(g,two)),"restored memory panel");assert(get(x.kept(g,one))===get(x.kept(g,two)),"canonical saved text");for(const event of events){assert(x.may(g,one,put(event))===x.may(g,two,put(event)),"restored allowed event "+event);probes++}};
+ const restore=one=>{const saved=get(x.kept(g,one)),before=Date.now();assert(x.fits(g,put(saved)),"save fits its program");const two=x.back(g,put(saved));restoreMs+=Date.now()-before;restores++;equal(one,two);return two};
+ let resumed=restore(m);
+ const snap=()=>{const saved=get(x.kept(g,m)),view=get(x.view(g,m)),before=Date.now(),raw=get(x.memorySnapshot(g,m)),ms=Date.now()-before,s=checkSnapshot(JSON.parse(raw));assert(get(x.kept(g,m))===saved,"inspection changed saved memory");assert(get(x.view(g,m))===view,"inspection changed answers or allowed events");equal(m,resumed);resumed=restore(resumed);return {s,raw,ms}};
  const initial=snap();print("== "+example);print("initial "+initial.raw);
  let accepted=0,inspectMs=initial.ms,last=initial;
  for(const [name,...args] of sequences[example].slice(0,+moves)){
   const i=buttons.findIndex(b=>normalize(b)===normalize(name));assert(i>=0,"missing button "+name+"; found "+JSON.stringify(buttons));
   const event=[i,...args].join("\t");assert(x.may(g,m,put(event)),"refused "+name+" "+args);
-  m=x.happen(g,m,put(event));accepted++;last=snap();inspectMs+=last.ms;print("after "+accepted+" "+JSON.stringify([name,...args])+" "+last.raw);
+  assert(x.may(g,resumed,put(event)),"restored continuation refused "+name);m=x.happen(g,m,put(event));resumed=x.happen(g,resumed,put(event));accepted++;last=snap();inspectMs+=last.ms;print("after "+accepted+" "+JSON.stringify([name,...args])+" "+last.raw);
  }
  checkFinal(example,last.s);
- print("PASS "+example+" accepted="+accepted+" open_ms="+opened+" total_ms="+(Date.now()-time)+" inspect_ms="+inspectMs);
+ const saved=get(x.kept(g,m)),savedBytes=enc(saved).length;
+ // Different event orders, repeated events, and refused events must also resume identically.
+ for(const path of [[...events].reverse(),[...events,...events]]){
+  let one=x.start(g),two=restore(one);
+  for(const event of path){assert(x.may(g,one,put(event))===x.may(g,two,put(event)),"continuation permission");one=x.happen(g,one,put(event));two=x.happen(g,two,put(event));equal(one,two);two=restore(two)}
+ }
+ const initialView=get(x.view(g,x.start(g))),initialMemory=get(x.memorySnapshot(g,x.start(g)));
+ for(const bad of ["",saved.slice(0,-1),saved+"\n",saved.replace(/^pomny [^ ]+/,"pomny -1"),saved.split("\n")[0],saved.replace("part\t","unknown\t")]){
+  assert(!x.fits(g,put(bad)),"malformed/truncated text accepted");const fresh=x.back(g,put(bad));assert(get(x.view(g,fresh))===initialView&&get(x.memorySnapshot(g,fresh))===initialMemory,"malformed text did not start fresh");
+ }
+ print("PASS "+example+" accepted="+accepted+" restores="+restores+" probes="+probes+" saved_bytes="+savedBytes+" open_ms="+opened+" total_ms="+(Date.now()-time)+" restore_ms="+restoreMs+" inspect_ms="+inspectMs);
 }catch(e){print("FAIL "+f+" "+e+"\n"+(e.stack||""));quit(1)}

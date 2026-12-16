@@ -32,7 +32,7 @@ fn walk(game: Web.Game, now: Company.Now, history: Judge.World, probes: List<Tup
                     [first, ..rest] -> match List.drop(probes, first)
                         [] -> "missing probe"
                         [(event, fact), .._] -> match Web.may(game, now, event)
-                            true -> walk(game, Web.happen(game, now, event), Judge.add(history, fact), probes, rest)
+                            true -> walk(game, Web.happen(game, Web.back(game, Web.kept(game, now)), event), Judge.add(history, fact), probes, rest)
                             false -> walk(game, now, history, probes, rest)
         why -> why
 
@@ -45,12 +45,28 @@ fn allowed(game: Web.Game, now: Company.Now, history: Judge.World, probes: List<
             false -> false
 
 fn restored(game: Web.Game, now: Company.Now) -> Bool
-    ? "Flight persistence was never supported; mapped saves preserve answers, events and inspection."
-    match Company.flies(game.board)
-        true -> true
-        false -> match Web.fits(game, Web.kept(game, now))
-            false -> false
-            true -> Bool.and(Web.view(game, now) == Web.view(game, Web.back(game, Web.kept(game, now))), Web.memorySnapshot(game, now) == Web.memorySnapshot(game, Web.back(game, Web.kept(game, now))))
+    ? "Mapped and flight saves preserve answers, events, sparse fields and saturation."
+    saved = Web.kept(game, now)
+    copy = Web.back(game, saved)
+    Bool.and(Web.fits(game, saved), Bool.and(Web.kept(game, copy) == saved, Bool.and(Web.view(game, now) == Web.view(game, copy), Web.memorySnapshot(game, now) == Web.memorySnapshot(game, copy))))
+
+fn resumedNumbers(source: String, events: List<Tuple<Int, List<String>>>, mode: Int) -> List<Int>
+    ? "Check the stored values themselves after restoring, including caps and absent zeros."
+    game = match mode
+        0 -> Web.openUpTo(source, 300)
+        _ -> Web.flying(source, Int.max(0, mode))
+    now = Company.after(game.board, Web.start(game), events)
+    match Bool.and(game.why == "", restored(game, now))
+        true -> Board.numbersKept(Company.allMemories(Web.back(game, Web.kept(game, now))), [])
+        false -> [-999]
+
+verify resumedNumbers
+    resumedNumbers(thresholds(false), many(0, 100, []), 0) => [4]
+    resumedNumbers(thresholds(false), many(0, 100, []), -1) => [4]
+    resumedNumbers(thresholds(false), List.concat(many(0, 100, []), [(1, [])]), 0) => []
+    resumedNumbers(thresholds(false), List.concat(many(0, 100, []), [(1, [])]), -1) => []
+    resumedNumbers(squares(), [(0, []), (1, []), (3, []), (4, [])], 0) => [1, 1]
+    resumedNumbers(squares(), [(0, []), (1, []), (3, []), (4, [])], -1) => [1, 1]
 
 fn thresholds(exact: Bool) -> String
     ? "Several boundaries and a guard consume the same resettable sum."

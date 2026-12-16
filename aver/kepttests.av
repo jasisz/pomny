@@ -1,0 +1,89 @@
+module KeptTests
+    intent = "Saved memory resumes the same program, including alternatives, separate lives, company cells and landed flight maps."
+    exposes []
+    depends [Company, Flight, Kept, Mark, Room, Web]
+    effects []
+
+fn same(game: Web.Game, one: Company.Now, two: Company.Now) -> Bool
+    ? "Check the full memory as well as everything the page can observe."
+    Bool.and(one == two, Bool.and(Web.view(game, one) == Web.view(game, two), Bool.and(Web.answers(game, one) == Web.answers(game, two), Web.memorySnapshot(game, one) == Web.memorySnapshot(game, two))))
+
+fn continued(game: Web.Game, one: Company.Now, two: Company.Now, events: List<Tuple<Int, List<String>>>) -> Bool
+    ? "Every checkpoint restores, and every further event is allowed and behaves identically."
+    match same(game, one, two)
+        false -> false
+        true -> match events
+            [] -> true
+            [(event, args), ..rest] -> match Bool.and(Company.may(game.board, one, event, args), Company.may(game.board, two, event, args))
+                false -> false
+                true -> continued(game, Web.step(game, one, event, args), Web.back(game, Web.kept(game, Web.step(game, two, event, args))), rest)
+
+fn flight(source: String, near: Int, events: List<Tuple<Int, List<String>>>) -> Bool
+    ? "Forced flight also covers programs that normally fit a map."
+    game = Web.flying(source, near)
+    now = Web.start(game)
+    Bool.and(game.why == "", Bool.and(Web.fits(game, Web.kept(game, now)), continued(game, now, Web.back(game, Web.kept(game, now)), events)))
+
+verify flight
+    flight("happen a\nask you : a ever", 0, []) => true
+    flight("happen\n    on\n    off\nask you : on since last off", 0, [(0, []), (1, []), (0, [])]) => true
+    flight(separate(), 0, [(0, []), (3, []), (4, []), (1, []), (2, []), (4, [])]) => true
+    flight("kind T\nhappen write T\nask you : T of last write", 0, [(0, [""]), (0, ["a\tb\nc %09 %25 żółw"]), (0, ["none"])]) => true
+    flight("kind N = 1..\nhappen\n    put N\n    take N\nask you : sum of N over put - sum of N over take", 0, [(0, ["9007199254740993"]), (1, ["9007199254740995"]), (0, ["2"])]) => true
+    flight("kind U\nhappen\n    come new U\n    hi U to:U\nask U : each other:U: hi U to:other ever", 0, [(0, ["Ola"]), (0, ["Jan"]), (1, ["Ola", "Jan"]), (0, ["Ada"])]) => true
+    flight("happen\n    a if not a ever\n    b if a ever and not b ever\nask you : a ever, b ever", 2, [(0, []), (1, [])]) => true
+    flight("kind T\nhappen\n    write T if not close ever\n    close\nask you : T of last write", 1, [(0, ["before landing"]), (1, [])]) => true
+    flight("kind M\nkind T\nhappen\n    make new M\n    write M T\nask you : each M: T of last write M, while make M ever", 40, [(0, ["box"]), (1, ["box", "hello\t%\n"]), (0, ["spare"])]) => true
+
+fn separate() -> String
+    ? "Conflicting separate writes leave correlated alternatives after sync."
+    "kind U = Ola, Jan\napart U until sync\nhappen\n    on U\n    off U\n    sync\nask U : on since last off"
+
+fn alternatives() -> Int
+    ? "Make sure the test actually reaches more than one common alternative."
+    game = Web.flying(separate(), 0)
+    now = Company.after(game.board, Web.start(game), [(0, []), (3, []), (4, [])])
+    match now.memory
+        Room.Mind.Up(Flight.Place.Far(world, _, _)) -> List.len(world.common)
+        _ -> 0
+
+verify alternatives
+    alternatives() > 1 => true
+
+fn refused(source: String, near: Int, body: String) -> Bool
+    ? "Even a correct checksum cannot make malformed records valid."
+    game = Web.flying(source, near)
+    text = "pomny {game.mark} {Mark.text(game.mark, body)}\n{body}"
+    Bool.and(game.why == "", Bool.and(Bool.not(Web.fits(game, text)), Web.back(game, text) == Web.start(game)))
+
+verify refused
+    refused("happen a\nask you : a ever", 0, "") => true
+    refused("happen a\nask you : a ever", 0, "made\tx") => true
+    refused("happen a\nask you : a ever", 0, "made\t0\nfar\t1\t0\ncommon\t0") => true
+    refused("happen a\nask you : a ever", 0, "made\t0\nfar\t2\t0\ncommon\t0\npart\t0\t0\t") => true
+    refused("happen a\nask you : a ever", 0, "made\t0\nfar\t1\t0\ncommon\tx\npart\t0\t0\t") => true
+    refused("happen a\nask you : a ever", 0, "made\t0\nfar\t1\t0\ncommon\t0 0\npart\t0\t0\t") => true
+    refused("happen a\nask you : a ever", 0, "made\t0\nfar\t1\t0\ncommon\t0\npart\t99\t0\t") => true
+    refused("happen a\nask you : a ever", 0, "made\t0\nfar\t-1\t0\npart\t0\t0\t") => true
+    refused("happen a\nask you : a ever", 0, "made\t0\nnear\t1\t0\ncommon\t0\npart\t0\t0\t") => true
+    refused("happen a\nask you : a ever", 0, "made\t0\nfar\t1\t0\ncommon\t0\npart\t0\t0\t\nunknown") => true
+    refused(separate(), 0, "made\t0\nfar\t1\t2\ncommon\t0\nlife\t1\nday\t0\nlife\t0\npart\t0\t0\t") => true
+    refused("kind T\nhappen write T\nask you : T of last write", 0, "made\t0\nfar\t1\t0\ncommon\t0 0\npart\t0\t0\t") => true
+
+fn incompatible() -> Bool
+    ? "A changed program starts fresh; there is no attempt to match its memories."
+    first = Web.flying("happen a\nask you : a ever", 0)
+    other = Web.flying("happen b\nask you : b ever", 0)
+    saved = Web.kept(first, Web.happen(first, Web.start(first), "0"))
+    Bool.and(Bool.not(Web.fits(other, saved)), Web.back(other, saved) == Web.start(other))
+
+verify incompatible
+    incompatible() => true
+
+fn empty() -> Bool
+    ? "The empty error game still has a well-formed starting save."
+    game = Web.open("")
+    Kept.read(game.mark, game.board, Web.kept(game, Web.start(game))) == Option.Some(Web.start(game))
+
+verify empty
+    empty() => true

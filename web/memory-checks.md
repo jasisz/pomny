@@ -45,19 +45,27 @@ Checks, run from the worktree root:
 - `web/memory-check.js` is a JavaScriptCore script taking Wasm path, example
   path, and move limit (4). It prints the initial snapshot and every accepted
   move, checks totals and expected situations, and checks that inspection
-  leaves saved memory, answers and allowed events unchanged. Run each of the
+  leaves saved memory, answers and allowed events unchanged. It also restores
+  every checkpoint, compares answers, allowed events and the complete panel,
+  and continues both the uninterrupted and restored memories through the
+  original, reversed and repeated event sequences. Corrupt and truncated
+  saves must start fresh. Run each of the
   25 examples separately with `--maxPerThreadStackUsage=250000`; concatenate
   outputs into `reports/number-caps/after-<example>.txt`. Check for `PASS`:
   some JavaScriptCore builds return status zero even after `quit(1)`.
 - `web/number-caps-diff.js BEFORE.wasm AFTER.wasm EXAMPLE` compares answers,
   all button probes and concrete sequence events at every prefix, and checks
-  mapped save/restore. Use `snake-long` for the supplied event file.
+  mapped and flight save/restore. Use `snake-long` for the supplied event file.
 - Compile `aver/hunt.av` to Wasm, then run `web/number-caps-judge.js WASM
   EXAMPLE` for eight short independent judge attempts per example. Longer
   focused histories are in `captests.av`; no judge semantics were changed.
+  Use JavaScriptCore's default stack for the independent judge: its water
+  history exceeds 250,000 bytes in both pre-merge and merged builds.
 - `web/memory-edge-check.js` takes the Wasm path and checks replacement,
   deletion, empty and long text, eight identities with 28 pairs, restoration,
-  and a flight-to-map transition on the same small stack.
+  a flight-to-map transition, separate lives and correlated alternatives,
+  capped counters with sparse zeros in both modes, and malformed records with
+  correct checksums on the same small stack.
 - `python3 web/memory-ui-fixture.py /tmp/pomny-memory-ui.html` creates an
   offline fixture using those real snapshots and the production renderer/CSS.
   Its optional second argument is a snapshot directory or a combined log.

@@ -1,23 +1,15 @@
 module Kept
     intent =
         "What a program remembers, written down, so that it can go on another day."
-        "Only the memory is written. What happened is not in it, because it was forgotten long ago."
+        "The program mark must match. Derived flight machines are rebuilt by that program, never matched or migrated."
     exposes [write, read]
-    depends [Numeric, Company, Machine, Mark, Room]
+    depends [Apart, Board, Company, Flight, Lives, Machine, Mark, Room]
     effects []
 
-record Open
-    things: List<Machine.One>
-    memory: List<Machine.Memory>
-    now: Company.Now
-
 fn write(mark: Int, now: Company.Now) -> String
-    ? "Which program, a number to tell whether the rest is whole, and then line by line."
-    body = String.join(List.prepend("made\t{now.made}", List.concat(people(now.people), List.concat(memories(Room.memories(now.memory)), cells(now.cells, [])))), "\n")
+    ? "Which program, a checksum, and then its memory line by line."
+    body = String.join(List.prepend("made\t{now.made}", List.concat(people(now.people, []), List.concat(mind(now.memory), cells(now.cells, [])))), "\n")
     "{heading(mark, body)}\n{body}"
-
-verify write
-    write(5, Company.Now(memory = Room.Mind.Known([]), cells = [], people = [], made = 0, tally = {})) => "{heading(5, "made\t0")}\nmade\t0"
 
 fn heading(mark: Int, body: String) -> String
     ? "The first line."
@@ -27,167 +19,451 @@ verify heading
     heading(5, "a") == heading(6, "a") => false
     heading(5, "a") == heading(5, "b") => false
 
-fn people(all: List<Company.Person>) -> List<String>
-    ? "Their names and kinds."
-    match all
-        [] -> []
-        [first, ..rest] -> List.prepend("person\t{first.name}\t{first.kind}", people(rest))
-
-verify people
-    people([Company.Person(name = "Ola", kind = "U")]) => ["person\tOla\tU"]
-
-fn memories(all: List<Machine.Memory>) -> List<String>
-    ? "Each one, and the things it knows."
-    match all
-        [] -> []
-        [first, ..rest] -> List.prepend("part\t{first.at}\t{first.made}\t{numbers(first.numbers)}{texts(first.texts)}", List.concat(things(first.things), memories(rest)))
-
-verify memories
-    memories([Machine.Memory(at = 2, numbers = Numeric.store([5, -7]), texts = ["a b"], things = [], made = 1)]) => ["part\t2\t1\t0:5 1:-7\ta b"]
-
-fn things(all: List<Machine.One>) -> List<String>
-    ? "One on a line."
-    match all
-        [] -> []
-        [first, ..rest] -> List.prepend("thing\t{first.name}\t{first.at}\t{numbers(first.numbers)}{texts(first.texts)}", things(rest))
-
-verify things
-    things([Machine.One(name = "n1", at = 3, numbers = {}, texts = [])]) => ["thing\tn1\t3\t"]
-
-fn cells(all: List<Company.Cell>, done: List<String>) -> List<String>
-    ? "Whose memory it is, and the memory. There can be many, so this one goes round."
+fn people(all: List<Company.Person>, done: List<String>) -> List<String>
+    ? "Names can contain tabs, newlines and percent signs too."
     match all
         [] -> List.reverse(done)
-        [first, ..rest] -> cells(rest, List.concat(List.reverse(memories(Room.memories(first.memory))), List.prepend("about\t{first.view}\t{first.me}\t{first.you}", done)))
+        [first, ..rest] -> people(rest, List.prepend("person\t{escaped(first.name)}\t{escaped(first.kind)}", done))
 
-verify cells
-    cells([Company.Cell(view = 1, me = "Ola", you = "", memory = Room.Mind.Known([]))], []) => ["about\t1\tOla\t"]
+fn mind(one: Room.Mind) -> List<String>
+    ? "Maps keep their existing records. Flight also keeps the world that gives those records meaning."
+    match one
+        Room.Mind.Known(all) -> memories(all, [])
+        Room.Mind.Up(place) -> match place
+            Flight.Place.Far(world, _, memory) -> List.concat(worldLines("far", world), memories([memory], []))
+            Flight.Place.Near(origin, _, memory) -> List.concat(worldLines("near", origin), memories([memory], []))
+            Flight.Place.Stuck(why) -> ["stuck\t{escaped(why)}"]
 
-fn numbers(all: Map<Int, Int>) -> String
-    ? "With spaces in between."
-    String.join(fields(Map.entries(all), []), " ")
+fn memories(all: List<Machine.Memory>, done: List<String>) -> List<String>
+    ? "Each part followed by its things."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> memories(rest, things(first.things, List.prepend("part\t{first.at}\t{first.made}\t{sparse(first.numbers)}{texts(first.texts)}", done)))
+
+fn things(all: List<Machine.One>, done: List<String>) -> List<String>
+    ? "One on a line, accumulated backwards."
+    match all
+        [] -> done
+        [first, ..rest] -> things(rest, List.prepend("thing\t{escaped(first.name)}\t{first.at}\t{sparse(first.numbers)}{texts(first.texts)}", done))
+
+fn cells(all: List<Company.Cell>, done: List<String>) -> List<String>
+    ? "Whose memory it is, followed by that memory."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> cells(rest, List.concat(List.reverse(mind(first.memory)), List.prepend("about\t{first.view}\t{escaped(first.me)}\t{escaped(first.you)}", done)))
+
+fn worldLines(form: String, world: Lives.World) -> List<String>
+    ? "Counts delimit alternatives, people and their retained groups of writes, including empty groups."
+    List.prepend("{form}\t{List.len(world.common)}\t{List.len(world.lives)}", List.concat(commonLines(world.common, []), lifeLines(world.lives, [])))
+
+fn commonLines(all: List<List<Int>>, done: List<String>) -> List<String>
+    ? "Every correlated alternative in order."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> commonLines(rest, List.prepend("common\t{numbers(first)}", done))
+
+fn lifeLines(all: List<List<List<Apart.Write>>>, done: List<String>) -> List<String>
+    ? "Each person's retained writes, without flattening their boundaries."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> lifeLines(rest, dayLines(first, List.prepend("life\t{List.len(first)}", done)))
+
+fn dayLines(all: List<List<Apart.Write>>, done: List<String>) -> List<String>
+    ? "Place and value pairs, accumulated backwards."
+    match all
+        [] -> done
+        [first, ..rest] -> dayLines(rest, List.prepend("day\t{numbers(writes(first, []))}", done))
+
+fn writes(all: List<Apart.Write>, done: List<Int>) -> List<Int>
+    ? "Two integers for each write."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> writes(rest, List.prepend(first.value, List.prepend(first.place, done)))
+
+fn numbers(all: List<Int>) -> String
+    ? "World alternatives and write pairs retain their order and zero entries."
+    String.join(inDigits(all, []), " ")
 
 verify numbers
-    numbers({0 => 1, 1 => -2}) => "0:1 1:-2"
+    numbers([0, 5, 0, -2]) => "0 5 0 -2"
 
-fn inDigits(all: List<Int>) -> List<String>
-    ? "As written."
-    match all
-        [] -> []
-        [first, ..rest] -> List.prepend(String.fromInt(first), inDigits(rest))
-
-verify inDigits
-    inDigits([1]) => ["1"]
-
-fn texts(all: List<String>) -> String
-    ? "Each after a tab. A text may have tabs and ends of lines of its own."
-    match all
-        [] -> ""
-        [first, ..rest] -> "\t{String.replace(String.replace(String.replace(first, "%", "%25"), "\t", "%09"), "\n", "%0A")}{texts(rest)}"
-
-verify texts
-    texts(["a\tb", "5%"]) => "\ta%09b\t5%25"
-
-fn read(mark: Int, text: String) -> Option<Company.Now>
-    ? "The same memory, or nothing when it belongs to another program or something is missing."
-    match String.split(text, "\n")
-        [] -> Option.None
-        [first, ..rest] -> match first == heading(mark, String.join(rest, "\n"))
-            true -> Option.Some(gathered(List.reverse(rest), Open(things = [], memory = [], now = Company.Now(memory = Room.Mind.Known([]), cells = [], people = [], made = 0, tally = {}))))
-            false -> Option.None
-
-verify read
-    read(5, write(5, full())) => Option.Some(full())
-    read(6, write(5, full())) => Option.None
-    read(5, write(5, full()) + " ") => Option.None
-    read(5, "") => Option.None
-
-fn full() -> Company.Now
-    ? "A bit of everything. For the example above."
-    one = Machine.Memory(at = 4, numbers = Numeric.store([10, -3]), texts = ["a\tb\nc", "", "5% %09"], things = [Machine.One(name = "n1", at = 2, numbers = Numeric.store([7]), texts = ["x"]), Machine.One(name = "box", at = 0, numbers = {}, texts = [])], made = 3)
-    two = Machine.Memory(at = 0, numbers = {}, texts = [], things = [], made = 0)
-    Company.Now(memory = Room.Mind.Known([one, two]), cells = [Company.Cell(view = 0, me = "Ola", you = "", memory = Room.Mind.Known([two])), Company.Cell(view = 1, me = "Ola", you = "Jan", memory = Room.Mind.Known([one, two])), Company.Cell(view = 1, me = "", you = "", memory = Room.Mind.Known([]))], people = [Company.Person(name = "Ola", kind = "U"), Company.Person(name = "Jan", kind = "U")], made = 7, tally = {})
-
-verify full
-    full().made => 7
-
-fn gathered(lines: List<String>, open: Open) -> Company.Now
-    ? "From the last line to the first: whatever was read already belongs to the line above it."
-    match lines
-        [] -> Company.Now.update(open.now, memory = Room.Mind.Known(open.memory))
-        [first, ..rest] -> gathered(rest, line(String.split(first, "\t"), open))
-
-verify gathered
-    gathered([], Open(things = [], memory = [], now = full())).memory => Room.Mind.Known([])
-
-fn line(words: List<String>, open: Open) -> Open
-    ? "The first word says what it is."
-    match words
-        ["thing", name, at, kept, ..rest] -> Open.update(open, things = List.prepend(Machine.One(name = name, at = number(at), numbers = digits(kept), texts = whole(rest)), open.things))
-        ["part", at, made, kept, ..rest] -> Open.update(open, things = [], memory = List.prepend(Machine.Memory(at = number(at), numbers = digits(kept), texts = whole(rest), things = open.things, made = number(made)), open.memory))
-        ["about", view, me, you] -> Open.update(open, memory = [], now = Company.Now.update(open.now, cells = List.prepend(Company.Cell(view = number(view), me = me, you = you, memory = Room.Mind.Known(open.memory)), open.now.cells)))
-        ["person", name, kind] -> Open.update(open, now = Company.Now.update(open.now, people = List.prepend(Company.Person(name = name, kind = kind), open.now.people)))
-        ["made", many] -> Open.update(open, now = Company.Now.update(open.now, made = number(many)))
-        _ -> open
-
-verify line
-    line(["made", "4"], Open(things = [], memory = [], now = full())).now.made => 4
-
-fn number(word: String) -> Int
-    ? "Written by us, so it is one."
-    Result.withDefault(Int.fromString(word), 0)
-
-verify number
-    number("-3") => -3
-
-fn digits(word: String) -> Map<Int, Int>
-    ? "None when there is nothing."
-    match word
-        "" -> {}
-        _ -> readFields(String.split(word, " "), 0, {})
-
-verify digits
-    digits("") => {}
-    digits("1 -2") => {0 => 1, 1 => -2}
-
-fn numbered(all: List<String>) -> List<Int>
-    ? "One by one."
-    match all
-        [] -> []
-        [first, ..rest] -> List.prepend(number(first), numbered(rest))
-
-verify numbered
-    numbered(["5"]) => [5]
-
-fn whole(all: List<String>) -> List<String>
-    ? "With their own tabs and ends of lines again."
-    match all
-        [] -> []
-        [first, ..rest] -> List.prepend(String.replace(String.replace(String.replace(first, "%0A", "\n"), "%09", "\t"), "%25", "%"), whole(rest))
-
-verify whole
-    whole(["a%09b", "5%25"]) => ["a\tb", "5%"]
-    whole(["%2509"]) => ["%09"]
+fn sparse(all: Map<Int, Int>) -> String
+    ? "Only nonzero memory fields, with their original layout indices."
+    String.join(fields(Map.entries(all), []), " ")
 
 fn fields(all: List<Tuple<Int, Int>>, done: List<String>) -> List<String>
-    ? "Layout indices make omitted zero fields unambiguous."
+    ? "Index order makes omitted zero fields unambiguous."
     match all
         [] -> List.reverse(done)
         [(at, value), ..rest] -> fields(rest, List.prepend("{at}:{value}", done))
 
-fn readFields(all: List<String>, at: Int, done: Map<Int, Int>) -> Map<Int, Int>
-    ? "Indexed fields, or the old dense spelling when reading a standalone memory."
-    match all
-        [] -> done
-        [first, ..rest] -> match String.split(first, ":")
-            [key, value] -> readFields(rest, at + 1, Numeric.put(done, number(key), number(value)))
-            _ -> readFields(rest, at + 1, Numeric.put(done, at, number(first)))
+verify sparse
+    sparse({}) => ""
+    sparse({3 => 5, 63 => -2}) => "3:5 63:-2"
 
 verify fields
     fields([(2, 5), (7, -1)], []) => ["2:5", "7:-1"]
 
-verify readFields
-    readFields(["2:5", "7:-1"], 0, {}) => {2 => 5, 7 => -1}
+fn inDigits(all: List<Int>, done: List<String>) -> List<String>
+    ? "As written, without using stack for each field."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> inDigits(rest, List.prepend(String.fromInt(first), done))
+
+fn texts(all: List<String>) -> String
+    ? "Every text after a tab, including empty texts."
+    String.join(textFields(all, [""]), "\t")
+
+verify texts
+    texts(["a\tb", "5%", ""]) => "\ta%09b\t5%25\t"
+
+fn textFields(all: List<String>, done: List<String>) -> List<String>
+    ? "Escape a field at a time."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> textFields(rest, List.prepend(escaped(first), done))
+
+fn escaped(text: String) -> String
+    ? "Only the record separators and escape character need quoting."
+    String.replace(String.replace(String.replace(text, "%", "%25"), "\t", "%09"), "\n", "%0A")
+
+fn whole(text: String) -> String
+    ? "Reverse the escapes in the opposite order."
+    String.replace(String.replace(String.replace(text, "%0A", "\n"), "%09", "\t"), "%25", "%")
+
+verify whole
+    whole(escaped("a\tb\nc %09 żółw")) => "a\tb\nc %09 żółw"
+
+fn read(mark: Int, company: Company.Company, text: String) -> Option<Company.Now>
+    ? "Check the program and checksum before parsing. Nothing missing, unknown or noncanonical is accepted."
+    match String.split(text, "\n")
+        [first, ..rest] -> match first == heading(mark, String.join(rest, "\n"))
+            false -> Option.None
+            true -> match readNow(company, rest)
+                Result.Err(_) -> Option.None
+                Result.Ok(now) -> match write(mark, now) == text
+                    true -> Option.Some(now)
+                    false -> Option.None
+        _ -> Option.None
 
 verify read
-    read(5, write(5, Company.Now.update(full(), memory = Room.Mind.Known([Machine.Memory(at = 0, numbers = {3 => 1, 63 => 4}, texts = [], things = [], made = 0)])))) => Option.Some(Company.Now.update(full(), memory = Room.Mind.Known([Machine.Memory(at = 0, numbers = {3 => 1, 63 => 4}, texts = [], things = [], made = 0)])))
+    read(5, Company.none(), write(5, Company.begin(Company.none()))) => Option.Some(Company.begin(Company.none()))
+    read(6, Company.none(), write(5, Company.begin(Company.none()))) => Option.None
+    read(5, Company.none(), write(5, Company.begin(Company.none())) + " ") => Option.None
+    read(5, Company.none(), "") => Option.None
+    read(5, Company.none(), "{heading(5, "made\t0")}\nmade\t0") => Option.None
+    read(5, Company.none(), "{heading(5, "made\tx")}\nmade\tx") => Option.None
+
+fn readNow(company: Company.Company, lines: List<String>) -> Result<Company.Now, String>
+    ? "One allocation counter, people, shared memory, then cells."
+    match lines
+        [first, ..rest] -> match String.split(first, "\t")
+            ["made", made] -> readBody(company, rest, made)
+            _ -> Result.Err("made")
+        _ -> Result.Err("empty")
+
+fn readBody(company: Company.Company, lines: List<String>, made: String) -> Result<Company.Now, String>
+    ? "Read the fields in order."
+    many = natural(made)?
+    personsRead = readPeople(lines, [])?
+    persons = match personsRead
+        (value, _) -> value
+    afterPeople = match personsRead
+        (_, remaining) -> remaining
+    sharedRead = readMind(company.board, afterPeople)?
+    memory = match sharedRead
+        (value, _) -> value
+    afterMind = match sharedRead
+        (_, remaining) -> remaining
+    all = readCells(Vector.fromList(company.views), afterMind, [])?
+    Result.Ok(Company.Now(memory = memory, cells = all, people = persons, made = many, tally = {}))
+
+fn readPeople(lines: List<String>, done: List<Company.Person>) -> Result<Tuple<List<Company.Person>, List<String>>, String>
+    ? "People precede all memories."
+    match lines
+        [first, ..rest] -> match String.split(first, "\t")
+            ["person", name, kind] -> readPeople(rest, List.prepend(Company.Person(name = whole(name), kind = whole(kind)), done))
+            _ -> Result.Ok((List.reverse(done), lines))
+        [] -> Result.Ok((List.reverse(done), []))
+
+fn readCells(views: Vector<Company.View>, lines: List<String>, done: List<Company.Cell>) -> Result<List<Company.Cell>, String>
+    ? "Only actual view indices and complete memories."
+    match lines
+        [] -> Result.Ok(List.reverse(done))
+        [first, ..rest] -> match String.split(first, "\t")
+            ["about", view, me, you] -> readCell(views, rest, done, view, me, you)
+            _ -> Result.Err("about")
+
+fn readCell(views: Vector<Company.View>, lines: List<String>, done: List<Company.Cell>, view: String, me: String, you: String) -> Result<List<Company.Cell>, String>
+    ? "Resolve the cell's exact program view."
+    at = natural(view)?
+    room = viewRoom(views, at)?
+    cellRead = readMind(room, lines)?
+    memory = match cellRead
+        (value, _) -> value
+    left = match cellRead
+        (_, remaining) -> remaining
+    readCells(views, left, List.prepend(Company.Cell(view = at, me = whole(me), you = whole(you), memory = memory), done))
+
+fn viewRoom(views: Vector<Company.View>, at: Int) -> Result<Room.Room, String>
+    ? "Out of range is malformed."
+    match Vector.get(views, at)
+        Option.None -> Result.Err("view")
+        Option.Some(one) -> Result.Ok(one.board)
+
+fn readMind(room: Room.Room, lines: List<String>) -> Result<Tuple<Room.Mind, List<String>>, String>
+    ? "The matching program determines whether this scope has a map or flies."
+    match room
+        Room.Mapped(board) -> readMapped(board, lines)
+        Room.Aloft(flight) -> readFlight(flight, lines)
+
+fn readMapped(board: Board.Board, lines: List<String>) -> Result<Tuple<Room.Mind, List<String>>, String>
+    ? "Each mapped part belongs to its original machine."
+    partsRead = readParts(lines, [])?
+    all = match partsRead
+        (value, _) -> value
+    left = match partsRead
+        (_, remaining) -> remaining
+    match validParts(board.parts, all)
+        true -> Result.Ok((Room.Mind.Known(all), left))
+        false -> Result.Err("parts")
+
+fn readFlight(flight: Flight.Flight, lines: List<String>) -> Result<Tuple<Room.Mind, List<String>>, String>
+    ? "Read the world before asking the program to reconstruct its derived machine."
+    match lines
+        [first, ..rest] -> match String.split(first, "\t")
+            ["stuck", why] -> Result.Ok((Room.Mind.Up(Flight.Place.Stuck(whole(why))), rest))
+            [form, common, lives] -> match Bool.or(form == "far", form == "near")
+                false -> Result.Err("flight")
+                true -> readWorld(flight, form, common, lives, rest)
+            _ -> Result.Err("flight")
+        [] -> Result.Err("flight")
+
+fn readWorld(flight: Flight.Flight, form: String, common: String, lives: String, lines: List<String>) -> Result<Tuple<Room.Mind, List<String>>, String>
+    ? "Keep all nested list boundaries."
+    commonRead = readCommon(natural(common)?, flight.page.program.places, lines, [])?
+    shared = match commonRead
+        (value, _) -> value
+    afterCommon = match commonRead
+        (_, remaining) -> remaining
+    livesRead = readLives(natural(lives)?, flight.page.program, afterCommon, [])?
+    apart = match livesRead
+        (value, _) -> value
+    afterLives = match livesRead
+        (_, remaining) -> remaining
+    partsRead = readParts(afterLives, [])?
+    all = match partsRead
+        (value, _) -> value
+    left = match partsRead
+        (_, remaining) -> remaining
+    match all
+        [memory] -> restored(flight, Lives.World(common = shared, lives = apart), memory, form == "near", left)
+        _ -> Result.Err("flight part")
+
+fn restored(flight: Flight.Flight, world: Lives.World, memory: Machine.Memory, near: Bool, left: List<String>) -> Result<Tuple<Room.Mind, List<String>>, String>
+    ? "Empty alternatives and the wrong number of separate lives are not a world."
+    match Bool.and(world.common != [], List.len(world.lives) == flight.page.program.people)
+        false -> Result.Err("world")
+        true -> match Flight.restore(flight, world, memory, near)
+            Option.Some(place) -> match place
+                Flight.Place.Far(_, machine, one) -> match Bool.and(validMemory(machine, one), Bool.and(one.things == [], List.len(one.texts) == List.len(Machine.rawBegin(flight.page).texts)))
+                    true -> Result.Ok((Room.Mind.Up(place), left))
+                    false -> Result.Err("flight memory")
+                Flight.Place.Near(_, machine, one) -> match validMemory(machine, one)
+                    true -> Result.Ok((Room.Mind.Up(place), left))
+                    false -> Result.Err("landed memory")
+                _ -> Result.Err("machine")
+            Option.None -> Result.Err("machine")
+
+fn readCommon(count: Int, places: Int, lines: List<String>, done: List<List<Int>>) -> Result<Tuple<List<List<Int>>, List<String>>, String>
+    ? "Consume one line for every alternative, so an excessive count fails at end of input."
+    match count == 0
+        true -> Result.Ok((List.reverse(done), lines))
+        false -> match lines
+            [first, ..rest] -> match String.split(first, "\t")
+                ["common", kept] -> readAlternative(count, places, rest, done, kept)
+                _ -> Result.Err("common")
+            [] -> Result.Err("common")
+
+fn readAlternative(count: Int, places: Int, lines: List<String>, done: List<List<Int>>, kept: String) -> Result<Tuple<List<List<Int>>, List<String>>, String>
+    ? "Each alternative has exactly the program's places."
+    all = digits(kept)?
+    match List.len(all) == places
+        true -> readCommon(count - 1, places, lines, List.prepend(all, done))
+        false -> Result.Err("places")
+
+fn readLives(count: Int, program: Lives.Program, lines: List<String>, done: List<List<List<Apart.Write>>>) -> Result<Tuple<List<List<List<Apart.Write>>>, List<String>>, String>
+    ? "A person's writes remain grouped."
+    match count == 0
+        true -> Result.Ok((List.reverse(done), lines))
+        false -> match lines
+            [first, ..rest] -> match String.split(first, "\t")
+                ["life", many] -> readLife(count, program, rest, done, many)
+                _ -> Result.Err("life")
+            [] -> Result.Err("life")
+
+fn readLife(count: Int, program: Lives.Program, lines: List<String>, done: List<List<List<Apart.Write>>>, many: String) -> Result<Tuple<List<List<List<Apart.Write>>>, List<String>>, String>
+    ? "Finish this person before the next."
+    daysRead = readDays(natural(many)?, program.places, lines, [])?
+    days = match daysRead
+        (value, _) -> value
+    left = match daysRead
+        (_, remaining) -> remaining
+    readLives(count - 1, program, left, List.prepend(days, done))
+
+fn readDays(count: Int, places: Int, lines: List<String>, done: List<List<Apart.Write>>) -> Result<Tuple<List<List<Apart.Write>>, List<String>>, String>
+    ? "An incomplete pair or missing day is refused."
+    match count == 0
+        true -> Result.Ok((List.reverse(done), lines))
+        false -> match lines
+            [first, ..rest] -> match String.split(first, "\t")
+                ["day", kept] -> readDays(count - 1, places, rest, List.prepend(readWrites(digits(kept)?, places, [])?, done))
+                _ -> Result.Err("day")
+            [] -> Result.Err("day")
+
+fn readWrites(all: List<Int>, places: Int, done: List<Apart.Write>) -> Result<List<Apart.Write>, String>
+    ? "Every write must address an existing place."
+    match all
+        [] -> Result.Ok(List.reverse(done))
+        [place, value, ..rest] -> match Bool.and(place >= 0, place < places)
+            true -> readWrites(rest, places, List.prepend(Apart.Write(place = place, value = value), done))
+            false -> Result.Err("write place")
+        _ -> Result.Err("write pair")
+
+verify readWrites
+    readWrites([0, 7, 1, -3], 2, []) => Result.Ok([Apart.Write(place = 0, value = 7), Apart.Write(place = 1, value = -3)])
+    readWrites([0], 2, []) => Result.Err("write pair")
+    readWrites([2, 1], 2, []) => Result.Err("write place")
+
+fn readParts(lines: List<String>, done: List<Machine.Memory>) -> Result<Tuple<List<Machine.Memory>, List<String>>, String>
+    ? "A part owns all the following things, until the next part or cell."
+    match lines
+        [] -> Result.Ok((List.reverse(done), []))
+        [first, ..rest] -> match String.split(first, "\t")
+            ["part", at, made, kept, ..text] -> readPart(rest, done, at, made, kept, text)
+            ["about", _, _, _] -> Result.Ok((List.reverse(done), lines))
+            _ -> Result.Err("part")
+
+fn readPart(lines: List<String>, done: List<Machine.Memory>, at: String, made: String, kept: String, text: List<String>) -> Result<Tuple<List<Machine.Memory>, List<String>>, String>
+    ? "A part and its following things."
+    place = natural(at)?
+    many = natural(made)?
+    values = readSparse(kept)?
+    thingsRead = readThings(lines, [])?
+    all = match thingsRead
+        (value, _) -> value
+    left = match thingsRead
+        (_, remaining) -> remaining
+    readParts(left, List.prepend(Machine.Memory(at = place, numbers = values, texts = untexts(text, []), things = all, made = many), done))
+
+fn readThings(lines: List<String>, done: List<Machine.One>) -> Result<Tuple<List<Machine.One>, List<String>>, String>
+    ? "A thing has a name, a place, numbers and texts."
+    match lines
+        [first, ..rest] -> match String.split(first, "\t")
+            ["thing", name, at, kept, ..text] -> readThing(rest, done, name, at, kept, text)
+            _ -> Result.Ok((List.reverse(done), lines))
+        [] -> Result.Ok((List.reverse(done), []))
+
+fn readThing(lines: List<String>, done: List<Machine.One>, name: String, at: String, kept: String, text: List<String>) -> Result<Tuple<List<Machine.One>, List<String>>, String>
+    ? "Parse before adding the thing."
+    place = natural(at)?
+    values = readSparse(kept)?
+    readThings(lines, List.prepend(Machine.One(name = whole(name), at = place, numbers = values, texts = untexts(text, [])), done))
+
+fn validParts(parts: List<Board.Part>, all: List<Machine.Memory>) -> Bool
+    ? "No missing or extra parts, and every index and numeric field belongs to its machine."
+    match (parts, all)
+        ([], []) -> true
+        ([part, ..rest], [one, ..others]) -> match validMemory(part.machine, one)
+            true -> validParts(rest, others)
+            false -> false
+        _ -> false
+
+fn validMemory(machine: Machine.Machine, memory: Machine.Memory) -> Bool
+    ? "Validate shared memory and every individual thing."
+    Bool.and(validFields(machine, memory.at, memory.numbers), validThings(machine, memory.things))
+
+fn validFields(machine: Machine.Machine, at: Int, values: Map<Int, Int>) -> Bool
+    ? "Missing fields are zero; every stored index must belong to this situation's layout."
+    Bool.and(Bool.and(at >= 0, at < Int.max(1, Vector.len(machine.world.spots))), validIndices(Map.entries(values), List.len(Machine.linesAt(machine, at))))
+
+fn validIndices(all: List<Tuple<Int, Int>>, count: Int) -> Bool
+    ? "Sparse cardinality alone cannot validate a layout index."
+    match all
+        [] -> true
+        [(at, value), ..rest] -> match Bool.and(Bool.and(at >= 0, at < count), value != 0)
+            true -> validIndices(rest, count)
+            false -> false
+
+verify validIndices
+    validIndices([], 0) => true
+    validIndices([(3, 5), (63, -2)], 64) => true
+    validIndices([(63, 1)], 63) => false
+    validIndices([(-1, 1)], 2) => false
+    validIndices([(0, 0)], 2) => false
+
+fn validThings(machine: Machine.Machine, all: List<Machine.One>) -> Bool
+    ? "Things use the same local table."
+    match all
+        [] -> true
+        [first, ..rest] -> match validFields(machine, first.at, first.numbers)
+            true -> validThings(machine, rest)
+            false -> false
+
+fn number(word: String) -> Result<Int, String>
+    ? "An invalid integer is never silently replaced by zero."
+    Int.fromString(word)
+
+fn natural(word: String) -> Result<Int, String>
+    ? "Counts and indices cannot be negative."
+    value = number(word)?
+    match value >= 0
+        true -> Result.Ok(value)
+        false -> Result.Err("negative")
+
+fn digits(word: String) -> Result<List<Int>, String>
+    ? "None when there is nothing, otherwise all integers must parse."
+    match word
+        "" -> Result.Ok([])
+        _ -> numbered(String.split(word, " "), [])
+
+fn readSparse(word: String) -> Result<Map<Int, Int>, String>
+    ? "Memory numbers use only indexed nonzero fields; old dense saves are not migrated."
+    match word
+        "" -> Result.Ok({})
+        _ -> readFields(String.split(word, " "), -1, {})
+
+fn readFields(all: List<String>, previous: Int, done: Map<Int, Int>) -> Result<Map<Int, Int>, String>
+    ? "Increasing indices reject duplicates, and zero entries are never retained."
+    match all
+        [] -> Result.Ok(done)
+        [first, ..rest] -> match String.split(first, ":")
+            [key, value] -> readField(rest, previous, done, natural(key)?, number(value)?)
+            _ -> Result.Err("numeric field")
+
+fn readField(all: List<String>, previous: Int, done: Map<Int, Int>, at: Int, value: Int) -> Result<Map<Int, Int>, String>
+    ? "Keep exactly the layout index and value that were saved."
+    match Bool.and(at > previous, value != 0)
+        true -> readFields(all, at, Map.set(done, at, value))
+        false -> Result.Err("numeric field")
+
+verify readSparse
+    readSparse("") => Result.Ok({})
+    readSparse("3:5 63:-2") => Result.Ok({3 => 5, 63 => -2})
+    readSparse("5 -2") => Result.Err("numeric field")
+    readSparse("0:0") => Result.Err("numeric field")
+    readSparse("1:2 1:3") => Result.Err("numeric field")
+    readSparse("2:1 1:3") => Result.Err("numeric field")
+    readSparse("-1:3") => Result.Err("negative")
+
+fn numbered(all: List<String>, done: List<Int>) -> Result<List<Int>, String>
+    ? "One by one, without a stack frame per field."
+    match all
+        [] -> Result.Ok(List.reverse(done))
+        [first, ..rest] -> numbered(rest, List.prepend(number(first)?, done))
+
+fn untexts(all: List<String>, done: List<String>) -> List<String>
+    ? "Restore the original literal strings."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> untexts(rest, List.prepend(whole(first), done))

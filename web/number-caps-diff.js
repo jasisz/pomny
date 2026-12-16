@@ -13,7 +13,7 @@ function engine(path){
  return {x,put,get};
 }
 const normalize=s=>s.replace(/@2/g,"@").replace(/:/g," ").replace(/\s+/g," ").trim();
-function run(path){
+function run(path,requireRestore){
  const {x,put,get}=engine(path),time=Date.now(),g=x.open(put(source)),names=get(x.names(g));assert(!names.startsWith("error"),names);
  const buttons=names.split("\n").filter(s=>s.startsWith("button ")).map(s=>s.split("|")[1]);
  let sequence=sequences[example];
@@ -25,7 +25,8 @@ function run(path){
  const observe=()=>{
   const view=get(x.view(g,m)).split("\n");view.splice(1,1); // retained magnitudes intentionally differ
   const saved=get(x.kept(g,m));
-  if(x.fits(g,put(saved))){const copy=x.back(g,put(saved));assert(get(x.view(g,copy))===get(x.view(g,m)),"save/restore view");assert(get(x.memorySnapshot(g,copy))===get(x.memorySnapshot(g,m)),"save/restore snapshot");restored++}
+  const fits=x.fits(g,put(saved));assert(!requireRestore||fits,"save fits in map and flight mode");
+  if(fits){const copy=x.back(g,put(saved));assert(get(x.view(g,copy))===get(x.view(g,m)),"save/restore view");assert(get(x.memorySnapshot(g,copy))===get(x.memorySnapshot(g,m)),"save/restore snapshot");restored++}
   return {view,may:probes.map(e=>!!x.may(g,m,put(e)))};
  };
  const states=[observe()];
@@ -34,7 +35,7 @@ function run(path){
  return {names,states,accepted,restored,totals,openAndRunMs:Date.now()-time,probes:probes.length};
 }
 try{
- const before=run(beforePath),after=run(afterPath);
+ const before=run(beforePath,false),after=run(afterPath,true);
  assert(before.names===after.names,"names or situations changed");
  assert(JSON.stringify(before.states)===JSON.stringify(after.states),"answers or allowed events changed");
  assert(before.accepted===after.accepted,"accepted count");
