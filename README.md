@@ -396,6 +396,4 @@ The rest is only tested: reading `.pomny` files, turning the checked tables into
 
 The page keeps what a program remembers in your browser, unless the program is too big for a list, so it is still there the next day. In `examples/bills.pomny` friends pay for each other: after a thousand bills among five of them that is 700 bytes, and the bills are gone. Only the same program can read it back. The terminal version saves nothing, and there is no network. Pomny simulates both sides of a missing link in one process. Memory is not promised to be minimal, and it can grow with the number of live things and the length of their texts. Where things can meet, a pair that nothing has happened to costs nothing. In a library of 200 members and 200 books with twenty loans out, Pomny keeps twenty pair memories, not forty thousand. A pair that is finished for good keeps a small mark, so what was refused stays refused. Asking about every pair can still take time and output proportional to their number.
 
-Saves from before this still load. An older Pomny refuses a new save instead of reading it wrong.
-
 Pomny today, aver-ever after.

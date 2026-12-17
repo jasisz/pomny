@@ -94,8 +94,8 @@ Checks, run from the worktree root:
   It includes scripts for the six examples outside the original panel set.
 - `web/number-caps-relative.js BEFORE.wasm AFTER.wasm` checks 11 focused
   programs in mapped, raw flight and landing modes, including exact reset
-  zeros, unsafe growth, subtraction, partial resets, `apart`, `new`, and old
-  save-stamp compatibility. Use the same small stack as the panel checks.
+  zeros, unsafe growth, subtraction, partial resets, `apart`, `new`, and
+  save/restore. Use the same small stack as the panel checks.
 - Compile `aver/hunt.av` to Wasm, then run `web/number-caps-judge.js WASM
   EXAMPLE` for eight short independent judge attempts per example. Longer
   focused histories are in `captests.av`; no judge semantics were changed.
@@ -139,7 +139,4 @@ exact reads, subtraction consumers, partial resets, separate views and new
 identities keep the existing representation. Raw flight stays exact; landing
 packs its values using the new map's defaults. No population bound is assumed.
 
-Mapped saves include relative defaults in their layout stamp. Older saves for
-changed layouts and older flight saves are rejected rather than interpreting
-an absent old zero as a new bound; there is no migration. Unchanged mapped
-layouts retain their previous stamps.
+Mapped saves include relative defaults in their layout stamp.

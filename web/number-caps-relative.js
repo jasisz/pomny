@@ -1,4 +1,4 @@
-// Focused pre-change comparisons, including refusal, restoration and stamp compatibility.
+// Focused pre-change comparisons, including refusal and restoration.
 // jsc --maxPerThreadStackUsage=250000 web/number-caps-relative.js -- BEFORE.wasm AFTER.wasm
 const [beforePath,afterPath]=arguments;
 const base="happen\n    tick\n    grow\n    clear\n    gate if n >= limit\nword\n    limit = 1 + sum of 1 over grow\n    n = sum of 1 over tick since last clear + sum of 1 over grow since last clear\nask you : limit, n < limit, n <= limit, n >= limit, n > limit";
@@ -40,15 +40,12 @@ try{
     const o=opened[i],view=get(x.view(o.g,o.m)),saved=get(x.kept(o.g,o.m)),snap=get(x.memorySnapshot(o.g,o.m));
     assert(x.fits(o.g,put(saved)),fixture.name+" save fits");const copy=x.back(o.g,put(saved));
     assert(get(x.view(o.g,copy))===view&&get(x.memorySnapshot(o.g,copy))===snap,fixture.name+" restore");o.m=copy;
-    return {view:normalized(view),may:probes.map(e=>!!x.may(o.g,o.m,put(e))),saved,snapshot:JSON.parse(snap)};
+    return {view:normalized(view),may:probes.map(e=>!!x.may(o.g,o.m,put(e))),snapshot:JSON.parse(snap)};
    });
    assert(states[0].view===states[1].view,fixture.name+" answers");
    assert(JSON.stringify(states[0].may)===JSON.stringify(states[1].may),fixture.name+" permissions");
    const relative=states[1].snapshot.scopes.some(s=>s.numberDefault==="mixed");capped||=relative;
    zero||=states[1].snapshot.scopes.some(s=>s.numbers.some(n=>n.value==="0"&&n.absentAbove));
-   const {x,put,get}=engines[1],o=opened[1],oldFits=!!x.fits(o.g,put(states[0].saved));
-   assert(oldFits===(mode===0&&!fixture.cap),fixture.name+" old save stamp");
-   if(oldFits)assert(normalized(get(x.view(o.g,x.back(o.g,put(states[0].saved)))))===states[0].view,"unchanged old mapped save");
    prefixes++;
   }
   observe();for(const event of events){engines.forEach(({x,put},i)=>{const o=opened[i];o.m=x.happen(o.g,o.m,put(event))});observe()}

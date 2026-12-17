@@ -4,20 +4,17 @@ Saving with and without a map
 `Kept.write(mark, now)` writes current memory. `Kept.read(mark, company, text)`
 uses the matching program to rebuild derived flight machines. `Web.back`
 recomputes the company's tally, as it does for mapped memory. The program mark
-and body checksum must match; there is no migration or compatibility matching.
+and body checksum must match.
 
 Mapped `made`, `person`, `part`, `thing` and `about` records retain their layout.
 Numeric memory fields in `part` and `thing` use ordered `index:value` pairs;
 absent indices mean zero. The same sparse encoding applies in flight.
-Both modes use save format version 3; earlier stamps start fresh.
-Lazy pair saves additionally begin the body with `pairs\t1`. Each `default`
+Both modes use save format version 3 and begin the body with `pairs\t1`. Each `default`
 record identifies a view and second endpoint and is followed by its shared
 pair memory; `finished` records contain just a view and the two identities.
 A `closed` record stores a view, second endpoint and a boundary in the current
 arrival-ordered person list; older implicit pairs are finished. Departures
 adjust the boundary, and new arrivals remain outside it.
-Current-version saves without `pairs\t1` still load with no defaults: an old
-missing pair remains finished. Older engines reject the new record format.
 Names and texts escape `%`, tab and newline as `%25`, `%09` and `%0A`.
 Flight scopes prepend `far` or `near` with counts of common alternatives and
 separate lives. `common` records contain integer places; each `life` has a day
@@ -52,7 +49,7 @@ done
 `apart`, company identities/pairs, new things, landing and continuation,
 malformed records with valid checksums, and program mismatch. The ordinary
 engine suite and all changed modules are reached by the same verify command.
-The round-trip helpers have explicit step budgets because they rebuild and compare memory after every event. Lazy-pair checks also compare complete logical memories against the eager update path and load a frozen eager save.
+The round-trip helpers have explicit step budgets because they rebuild and compare memory after every event. Lazy-pair checks also compare complete logical memories against the eager update path.
 
 `memory-check.js` reports UTF-8 `saved_bytes`, restore count, permission probes,
 and separate opening/restoration timings. An optional final argument `open` prints only
@@ -76,8 +73,7 @@ Verified after integration on 2026-12-16 with the release CLI:
 
 Each suite had zero failures and 673 existing `when` exclusions. All 25 examples
 passed on the 250,000-byte stack: 460 restores and 3,106 permission comparisons,
-plus 697 edge assertions and 3,856 production renderer checks. Six combinations
-of prior format and execution mode were checked to start fresh. The page was
+plus 697 edge assertions and 3,856 production renderer checks. The page was
 rebuilt from the merged sources. Against the engine embedded in 9a2157f,
 all 26 baseline comparisons (25 examples plus the longer snake sequence)
 agreed: 129 prefixes and 7,956 event probes. The independent history judge
