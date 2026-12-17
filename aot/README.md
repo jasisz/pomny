@@ -163,26 +163,58 @@ The current flight compiler rejects dynamic entities, numeric/text families,
 separate histories, recursive fixed points, future queries and closing predicates.
 Water requires fixed-point compilation; Meadow requires future-query compilation.
 
-## Trial: reference baseline, emission deferred
+## Scoped execution: Trial, Dance and Party
+
+These compile unchanged to ordinary Aver functions and Wasm. Pair state uses
+`Company`'s current shared column defaults, sparse exceptions and retired-pair
+markers. Full results and limitations are in [the scoped report](trial-report.md).
+
+Use a local Aver executable built with the Wasm backend:
 
 ```sh
-python3 aot/trial_baseline.py --aver "$AVER" --build
-"$AVER" verify aver/aottrialwitness.av --module-root aver -j 1
+rtk proxy perl -e 'alarm 3600; exec @ARGV' python3 aot/compile_scoped.py \
+  examples/trial.pomny --out build/aot-trial/trial --aver /path/to/aver --wasm
 ```
 
-This builds a separate reference harness offline and runs the supplied Trial
-history plus a withdrawal/reporting history. It compares `Company` flight with
-`Judge` after every attempt, including refused-state equality, and saves answers,
-serialized memory, memory snapshots and a scope inventory in
-`aot/out/trial-baseline`. The judge uses a fixed cast of three patients and three
-doctors. Its comparison uses the existing `Hunt.differ` convention that omitted
-quiet answers may match no/none/hidden. These are reference checks, not checks of
-a compiled Trial runtime.
+This expands scopes with the compile-time Aver exporter, emits `compiled.av`,
+then compiles it. Substitute `dance.pomny` or `party.pomny` for the other tested
+examples. It needs no network and does not change the source program. A previously
+built native exporter can accelerate expansion with
+`--exporter build/aot-trial/witness/target/iteration/scope-witness`.
 
-The clean stopping point is before scoped emission. Both existing emitters reject
-Trial. Needed next: compile each shared/person/pair page with numeric arguments,
-texts and aggregate reads; generate identity creation and event dispatch over
-scope collections; then validate forgetting and compare a delivered runtime with
-both references. See [the report](report.md) for the concrete inventory and
-observed lifecycle. Trial has no AOT size, cold-start, per-event or small-stack
-result yet.
+Reproduce the native reference harness, all three modules, 35 histories, the
+lifecycle audit, source verification, small-stack checks and AOT/engine measurements:
+
+```sh
+rtk proxy perl -e 'alarm 3600; exec @ARGV' python3 aot/reproduce_scoped.py \
+  --aver /path/to/aver --jsc /path/to/jsc
+```
+
+Cargo runs offline. Every subprocess has a 3,600-second limit. Revalidate existing
+artifacts/traces and rerun measurements with `--existing`. Outputs and logs stay in
+`build/aot-trial/`; generated directories bind the unchanged source and exported IR
+with hashes. `PROGRESS.md` records each completed history. Do not delete the build
+outputs if the exact measured artifacts need to be retained.
+
+The generated API is `load() -> Company` (immutable metadata),
+`begin(tables) -> Now`, `may(tables, state, event, args)`,
+`whyNot(tables, state, event, args)`, `happen(tables, state, event, args)`,
+`answers(tables, state)` and `render(tables, state)`. `stored(state)` serializes the
+logical stores for inspection. Event numbers and labels are in `manifest.json`.
+`argsEmpty` and `argPush` are convenient Wasm host adapters; Aver callers can pass
+`List<String>` directly. Only the returned current state is needed to continue.
+Refused attempts preserve it. Host copies and saved traces are outside forgetting.
+
+The reference is `Company.fly(source, 0)`, with landing disabled. Exact comparison
+covers ordered answers, refusal messages, facts, numbers, texts, entities,
+aggregate tally, column defaults and pair retirement markers. Integers are
+compared without JavaScript number rounding. The fixed-cast Judge adds independent
+permission/answer checks on a subset; its quiet-answer convention and dynamic-name
+limits are described in the report. Source helper laws and sampled histories do
+not certify the Wasm or prove all histories.
+
+The backend rejects `apart`, future queries, recursive rule definitions and the
+older closed-object execution path. Love and Court therefore need another lowering;
+they were not altered to fit this compiler. The original reference-only Trial
+baseline remains available in `aot/trial_baseline.py` for comparison with the prior
+stage.

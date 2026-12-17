@@ -324,3 +324,6 @@ proofs are also not done.
 **Honest claim:** Trial has a tested reference baseline and scope inventory ready
 for the next implementation stage. It has no compiled execution or certification
 claim.
+
+
+The subsequent Trial execution stage is complete for Trial, Dance and Party; see [the 2026-12-17 report](trial-report.md). The reference-only Trial status above describes the earlier stage.

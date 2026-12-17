@@ -1,0 +1,246 @@
+module AotScopeExport
+    intent = "Compile-time export of expanded scoped flight rules. This module is never delivered."
+    exposes [main, exported]
+    depends [Apart, Company, Grammar, Lives, MemoryJson, Program, Room]
+    effects [Args.get, Disk.readText, Disk.writeText]
+
+fn main() -> Result<Unit, String>
+    ! [Args.get, Disk.readText, Disk.writeText]
+    match Args.get()
+        [source, out] -> Disk.writeText(out, exported(Company.fly(Disk.readText(source)?, 0)?))
+        _ -> Result.Err("scope-export SOURCE OUTPUT.json")
+
+fn exported(c: Company.Company) -> String
+    MemoryJson.object([("buttons", buttons(c.page.buttons)), ("people", strs(c.page.people)), ("kinds", kinds(c.page.book.kinds)), ("acts", companyActs(c.acts)), ("shared", page(Room.board(c.board).page)), ("views", views(c.views))])
+
+fn view(v: Company.View) -> String
+    MemoryJson.object([("kinds", strs(v.kinds)), ("own", ints(v.own)), ("page", page(Room.board(v.board).page))])
+
+fn page(p: Program.Page) -> String
+    MemoryJson.object([("places", String.fromInt(p.program.places)), ("sums", String.fromInt(p.sums)), ("caps", ints(intVector(p.caps, 0, []))), ("buttons", buttons(p.buttons)), ("asked", asks(p.asked)), ("moves", moves(p.moves)), ("acts", acts(p.program.acts)), ("selectors", questions(p.program.asked)), ("flags", String.fromInt(List.len(p.flags))), ("apart", MemoryJson.bool(p.apart)), ("future", MemoryJson.bool(p.aheads != [])), ("thing", MemoryJson.quote(p.book.thing))])
+
+fn word(w: Lives.Word) -> String
+    match w
+        Lives.Word.Is(p, v) -> MemoryJson.array(["\"Is\"", String.fromInt(p), String.fromInt(v)])
+        Lives.Word.Known(v) -> MemoryJson.array(["\"Known\"", MemoryJson.bool(v)])
+        Lives.Word.Not(v) -> MemoryJson.array(["\"Not\"", word(v)])
+        Lives.Word.And(a, b) -> MemoryJson.array(["\"And\"", word(a), word(b)])
+        Lives.Word.Or(a, b) -> MemoryJson.array(["\"Or\"", word(a), word(b)])
+        Lives.Word.Surely(v) -> MemoryJson.array(["\"Surely\"", word(v)])
+        Lives.Word.Maybe(v) -> MemoryJson.array(["\"Maybe\"", word(v)])
+        Lives.Word.Line(n) -> MemoryJson.array(["\"Line\"", String.fromInt(n)])
+        Lives.Word.Fix(n, lines, least) -> MemoryJson.array(["\"Fix\"", String.fromInt(n), words(wordVector(lines, 0, [])), MemoryJson.bool(least)])
+
+fn words(all: List<Lives.Word>) -> String
+    MemoryJson.array(wordItems(all, []))
+
+fn wordItems(all: List<Lives.Word>, done: List<String>) -> List<String>
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> wordItems(rest, List.prepend(word(first), done))
+
+fn who(w: Lives.Who) -> String
+    match w
+        Lives.Who.Together -> "0"
+        Lives.Who.Person(n) -> String.fromInt(n + 1)
+
+fn thing(t: Program.Thing) -> String
+    match t
+        Program.Thing.Sum(n) -> MemoryJson.array(["\"Sum\"", String.fromInt(n)])
+        Program.Thing.Number(n) -> MemoryJson.array(["\"Number\"", String.fromInt(n)])
+        Program.Thing.Given(n) -> MemoryJson.array(["\"Given\"", String.fromInt(n)])
+
+fn said(s: Program.Said) -> String
+    match s
+        Program.Said.Word(t) -> MemoryJson.array(["\"Word\"", MemoryJson.quote(t)])
+        Program.Said.Count(p, n) -> MemoryJson.array(["\"Count\"", parts(p), String.fromInt(n)])
+        Program.Said.Check(sign, p, n) -> MemoryJson.array(["\"Check\"", MemoryJson.quote(sign), parts(p), String.fromInt(n)])
+        Program.Said.All(more) -> MemoryJson.array(["\"All\"", saids(more)])
+        Program.Said.Any(more) -> MemoryJson.array(["\"Any\"", saids(more)])
+        Program.Said.Carried(n, fresh) -> MemoryJson.array(["\"Carried\"", String.fromInt(n), MemoryJson.bool(fresh)])
+
+fn option(v: Option<Int>) -> String
+    match v
+        Option.None -> "null"
+        Option.Some(n) -> String.fromInt(n)
+
+fn pair(v: Tuple<Int, Int>) -> String
+    match v
+        (a, b) -> MemoryJson.array([String.fromInt(a), String.fromInt(b)])
+
+fn intVector(v: Vector<Int>, at: Int, done: List<Int>) -> List<Int>
+    match Vector.get(v, at)
+        Option.None -> List.reverse(done)
+        Option.Some(n) -> intVector(v, at + 1, List.prepend(n, done))
+
+fn wordVector(v: Vector<Lives.Word>, at: Int, done: List<Lives.Word>) -> List<Lives.Word>
+    match Vector.get(v, at)
+        Option.None -> List.reverse(done)
+        Option.Some(n) -> wordVector(v, at + 1, List.prepend(n, done))
+
+fn button(v: Program.Button) -> String
+    MemoryJson.object([("name", MemoryJson.quote(v.name)), ("who", MemoryJson.quote(v.who)), ("needs", MemoryJson.quote(v.needs)), ("words", strs(v.words)), ("limits", strs(v.limits)), ("least", options(v.least)), ("counts", strs(v.counts)), ("named", MemoryJson.bool(v.named))])
+
+fn asked(v: Program.Asked) -> String
+    MemoryJson.object([("who", MemoryJson.quote(v.who)), ("text", MemoryJson.quote(v.text)), ("side", String.fromInt(v.side)), ("answers", saids(v.answers)), ("ahead", ints(v.ahead)), ("closes", MemoryJson.bool(v.closes)), ("about", MemoryJson.bool(v.about)), ("hides", MemoryJson.bool(v.hides))])
+
+fn part(v: Program.Part) -> String
+    MemoryJson.object([("what", thing(v.what)), ("times", String.fromInt(v.times))])
+
+fn gain(v: Program.Gain) -> String
+    MemoryJson.object([("sum", String.fromInt(v.sum)), ("weight", MemoryJson.quote(v.weight)), ("amounts", saids(v.amounts))])
+
+fn move(v: Program.Move) -> String
+    MemoryJson.object([("side", String.fromInt(v.side)), ("limits", saidLists(v.limits)), ("gains", gains(v.gains)), ("resets", ints(v.resets)), ("makes", MemoryJson.bool(v.makes)), ("about", MemoryJson.bool(v.about)), ("carries", pairs(v.carries))])
+
+fn act(v: Lives.Act) -> String
+    MemoryJson.object([("who", who(v.who)), ("needs", word(v.needs)), ("writes", writes(v.writes))])
+
+fn write(v: Apart.Write) -> String
+    MemoryJson.object([("place", String.fromInt(v.place)), ("value", String.fromInt(v.value))])
+
+fn question(v: Lives.Question) -> String
+    MemoryJson.object([("who", who(v.who)), ("word", word(v.word))])
+
+fn companyAct(v: Company.Act) -> String
+    MemoryJson.object([("event", MemoryJson.quote(v.event)), ("values", strs(v.values)), ("new", String.fromInt(v.new))])
+
+fn kind(v: Grammar.Kind) -> String
+    MemoryJson.object([("name", MemoryJson.quote(v.name)), ("values", strs(v.values)), ("least", option(v.least))])
+
+fn strs(all: List<String>) -> String
+    MemoryJson.array(strsItems(all, []))
+
+fn strsItems(all: List<String>, done: List<String>) -> List<String>
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> strsItems(rest, List.prepend(MemoryJson.quote(first), done))
+
+fn ints(all: List<Int>) -> String
+    MemoryJson.array(intsItems(all, []))
+
+fn intsItems(all: List<Int>, done: List<String>) -> List<String>
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> intsItems(rest, List.prepend(String.fromInt(first), done))
+
+fn options(all: List<Option<Int>>) -> String
+    MemoryJson.array(optionsItems(all, []))
+
+fn optionsItems(all: List<Option<Int>>, done: List<String>) -> List<String>
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> optionsItems(rest, List.prepend(option(first), done))
+
+fn saids(all: List<Program.Said>) -> String
+    MemoryJson.array(saidsItems(all, []))
+
+fn saidsItems(all: List<Program.Said>, done: List<String>) -> List<String>
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> saidsItems(rest, List.prepend(said(first), done))
+
+fn parts(all: List<Program.Part>) -> String
+    MemoryJson.array(partsItems(all, []))
+
+fn partsItems(all: List<Program.Part>, done: List<String>) -> List<String>
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> partsItems(rest, List.prepend(part(first), done))
+
+fn gains(all: List<Program.Gain>) -> String
+    MemoryJson.array(gainsItems(all, []))
+
+fn gainsItems(all: List<Program.Gain>, done: List<String>) -> List<String>
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> gainsItems(rest, List.prepend(gain(first), done))
+
+fn moves(all: List<Program.Move>) -> String
+    MemoryJson.array(movesItems(all, []))
+
+fn movesItems(all: List<Program.Move>, done: List<String>) -> List<String>
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> movesItems(rest, List.prepend(move(first), done))
+
+fn acts(all: List<Lives.Act>) -> String
+    MemoryJson.array(actsItems(all, []))
+
+fn actsItems(all: List<Lives.Act>, done: List<String>) -> List<String>
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> actsItems(rest, List.prepend(act(first), done))
+
+fn writes(all: List<Apart.Write>) -> String
+    MemoryJson.array(writesItems(all, []))
+
+fn writesItems(all: List<Apart.Write>, done: List<String>) -> List<String>
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> writesItems(rest, List.prepend(write(first), done))
+
+fn questions(all: List<Lives.Question>) -> String
+    MemoryJson.array(questionsItems(all, []))
+
+fn questionsItems(all: List<Lives.Question>, done: List<String>) -> List<String>
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> questionsItems(rest, List.prepend(question(first), done))
+
+fn companyActs(all: List<Company.Act>) -> String
+    MemoryJson.array(companyActsItems(all, []))
+
+fn companyActsItems(all: List<Company.Act>, done: List<String>) -> List<String>
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> companyActsItems(rest, List.prepend(companyAct(first), done))
+
+fn kinds(all: List<Grammar.Kind>) -> String
+    MemoryJson.array(kindsItems(all, []))
+
+fn kindsItems(all: List<Grammar.Kind>, done: List<String>) -> List<String>
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> kindsItems(rest, List.prepend(kind(first), done))
+
+fn buttons(all: List<Program.Button>) -> String
+    MemoryJson.array(buttonsItems(all, []))
+
+fn buttonsItems(all: List<Program.Button>, done: List<String>) -> List<String>
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> buttonsItems(rest, List.prepend(button(first), done))
+
+fn asks(all: List<Program.Asked>) -> String
+    MemoryJson.array(asksItems(all, []))
+
+fn asksItems(all: List<Program.Asked>, done: List<String>) -> List<String>
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> asksItems(rest, List.prepend(asked(first), done))
+
+fn pairs(all: List<Tuple<Int, Int>>) -> String
+    MemoryJson.array(pairsItems(all, []))
+
+fn pairsItems(all: List<Tuple<Int, Int>>, done: List<String>) -> List<String>
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> pairsItems(rest, List.prepend(pair(first), done))
+
+fn saidLists(all: List<List<Program.Said>>) -> String
+    MemoryJson.array(saidListsItems(all, []))
+
+fn saidListsItems(all: List<List<Program.Said>>, done: List<String>) -> List<String>
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> saidListsItems(rest, List.prepend(saids(first), done))
+
+fn views(all: List<Company.View>) -> String
+    MemoryJson.array(viewsItems(all, []))
+
+fn viewsItems(all: List<Company.View>, done: List<String>) -> List<String>
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> viewsItems(rest, List.prepend(view(first), done))
+

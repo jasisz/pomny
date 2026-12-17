@@ -1,0 +1,57 @@
+module AotScopeMemory
+    intent = "Read-only normalized physical flight stores for differential validation."
+    exposes [stored]
+    depends [AotStore, Company, Flight, MemoryJson, Room]
+    effects []
+
+fn mindJson(m: Room.Mind) -> String
+    match m
+        Room.Mind.Up(Flight.Place.Far(world, _, memory)) -> MemoryJson.array([AotStore.entries(facts(world.common, 0, {})), AotStore.entries(memory.numbers), stringArray(memory.texts)])
+        _ -> "null"
+
+fn facts(common: List<List<Int>>, at: Int, done: Map<Int, Int>) -> Map<Int, Int>
+    match common
+        [[first, ..rest]] -> facts([rest], at + 1, AotStore.fact(done, at, first))
+        _ -> done
+
+fn stored(now: Company.Now) -> String
+    MemoryJson.object([("memory", mindJson(now.memory)), ("cells", MemoryJson.array(cellsJson(now.cells, []))), ("people", MemoryJson.array(peopleJson(now.people, []))), ("made", String.fromInt(now.made)), ("tally", MemoryJson.array(tallyJson(Map.entries(now.tally), []))), ("defaults", MemoryJson.array(defaultsJson(Map.entries(now.defaults), []))), ("finished", MemoryJson.array(finishedJson(Map.keys(now.finished), []))), ("closed", MemoryJson.array(closedJson(Map.entries(now.closed), [])))])
+
+
+fn stringArray(all: List<String>) -> String
+    MemoryJson.array(stringsJson(all, []))
+
+fn stringsJson(all: List<String>, done: List<String>) -> List<String>
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> stringsJson(rest, List.prepend(MemoryJson.quote(first), done))
+
+fn cellsJson(all: List<Company.Cell>, done: List<String>) -> List<String>
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> cellsJson(rest, List.prepend(MemoryJson.array([String.fromInt(first.view), MemoryJson.quote(first.me), MemoryJson.quote(first.you), mindJson(first.memory)]), done))
+
+fn peopleJson(all: List<Company.Person>, done: List<String>) -> List<String>
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> peopleJson(rest, List.prepend(stringArray([first.name, first.kind]), done))
+
+fn tallyJson(all: List<Tuple<String, Int>>, done: List<String>) -> List<String>
+    match all
+        [] -> List.reverse(done)
+        [(key, value), ..rest] -> tallyJson(rest, List.prepend(MemoryJson.array([MemoryJson.quote(key), String.fromInt(value)]), done))
+
+fn defaultsJson(all: List<Tuple<Tuple<Int, String>, Room.Mind>>, done: List<String>) -> List<String>
+    match all
+        [] -> List.reverse(done)
+        [((at, you), m), ..rest] -> defaultsJson(rest, List.prepend(MemoryJson.array([String.fromInt(at), MemoryJson.quote(you), mindJson(m)]), done))
+
+fn finishedJson(all: List<Tuple<Int, String, String>>, done: List<String>) -> List<String>
+    match all
+        [] -> List.reverse(done)
+        [(at, me, you), ..rest] -> finishedJson(rest, List.prepend(MemoryJson.array([String.fromInt(at), MemoryJson.quote(me), MemoryJson.quote(you)]), done))
+
+fn closedJson(all: List<Tuple<Tuple<Int, String>, Int>>, done: List<String>) -> List<String>
+    match all
+        [] -> List.reverse(done)
+        [((at, you), n), ..rest] -> closedJson(rest, List.prepend(MemoryJson.array([String.fromInt(at), MemoryJson.quote(you), String.fromInt(n)]), done))
