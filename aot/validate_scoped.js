@@ -55,7 +55,7 @@ try {
             assert(equal(memory,row.stored),`memory ${i} ${row.label}\nactual ${JSON.stringify(memory)}\nexpected ${JSON.stringify(row.stored)}`);
             assert(equal(said,row.answers),`answers ${i} ${row.label}\nactual ${JSON.stringify(said)}\nexpected ${JSON.stringify(row.answers)}`);
             maxPeople=Math.max(maxPeople,memory.people.length);
-            maxPairs=Math.max(maxPairs,number(x.pairs(state)));
+            maxPairs=Math.max(maxPairs,number(x.pairs(tables,state)));
             maxDefaults=Math.max(maxDefaults,memory.defaults.length);
         }
         const result={status:'PASS',attempts:trace.length-1,accepted,refused,maxPeople,maxPairs,maxDefaults,validationMs:time()-start,cold};

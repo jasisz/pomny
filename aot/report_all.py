@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Write the final table only when every example has measured, validated bytes."""
+import argparse
 import hashlib
 import json
 from datetime import datetime, timezone
@@ -12,8 +13,12 @@ def sha(path):
 
 
 def main():
-    base=ROOT/'build/aot-all'
-    repeat=ROOT/'build/aot-repeat'
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--base',type=Path,default=ROOT/'build/aot-all')
+    parser.add_argument('--repeat',type=Path,default=ROOT/'build/aot-repeat')
+    args=parser.parse_args()
+    base=args.base.resolve()
+    repeat=args.repeat.resolve()
     cases=[]
     totals={}
     for source in sorted((ROOT/'examples').rglob('*.pomny')):
@@ -69,11 +74,11 @@ otherwise the supplied event file or first judge history. Update time measures
 Wasm. Argument transfer and JavaScript decoding are excluded; returned results
 remain observable in a bounded ring. The final measurements ran sequentially
 after validation/build jobs finished. Samples and corpus paths are preserved in
-`build/aot-all/final-results.json` and each program's `checks.json`.
+`{base.relative_to(ROOT)}/final-results.json` and each program's `checks.json`.
 
-Scoped AOT state caches ordered answers after `begin` and every `happen`, so its
-update time includes answer computation and the final column adds only the public
-answer/render path. The event-plus-answer column is the end-to-end comparison.
+Scoped AOT state computes answers on demand through the shared runtime. Its
+update path performs no extra answer pass; the final column is the end-to-end
+update plus public answer/render comparison.
 Cold starts are faster in {faster_cold}/{len(cases)} cases;
 event-plus-answer medians are faster in {faster_full}/{len(cases)}. Small timing differences
 should not be treated as robust speedups.

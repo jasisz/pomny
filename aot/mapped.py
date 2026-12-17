@@ -41,17 +41,30 @@ for module, source in SOURCES.items():
 
 # Only runtime fields, not source grammar, selectors or map-derivation caches.
 FIELDS = {
-    'Program.Page':'program buttons asked people apart own early sums flags book caps',
+    'Program.Page':'program buttons buttonIndex asked people apart own early sums flags book caps',
     'Program.Asked':'who text side',
     'Grammar.Book':'kinds',
     'Lives.Program':'people',
     # Per-situation data is shipped as compact bytes and decoded once at load
     # into the engine's native runtime shape.
-    'Machine.World':'page moves spots gone dead',
+    'Machine.World':'page moves spots gone dead compiledEventCount compiledSteps',
     'Machine.Machine':'world lines bounds start',
 }
 for t, fields in FIELDS.items():
     RECORDS[t] = {k:RECORDS[t][k] for k in fields.split()}
+
+# Finite-map IR predates optional compiler-fed indexes in the shared records.
+# An empty index deliberately selects the ordinary shared-runtime fallback.
+RECORD_DEFAULTS = {
+    'Company.Company': {'actIndex': [], 'routeEvents': 0, 'routes': []},
+    'Program.Page': {'buttonIndex': []},
+    'Machine.World': {'compiledEventCount': 0, 'compiledSteps': []},
+}
+
+
+def record_field(t, value, field):
+    if field in value: return value[field]
+    return RECORD_DEFAULTS[t][field]
 
 
 def mapped_types(t):
@@ -347,7 +360,7 @@ class MappedEmitter(Emitter):
             if kind=='Map': expr='Map.fromList('+expr+')'
         else:
             self.types.add(t)
-            expr=flat(t)+'('+', '.join(k+' = '+self.constant(typ,value[k]) for k,typ in RECORDS[t].items())+')'
+            expr=flat(t)+'('+', '.join(k+' = '+self.constant(typ,record_field(t,value,k)) for k,typ in RECORDS[t].items())+')'
         self.fn(name,'',flat(t),expr)
         return name+'()'
 
@@ -433,7 +446,7 @@ COMPACT_RUNTIME='''fn machineTableMachine(id: Int, page: Program_Page, moves: Ve
     Machine_Machine(id = id, world = machineTableWorld(page, moves, table), lines = machineTableCompileLines(table, 0, []), bounds = machineTableCompileBounds(table, 0, []), start = start)
 
 fn machineTableWorld(page: Program_Page, moves: Vector<Program_Move>, table: Machine_Table) -> Machine_World
-    Machine_World(page = page, moves = moves, spots = machineTableCompile(table), gone = machineTableCompileGone(table, 0, []), dead = machineTableCompileDead(table, 0, []), table = table)
+    Machine_World(page = page, moves = moves, spots = machineTableCompile(table), gone = machineTableCompileGone(table, 0, []), dead = machineTableCompileDead(table, 0, []), compiledEventCount = 0, compiledSteps = Vector.fromList([]), table = table)
 
 fn machineTableCompile(table: Machine_Table) -> Vector<Machine_Spot>
     Vector.fromList(List.reverse(machineTableCompileSpots(table, 0, [])))
@@ -829,7 +842,7 @@ fn Machine.happenCheckedShared(machine: Machine.Machine, memory: Machine.Memory,
 fn Machine.happenCheckedSharedStep(machine: Machine.Machine, memory: Machine.Memory, move: Program.Move, event: Int, args: List<String>, given: List<String>, step: Machine.Step) -> Machine.Memory
     match step.target < 0
         true -> memory
-        false -> match Bool.and(Machine.enough(given, Machine.leastAt(machine.world.page.buttons, event)), Machine.met(step.limits, move.side, machine, memory, Option.None, given))
+        false -> match Bool.and(Machine.enough(given, Machine.leastAt(machine.world.page, event)), Machine.met(step.limits, move.side, machine, memory, Option.None, given))
             false -> memory
             true -> match move.makes
                 true -> Machine.making(machine, memory, move, step, given, Machine.givenName(machine, move, event, args))
@@ -850,7 +863,7 @@ fn Machine.happenCheckedThingFind(machine: Machine.Machine, memory: Machine.Memo
 fn Machine.happenCheckedThingStep(machine: Machine.Machine, memory: Machine.Memory, move: Program.Move, event: Int, args: List<String>, one: Machine.One, older: List<Machine.One>, younger: List<Machine.One>, step: Machine.Step) -> Machine.Memory
     match step.target < 0
         true -> memory
-        false -> match Bool.and(Machine.enough(args, Machine.leastAt(machine.world.page.buttons, event)), Machine.met(step.limits, move.side, machine, memory, Option.Some(one), args))
+        false -> match Bool.and(Machine.enough(args, Machine.leastAt(machine.world.page, event)), Machine.met(step.limits, move.side, machine, memory, Option.Some(one), args))
             false -> memory
             true -> Machine.touchedOne(machine, memory, move, step, one, args, older, younger)
 

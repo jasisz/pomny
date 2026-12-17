@@ -2,7 +2,7 @@ module Lives
     intent =
         "Runs a whole Pomny program of yes/no words and last values, together or apart."
         "Someone who was apart sees the shared past and their own events. A meeting keeps every order that was pasts."
-    exposes [fix, Word, Who, Act, Question, Program, World, events, begin, step, shows, may, run, tells, always, at, flat, every, settle, surely, empty, nobody, lifeOf, number, act, anew, put, lived, life, told, meet, ending, stories, readings, possible, happened, admitted, answered, permitted, numbers, showsMade, eventsMade]
+    exposes [fix, Word, Who, Act, Question, Program, World, events, begin, step, stepAllowed, shows, may, run, tells, always, at, flat, every, settle, surely, empty, nobody, lifeOf, number, act, anew, put, lived, life, told, meet, ending, stories, readings, possible, happened, admitted, answered, permitted, numbers, showsMade, eventsMade]
     depends [Forget, Apart, Empty, Pasts, Joins, Crowd]
     effects []
 
@@ -35,6 +35,11 @@ record Program
     places: Int
     acts: List<Act>
     asked: List<Question>
+    actIndex: Vector<Act>
+    fixLines: Vector<Word>
+    questionFixRoots: Vector<Int>
+    questionCodes: Vector<List<Int>>
+    actCodes: Vector<List<Int>>
 
 record World
     common: List<List<Int>>
@@ -123,6 +128,64 @@ verify fixed
     fixed(1, Vector.fromList([Word.Or(Word.Is(0, 1), Word.Line(1)), Word.And(Word.Is(1, 1), Word.Line(0))]), [1, 1]) => true
     fixed(1, Vector.fromList([Word.Or(Word.Is(0, 1), Word.Line(1)), Word.Line(1)]), [1]) => false
     fixed(2, Vector.fromList([Word.Is(0, 1), Word.Line(0), Word.And(Word.Line(1), Word.Line(0))]), [1]) => true
+
+fn fixedAll(lines: Vector<Word>, store: List<Int>) -> Vector<Bool>
+    ? "Solve every root of one shared monotone graph in one fixed-point pass."
+    roots = allRoots(Vector.len(lines), [])
+    none = Result.withDefault(Vector.new(Vector.len(lines), false), Vector.fromList([]))
+    reached = Result.withDefault(Vector.new(Vector.len(lines), true), Vector.fromList([]))
+    grow(lines, store, roots, none, reached, false, roots)
+
+verify fixedAll
+    fixedAll(Vector.fromList([Word.Or(Word.Is(0, 1), Word.Line(1)), Word.And(Word.Is(1, 1), Word.Line(0))]), [1, 1]) => Vector.fromList([true, true])
+
+fn allRoots(left: Int, done: List<Int>) -> List<Int>
+    ? "Every vector position in order."
+    match left <= 0
+        true -> done
+        false -> allRoots(left - 1, List.prepend(left - 1, done))
+
+verify allRoots
+    allRoots(3, []) => [0, 1, 2]
+
+fn fastValue(code: List<Int>, store: List<Int>) -> Bool
+    ? "One precompiled prefix boolean expression in a single possible past."
+    match fastRead(code, store)
+        (answer, _) -> answer
+
+verify fastValue
+    fastValue([3, 0, 0, 1, 2, 0, 1, 1], [1, 0]) => true
+
+fn fastRead(code: List<Int>, store: List<Int>) -> Tuple<Bool, List<Int>>
+    ? "Evaluate one expression and return the unconsumed code."
+    match code
+        [0, place, expected, ..rest] -> (at(store, place) == expected, rest)
+        [1, answer, ..rest] -> (answer != 0, rest)
+        [2, ..rest] -> fastNot(fastRead(rest, store))
+        [3, ..rest] -> fastPair(fastRead(rest, store), store, false)
+        [4, ..rest] -> fastPair(fastRead(rest, store), store, true)
+        _ -> (false, [])
+
+verify fastRead
+    fastRead([2, 1, 0], []) => (true, [])
+
+fn fastNot(value: Tuple<Bool, List<Int>>) -> Tuple<Bool, List<Int>>
+    match value
+        (answer, rest) -> (Bool.not(answer), rest)
+
+verify fastNot
+    fastNot((true, [1])) => (false, [1])
+
+fn fastPair(first: Tuple<Bool, List<Int>>, store: List<Int>, either: Bool) -> Tuple<Bool, List<Int>>
+    ? "Both operands are consumed even when the first already decides the answer."
+    match first
+        (one, left) -> match fastRead(left, store)
+            (two, rest) -> match either
+                true -> (Bool.or(one, two), rest)
+                false -> (Bool.and(one, two), rest)
+
+verify fastPair
+    fastPair((true, [1, 0]), [], false) => (false, [])
 
 fn grow(lines: Vector<Word>, store: List<Int>, todo: List<Int>, values: Vector<Bool>, reached: Vector<Bool>, changed: Bool, all: List<Int>) -> Vector<Bool>
     ? "One round over the lines reached so far, each seeing what the others already know."
@@ -405,7 +468,7 @@ verify begin
 
 fn switch() -> Program
     ? "0 turns it on, 1 turns it off."
-    Program(people = 0, places = 1, acts = [Act(who = Who.Together, needs = always(), writes = [Apart.Write(place = 0, value = 1)]), Act(who = Who.Together, needs = always(), writes = [Apart.Write(place = 0, value = 0)])], asked = [Question(who = Who.Together, word = Word.Is(0, 1))])
+    Program(people = 0, places = 1, acts = [Act(who = Who.Together, needs = always(), writes = [Apart.Write(place = 0, value = 1)]), Act(who = Who.Together, needs = always(), writes = [Apart.Write(place = 0, value = 0)])], asked = [Question(who = Who.Together, word = Word.Is(0, 1))], actIndex = Vector.fromList([]), fixLines = Vector.fromList([]), questionFixRoots = Vector.fromList([]), questionCodes = Vector.fromList([]), actCodes = Vector.fromList([]))
 
 verify switch
     List.len(switch().acts) => 2
@@ -421,9 +484,32 @@ fn act(acts: List<Act>, event: Int) -> Act
 verify act
     act(switch().acts, 1).writes => [Apart.Write(place = 0, value = 0)]
 
+fn indexedAct(program: Program, event: Int) -> Act
+    ? "A compiler-provided direct event index, with the ordinary list as the general fallback."
+    match Vector.len(program.actIndex) > 0
+        true -> Option.withDefault(Vector.get(program.actIndex, event), Act(who = Who.Together, needs = Word.Not(always()), writes = []))
+        false -> act(program.acts, event)
+
+verify indexedAct
+    indexedAct(switch(), 1).writes => [Apart.Write(place = 0, value = 0)]
+
+fn allows(program: Program, world: World, event: Int, done: Act) -> Bool
+    ? "Use compiler-provided one-past boolean code, or the full epistemic evaluator."
+    match Vector.get(program.actCodes, event)
+        Option.Some(code) -> match code
+            [] -> surely(done.needs, view(world, done.who))
+            _ -> match world.common
+                [store] -> fastValue(code, store)
+                _ -> surely(done.needs, view(world, done.who))
+        Option.None -> surely(done.needs, view(world, done.who))
+
+verify allows
+    allows(switch(), begin(switch()), 0, indexedAct(switch(), 0)) => true
+
 fn may(program: Program, world: World, event: Int) -> Bool
     ? "Is this event surely allowed, as far as the one who does it can tell?"
-    surely(act(program.acts, event).needs, view(world, act(program.acts, event).who))
+    done = indexedAct(program, event)
+    allows(program, world, event, done)
 
 verify may
     may(switch(), begin(switch()), 1) => true
@@ -460,13 +546,21 @@ verify happen
 
 fn step(program: Program, world: World, event: Int) -> World
     ? "The world after an attempt. An event that is not allowed changes nothing."
-    match may(program, world, event)
+    done = indexedAct(program, event)
+    match allows(program, world, event, done)
         false -> world
-        true -> happen(world, act(program.acts, event))
+        true -> happen(world, done)
 
 verify step
     step(switch(), begin(switch()), 0).common => [[1]]
     step(switch(), begin(switch()), 5) => begin(switch())
+
+fn stepAllowed(program: Program, world: World, event: Int) -> World
+    ? "The transition after a caller has already checked the event condition."
+    happen(world, indexedAct(program, event))
+
+verify stepAllowed
+    stepAllowed(switch(), begin(switch()), 0).common => [[1]]
 
 fn answers(questions: List<Question>, world: World) -> List<Bool>
     ? "Two marks for every question: is it surely yes, is it maybe yes."
@@ -509,6 +603,32 @@ verify answersMade law onTop
     using []
     answersMade(questions, world, done) => List.concat(List.reverse(done), answers(questions, world))
 
+fn indexedAnswers(program: Program, world: World) -> List<Bool>
+    ? "Use compiler-provided one-past code and shared fixed-point roots."
+    match Vector.len(program.questionCodes) > 0
+        false -> answersMade(program.asked, world, [])
+        true -> match world.common
+            [store] -> match Vector.len(program.fixLines) > 0
+                true -> fixedAnswers(program.asked, program.questionCodes, program.questionFixRoots, 0, fixedAll(program.fixLines, store), store, world, [])
+                false -> fixedAnswers(program.asked, program.questionCodes, program.questionFixRoots, 0, Vector.fromList([]), store, world, [])
+            _ -> answersMade(program.asked, world, [])
+
+verify indexedAnswers
+    indexedAnswers(switch(), begin(switch())) => [false, false]
+
+fn fixedAnswers(questions: List<Question>, codes: Vector<List<Int>>, roots: Vector<Int>, position: Int, values: Vector<Bool>, store: List<Int>, world: World, done: List<Bool>) -> List<Bool>
+    ? "Question order stays unchanged; only direct roots of the shared graph use the batch result."
+    match questions
+        [] -> List.reverse(done)
+        [first, ..rest] -> match Option.withDefault(Vector.get(roots, position), -1)
+            -1 -> match Option.withDefault(Vector.get(codes, position), [])
+                [] -> fixedAnswers(rest, codes, roots, position + 1, values, store, world, bothMarks(first.word, view(world, first.who), done))
+                code -> fixedAnswers(rest, codes, roots, position + 1, values, store, world, oneMark(fastValue(code, store), done))
+            root -> fixedAnswers(rest, codes, roots, position + 1, values, store, world, oneMark(Option.withDefault(Vector.get(values, root), false), done))
+
+verify fixedAnswers
+    fixedAnswers([], Vector.fromList([]), Vector.fromList([]), 0, Vector.fromList([]), [], begin(switch()), []) => []
+
 fn bothMarks(word: Word, pasts: List<List<Int>>, done: List<Bool>) -> List<Bool>
     ? "Surely, then maybe. With one past they are the same, so it is worked out once."
     match pasts
@@ -548,9 +668,31 @@ verify allowedMade law onTop
     using []
     allowedMade(acts, world, done) => List.concat(List.reverse(done), allowed(acts, world))
 
+fn indexedAllowed(program: Program, world: World) -> List<Bool>
+    ? "All event conditions through compiler-provided one-past code when available."
+    match Vector.len(program.actCodes) > 0
+        false -> allowedMade(program.acts, world, [])
+        true -> match world.common
+            [store] -> compiledAllowed(program.acts, program.actCodes, 0, store, world, [])
+            _ -> allowedMade(program.acts, world, [])
+
+verify indexedAllowed
+    indexedAllowed(switch(), begin(switch())) => [true, true]
+
+fn compiledAllowed(acts: List<Act>, codes: Vector<List<Int>>, position: Int, store: List<Int>, world: World, done: List<Bool>) -> List<Bool>
+    ? "Event order is unchanged; unsupported expressions retain the full evaluator."
+    match acts
+        [] -> List.reverse(done)
+        [first, ..rest] -> match Option.withDefault(Vector.get(codes, position), [])
+            [] -> compiledAllowed(rest, codes, position + 1, store, world, List.prepend(surely(first.needs, view(world, first.who)), done))
+            code -> compiledAllowed(rest, codes, position + 1, store, world, List.prepend(fastValue(code, store), done))
+
+verify compiledAllowed
+    compiledAllowed([], Vector.fromList([]), 0, [], begin(switch()), []) => []
+
 fn showsMade(program: Program, world: World) -> List<Bool>
     ? "Everything that can be noticed now, for big programs. A phone has little room for going deep."
-    List.concat(answersMade(program.asked, world, []), allowedMade(program.acts, world, []))
+    List.concat(indexedAnswers(program, world), indexedAllowed(program, world))
 
 verify showsMade law theSame
     given program: Program = [switch()]
@@ -695,7 +837,7 @@ verify tells
 
 fn wedding() -> Program
     ? "0: I write 1. 1: you write 2. 2: we meet, which only I may ask for, when it is possible that mine won or nothing did."
-    Program(people = 2, places = 2, acts = [Act(who = Who.Person(0), needs = always(), writes = [Apart.Write(place = 0, value = 1)]), Act(who = Who.Person(1), needs = always(), writes = [Apart.Write(place = 0, value = 2), Apart.Write(place = 1, value = 1)]), Act(who = Who.Together, needs = Word.Maybe(Word.Not(Word.Is(0, 2))), writes = [Apart.Write(place = 1, value = 0)])], asked = [Question(who = Who.Person(0), word = Word.Is(0, 1)), Question(who = Who.Person(1), word = Word.Surely(Word.Is(0, 2)))])
+    Program(people = 2, places = 2, acts = [Act(who = Who.Person(0), needs = always(), writes = [Apart.Write(place = 0, value = 1)]), Act(who = Who.Person(1), needs = always(), writes = [Apart.Write(place = 0, value = 2), Apart.Write(place = 1, value = 1)]), Act(who = Who.Together, needs = Word.Maybe(Word.Not(Word.Is(0, 2))), writes = [Apart.Write(place = 1, value = 0)])], asked = [Question(who = Who.Person(0), word = Word.Is(0, 1)), Question(who = Who.Person(1), word = Word.Surely(Word.Is(0, 2)))], actIndex = Vector.fromList([]), fixLines = Vector.fromList([]), questionFixRoots = Vector.fromList([]), questionCodes = Vector.fromList([]), actCodes = Vector.fromList([]))
 
 verify wedding
     List.len(wedding().acts) => 3

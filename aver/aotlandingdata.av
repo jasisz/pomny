@@ -4,6 +4,10 @@ module AotLandingData
     depends [AotBytes, Apart, Company, Flight, Grammar, Lives, Program, Room]
     effects []
 
+record FixedWords
+    words: List<Lives.Word>
+    lines: Map<Int, Vector<Lives.Word>>
+
 fn signedAt(table: AotBytes.Table, at: Int) -> Int
     raw = AotBytes.u24(table, at)
     match Int.mod(raw, 2)
@@ -17,25 +21,31 @@ fn stringAt(table: AotBytes.Table, at: Int) -> String
     AotBytes.text(table, AotBytes.u24(table, at))
 
 fn company(table: AotBytes.Table, at: Int) -> Company.Company
-    main = page(table, AotBytes.u24(table, at))
-    shared = room(table, AotBytes.u24(table, at + 3))
-    count = AotBytes.u24(table, at + 6)
-    allViews = views(table, at + 9, count, [])
-    actsAt = at + 9 + count * 9
-    Company.Company(page = main, board = shared, views = allViews, acts = companyActs(table, AotBytes.u24(table, actsAt)))
+    fixes = fixWords(table, AotBytes.u24(table, at))
+    mainAt = AotBytes.u24(table, at + 3)
+    sharedAt = AotBytes.u24(table, at + 6)
+    main = page(table, fixes, mainAt)
+    sharedPage = match sharedAt == mainAt
+        true -> main
+        false -> page(table, fixes, sharedAt)
+    shared = Room.Room.Aloft(Flight.Flight(page = sharedPage, near = 40, own = []))
+    count = AotBytes.u24(table, at + 9)
+    allViews = views(table, fixes, at + 12, count, [])
+    actsAt = at + 12 + count * 9
+    allActs = companyActs(table, AotBytes.u24(table, actsAt))
+    routes = Vector.fromList(intList(table, AotBytes.u24(table, actsAt + 3)))
+    Company.Company(page = main, board = shared, views = allViews, acts = allActs, actIndex = Vector.fromList(allActs), routeEvents = List.len(allActs), routes = routes)
 
-fn room(table: AotBytes.Table, at: Int) -> Room.Room
-    Room.Room.Aloft(Flight.Flight(page = page(table, at), near = 40))
-
-fn views(table: AotBytes.Table, at: Int, left: Int, done: List<Company.View>) -> List<Company.View>
+fn views(table: AotBytes.Table, fixes: Vector<Lives.Word>, at: Int, left: Int, done: List<Company.View>) -> List<Company.View>
     match left <= 0
         true -> List.reverse(done)
-        false -> oneView(table, at, left, done)
+        false -> oneView(table, fixes, at, left, done)
 
-fn oneView(table: AotBytes.Table, at: Int, left: Int, done: List<Company.View>) -> List<Company.View>
-    board = page(table, AotBytes.u24(table, at + 3))
-    view = Company.View(kinds = stringList(table, AotBytes.u24(table, at)), board = Room.Room.Aloft(Flight.Flight(page = board, near = 40)), at = buttonIndex(board.buttons, 0, {}), dead = [], goneMe = [], goneYou = [], own = intList(table, AotBytes.u24(table, at + 6)))
-    views(table, at + 9, left - 1, List.prepend(view, done))
+fn oneView(table: AotBytes.Table, fixes: Vector<Lives.Word>, at: Int, left: Int, done: List<Company.View>) -> List<Company.View>
+    board = page(table, fixes, AotBytes.u24(table, at + 3))
+    own = intList(table, AotBytes.u24(table, at + 6))
+    view = Company.View(kinds = stringList(table, AotBytes.u24(table, at)), board = Room.Room.Aloft(Flight.Flight(page = board, near = 40, own = own)), at = buttonIndex(board.buttons, 0, {}), dead = [], goneMe = [], goneYou = [], own = own)
+    views(table, fixes, at + 9, left - 1, List.prepend(view, done))
 
 fn buttonIndex(allButtons: List<Program.Button>, at: Int, done: Map<String, Int>) -> Map<String, Int>
     match allButtons
@@ -50,22 +60,53 @@ fn companyActItems(table: AotBytes.Table, at: Int, left: Int, done: List<Company
         true -> List.reverse(done)
         false -> companyActItems(table, at + 9, left - 1, List.prepend(Company.Act(event = stringAt(table, at), values = stringList(table, AotBytes.u24(table, at + 3)), new = signedAt(table, at + 6)), done))
 
-fn page(table: AotBytes.Table, at: Int) -> Program.Page
-    program = Lives.Program(people = signedAt(table, at), places = signedAt(table, at + 3), acts = acts(table, AotBytes.u24(table, at + 6)), asked = questions(table, AotBytes.u24(table, at + 9)))
+fn page(table: AotBytes.Table, fixes: Vector<Lives.Word>, at: Int) -> Program.Page
+    people = signedAt(table, at)
+    allActs = acts(table, fixes, AotBytes.u24(table, at + 6))
+    allQuestions = questions(table, fixes, AotBytes.u24(table, at + 9))
+    fixLines = sharedFixLines(people, allQuestions)
+    program = Lives.Program(people = people, places = signedAt(table, at + 3), acts = allActs, asked = allQuestions, actIndex = Vector.fromList(allActs), fixLines = fixLines, questionFixRoots = questionRoots(fixLines, allQuestions, []), questionCodes = Vector.fromList(intLists(table, AotBytes.u24(table, at + 55))), actCodes = Vector.fromList(intLists(table, AotBytes.u24(table, at + 58))))
     allButtons = buttons(table, AotBytes.u24(table, at + 12))
     allAsked = asked(table, AotBytes.u24(table, at + 15))
     allMoves = moves(table, AotBytes.u24(table, at + 18))
     book = Grammar.Book(kinds = kinds(table, AotBytes.u24(table, at + 40)), events = [], words = [], endings = [], people = [], thing = stringAt(table, at + 43), maker = stringAt(table, at + 46), comers = comers(table, AotBytes.u24(table, at + 49)), everyone = false, circular = [], pool = [])
     emptyPlaces = Program.Places(at = [], names = [], lines = [], pool = Lives.Word.Known(false))
-    Program.Page(program = program, buttons = allButtons, asked = allAsked, moves = allMoves, people = stringList(table, AotBytes.u24(table, at + 21)), aheads = intLists(table, AotBytes.u24(table, at + 24)), apart = yes(table, at + 27), own = intList(table, AotBytes.u24(table, at + 28)), early = intList(table, AotBytes.u24(table, at + 31)), sums = signedAt(table, at + 34), flags = flags(table, AotBytes.u24(table, at + 37)), book = book, places = emptyPlaces, carried = [], added = [], caps = Vector.fromList(intList(table, AotBytes.u24(table, at + 52))))
+    Program.Page(program = program, buttons = allButtons, buttonIndex = Vector.fromList(allButtons), asked = allAsked, moves = allMoves, people = stringList(table, AotBytes.u24(table, at + 21)), aheads = intLists(table, AotBytes.u24(table, at + 24)), apart = yes(table, at + 27), own = intList(table, AotBytes.u24(table, at + 28)), early = intList(table, AotBytes.u24(table, at + 31)), sums = signedAt(table, at + 34), flags = flags(table, AotBytes.u24(table, at + 37)), book = book, places = emptyPlaces, carried = [], added = [], caps = Vector.fromList(intList(table, AotBytes.u24(table, at + 52))))
 
-fn acts(table: AotBytes.Table, at: Int) -> List<Lives.Act>
-    actItems(table, at + 3, AotBytes.u24(table, at), [])
+fn sharedFixLines(people: Int, allQuestions: List<Lives.Question>) -> Vector<Lives.Word>
+    ? "A no-people program gives every Together question the same single past."
+    match people == 0
+        false -> Vector.fromList([])
+        true -> firstFixLines(allQuestions)
 
-fn actItems(table: AotBytes.Table, at: Int, left: Int, done: List<Lives.Act>) -> List<Lives.Act>
+fn firstFixLines(allQuestions: List<Lives.Question>) -> Vector<Lives.Word>
+    match allQuestions
+        [] -> Vector.fromList([])
+        [first, ..rest] -> match first.word
+            Lives.Word.Fix(_, lines, _) -> lines
+            _ -> firstFixLines(rest)
+
+fn questionRoots(lines: Vector<Lives.Word>, allQuestions: List<Lives.Question>, done: List<Int>) -> Vector<Int>
+    match Vector.len(lines) <= 0
+        true -> Vector.fromList([])
+        false -> match allQuestions
+            [] -> Vector.fromList(List.reverse(done))
+            [first, ..rest] -> questionRoots(lines, rest, List.prepend(questionRoot(lines, first), done))
+
+fn questionRoot(lines: Vector<Lives.Word>, question: Lives.Question) -> Int
+    match question.word
+        Lives.Word.Fix(root, own, _) -> match own == lines
+            true -> root
+            false -> -1
+        _ -> -1
+
+fn acts(table: AotBytes.Table, fixes: Vector<Lives.Word>, at: Int) -> List<Lives.Act>
+    actItems(table, fixes, at + 3, AotBytes.u24(table, at), [])
+
+fn actItems(table: AotBytes.Table, fixes: Vector<Lives.Word>, at: Int, left: Int, done: List<Lives.Act>) -> List<Lives.Act>
     match left <= 0
         true -> List.reverse(done)
-        false -> actItems(table, at + 9, left - 1, List.prepend(Lives.Act(who = who(signedAt(table, at)), needs = word(table, AotBytes.u24(table, at + 3)), writes = writes(table, AotBytes.u24(table, at + 6))), done))
+        false -> actItems(table, fixes, at + 9, left - 1, List.prepend(Lives.Act(who = who(signedAt(table, at)), needs = word(table, fixes, AotBytes.u24(table, at + 3)), writes = writes(table, AotBytes.u24(table, at + 6))), done))
 
 fn who(value: Int) -> Lives.Who
     match value == 0
@@ -80,33 +121,54 @@ fn writeItems(table: AotBytes.Table, at: Int, left: Int, done: List<Apart.Write>
         true -> List.reverse(done)
         false -> writeItems(table, at + 6, left - 1, List.prepend(Apart.Write(place = signedAt(table, at), value = signedAt(table, at + 3)), done))
 
-fn questions(table: AotBytes.Table, at: Int) -> List<Lives.Question>
-    questionItems(table, at + 3, AotBytes.u24(table, at), [])
+fn questions(table: AotBytes.Table, fixes: Vector<Lives.Word>, at: Int) -> List<Lives.Question>
+    questionItems(table, fixes, at + 3, AotBytes.u24(table, at), [])
 
-fn questionItems(table: AotBytes.Table, at: Int, left: Int, done: List<Lives.Question>) -> List<Lives.Question>
+fn questionItems(table: AotBytes.Table, fixes: Vector<Lives.Word>, at: Int, left: Int, done: List<Lives.Question>) -> List<Lives.Question>
     match left <= 0
         true -> List.reverse(done)
-        false -> questionItems(table, at + 6, left - 1, List.prepend(Lives.Question(who = who(signedAt(table, at)), word = word(table, AotBytes.u24(table, at + 3))), done))
+        false -> questionItems(table, fixes, at + 6, left - 1, List.prepend(Lives.Question(who = who(signedAt(table, at)), word = word(table, fixes, AotBytes.u24(table, at + 3))), done))
 
-fn word(table: AotBytes.Table, at: Int) -> Lives.Word
+fn fixWords(table: AotBytes.Table, at: Int) -> Vector<Lives.Word>
+    Vector.fromList(fixWordItems(table, at + 3, AotBytes.u24(table, at), FixedWords(words = [], lines = {})).words)
+
+fn fixWordItems(table: AotBytes.Table, at: Int, left: Int, done: FixedWords) -> FixedWords
+    match left <= 0
+        true -> done
+        false -> fixedWordItem(table, at, left, done, AotBytes.u24(table, at))
+
+fn fixedWordItem(table: AotBytes.Table, at: Int, left: Int, done: FixedWords, wordAt: Int) -> FixedWords
+    definitions = AotBytes.u24(table, wordAt + 4)
+    shared = match Map.get(done.lines, definitions)
+        Option.Some(lines) -> lines
+        Option.None -> Vector.fromList(words(table, Vector.fromList(done.words), definitions))
+    one = Lives.Word.Fix(signedAt(table, wordAt + 1), shared, yes(table, wordAt + 10))
+    fixWordItems(table, at + 3, left - 1, FixedWords(words = List.concat(done.words, [one]), lines = Map.set(done.lines, definitions, shared)))
+
+fn fixWord(table: AotBytes.Table, fixes: Vector<Lives.Word>, at: Int) -> Lives.Word
+    Lives.Word.Fix(signedAt(table, at + 1), Vector.fromList(words(table, fixes, AotBytes.u24(table, at + 4))), yes(table, at + 10))
+
+fn word(table: AotBytes.Table, fixes: Vector<Lives.Word>, at: Int) -> Lives.Word
     match AotBytes.get(table, at)
         0 -> Lives.Word.Is(signedAt(table, at + 1), signedAt(table, at + 4))
         1 -> Lives.Word.Known(yes(table, at + 1))
-        2 -> Lives.Word.Not(word(table, AotBytes.u24(table, at + 1)))
-        3 -> Lives.Word.And(word(table, AotBytes.u24(table, at + 1)), word(table, AotBytes.u24(table, at + 4)))
-        4 -> Lives.Word.Or(word(table, AotBytes.u24(table, at + 1)), word(table, AotBytes.u24(table, at + 4)))
-        5 -> Lives.Word.Surely(word(table, AotBytes.u24(table, at + 1)))
-        6 -> Lives.Word.Maybe(word(table, AotBytes.u24(table, at + 1)))
+        2 -> Lives.Word.Not(word(table, fixes, AotBytes.u24(table, at + 1)))
+        3 -> Lives.Word.And(word(table, fixes, AotBytes.u24(table, at + 1)), word(table, fixes, AotBytes.u24(table, at + 4)))
+        4 -> Lives.Word.Or(word(table, fixes, AotBytes.u24(table, at + 1)), word(table, fixes, AotBytes.u24(table, at + 4)))
+        5 -> Lives.Word.Surely(word(table, fixes, AotBytes.u24(table, at + 1)))
+        6 -> Lives.Word.Maybe(word(table, fixes, AotBytes.u24(table, at + 1)))
         7 -> Lives.Word.Line(signedAt(table, at + 1))
-        _ -> Lives.Word.Fix(signedAt(table, at + 1), Vector.fromList(words(table, AotBytes.u24(table, at + 4))), yes(table, at + 7))
+        _ -> match Vector.get(fixes, AotBytes.u24(table, at + 7))
+            Option.Some(one) -> one
+            Option.None -> fixWord(table, fixes, at)
 
-fn words(table: AotBytes.Table, at: Int) -> List<Lives.Word>
-    wordItems(table, at + 3, AotBytes.u24(table, at), [])
+fn words(table: AotBytes.Table, fixes: Vector<Lives.Word>, at: Int) -> List<Lives.Word>
+    wordItems(table, fixes, at + 3, AotBytes.u24(table, at), [])
 
-fn wordItems(table: AotBytes.Table, at: Int, left: Int, done: List<Lives.Word>) -> List<Lives.Word>
+fn wordItems(table: AotBytes.Table, fixes: Vector<Lives.Word>, at: Int, left: Int, done: List<Lives.Word>) -> List<Lives.Word>
     match left <= 0
         true -> List.reverse(done)
-        false -> wordItems(table, at + 3, left - 1, List.prepend(word(table, AotBytes.u24(table, at)), done))
+        false -> wordItems(table, fixes, at + 3, left - 1, List.prepend(word(table, fixes, AotBytes.u24(table, at)), done))
 
 fn buttons(table: AotBytes.Table, at: Int) -> List<Program.Button>
     buttonItems(table, at + 3, AotBytes.u24(table, at), [])

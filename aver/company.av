@@ -3,7 +3,7 @@ module Company
         "Those who come can meet. Nobody knows how many there will be, so nobody can list the situations of all of them at once."
         "Instead the same program is read a few times, each time by a small cast: nobody in particular, one of them, or two. Everyone else is somebody else."
         "One memory for what all share, one for each of them, and shared pair defaults with sparse exceptions. Each of them lives through everything that happens."
-    exposes [tallied, whereabouts, fly, flies, Company, Now, Cell, Person, View, Act, open, none, begin, after, may, happen, whyNot, answers, things, made, pairs, waiting, allMemories, letters, eventAt]
+    exposes [tallied, whereabouts, fly, flies, Company, Now, Cell, Person, View, Act, open, none, begin, after, may, mayAlone, happen, happenAlone, whyNot, whyNotAlone, answers, answersAlone, things, made, pairs, waiting, allMemories, letters, eventAt]
     depends [Grammar, Machine, Program, Reader, Room, Text]
     effects []
 
@@ -26,6 +26,9 @@ record Company
     board: Room.Room
     views: List<View>
     acts: List<Act>
+    actIndex: Vector<Act>
+    routeEvents: Int
+    routes: Vector<Int>
 
 record Cell
     view: Int
@@ -48,6 +51,7 @@ record Now
     closed: Map<Tuple<Int, String>, Int>
 
 record Call
+    event: Int
     act: Act
     names: List<String>
     given: List<String>
@@ -70,7 +74,7 @@ verify none
 
 fn alone(board: Room.Room) -> Company
     ? "Nobody can meet anybody."
-    Company(page = Room.board(board).page, board = board, views = [], acts = [])
+    Company(page = Room.board(board).page, board = board, views = [], acts = [], actIndex = Vector.fromList([]), routeEvents = 0, routes = Vector.fromList([]))
 
 verify alone
     alone(Room.none()).acts => []
@@ -223,7 +227,7 @@ fn gathered(source: String, kinds: List<String>, how: Room.How) -> Result<Compan
     page = Program.Page.update(Room.board(board).page, buttons = plainly(Room.board(board).page.buttons, found.happenings, found.draft.book.comers, []), asked = askedIn(views, Room.board(board).page.asked), people = [])
     match page.asked
         [] -> Result.Err("nobody asks anything, so there is nothing to remember; add an 'ask'")
-        _ -> Result.Ok(Company(page = Program.Page.update(page, people = whoAsk(page.asked, ["@"])), board = board, views = views, acts = actsOf(found.happenings, found.draft.book.comers, [])))
+        _ -> Result.Ok(Company(page = Program.Page.update(page, people = whoAsk(page.asked, ["@"])), board = board, views = views, acts = actsOf(found.happenings, found.draft.book.comers, []), actIndex = Vector.fromList([]), routeEvents = 0, routes = Vector.fromList([])))
 
 verify gathered
     gathered("kind U\nhappen\n    come new U\n    wave U to:U", ["U"], Room.How.Map(10)) => Result.Err("nobody asks anything, so there is nothing to remember; add an 'ask'")
@@ -288,7 +292,8 @@ verify viewOf
 fn viewed(cast: List<String>, board: Room.Room, found: Reader.Found) -> View
     ? "With the number of each event, and the situations after which nothing about these can matter."
     own = owned(found.happenings, cast, 0, [])
-    View(kinds = cast, board = board, at = numberedFrom(Room.board(board).page.buttons, 0, {}), dead = Room.deadOf(board, own, ""), goneMe = Room.deadOf(board, own, "#me__"), goneYou = Room.deadOf(board, own, "#you__"), own = own)
+    profiled = Room.withOwn(board, own)
+    View(kinds = cast, board = profiled, at = numberedFrom(Room.board(profiled).page.buttons, 0, {}), dead = Room.deadOf(profiled, own, ""), goneMe = Room.deadOf(profiled, own, "#me__"), goneYou = Room.deadOf(profiled, own, "#you__"), own = own)
 
 verify viewed
     viewed([], Room.none(), Reader.Found(draft = Reader.nothing(), happenings = [], needs = [], queries = [])).kinds => []
@@ -469,6 +474,13 @@ fn may(company: Company, now: Now, event: Int, args: List<String>) -> Bool
 verify may
     may(none(), begin(none()), 0, []) => false
 
+fn mayAlone(company: Company, now: Now, event: Int, args: List<String>) -> Bool
+    ? "The no-views branch selected once by a compiler that already knows the company shape."
+    Room.may(company.board, now.memory, event, args)
+
+verify mayAlone
+    mayAlone(none(), begin(none()), 0, []) => false
+
 fn whyNot(company: Company, now: Now, event: Int, args: List<String>) -> String
     ? "What is missing, in the words of the program. Nothing when it may happen."
     match company.views
@@ -476,11 +488,18 @@ fn whyNot(company: Company, now: Now, event: Int, args: List<String>) -> String
         _ -> match calledFor(company, now, event, args)
             Result.Err(why) -> why
             Result.Ok(call) -> match deciding(company, now, call)
-                Option.None -> unmet(company.page.buttons, event)
+                Option.None -> unmet(company.page, event)
                 Option.Some(one) -> withNames(Room.whyNot(one.board, one.memory, one.event, List.concat(call.given, howMany(company, now, call))), one.me, one.you)
 
 verify whyNot
     whyNot(none(), begin(none()), 0, []) => "not now"
+
+fn whyNotAlone(company: Company, now: Now, event: Int, args: List<String>) -> String
+    ? "The no-views refusal branch, without rediscovering the company shape."
+    Room.whyNot(company.board, now.memory, event, args)
+
+verify whyNotAlone
+    whyNotAlone(none(), begin(none()), 0, []) => "not now"
 
 fn tallied(company: Company, now: Now) -> Now
     ? "Counted once after every event, for all the conditions that count."
@@ -517,23 +536,30 @@ fn howMany(company: Company, now: Now, call: Call) -> List<String>
     ? "Everything that has to be counted before this happens, counted."
     match deciding(company, now, call)
         Option.None -> []
-        Option.Some(one) -> match countsOf(Room.board(one.board).page.buttons, one.event)
-            [] -> []
-            labels -> countedNow(labels, one, now.tally, [])
+        Option.Some(one) -> howManyFor(one, now.tally)
 
 verify howMany
-    howMany(none(), begin(none()), Call(act = Act(event = "a", values = [], new = -1), names = [], given = [], called = "", counts = [])) => []
+    howMany(none(), begin(none()), Call(event = 0, act = Act(event = "a", values = [], new = -1), names = [], given = [], called = "", counts = [])) => []
 
-fn countsOf(buttons: List<Program.Button>, event: Int) -> List<String>
+fn howManyFor(one: Deciding, tally: Map<String, Int>) -> List<String>
+    ? "Counts for a deciding memory that was already found."
+    match countsOf(Room.board(one.board).page, one.event)
+        [] -> []
+        labels -> countedNow(labels, one, tally, [])
+
+verify howManyFor
+    howManyFor(Deciding(board = Room.none(), memory = Room.Mind.Known([]), event = 0, me = "", you = ""), {}) => []
+
+fn countsOf(page: Program.Page, event: Int) -> List<String>
     ? "What to ask first."
     match event < 0
         true -> []
-        false -> match List.drop(buttons, event)
-            [] -> []
-            [first, .._] -> first.counts
+        false -> match Program.buttonAt(page, event)
+            Option.None -> []
+            Option.Some(button) -> button.counts
 
 verify countsOf
-    countsOf([], 0) => []
+    countsOf(Program.empty(), 0) => []
 
 fn countedNow(labels: List<String>, one: Deciding, counts: Map<String, Int>, done: List<String>) -> List<String>
     ? "One after another. What nobody said yes to is 0."
@@ -544,41 +570,45 @@ fn countedNow(labels: List<String>, one: Deciding, counts: Map<String, Int>, don
 verify countedNow
     countedNow(["a", "b"], Deciding(board = Room.none(), memory = Room.Mind.Known([]), event = 0, me = "", you = ""), {"#~|a" => 2}, []) => ["2", "0"]
 
-fn unmet(buttons: List<Program.Button>, event: Int) -> String
+fn unmet(page: Program.Page, event: Int) -> String
     ? "These two have nothing more to do with each other."
-    match List.drop(buttons, event)
-        [first, .._] -> match first.needs
+    match Program.buttonAt(page, event)
+        Option.Some(button) -> match button.needs
             "" -> "not now"
             text -> "needs " + text
-        [] -> "not now"
+        Option.None -> "not now"
 
 verify unmet
-    unmet([], 0) => "not now"
+    unmet(Program.empty(), 0) => "not now"
 
 fn calledFor(company: Company, now: Now, event: Int, args: List<String>) -> Result<Call, String>
     ? "Who it is about, what comes with it, and what the new one is called."
-    acts = match event < 0
-        true -> []
-        false -> List.drop(company.acts, event)
-    match acts
-        [] -> Result.Err("not now")
-        [act, .._] -> match List.drop(company.page.buttons, event)
-            [] -> Result.Err("not now")
-            [button, .._] -> sorted(company.page, act, now, args, List.len(atPlaces(act.values, act.new, [])), List.len(button.least))
+    chosen = match event < 0
+        true -> Option.None
+        false -> match Vector.len(company.actIndex) > 0
+            true -> Vector.get(company.actIndex, event)
+            false -> match List.drop(company.acts, event)
+                [] -> Option.None
+                [act, .._] -> Option.Some(act)
+    match chosen
+        Option.None -> Result.Err("not now")
+        Option.Some(act) -> match Program.buttonAt(company.page, event)
+            Option.None -> Result.Err("not now")
+            Option.Some(button) -> sorted(company.page, event, act, now, args, List.len(atPlaces(act.values, act.new, [])), List.len(button.least))
 
 verify calledFor
     calledFor(none(), begin(none()), 0, []) => Result.Err("not now")
 
-fn sorted(page: Program.Page, act: Act, now: Now, args: List<String>, people: Int, opens: Int) -> Result<Call, String>
+fn sorted(page: Program.Page, event: Int, act: Act, now: Now, args: List<String>, people: Int, opens: Int) -> Result<Call, String>
     ? "Those who came, then numbers and texts, then a name."
     _known = known(now.people, atPlaces(act.values, act.new, []), List.take(args, people))?
     given = List.take(List.drop(args, people), opens)
     match List.len(given) == opens
         false -> Result.Err("not now")
-        true -> Result.Ok(Call(act = act, names = List.take(args, people), given = given, called = nameFor(page, act.new, now, List.drop(args, people + opens))?, counts = []))
+        true -> Result.Ok(Call(event = event, act = act, names = List.take(args, people), given = given, called = nameFor(page, act.new, now, List.drop(args, people + opens))?, counts = []))
 
 verify sorted
-    sorted(none().page, Act(event = "a", values = ["else__U"], new = -1), begin(none()), ["Ola"], 1, 0) => Result.Err("there is no Ola")
+    sorted(none().page, 0, Act(event = "a", values = ["else__U"], new = -1), begin(none()), ["Ola"], 1, 0) => Result.Err("there is no Ola")
 
 fn atPlaces(values: List<String>, new: Int, done: List<String>) -> List<String>
     ? "The kinds of those who have to be there already."
@@ -653,12 +683,12 @@ fn deciding(company: Company, now: Now, call: Call) -> Option<Deciding>
         false -> List.concat(call.names, [""])
     match names
         [] -> Option.Some(Deciding(board = company.board, memory = now.memory, event = eventAt(Room.board(company.board).page.buttons, spelled(call.act.event, call.act.values), 0), me = "", you = ""))
-        _ -> match decidingIn(company.views, now.cells, names, call.act)
+        _ -> match decidingIn(company, now.cells, names, call)
             Option.Some(one) -> Option.Some(one)
-            Option.None -> decidingPair(company.views, now, names, call.act, 0)
+            Option.None -> decidingPair(company, now, names, call, 0)
 
 verify deciding
-    deciding(none(), begin(none()), Call(act = Act(event = "hi", values = ["else__U", "else__U"], new = -1), names = ["Ola", "Jan"], given = [], called = "", counts = [])) => Option.None
+    deciding(none(), begin(none()), Call(event = 0, act = Act(event = "hi", values = ["else__U", "else__U"], new = -1), names = ["Ola", "Jan"], given = [], called = "", counts = [])) => Option.None
 
 fn eventAt(buttons: List<Program.Button>, name: String, number: Int) -> Int
     ? "Its number."
@@ -678,20 +708,46 @@ fn spelled(event: String, values: List<String>) -> String
 verify spelled
     spelled("wave", ["me__"]) => "wave me__"
 
-fn decidingIn(views: List<View>, cells: List<Cell>, names: List<String>, act: Act) -> Option<Deciding>
+fn decidingIn(company: Company, cells: List<Cell>, names: List<String>, call: Call) -> Option<Deciding>
     ? "Cell by cell."
     match cells
         [] -> Option.None
-        [first, ..rest] -> match viewAt(views, first.view)
+        [first, ..rest] -> match viewAt(company.views, first.view)
             Option.None -> Option.None
             Option.Some(view) -> match exactly(view.kinds, first, names)
-                false -> decidingIn(views, rest, names, act)
-                true -> match Map.get(view.at, spelled(act.event, inRoles(act.values, allNames(names, act.values, act.new, "", []), first, [])))
-                    Option.None -> decidingIn(views, rest, names, act)
-                    Option.Some(event) -> Option.Some(Deciding(board = view.board, memory = first.memory, event = event, me = first.me, you = first.you))
+                false -> decidingIn(company, rest, names, call)
+                true -> match routedEvent(company, view, first, call, allNames(names, call.act.values, call.act.new, "", []))
+                    -1 -> decidingIn(company, rest, names, call)
+                    event -> Option.Some(Deciding(board = view.board, memory = first.memory, event = event, me = first.me, you = first.you))
 
 verify decidingIn
-    decidingIn([], [], [], Act(event = "a", values = [], new = -1)) => Option.None
+    decidingIn(none(), [], [], Call(event = 0, act = Act(event = "a", values = [], new = -1), names = [], given = [], called = "", counts = [])) => Option.None
+
+fn routedEvent(company: Company, view: View, cell: Cell, call: Call, names: List<String>) -> Int
+    ? "A compiler may provide the finite event projection table. Otherwise use the ordinary named index."
+    match Bool.and(company.routeEvents == List.len(company.acts), Vector.len(company.routes) > 0)
+        false -> Option.withDefault(Map.get(view.at, spelled(call.act.event, inRoles(call.act.values, names, cell, []))), -1)
+        true -> Option.withDefault(Vector.get(company.routes, (cell.view * company.routeEvents + call.event) * 9 + routeCode(call.act.values, names, cell, 1, 0)), -1)
+
+fn routeCode(values: List<String>, names: List<String>, cell: Cell, place: Int, so: Int) -> Int
+    ? "Base-three roles: somebody else, me, or you. Events mention at most two of those who come."
+    match values
+        [] -> so
+        [first, ..rest] -> match Grammar.isOther(first)
+            false -> routeCode(rest, names, cell, place, so)
+            true -> match names
+                [] -> routeCode(rest, [], cell, place * 3, so)
+                [name, ..others] -> routeCode(rest, others, cell, place * 3, so + place * roleCode(name, cell))
+
+fn roleCode(name: String, cell: Cell) -> Int
+    match name == cell.me
+        true -> 1
+        false -> match name == cell.you
+            true -> 2
+            false -> 0
+
+verify routedEvent
+    routedEvent(none(), View(kinds = [], board = Room.none(), at = {}, dead = [], goneMe = [], goneYou = [], own = []), Cell(view = 0, me = "", you = "", memory = Room.Mind.Known([])), Call(event = 0, act = Act(event = "a", values = [], new = -1), names = [], given = [], called = "", counts = []), []) => -1
 
 fn viewAt(views: List<View>, number: Int) -> Option<View>
     ? "By its number."
@@ -748,14 +804,33 @@ fn happen(company: Company, now: Now, event: Int, args: List<String>) -> Now
     ? "Everyone lives through it, each in their own way. What can't happen changes nothing."
     match company.views
         [] -> Now.update(now, memory = Room.happen(company.board, now.memory, event, args))
-        _ -> match whyNot(company, now, event, args)
-            "" -> match calledFor(company, now, event, args)
-                Result.Err(_) -> now
-                Result.Ok(call) -> tallied(company, forgetting(company.views, compact(company.views, now.people, lived(company, joined(company, now, call), Call.update(call, counts = howMany(company, now, call))))))
-            _ -> now
+        _ -> match calledFor(company, now, event, args)
+            Result.Err(_) -> now
+            Result.Ok(call) -> match deciding(company, now, call)
+                Option.None -> now
+                Option.Some(one) -> accepted(company, now, call, one)
 
 verify happen
     happen(none(), begin(none()), 0, []) => begin(none())
+
+fn accepted(company: Company, now: Now, call: Call, one: Deciding) -> Now
+    ? "Run an accepted Company event after finding its call and deciding memory once."
+    counts = howManyFor(one, now.tally)
+    match Room.may(one.board, one.memory, one.event, List.concat(call.given, counts))
+        false -> now
+        true -> tallied(company, forgetting(company.views, compact(company.views, now.people, lived(company, joined(company, now, call), Call.update(call, counts = counts)))))
+
+verify accepted
+    accepted(none(), begin(none()), Call(event = 0, act = Act(event = "a", values = [], new = -1), names = [], given = [], called = "", counts = []), Deciding(board = Room.none(), memory = Room.Mind.Known([]), event = 0, me = "", you = "")) => begin(none())
+
+fn happenAlone(company: Company, now: Now, event: Int, args: List<String>) -> Now
+    ? "The no-views update branch, selected once instead of once per event."
+    match Room.tryHappen(company.board, now.memory, event, args)
+        Option.None -> now
+        Option.Some(memory) -> Now.update(now, memory = memory)
+
+verify happenAlone
+    happenAlone(none(), begin(none()), 0, []) => begin(none())
 
 fn joined(company: Company, now: Now, call: Call) -> Now
     ? "Whoever comes starts with what somebody yet to come would remember, alone and next to each of the others."
@@ -764,7 +839,7 @@ fn joined(company: Company, now: Now, call: Call) -> Now
         false -> withOne(company, now, Person(name = call.called, kind = newKind(call.act.values, call.act.new)), call.called == "n{freeFrom(company.page, now.people, now.made + 1)}")
 
 verify joined
-    joined(none(), begin(none()), Call(act = Act(event = "a", values = [], new = -1), names = [], given = [], called = "", counts = [])) => begin(none())
+    joined(none(), begin(none()), Call(event = 0, act = Act(event = "a", values = [], new = -1), names = [], given = [], called = "", counts = [])) => begin(none())
 
 fn newKind(values: List<String>, new: Int) -> String
     ? "What is made here."
@@ -822,19 +897,19 @@ verify seatedAs
 fn lived(company: Company, now: Now, call: Call) -> Now
     ? "The same event, seen from everywhere."
     names = allNames(call.names, call.act.values, call.act.new, call.called, [])
-    Now.update(now, memory = lives(company.board, now.memory, eventAt(Room.board(company.board).page.buttons, spelled(call.act.event, call.act.values), 0), call), cells = eachLived(company.views, List.concat(now.cells, touched(company.views, now, names)), call, names, []), defaults = livedDefaults(company.views, Map.entries(now.defaults), call, names, {}))
+    Now.update(now, memory = lives(company.board, now.memory, eventAt(Room.board(company.board).page.buttons, spelled(call.act.event, call.act.values), 0), call), cells = eachLived(company, List.concat(now.cells, touched(company.views, now, names)), call, names, []), defaults = livedDefaults(company.views, Map.entries(now.defaults), call, names, {}))
 
 verify lived
-    lived(none(), begin(none()), Call(act = Act(event = "a", values = [], new = -1), names = [], given = [], called = "", counts = [])).cells => []
+    lived(none(), begin(none()), Call(event = 0, act = Act(event = "a", values = [], new = -1), names = [], given = [], called = "", counts = [])).cells => []
 
 fn lives(board: Room.Room, memory: Room.Mind, event: Int, call: Call) -> Room.Mind
     ? "Whoever checks the condition gets the counts as well."
-    match countsOf(Room.board(board).page.buttons, event)
+    match countsOf(Room.board(board).page, event)
         [] -> Room.happen(board, memory, event, call.given)
         _ -> Room.happen(board, memory, event, List.concat(call.given, call.counts))
 
 verify lives
-    lives(Room.none(), Room.begin(Room.none()), 0, Call(act = Act(event = "a", values = [], new = -1), names = [], given = [], called = "", counts = [])) => Room.begin(Room.none())
+    lives(Room.none(), Room.begin(Room.none()), 0, Call(event = 0, act = Act(event = "a", values = [], new = -1), names = [], given = [], called = "", counts = [])) => Room.begin(Room.none())
 
 fn allNames(names: List<String>, values: List<String>, new: Int, called: String, done: List<String>) -> List<String>
     ? "Everyone in their place, the new one too."
@@ -849,16 +924,16 @@ fn allNames(names: List<String>, values: List<String>, new: Int, called: String,
 verify allNames
     allNames(["Ola"], ["else__U", "else__U"], 0, "Jan", []) => ["Jan", "Ola"]
 
-fn eachLived(views: List<View>, cells: List<Cell>, call: Call, names: List<String>, done: List<Cell>) -> List<Cell>
+fn eachLived(company: Company, cells: List<Cell>, call: Call, names: List<String>, done: List<Cell>) -> List<Cell>
     ? "Cell by cell."
     match cells
         [] -> List.reverse(done)
-        [first, ..rest] -> match viewAt(views, first.view)
+        [first, ..rest] -> match viewAt(company.views, first.view)
             Option.None -> List.reverse(done)
-            Option.Some(view) -> eachLived(views, rest, call, names, List.prepend(Cell.update(first, memory = lives(view.board, first.memory, Option.withDefault(Map.get(view.at, spelled(call.act.event, inRoles(call.act.values, names, first, []))), -1), call)), done))
+            Option.Some(view) -> eachLived(company, rest, call, names, List.prepend(Cell.update(first, memory = lives(view.board, first.memory, routedEvent(company, view, first, call, names), call)), done))
 
 verify eachLived
-    eachLived([], [], Call(act = Act(event = "a", values = [], new = -1), names = [], given = [], called = "", counts = []), [], []) => []
+    eachLived(none(), [], Call(event = 0, act = Act(event = "a", values = [], new = -1), names = [], given = [], called = "", counts = []), [], []) => []
 
 fn forgetting(views: List<View>, now: Now) -> Now
     ? "Two who can't matter to each other any more are forgotten as two, and whoever can't matter to anyone is forgotten."
@@ -940,6 +1015,13 @@ fn answers(company: Company, now: Now) -> List<Machine.Seen>
 
 verify answers
     answers(none(), begin(none())) => []
+
+fn answersAlone(company: Company, now: Now) -> List<Machine.Seen>
+    ? "The no-views answer branch, selected once instead of once per answer pass."
+    Room.answers(company.board, now.memory)
+
+verify answersAlone
+    answersAlone(none(), begin(none())) => []
 
 fn everything(company: Company, now: Now) -> List<Machine.Seen>
     ? "Every answer from every memory, before anything is added up."
@@ -1175,12 +1257,12 @@ fn pairWith(kinds: List<String>, at: Int, earlier: Person, later: Person) -> Lis
                     false -> []
         _ -> []
 
-fn decidingPair(views: List<View>, now: Now, names: List<String>, act: Act, at: Int) -> Option<Deciding>
+fn decidingPair(company: Company, now: Now, names: List<String>, call: Call, at: Int) -> Option<Deciding>
     ? "Find an implicit pair only after the explicit cells, including single-person self events."
     match names
         [one, two] -> match Bool.and(one != two, Bool.and(one != "", two != ""))
             false -> Option.None
-            true -> decidingTwo(views, now, names, act, at, namedPeople(now.people, names, []))
+            true -> decidingTwo(company, company.views, now, names, call, at, namedPeople(now.people, names, []))
         _ -> Option.None
 
 fn namedPeople(people: List<Person>, names: List<String>, done: List<Person>) -> List<Person>
@@ -1191,14 +1273,16 @@ fn namedPeople(people: List<Person>, names: List<String>, done: List<Person>) ->
             true -> namedPeople(rest, names, List.prepend(first, done))
             false -> namedPeople(rest, names, done)
 
-fn decidingTwo(views: List<View>, now: Now, names: List<String>, act: Act, at: Int, people: List<Person>) -> Option<Deciding>
+fn decidingTwo(company: Company, views: List<View>, now: Now, names: List<String>, call: Call, at: Int, people: List<Person>) -> Option<Deciding>
     ? "There is at most one two-kind view for these kinds."
     match (views, people)
         ([view, ..rest], [one, two]) -> match pairWith(view.kinds, at, one, two)
-            [] -> decidingTwo(rest, now, names, act, at + 1, people)
+            [] -> decidingTwo(company, rest, now, names, call, at + 1, people)
             [cell, .._] -> match remembered(now, {}, cell)
                 Option.None -> Option.None
-                Option.Some(fullCell) -> decidingIn([view], [Cell.update(fullCell, view = 0)], names, act)
+                Option.Some(fullCell) -> match routedEvent(company, view, fullCell, call, names)
+                    -1 -> Option.None
+                    event -> Option.Some(Deciding(board = view.board, memory = fullCell.memory, event = event, me = fullCell.me, you = fullCell.you))
         _ -> Option.None
 
 fn livedDefaults(views: List<View>, all: List<Tuple<Tuple<Int, String>, Room.Mind>>, call: Call, names: List<String>, done: Map<Tuple<Int, String>, Room.Mind>) -> Map<Tuple<Int, String>, Room.Mind>
@@ -1406,14 +1490,14 @@ fn letters(company: Company, now: Now, names: List<String>) -> String
     ? "One letter for every event about exactly these, in this order. See Machine.states."
     match company.views
         [] -> Room.states(company.board, now.memory)
-        _ -> String.join(lettersOf(company, now, names, company.acts, []), "")
+        _ -> String.join(lettersOf(company, now, names, company.acts, 0, []), "")
 
 verify letters
     letters(none(), begin(none()), []) => ""
 
 fn surer(sign: String, one: Deciding, counts: List<String>) -> String
     ? "When only a count was missing, there is nothing to wait for."
-    match Bool.and(sign == "?", Bool.and(counts != [], List.len(counts) == opensAt(Room.board(one.board).page.buttons, one.event)))
+    match Bool.and(sign == "?", Bool.and(counts != [], List.len(counts) == opensAt(Room.board(one.board).page, one.event)))
         false -> sign
         true -> match Room.may(one.board, one.memory, one.event, counts)
             true -> "1"
@@ -1422,14 +1506,14 @@ fn surer(sign: String, one: Deciding, counts: List<String>) -> String
 verify surer
     surer("1", Deciding(board = Room.none(), memory = Room.Mind.Known([]), event = 0, me = "", you = ""), []) => "1"
 
-fn opensAt(buttons: List<Program.Button>, event: Int) -> Int
+fn opensAt(page: Program.Page, event: Int) -> Int
     ? "How many things it takes."
-    match List.drop(buttons, event)
-        [] -> 0
-        [first, .._] -> List.len(first.least)
+    match Program.buttonAt(page, event)
+        Option.None -> 0
+        Option.Some(button) -> List.len(button.least)
 
 verify opensAt
-    opensAt([], 0) => 0
+    opensAt(Program.empty(), 0) => 0
 
 fn lit(scene: Scene, names: List<String>) -> String
     ? "What these can do now."
@@ -1440,27 +1524,27 @@ verify lit
     lit(played([(0, ["Ola"])]), ["Ola"]) => "--"
     lit(played([]), []) => "1-"
 
-fn lettersOf(company: Company, now: Now, names: List<String>, acts: List<Act>, done: List<String>) -> List<String>
+fn lettersOf(company: Company, now: Now, names: List<String>, acts: List<Act>, event: Int, done: List<String>) -> List<String>
     ? "Event by event."
     match acts
         [] -> List.reverse(done)
-        [first, ..rest] -> lettersOf(company, now, names, rest, List.prepend(letter(company, now, names, first), done))
+        [first, ..rest] -> lettersOf(company, now, names, rest, event + 1, List.prepend(letter(company, now, names, event, first), done))
 
 verify lettersOf
-    lettersOf(none(), begin(none()), [], [], []) => []
+    lettersOf(none(), begin(none()), [], [], 0, []) => []
 
-fn letter(company: Company, now: Now, names: List<String>, act: Act) -> String
+fn letter(company: Company, now: Now, names: List<String>, event: Int, act: Act) -> String
     ? "- when it is about somebody else."
     match List.len(atPlaces(act.values, act.new, [])) == List.len(names)
         false -> "-"
         true -> match known(now.people, atPlaces(act.values, act.new, []), names)
             Result.Err(_) -> "-"
-            Result.Ok(_) -> match deciding(company, now, Call(act = act, names = names, given = [], called = "", counts = []))
+            Result.Ok(_) -> match deciding(company, now, Call(event = event, act = act, names = names, given = [], called = "", counts = []))
                 Option.None -> "0"
-                Option.Some(one) -> surer(Text.firstOf(List.drop(String.chars(Room.states(one.board, one.memory)), one.event)), one, howMany(company, now, Call(act = act, names = names, given = [], called = "", counts = [])))
+                Option.Some(one) -> surer(Text.firstOf(List.drop(String.chars(Room.states(one.board, one.memory)), one.event)), one, howMany(company, now, Call(event = event, act = act, names = names, given = [], called = "", counts = [])))
 
 verify letter
-    letter(none(), begin(none()), ["Ola"], Act(event = "come", values = ["else__U"], new = 0)) => "-"
+    letter(none(), begin(none()), ["Ola"], 0, Act(event = "come", values = ["else__U"], new = 0)) => "-"
 
 fn mattersIncluding(views: List<View>, now: Now, name: String) -> Bool
     ? "Usually a partial or explicit memory settles this without searching implicit pairs."

@@ -587,7 +587,7 @@ class LandingEmitter(Emitter):
         def make():
             acts=self.values([self.act(x) for x in value['acts']],'Lives.Act')
             questions=self.values([self.question(x) for x in value['selectors']],'Lives.Question')
-            program=f'Lives.Program(people = {value["programPeople"]}, places = {value["places"]}, acts = {acts}, asked = {questions})'
+            program=f'Lives.Program(people = {value["programPeople"]}, places = {value["places"]}, acts = {acts}, asked = {questions}, actIndex = Vector.fromList({acts}), fixLines = Vector.fromList([]), questionFixRoots = Vector.fromList([]), questionCodes = Vector.fromList([]), actCodes = Vector.fromList([]))'
             buttons=self.values([self.button(x) for x in value['buttons']],'Program.Button')
             asked=self.values([self.asked(x) for x in value['asked']],'Program.Asked')
             moves=self.values([self.move(x) for x in value['moves']],'Program.Move')
@@ -598,11 +598,11 @@ class LandingEmitter(Emitter):
             book=f'Grammar.Book(kinds = {kinds}, events = [], words = [], endings = [], people = [], thing = {lit(value["thing"])}, maker = {lit(maker)}, comers = {comers}, everyone = false, circular = [], pool = [])'
             places='Program.Places(at = [], names = [], lines = [], pool = Lives.Word.Known(false))'
             aheads=self.values([self.ints(x) for x in value['aheads']],'List<Int>')
-            return f'Program.Page(program = {program}, buttons = {buttons}, asked = {asked}, moves = {moves}, people = {self.strings(value["people"])}, aheads = {aheads}, apart = {boolean(value["apart"])}, own = {self.ints(value["own"])}, early = {self.ints(value["early"])}, sums = {value["sums"]}, flags = {flags}, book = {book}, places = {places}, carried = [], added = [], caps = Vector.fromList({self.ints(value["caps"])}) )'
+            return f'Program.Page(program = {program}, buttons = {buttons}, buttonIndex = Vector.fromList({buttons}), asked = {asked}, moves = {moves}, people = {self.strings(value["people"])}, aheads = {aheads}, apart = {boolean(value["apart"])}, own = {self.ints(value["own"])}, early = {self.ints(value["early"])}, sums = {value["sums"]}, flags = {flags}, book = {book}, places = {places}, carried = [], added = [], caps = Vector.fromList({self.ints(value["caps"])}) )'
         return self.cached('Program.Page',value,make)
 
     def room(self, page):
-        return f'Room.Room.Aloft(Flight.Flight(page = {self.page(page)}, near = 40))'
+        return f'Room.Room.Aloft(Flight.Flight(page = {self.page(page)}, near = 40, own = {self.ints(page["own"])}))'
 
     def index(self, buttons):
         name='landingIndex'+str(self.indexes);self.indexes+=1
@@ -620,7 +620,7 @@ class LandingEmitter(Emitter):
             views.append(f'Company.View(kinds = {self.strings(value["kinds"])}, board = {self.room(value["page"])}, at = {self.index(value["page"]["buttons"])}, dead = [], goneMe = [], goneYou = [], own = {self.ints(value["own"])})')
         acts=self.values([f'Company.Act(event = {lit(x["event"])}, values = {self.strings(x["values"])}, new = {x["new"]})' for x in model['acts']],'Company.Act')
         page=self.page(model.get('page',model['shared']))
-        return f'Company.Company(page = {page}, board = {shared}, views = {self.values(views,"Company.View")}, acts = {acts})'
+        return f'Company.Company(page = {page}, board = {shared}, views = {self.values(views,"Company.View")}, acts = {acts}, actIndex = Vector.fromList({acts}), routeEvents = 0, routes = Vector.fromList([]))'
 
 
 def packed7(raw):
@@ -640,6 +640,7 @@ class LandingBinary:
     """Intern the expanded flight model into one fixed-width reference graph."""
     def __init__(self):
         self.data=bytearray();self.cache={};self.pending=set()
+        self.fix_indexes={};self.fix_offsets=[]
 
     def u(self,value):
         assert 0<=value<16777216,value
@@ -680,10 +681,37 @@ class LandingBinary:
             if tag in ('Not','Surely','Maybe'):return out+self.u(self.word(a[0]))
             if tag in ('And','Or'):return out+self.u(self.word(a[0]))+self.u(self.word(a[1]))
             if tag=='Line':return out+self.s(a[0])
-            return out+self.s(a[0])+self.u(self.words(a[1]))+self.b(a[2])
-        return self.intern('word',value,make)
+            definitions=self.words(a[1])
+            key=json.dumps(value,ensure_ascii=False,sort_keys=True,separators=(',',':'))
+            if key not in self.fix_indexes:
+                self.fix_indexes[key]=len(self.fix_offsets);self.fix_offsets.append(None)
+            return out+self.s(a[0])+self.u(definitions)+self.u(self.fix_indexes[key])+self.b(a[2])
+        at=self.intern('word',value,make)
+        if value[0]=='Fix':
+            key=json.dumps(value,ensure_ascii=False,sort_keys=True,separators=(',',':'))
+            self.fix_offsets[self.fix_indexes[key]]=at
+        return at
 
     def words(self,values):return self.refs('words',values,self.word)
+
+    def fast_word(self, value):
+        """Prefix boolean code for one-past evaluation; empty means fallback."""
+        tag,*args=value
+        if tag=='Is':return [0,args[0],args[1]]
+        if tag=='Known':return [1,1 if args[0] else 0]
+        if tag=='Not':
+            inner=self.fast_word(args[0]);return [] if not inner else [2,*inner]
+        if tag in ('And','Or'):
+            one=self.fast_word(args[0]);two=self.fast_word(args[1])
+            return [] if not one or not two else [3 if tag=='And' else 4,*one,*two]
+        if tag in ('Surely','Maybe'):return self.fast_word(args[0])
+        return []
+
+    def bounded_fast_word(self, value):
+        code=self.fast_word(value)
+        # Long short-circuiting trees are faster in the ordinary evaluator;
+        # prefix code is for the compact hot expressions it can beat.
+        return code if len(code)<=32 else []
 
     def writes(self,values):
         return self.intern('writes',values,lambda:self.u(len(values))+b''.join(self.s(x['place'])+self.s(x['value']) for x in values))
@@ -761,84 +789,53 @@ class LandingBinary:
     def page(self,value):
         def make():
             maker=value['comers'][0]['maker'] if value['comers'] else ''
+            question_codes=[self.bounded_fast_word(x['word']) if value['programPeople']==0 else [] for x in value['selectors']]
+            act_codes=[self.bounded_fast_word(x['needs']) if value['programPeople']==0 else [] for x in value['acts']]
+            # An entirely unsupported code family is represented by the empty
+            # outer vector, which selects the shared evaluator without building
+            # hundreds of empty rows during load.
+            if not any(question_codes):question_codes=[]
+            if not any(act_codes):act_codes=[]
             return b''.join([
                 self.s(value['programPeople']),self.s(value['places']),self.u(self.acts(value['acts'])),self.u(self.questions(value['selectors'])),
                 self.u(self.buttons(value['buttons'])),self.u(self.asked(value['asked'])),self.u(self.moves(value['moves'])),
                 self.u(self.strings(value['people'])),self.u(self.int_rows(value['aheads'])),self.b(value['apart']),
                 self.u(self.ints(value['own'])),self.u(self.ints(value['early'])),self.s(value['sums']),self.u(self.flags(value['flags'])),
                 self.u(self.kinds(value['kinds'])),self.u(self.string(value['thing'])),self.u(self.string(maker)),
-                self.u(self.comers(value['comers'])),self.u(self.ints(value['caps']))])
+                self.u(self.comers(value['comers'])),self.u(self.ints(value['caps'])),
+                self.u(self.int_rows(question_codes)),self.u(self.int_rows(act_codes))])
         return self.intern('page',value,make)
 
     def company_acts(self,values):
         return self.intern('companyActs',values,lambda:self.u(len(values))+b''.join(self.u(self.string(x['event']))+self.u(self.strings(x['values']))+self.s(x['new']) for x in values))
 
+    def company_routes(self, model):
+        """Finite global-event/role projection consumed by shared Company code."""
+        routes=[]
+        for view in model['views']:
+            buttons={button['name']:at for at,button in enumerate(view['page']['buttons'])}
+            for act in model['acts']:
+                for code in range(9):
+                    values=[];other=0
+                    for value in act['values']:
+                        if value.startswith('else__'):
+                            digit=(code//(3**other))%3;other+=1
+                            values.append(value if digit==0 else ('me__' if digit==1 else 'you__'))
+                        else:
+                            values.append(value)
+                    assert other<=2,(act,other)
+                    routes.append(buttons.get(' '.join([act['event'],*values]),-1))
+        return routes
+
     def company(self,model):
         main=self.page(model.get('page',model['shared']));shared=self.page(model['shared'])
         view_data=b''.join(self.u(self.strings(x['kinds']))+self.u(self.page(x['page']))+self.u(self.ints(x['own'])) for x in model['views'])
-        payload=self.u(main)+self.u(shared)+self.u(len(model['views']))+view_data+self.u(self.company_acts(model['acts']))
+        acts=self.company_acts(model['acts'])
+        routes=self.ints(self.company_routes(model))
+        assert all(x is not None for x in self.fix_offsets)
+        fixes=self.refs('fixOffsets',self.fix_offsets,lambda x:x)
+        payload=self.u(fixes)+self.u(main)+self.u(shared)+self.u(len(model['views']))+view_data+self.u(acts)+self.u(routes)
         at=len(self.data);self.data.extend(payload);return at
-
-
-def compiled_landing_machine(source):
-    """Give a landed Machine one dense transition table built exactly once.
-
-    This transformation is applied only to the copied AOT runtime module.  The
-    oracle engine remains untouched.  Flight/Find/Machine.landing still derive
-    the same spots and migrate the same memory; `finished` merely indexes those
-    already-derived steps so later events do not interpret a per-spot list.
-    """
-    source=source.replace('''    endings: Map<Int, List<String>>
-''','''    endings: Map<Int, List<String>>
-    compiledEventCount: Int
-    compiledSteps: Vector<Option<Step>>
-''',1)
-    old='''    world = World(page = Program.lean(page), moves = moves, spots = Vector.fromList([Spot.update(plain, answers = rawTexts(plain.answers, keeps, inAnswers(plain.answers, keeps, upTo(List.len(keeps), []), []), []))]), gone = Vector.fromList([goneIn(none().world, 0)]), dead = Vector.fromList([false]), endings = {})'''
-    new='''    ready = Spot.update(plain, answers = rawTexts(plain.answers, keeps, inAnswers(plain.answers, keeps, upTo(List.len(keeps), []), []), []))
-    readySpots = [ready]
-    eventCount = List.len(page.buttons)
-    world = World(page = Program.lean(page), moves = moves, spots = Vector.fromList(readySpots), gone = Vector.fromList([goneIn(none().world, 0)]), dead = Vector.fromList([false]), endings = {}, compiledEventCount = eventCount, compiledSteps = compileSteps(readySpots, eventCount))'''
-    assert old in source
-    source=source.replace(old,new,1)
-    old='''    world = World(page = lean, moves = moves, spots = at, dead = lost, gone = Vector.fromList(goneAt(pairs, lost, size, 0, [])), endings = MemorySituations.cache(page.asked, endings(spots, 0, [])))'''
-    new='''    eventCount = List.len(lean.buttons)
-    world = World(page = lean, moves = moves, spots = at, dead = lost, gone = Vector.fromList(goneAt(pairs, lost, size, 0, [])), endings = MemorySituations.cache(page.asked, endings(spots, 0, [])), compiledEventCount = eventCount, compiledSteps = compileSteps(spots, eventCount))'''
-    assert old in source
-    source=source.replace(old,new,1)
-    marker='''fn stepsAt(spots: Vector<Spot>, at: Int) -> List<Step>
-'''
-    compiled='''fn compileSteps(spots: List<Spot>, eventCount: Int) -> Vector<Option<Step>>
-    ? "A compact dense transition index, constructed once when landing finishes."
-    Vector.fromList(List.reverse(compileStepSpots(spots, eventCount, [])))
-
-fn compileStepSpots(spots: List<Spot>, eventCount: Int, done: List<Option<Step>>) -> List<Option<Step>>
-    match spots
-        [] -> done
-        [first, ..rest] -> compileStepRow(rest, first.steps, eventCount, 0, done)
-
-fn compileStepRow(rest: List<Spot>, steps: List<Step>, eventCount: Int, event: Int, done: List<Option<Step>>) -> List<Option<Step>>
-    match event >= eventCount
-        true -> compileStepSpots(rest, eventCount, done)
-        false -> compileStepRow(rest, steps, eventCount, event + 1, List.prepend(stepAt(steps, event), done))
-
-fn compiledStep(world: World, at: Int, event: Int) -> Option<Step>
-    match Bool.or(at < 0, Bool.or(at >= Vector.len(world.spots), Bool.or(event < 0, event >= world.compiledEventCount)))
-        true -> Option.None
-        false -> Option.withDefault(Vector.get(world.compiledSteps, at * world.compiledEventCount + event), Option.None)
-
-'''
-    assert marker in source
-    source=source.replace(marker,compiled+marker,1)
-    replacements={
-        'stepAt(stepsAt(world.spots, first), event)':'compiledStep(world, first, event)',
-        'stepAt(stepsAt(machine.world.spots, at), event)':'compiledStep(machine.world, at, event)',
-    }
-    for old,new in replacements.items():
-        assert old in source
-        source=source.replace(old,new)
-    assert 'stepAt(stepsAt(' not in source
-    return source
-
 
 def copy_runtime_modules(out, roots):
     modules={}
@@ -854,7 +851,6 @@ def copy_runtime_modules(out, roots):
         # in this repository and are resolved by Aver itself.
         if path is None:continue
         copied.add(module);source=path.read_text()
-        if module=='Machine':source=compiled_landing_machine(source)
         match=re.search(r'\bdepends\s*\[([^]]*)\]',source,re.S)
         if match:todo.extend(re.findall(r'\b[A-Z]\w*\b',match[1]))
         (out/path.name).write_text(source)
@@ -865,48 +861,42 @@ def build(model, out):
     binary=LandingBinary();root=binary.company(model);raw=bytes(binary.data);encoded=packed7(raw)
     binding='landingProgram: Bytes.Bytes = String.toUtf8('+data_literal(encoded)+')\n\n'
     company=f'AotLandingData.company(AotBytes.Table(data = landingProgram, size = {len(raw)}), {root})'
+    shape='' if model['views'] else 'Alone'
     header='''module Compiled
     intent = "Byte-backed expanded program using Web.open's shared flight landing runtime."
     exposes [load, begin, may, whyNot, happen, answers, render, stored, pairs, stat, argsEmpty, argPush]
     depends [AotBytes, AotData, AotLandingData, AotScopeMemory, Apart, Bytes, Company, Flight, Grammar, Lives, Machine, Program, Room]
     effects []
 
-record State
-    now: Company.Now
-    seen: List<Machine.Seen>
-
-fn cached(tables: Company.Company, now: Company.Now) -> State
-    State(now = now, seen = Company.answers(tables, now))
-
 fn load() -> Company.Company
-    COMPANY
+    LOAD_COMPANY
 
-fn begin(tables: Company.Company) -> State
-    cached(tables, Company.begin(tables))
+fn begin(tables: Company.Company) -> Company.Now
+    Company.begin(tables)
 
-fn may(tables: Company.Company, state: State, event: Int, args: List<String>) -> Bool
-    Company.may(tables, state.now, event, args)
+fn may(tables: Company.Company, state: Company.Now, event: Int, args: List<String>) -> Bool
+    Company.MAY(tables, state, event, args)
 
-fn whyNot(tables: Company.Company, state: State, event: Int, args: List<String>) -> String
-    Company.whyNot(tables, state.now, event, args)
+fn whyNot(tables: Company.Company, state: Company.Now, event: Int, args: List<String>) -> String
+    Company.WHY_NOT(tables, state, event, args)
 
-fn happen(tables: Company.Company, state: State, event: Int, args: List<String>) -> State
-    cached(tables, Company.happen(tables, state.now, event, args))
+fn happen(tables: Company.Company, state: Company.Now, event: Int, args: List<String>) -> Company.Now
+    Company.HAPPEN(tables, state, event, args)
 
-fn answers(tables: Company.Company, state: State) -> List<Machine.Seen>
-    state.seen
+fn answers(tables: Company.Company, state: Company.Now) -> List<Machine.Seen>
+    Company.ANSWERS(tables, state)
 
-fn render(tables: Company.Company, state: State) -> String
-    AotData.seen(state.seen)
+fn render(tables: Company.Company, state: Company.Now) -> String
+    AotData.seen(Company.ANSWERS(tables, state))
 
-fn stored(state: State) -> String
-    AotScopeMemory.stored(state.now)
+fn stored(state: Company.Now) -> String
+    AotScopeMemory.stored(state)
 
-fn pairs(tables: Company.Company, state: State) -> Int
-    Company.pairs(state.now)
+fn pairs(tables: Company.Company, state: Company.Now) -> Int
+    Company.pairs(state)
 
-fn stat(state: State) -> Int
-    List.len(state.now.people) + List.len(Room.things(state.now.memory))
+fn stat(state: Company.Now) -> Int
+    List.len(state.people) + List.len(Room.things(state.memory))
 
 fn argsEmpty() -> List<String>
     []
@@ -914,13 +904,14 @@ fn argsEmpty() -> List<String>
 fn argPush(value: String, rest: List<String>) -> List<String>
     List.prepend(value, rest)
 
-'''.replace('COMPANY',company)
+'''
+    header=header.replace('LOAD_COMPANY',company).replace('MAY','may'+shape).replace('WHY_NOT','whyNot'+shape).replace('HAPPEN','happen'+shape).replace('ANSWERS','answers'+shape)
     out.mkdir(parents=True,exist_ok=True)
     (out/'compiled.av').write_text(header+binding)
     copied=copy_runtime_modules(out,['AotBytes','AotData','AotLandingData','AotScopeMemory','Apart','Bytes','Company','Flight','Grammar','Lives','Machine','Program','Room'])
     (out/'manifest.json').write_text(json.dumps({'mode':'scoped','events':[b['name'] for b in model['buttons']],
         'companySha256':hashlib.sha256((ROOT/'aver/company.av').read_bytes()).hexdigest(),
-        'landing':'Flight.landed/Find.from/Machine.landing near=40','answers':'cached after begin/happen',
+        'landing':'Flight.landed/Find.from/Machine.landing near=40','answers':'computed on demand, never during update',
         'landedExecution':'dense state-by-event step table constructed once by Machine.finished',
         'compactProgram':{'rawBytes':len(raw),'encodedBytes':len(encoded),'rootOffset':root,
                           'encoding':'fixed-width 24-bit interned graph; low seven bits plus packed high-bit plane'},

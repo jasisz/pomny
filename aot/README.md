@@ -54,8 +54,9 @@ and text coordinates. The landing lowering embeds the expanded immutable program
 and uses the shared engine implementations of recursive fixed points, future
 reachability, landing and retirement; it ships no source parser. Pair memory
 preserves shared defaults and sparse exceptions in both lowerings. Scoped states
-cache ordered answers after `begin` and `happen`, so repeated public answer calls
-do not rerun fixed-point or future-query evaluation.
+compute ordered answers on demand through the shared runtime. Updates do not run
+an extra answer pass; compiler-fed fixed-point roots, compact Boolean codes and
+indexes accelerate both transition and answer hot paths.
 
 Reproduce the broad histories and measurements after compiling all sources:
 

@@ -2,7 +2,7 @@ module Room
     intent =
         "One reading of a program, running: on a map of all its situations, or in flight, without one."
         "Whoever uses it does not have to know which."
-    exposes [factsKept, eachSilent, Room, Mind, How, none, sky, board, openRead, begin, may, whyNot, happen, answers, states, things, made, memories, whereabouts, flies, deadOf, isOver]
+    exposes [factsKept, eachSilent, Room, Mind, How, none, sky, board, withOwn, openRead, begin, may, whyNot, happen, tryHappen, answers, states, things, made, memories, whereabouts, flies, deadOf, isOver]
     depends [Board, Flight, Machine, Program, Reader]
     effects []
 
@@ -27,7 +27,7 @@ verify none
 
 fn sky() -> Room
     ? "A switch, with no map. For the examples."
-    Room.Aloft(Flight.Flight(page = Result.withDefault(Program.make("happen\n    a if not a ever\nask you : a ever"), Program.empty()), near = 0))
+    Room.Aloft(Flight.Flight(page = Result.withDefault(Program.make("happen\n    a if not a ever\nask you : a ever"), Program.empty()), near = 0, own = []))
 
 verify sky
     flies(sky()) => true
@@ -50,6 +50,11 @@ fn flies(room: Room) -> Bool
 
 verify flies
     flies(none()) => false
+
+fn withOwn(room: Room, ownEvents: List<Int>) -> Room
+    match room
+        Room.Mapped(_) -> room
+        Room.Aloft(flight) -> Room.Aloft(Flight.withOwn(flight, ownEvents))
 
 fn openRead(found: Reader.Found, how: How) -> Result<Room, String>
     ? "With a map of at most so many situations, or looking only that far ahead."
@@ -98,6 +103,21 @@ fn happen(room: Room, mind: Mind, event: Int, args: List<String>) -> Mind
 
 verify happen
     may(sky(), happen(sky(), begin(sky()), 0, []), 0, []) => false
+
+fn tryHappen(room: Room, mind: Mind, event: Int, args: List<String>) -> Option<Mind>
+    ? "The new memory only when the event is allowed, so wrappers need not allocate for a refusal."
+    match mind
+        Mind.Known(memory) -> match Board.may(board(room), memory, event, args)
+            false -> Option.None
+            true -> Option.Some(Mind.Known(Board.happen(board(room), memory, event, args)))
+        Mind.Up(place) -> match room
+            Room.Mapped(_) -> Option.None
+            Room.Aloft(flight) -> match Flight.may(place, event, args)
+                false -> Option.None
+                true -> Option.Some(Mind.Up(Flight.happenAllowed(flight, place, event, args)))
+
+verify tryHappen
+    tryHappen(none(), begin(none()), 0, []) => Option.None
 
 fn answers(room: Room, mind: Mind) -> List<Machine.Seen>
     ? "What everyone is told."
@@ -189,7 +209,7 @@ fn overAloft(flight: Flight.Flight, place: Flight.Place, own: List<Int>, asker: 
         Flight.Place.Stuck(_) -> false
 
 verify overAloft
-    overAloft(Flight.Flight(page = Program.empty(), near = 0), Flight.Place.Stuck("a"), [], "") => false
+    overAloft(Flight.Flight(page = Program.empty(), near = 0, own = []), Flight.Place.Stuck("a"), [], "") => false
 
 fn onlySilence(all: List<List<Program.Said>>, asked: List<Program.Asked>, asker: String) -> Bool
     ? "Whatever comes, nobody hears a thing."
@@ -253,8 +273,7 @@ verify spotsOf
 
 fn closed(machine: Machine.Machine, own: List<Int>, asker: String) -> Vector<Bool>
     ? "And it stays like that."
-    spots = spotsOf(machine.world.spots, Vector.len(machine.world.spots), [])
-    Vector.fromList(Machine.allDead(spots, quietNow(spots, machine.world.page.asked, own, asker, [])))
+    Machine.retired(machine, own, asker)
 
 verify closed
     closed(Machine.none(), [], "") => Vector.fromList([])

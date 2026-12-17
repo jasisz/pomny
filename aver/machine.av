@@ -3,7 +3,7 @@ module Machine
         "A program ready to run: its situations, and for each of them the numbers and texts worth keeping there."
         "The engine answers yes or no. Here the marks are read back as answers, limits and amounts."
         "What all things share is one situation. Every thing made with 'new' has a small one of its own."
-    exposes [World, boundsAt, capLine, Cell, linesAt, marksFor, Landed, glance, rawBegin, landing, lineMark, whyNot, allDead, isDead, Machine, Memory, One, Spot, Step, Add, build, none, begin, may, happen, answers, states, thingStates, Seen, textsKept, numbersKept]
+    exposes [World, boundsAt, capLine, Cell, linesAt, marksFor, Landed, glance, rawBegin, landing, lineMark, whyNot, allDead, isDead, retired, withRetirement, Machine, Memory, One, Spot, Step, Add, build, none, begin, may, happen, happenAllowed, answers, states, thingStates, Seen, textsKept, numbersKept]
     depends [Mark, MemorySituations, Numeric, Parts, Program, Relative, Rows, Text, Worth]
     effects []
 
@@ -40,6 +40,12 @@ record World
     gone: Vector<List<Int>>
     dead: Vector<Bool>
     endings: Map<Int, List<String>>
+    compiledEventCount: Int
+    compiledSteps: Vector<Option<Step>>
+    overOwn: List<Int>
+    overAll: Vector<Bool>
+    overMe: Vector<Bool>
+    overYou: Vector<Bool>
 
 record Machine
     world: World
@@ -268,7 +274,7 @@ fn glance(page: Program.Page, marks: List<Bool>, future: List<Bool>) -> Result<M
     keeps = rawKeeps(page)
     steps = stepsHere(Rows.Row(shows = marks, ways = []), false, page, {})?
     plain = spotOf(false, marks, rawSteps(steps, moves, page.apart, keeps, upTo(List.len(keeps), []), []), factsOf(page.aheads, future, []), page)?
-    world = World(page = Program.lean(page), moves = moves, spots = Vector.fromList([Spot.update(plain, answers = rawTexts(plain.answers, keeps, inAnswers(plain.answers, keeps, upTo(List.len(keeps), []), []), []))]), gone = Vector.fromList([goneIn(none().world, 0)]), dead = Vector.fromList([false]), endings = {})
+    world = World(page = Program.lean(page), moves = moves, spots = Vector.fromList([Spot.update(plain, answers = rawTexts(plain.answers, keeps, inAnswers(plain.answers, keeps, upTo(List.len(keeps), []), []), []))]), gone = Vector.fromList([goneIn(none().world, 0)]), dead = Vector.fromList([false]), endings = {}, compiledEventCount = 0, compiledSteps = Vector.fromList([]), overOwn = page.own, overAll = Vector.fromList([]), overMe = Vector.fromList([]), overYou = Vector.fromList([]))
     Result.Ok(Machine(world = world, lines = Vector.fromList([rawLines(page)]), bounds = Vector.fromList([]), futures = Vector.fromList([future]), start = 0))
 
 verify glance
@@ -318,7 +324,13 @@ fn finished(page: Program.Page, spots: List<Spot>, start: Int) -> Machine
     pairs = paired(firstPairs(spots, moves, size, 0, []), at, moves, size, {})
     dead = allDead(spots, startDead(spots, moves, []))
     lost = Vector.fromList(dead)
-    world = World(page = lean, moves = moves, spots = at, dead = lost, gone = Vector.fromList(goneAt(pairs, lost, size, 0, [])), endings = MemorySituations.cache(page.asked, endings(spots, 0, [])))
+    eventCount = match Vector.len(page.buttonIndex) > 0
+        true -> List.len(lean.buttons)
+        false -> 0
+    indexed: Vector<Option<Step>> = match eventCount > 0
+        true -> compileSteps(spots, eventCount)
+        false -> compileSteps([], 0)
+    world = World(page = lean, moves = moves, spots = at, dead = lost, gone = Vector.fromList(goneAt(pairs, lost, size, 0, [])), endings = MemorySituations.cache(page.asked, endings(spots, 0, [])), compiledEventCount = eventCount, compiledSteps = indexed, overOwn = page.own, overAll = retirement(spots, page.asked, page.own, ""), overMe = retirement(spots, page.asked, page.own, "#me__"), overYou = retirement(spots, page.asked, page.own, "#you__"))
     lines = Vector.fromList(needed(spots, world, own(spots, world, pairs, 0, [])))
     rules = relativeRules(Relative.rules(page), lines)
     Machine(world = world, lines = lines, bounds = boundLayouts(lines, rules), futures = Vector.fromList(futures(stepsOf(spots, []), madeOnes(spots, []), moves, false)), start = start)
@@ -1125,6 +1137,27 @@ fn restPart(key: Int, size: Int) -> Int
 verify restPart
     restPart(7, 3) => 1
 
+fn compileSteps(spots: List<Spot>, eventCount: Int) -> Vector<Option<Step>>
+    ? "A compiler-fed dense transition index, constructed once when landing finishes."
+    Vector.fromList(List.reverse(compileStepSpots(spots, eventCount, [])))
+
+fn compileStepSpots(spots: List<Spot>, eventCount: Int, done: List<Option<Step>>) -> List<Option<Step>>
+    match spots
+        [] -> done
+        [first, ..rest] -> compileStepRow(rest, first.steps, eventCount, 0, done)
+
+fn compileStepRow(rest: List<Spot>, steps: List<Step>, eventCount: Int, event: Int, done: List<Option<Step>>) -> List<Option<Step>>
+    match event >= eventCount
+        true -> compileStepSpots(rest, eventCount, done)
+        false -> compileStepRow(rest, steps, eventCount, event + 1, List.prepend(stepAt(steps, event), done))
+
+fn compiledStep(world: World, at: Int, event: Int) -> Option<Step>
+    match world.compiledEventCount <= 0
+        true -> stepAt(stepsAt(world.spots, at), event)
+        false -> match Bool.or(at < 0, Bool.or(at >= Vector.len(world.spots), Bool.or(event < 0, event >= world.compiledEventCount)))
+            true -> Option.None
+            false -> Option.withDefault(Vector.get(world.compiledSteps, at * world.compiledEventCount + event), Option.None)
+
 fn stepsAt(spots: Vector<Spot>, at: Int) -> List<Step>
     ? "What can happen there."
     spotIn(spots, at).steps
@@ -1170,6 +1203,66 @@ fn silent(all: List<List<Program.Said>>) -> Bool
 
 verify silent
     silent([[]]) => true
+
+fn retired(machine: Machine, ownEvents: List<Int>, asker: String) -> Vector<Bool>
+    ? "Cached retirement profile for the page's own events, or the general calculation for another profile."
+    match ownEvents == machine.world.overOwn
+        false -> retirement(spotsOf(machine.world.spots, Vector.len(machine.world.spots), []), machine.world.page.asked, ownEvents, asker)
+        true -> match asker
+            "" -> machine.world.overAll
+            "#me__" -> machine.world.overMe
+            "#you__" -> machine.world.overYou
+            _ -> retirement(spotsOf(machine.world.spots, Vector.len(machine.world.spots), []), machine.world.page.asked, ownEvents, asker)
+
+verify retired
+    retired(none(), [], "") => Vector.fromList([])
+
+fn withRetirement(machine: Machine, ownEvents: List<Int>) -> Machine
+    ? "Attach the three Company retirement profiles once, when a flight lands."
+    spots = spotsOf(machine.world.spots, Vector.len(machine.world.spots), [])
+    Machine.update(machine, world = World.update(machine.world, overOwn = ownEvents, overAll = retirement(spots, machine.world.page.asked, ownEvents, ""), overMe = retirement(spots, machine.world.page.asked, ownEvents, "#me__"), overYou = retirement(spots, machine.world.page.asked, ownEvents, "#you__")))
+
+verify withRetirement
+    withRetirement(none(), []).world.overOwn => []
+
+fn retirement(spots: List<Spot>, asked: List<Program.Asked>, ownEvents: List<Int>, asker: String) -> Vector<Bool>
+    Vector.fromList(allDead(spots, retirementQuiet(spots, asked, ownEvents, asker, [])))
+
+fn spotsOf(all: Vector<Spot>, left: Int, done: List<Spot>) -> List<Spot>
+    match Vector.get(all, left - 1)
+        Option.None -> done
+        Option.Some(one) -> spotsOf(all, left - 1, List.prepend(one, done))
+
+fn retirementQuiet(spots: List<Spot>, asked: List<Program.Asked>, ownEvents: List<Int>, asker: String, done: List<Bool>) -> List<Bool>
+    match spots
+        [] -> List.reverse(done)
+        [first, ..rest] -> retirementQuiet(rest, asked, ownEvents, asker, List.prepend(Bool.and(retirementNoAnswers(first.answers, asked, asker), retirementNoneOf(first.steps, ownEvents)), done))
+
+fn retirementNoAnswers(all: List<List<Program.Said>>, asked: List<Program.Asked>, asker: String) -> Bool
+    match all
+        [] -> true
+        [first, ..rest] -> match asked
+            [] -> true
+            [one, ..others] -> match Bool.or(retirementSaysNothing(first), Bool.and(retirementOnlyCounts(one.who, asker), first == [Program.Said.Word("no")]))
+                true -> retirementNoAnswers(rest, others, asker)
+                false -> false
+
+fn retirementOnlyCounts(who: String, asker: String) -> Bool
+    Bool.and(String.startsWith(who, "#"), who != asker)
+
+fn retirementSaysNothing(answer: List<Program.Said>) -> Bool
+    match answer
+        [] -> true
+        [Program.Said.Word("none")] -> true
+        [Program.Said.Word("hidden")] -> true
+        _ -> false
+
+fn retirementNoneOf(steps: List<Step>, ownEvents: List<Int>) -> Bool
+    match steps
+        [] -> true
+        [first, ..rest] -> match List.contains(ownEvents, first.event)
+            true -> false
+            false -> retirementNoneOf(rest, ownEvents)
 
 fn allDead(spots: List<Spot>, dead: List<Bool>) -> List<Bool>
     ? "And it stays like that."
@@ -1705,7 +1798,7 @@ fn cameFrom(gone: List<Int>, cell: Cell, event: Int, world: World, line: List<Ce
     ? "Forgotten things move too when something shared happens."
     match gone
         [] -> line
-        [first, ..rest] -> match stepAt(stepsAt(world.spots, first), event)
+        [first, ..rest] -> match compiledStep(world, first, event)
             Option.None -> cameFrom(rest, cell, event, world, line)
             Option.Some(step) -> match world.page.sums + step.target == cell.sum
                 true -> cameFrom(rest, cell, event, world, insert(line, world.page.sums + first, 0, cell.times))
@@ -2309,7 +2402,7 @@ fn unnamed(machine: Machine, move: Program.Move, event: Int, args: List<String>)
     ? "What comes with the event, without the name of the new one."
     match move.makes
         false -> args
-        true -> List.take(args, List.len(leastAt(machine.world.page.buttons, event)))
+        true -> List.take(args, List.len(leastAt(machine.world.page, event)))
 
 verify unnamed
     unnamed(none(), moveAt(Vector.fromList([]), 0), 0, ["5"]) => ["5"]
@@ -2318,7 +2411,7 @@ fn givenName(machine: Machine, move: Program.Move, event: Int, args: List<String
     ? "The name of the new one, if it was given."
     match move.makes
         false -> []
-        true -> match List.drop(args, List.len(leastAt(machine.world.page.buttons, event)))
+        true -> match List.drop(args, List.len(leastAt(machine.world.page, event)))
             [""] -> []
             rest -> rest
 
@@ -2350,21 +2443,21 @@ verify wrongName
 
 fn permitted(machine: Machine, memory: Memory, event: Int, at: Int, thing: Option<One>, args: List<String>) -> Bool
     ? "The situation allows it, and so do the numbers."
-    match stepAt(stepsAt(machine.world.spots, at), event)
+    match compiledStep(machine.world, at, event)
         Option.None -> false
-        Option.Some(step) -> Bool.and(enough(args, leastAt(machine.world.page.buttons, event)), met(step.limits, moveAt(machine.world.moves, event).side, machine, memory, thing, args))
+        Option.Some(step) -> Bool.and(enough(args, leastAt(machine.world.page, event)), met(step.limits, moveAt(machine.world.moves, event).side, machine, memory, thing, args))
 
 verify permitted
     permitted(none(), begin(none()), 0, 0, Option.None, []) => false
 
-fn leastAt(buttons: List<Program.Button>, event: Int) -> List<Option<Int>>
+fn leastAt(page: Program.Page, event: Int) -> List<Option<Int>>
     ? "How small the numbers can be."
-    match List.drop(buttons, event)
-        [] -> []
-        [first, .._] -> first.least
+    match Program.buttonAt(page, event)
+        Option.None -> []
+        Option.Some(button) -> button.least
 
 verify leastAt
-    leastAt(purse().buttons, 0) => [Option.Some(1)]
+    leastAt(purse(), 0) => [Option.Some(1)]
 
 fn enough(args: List<String>, least: List<Option<Int>>) -> Bool
     ? "As many as it takes, and none too small. A text can be anything."
@@ -2382,18 +2475,25 @@ verify enough
 
 fn happen(machine: Machine, memory: Memory, event: Int, args: List<String>) -> Memory
     ? "The situation after it, with its numbers, texts and things. The event itself is forgotten. What can't happen changes nothing."
-    move = moveAt(machine.world.moves, event)
     match may(machine, memory, event, args)
         false -> memory
-        true -> match move.makes
-            true -> making(machine, memory, move, stepFrom(machine, memory.at, event), unnamed(machine, move, event, args), givenName(machine, move, event, args))
-            false -> match move.about
-                true -> touching(machine, memory, move, event, args)
-                false -> sharing(machine, memory, move, stepFrom(machine, memory.at, event), args)
+        true -> happenAllowed(machine, memory, event, args)
 
 verify happen
     answers(working(), happen(working(), happen(working(), begin(working()), 0, ["5"]), 0, ["2"])) => [Seen(who = "all", label = "pot", answers = ["7"])]
     happen(working(), begin(working()), 0, ["0"]) => begin(working())
+
+fn happenAllowed(machine: Machine, memory: Memory, event: Int, args: List<String>) -> Memory
+    ? "The transition after the same machine and memory have already allowed the event."
+    move = moveAt(machine.world.moves, event)
+    match move.makes
+        true -> making(machine, memory, move, stepFrom(machine, memory.at, event), unnamed(machine, move, event, args), givenName(machine, move, event, args))
+        false -> match move.about
+            true -> touching(machine, memory, move, event, args)
+            false -> sharing(machine, memory, move, stepFrom(machine, memory.at, event), args)
+
+verify happenAllowed
+    answers(working(), happenAllowed(working(), begin(working()), 0, ["5"])) => [Seen(who = "all", label = "pot", answers = ["5"])]
 
 fn whyNot(machine: Machine, memory: Memory, event: Int, args: List<String>) -> String
     ? "What is missing, in the words of the program. Nothing when it may happen."
@@ -2416,9 +2516,9 @@ verify whyNot
 
 fn missing(machine: Machine, memory: Memory, event: Int, at: Int, thing: Option<One>, args: List<String>) -> String
     ? "The situation does not allow it, or the numbers don't."
-    match List.drop(machine.world.page.buttons, event)
-        [] -> "not now"
-        [button, .._] -> match stepAt(stepsAt(machine.world.spots, at), event)
+    match Program.buttonAt(machine.world.page, event)
+        Option.None -> "not now"
+        Option.Some(button) -> match compiledStep(machine.world, at, event)
             Option.None -> needing(button.words)
             Option.Some(step) -> needing(tooMuch(moveAt(machine.world.moves, event).limits, button.limits, step.limits, moveAt(machine.world.moves, event).side, machine, memory, thing, args))
 
@@ -2460,7 +2560,7 @@ verify among
 
 fn stepFrom(machine: Machine, at: Int, event: Int) -> Step
     ? "It is allowed, so it is there."
-    Option.withDefault(stepAt(stepsAt(machine.world.spots, at), event), Step(event = event, target = at, names = [], limits = [], adds = []))
+    Option.withDefault(compiledStep(machine.world, at, event), Step(event = event, target = at, names = [], limits = [], adds = []))
 
 verify stepFrom
     stepFrom(none(), 3, 0).target => 3
@@ -2746,7 +2846,7 @@ fn lettered(moves: List<Program.Move>, machine: Machine, memory: Memory, at: Int
         [] -> String.join(List.reverse(done), "")
         [first, ..rest] -> match Bool.and(first.about, Bool.not(first.makes)) == (thing != Option.None)
             false -> lettered(rest, machine, memory, at, thing, List.drop(future, 1), event + 1, List.prepend("-", done))
-            true -> lettered(rest, machine, memory, at, thing, List.drop(future, 1), event + 1, List.prepend(letter(stepAt(stepsAt(machine.world.spots, at), event), machine, memory, thing, yes(future)), done))
+            true -> lettered(rest, machine, memory, at, thing, List.drop(future, 1), event + 1, List.prepend(letter(compiledStep(machine.world, at, event), machine, memory, thing, yes(future)), done))
 
 verify lettered
     lettered([], working(), begin(working()), 0, Option.None, [true, false], 0, []) => ""

@@ -3,13 +3,17 @@ module Flight
         "Runs a program without a map. It keeps the facts, and looks ahead only from where it is."
         "When little can still happen, it looks to the very end, and forgets what can't matter any more."
         "With 'new' it works only when the whole map is small. Nothing here is proved, but the steps and the answers come from what is."
-    exposes [restore, openRead, mightSay, Flight, Place, open, begin, may, whyNot, happen, answers, states, size, kept, factsKept, whereabouts, memories]
+    exposes [restore, openRead, mightSay, withOwn, Flight, Place, open, begin, may, whyNot, happen, happenAllowed, answers, states, size, kept, factsKept, whereabouts, memories]
     depends [Apart, Find, Lives, Machine, Mix, Parts, Program, Reader]
     effects []
 
 record Flight
     page: Program.Page
     near: Int
+    own: List<Int>
+
+fn withOwn(flight: Flight, ownEvents: List<Int>) -> Flight
+    Flight.update(flight, own = ownEvents)
 
 type Place
     Far(Lives.World, Machine.Machine, Machine.Memory)
@@ -27,8 +31,8 @@ fn restore(flight: Flight, world: Lives.World, memory: Machine.Memory, near: Boo
             _ -> Option.None
 
 verify restore
-    restore(Flight(page = Program.empty(), near = 0), Lives.begin(Program.empty().program), Machine.rawBegin(Program.empty()), true) => Option.None
-    restore(Flight(page = Program.empty(), near = 0), Lives.begin(Program.empty().program), Machine.rawBegin(Program.empty()), false) => Option.Some(begin(Flight(page = Program.empty(), near = 0)))
+    restore(Flight(page = Program.empty(), near = 0, own = []), Lives.begin(Program.empty().program), Machine.rawBegin(Program.empty()), true) => Option.None
+    restore(Flight(page = Program.empty(), near = 0, own = []), Lives.begin(Program.empty().program), Machine.rawBegin(Program.empty()), false) => Option.Some(begin(Flight(page = Program.empty(), near = 0, own = [])))
 
 record Walk
     seen: Map<Lives.World, Bool>
@@ -52,7 +56,7 @@ verify openRead
 
 fn ready(page: Program.Page, near: Int) -> Result<Flight, String>
     ? "What can't fly yet."
-    flight = Flight(page = page, near = near)
+    flight = Flight(page = page, near = near, own = page.own)
     match begin(flight)
         Place.Stuck(why) -> Result.Err(why)
         Place.Near(_, _, _) -> Result.Ok(flight)
@@ -63,7 +67,7 @@ fn ready(page: Program.Page, near: Int) -> Result<Flight, String>
             _ -> Result.Err("new things can't fly yet when there is so much to see")
 
 verify ready
-    ready(Program.empty(), 1) => Result.Ok(Flight(page = Program.empty(), near = 1))
+    ready(Program.empty(), 1) => Result.Ok(Flight(page = Program.empty(), near = 1, own = []))
 
 fn limitedAny(moves: List<Program.Move>) -> Bool
     ? "Does anything hang on a number?"
@@ -81,7 +85,7 @@ fn begin(flight: Flight) -> Place
     landed(flight, Lives.begin(flight.page.program), Machine.rawBegin(flight.page))
 
 verify begin
-    size(begin(Flight(page = Program.empty(), near = 1))) => 1
+    size(begin(Flight(page = Program.empty(), near = 1, own = []))) => 1
 
 fn landed(flight: Flight, world: Lives.World, memory: Machine.Memory) -> Place
     ? "When there is little ahead, a small map is drawn, and from then on only the map is kept."
@@ -89,10 +93,10 @@ fn landed(flight: Flight, world: Lives.World, memory: Machine.Memory) -> Place
         Option.None -> flying(flight, world, memory)
         Option.Some(rows) -> match Machine.landing(flight.page, Parts.Small(rows = rows, start = 0), memory)
             Result.Err(why) -> Place.Stuck(why)
-            Result.Ok(so) -> Place.Near(world, so.machine, so.memory)
+            Result.Ok(so) -> Place.Near(world, Machine.withRetirement(so.machine, flight.own), so.memory)
 
 verify landed
-    size(landed(Flight(page = Program.empty(), near = 0), Lives.begin(Program.empty().program), Machine.rawBegin(Program.empty()))) => 0
+    size(landed(Flight(page = Program.empty(), near = 0, own = []), Lives.begin(Program.empty().program), Machine.rawBegin(Program.empty()))) => 0
 
 fn flying(flight: Flight, world: Lives.World, memory: Machine.Memory) -> Place
     ? "Only the place we are in."
@@ -101,7 +105,7 @@ fn flying(flight: Flight, world: Lives.World, memory: Machine.Memory) -> Place
         Result.Ok(machine) -> Place.Far(world, machine, memory)
 
 verify flying
-    size(flying(Flight(page = Program.empty(), near = 0), Lives.begin(Program.empty().program), Machine.rawBegin(Program.empty()))) => 0
+    size(flying(Flight(page = Program.empty(), near = 0, own = []), Lives.begin(Program.empty().program), Machine.rawBegin(Program.empty()))) => 0
 
 fn future(flight: Flight, world: Lives.World) -> List<Bool>
     ? "What can still happen. Nobody looks when nobody asks, and then anything may."
@@ -110,7 +114,7 @@ fn future(flight: Flight, world: Lives.World) -> List<Bool>
         _ -> seen(0, List.len(flight.page.moves), walked(flight, world), [])
 
 verify future
-    future(Flight(page = Program.empty(), near = 0), Lives.begin(Program.empty().program)) => []
+    future(Flight(page = Program.empty(), near = 0, own = []), Lives.begin(Program.empty().program)) => []
 
 fn seen(event: Int, events: Int, so: Walk, done: List<Bool>) -> List<Bool>
     ? "Event by event. What nobody looked for may still come."
@@ -162,15 +166,22 @@ verify whyNot
 
 fn happen(flight: Flight, place: Place, event: Int, args: List<String>) -> Place
     ? "One step. What can't happen changes nothing."
-    match place
-        Place.Stuck(_) -> place
-        Place.Near(origin, machine, memory) -> Place.Near(origin, machine, Machine.happen(machine, memory, event, args))
-        Place.Far(world, machine, memory) -> match Machine.may(machine, memory, event, args)
-            false -> place
-            true -> moved(flight, world, Lives.step(flight.page.program, world, event), machine, Machine.happen(machine, memory, event, args))
+    match may(place, event, args)
+        false -> place
+        true -> happenAllowed(flight, place, event, args)
 
 verify happen
-    happen(Flight(page = Program.empty(), near = 0), Place.Stuck("a"), 0, []) => Place.Stuck("a")
+    happen(Flight(page = Program.empty(), near = 0, own = []), Place.Stuck("a"), 0, []) => Place.Stuck("a")
+
+fn happenAllowed(flight: Flight, place: Place, event: Int, args: List<String>) -> Place
+    ? "The transition after the same place has already allowed the event."
+    match place
+        Place.Stuck(_) -> place
+        Place.Near(origin, machine, memory) -> Place.Near(origin, machine, Machine.happenAllowed(machine, memory, event, args))
+        Place.Far(world, machine, memory) -> moved(flight, world, Lives.stepAllowed(flight.page.program, world, event), machine, Machine.happenAllowed(machine, memory, event, args))
+
+verify happenAllowed
+    happenAllowed(Flight(page = Program.empty(), near = 0, own = []), Place.Stuck("a"), 0, []) => Place.Stuck("a")
 
 fn moved(flight: Flight, old: Lives.World, new: Lives.World, machine: Machine.Machine, memory: Machine.Memory) -> Place
     ? "Often only a number has changed, and then we are still where we were."
@@ -179,7 +190,7 @@ fn moved(flight: Flight, old: Lives.World, new: Lives.World, machine: Machine.Ma
         false -> landed(flight, new, memory)
 
 verify moved
-    size(moved(Flight(page = Program.empty(), near = 1), Lives.begin(Program.empty().program), Lives.begin(Program.empty().program), Machine.none(), Machine.begin(Machine.none()))) => 0
+    size(moved(Flight(page = Program.empty(), near = 1, own = []), Lives.begin(Program.empty().program), Lives.begin(Program.empty().program), Machine.none(), Machine.begin(Machine.none()))) => 0
 
 fn mightSay(flight: Flight, world: Lives.World, own: List<Int>) -> Option<List<List<Program.Said>>>
     ? "Every answer these questions may still get, whatever everyone else does. Nothing when one of our own events could still happen, or when we can't tell."
@@ -190,7 +201,7 @@ fn mightSay(flight: Flight, world: Lives.World, own: List<Int>) -> Option<List<L
         _ -> Option.None
 
 verify mightSay
-    mightSay(Flight(page = Program.empty(), near = 0), Lives.begin(Program.empty().program), []) => Option.Some([])
+    mightSay(Flight(page = Program.empty(), near = 0, own = []), Lives.begin(Program.empty().program), []) => Option.Some([])
 
 fn mightHere(flight: Flight, store: List<Int>, loose: Map<Int, Bool>, own: List<Int>) -> Option<List<List<Program.Said>>>
     ? "First the events, then the questions."
@@ -199,7 +210,7 @@ fn mightHere(flight: Flight, store: List<Int>, loose: Map<Int, Bool>, own: List<
         false -> Option.Some(eachMight(flight.page.asked, flight.page.program.asked, store, loose, []))
 
 verify mightHere
-    mightHere(Flight(page = Program.empty(), near = 0), [], {}, []) => Option.Some([])
+    mightHere(Flight(page = Program.empty(), near = 0, own = []), [], {}, []) => Option.Some([])
 
 fn eachMight(asked: List<Program.Asked>, words: List<Lives.Question>, store: List<Int>, loose: Map<Int, Bool>, done: List<List<Program.Said>>) -> List<List<Program.Said>>
     ? "Question by question. Each has a yes or no for every answer it can get."
@@ -301,7 +312,7 @@ fn walked(flight: Flight, world: Lives.World) -> Walk
     walk(flight, [world], [], Walk(seen = {world => true}, count = 1, can = 0, whole = false))
 
 verify walked
-    walked(Flight(page = Program.empty(), near = 0), Lives.begin(Program.empty().program)).can => 0
+    walked(Flight(page = Program.empty(), near = 0, own = []), Lives.begin(Program.empty().program)).can => 0
 
 fn walk(flight: Flight, wave: List<Lives.World>, next: List<Lives.World>, so: Walk) -> Walk
     ? "The nearest first. One yes is enough; for a no everything has to be seen."
@@ -314,14 +325,14 @@ fn walk(flight: Flight, wave: List<Lives.World>, next: List<Lives.World>, so: Wa
             false -> around(flight, first, 0, flight.page.program.acts, rest, next, so)
 
 verify walk
-    walk(Flight(page = Program.empty(), near = 0), [], [], Walk(seen = {}, count = 0, can = 0, whole = false)).whole => true
+    walk(Flight(page = Program.empty(), near = 0, own = []), [], [], Walk(seen = {}, count = 0, can = 0, whole = false)).whole => true
 
 fn known(flight: Flight, so: Walk) -> Bool
     ? "Every event was seen, or we are far enough and all that the questions need was seen."
     Bool.or(so.can == everything(List.len(flight.page.moves)), Bool.and(so.count > flight.near, everySet(flight.page.aheads, so.can)))
 
 verify known
-    known(Flight(page = Program.empty(), near = 0), Walk(seen = {}, count = 0, can = 0, whole = false)) => true
+    known(Flight(page = Program.empty(), near = 0, own = []), Walk(seen = {}, count = 0, can = 0, whole = false)) => true
 
 fn everything(events: Int) -> Int
     ? "A mark for each."
@@ -374,7 +385,7 @@ fn around(flight: Flight, world: Lives.World, event: Int, acts: List<Lives.Act>,
             true -> met(flight, world, Lives.step(flight.page.program, world, event), event, rest, wave, next, Walk.update(so, can = Bits.or(so.can, bit(event))))
 
 verify around
-    around(Flight(page = Program.empty(), near = 0), Lives.begin(Program.empty().program), 0, [], [], [], Walk(seen = {}, count = 0, can = 0, whole = false)).whole => true
+    around(Flight(page = Program.empty(), near = 0, own = []), Lives.begin(Program.empty().program), 0, [], [], [], Walk(seen = {}, count = 0, can = 0, whole = false)).whole => true
 
 fn met(flight: Flight, world: Lives.World, new: Lives.World, event: Int, acts: List<Lives.Act>, wave: List<Lives.World>, next: List<Lives.World>, so: Walk) -> Walk
     ? "Each world once."
@@ -383,7 +394,7 @@ fn met(flight: Flight, world: Lives.World, new: Lives.World, event: Int, acts: L
         false -> around(flight, world, event + 1, acts, wave, List.prepend(new, next), Walk.update(so, seen = Map.set(so.seen, new, true), count = so.count + 1))
 
 verify met
-    met(Flight(page = Program.empty(), near = 0), Lives.begin(Program.empty().program), Lives.begin(Program.empty().program), 0, [], [], [], Walk(seen = {}, count = 0, can = 5, whole = false)).can => 5
+    met(Flight(page = Program.empty(), near = 0, own = []), Lives.begin(Program.empty().program), Lives.begin(Program.empty().program), 0, [], [], [], Walk(seen = {}, count = 0, can = 5, whole = false)).can => 5
 
 fn answers(place: Place) -> List<Machine.Seen>
     ? "Every question."
@@ -393,7 +404,7 @@ fn answers(place: Place) -> List<Machine.Seen>
         Place.Stuck(why) -> [Machine.Seen(who = "", label = "stuck", answers = [why])]
 
 verify answers
-    answers(begin(Flight(page = Program.empty(), near = 0))) => []
+    answers(begin(Flight(page = Program.empty(), near = 0, own = []))) => []
 
 fn states(place: Place) -> String
     ? "1 it can happen, 0 not now, x never again, ? it depends on the number. Far from the end 0 may stand for x: nobody looked that far."
