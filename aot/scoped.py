@@ -118,7 +118,7 @@ fn reservedName(page: Page, name: String) -> Bool
     List.contains(page.reserved, name)
 
 fn whole(s: String) -> Int
-    Result.withDefault(Int.fromString(s), 0)
+    Result.withDefault(Int.fromString(s), -1)
 
 fn argument(args: List<String>, at: Int) -> String
     match at < 0
@@ -160,6 +160,58 @@ class Emitter:
         self.code = []
         self.pool = {}
         self.list_id = 0
+        self.fixed_graphs = {}
+        self.fixed_roots = set()
+
+    def fixed(self, root, definitions):
+        """Least fixed point of compiled Boolean functions; negative edges are sealed.
+
+        This follows Lives.fixed/lineValue: only positive reachable lines grow,
+        and a line beneath not is solved separately before it is read.
+        """
+        key = json.dumps(definitions, separators=(',', ':'))
+        if key not in self.fixed_graphs:
+            self.fixed_graphs[key] = len(self.fixed_graphs)
+        gid = self.fixed_graphs[key]
+        prefix = f'fix{gid}Root{root}'
+        if (gid, root) in self.fixed_roots:
+            return prefix+'(m)'
+        self.fixed_roots.add((gid, root))
+        reached = set()
+
+        def sealed(w):
+            tag, *a = w
+            if tag == 'Line': return self.fixed(a[0], definitions)
+            if tag == 'Not': return 'Bool.not('+sealed(a[0])+')'
+            if tag in ('And', 'Or'): return both(tag.lower(), map(sealed, a))
+            return self.word(w)
+
+        def expression(w):
+            tag, *a = w
+            if tag == 'Line':
+                reached.add(a[0])
+                return f'Map.has(values, {a[0]})'
+            if tag in ('And', 'Or'): return both(tag.lower(), map(expression, a))
+            return sealed(w)
+
+        reached.add(root)
+        expressions = {}
+        while reached - expressions.keys():
+            n = min(reached - expressions.keys())
+            expressions[n] = expression(definitions[n])
+        for n, body in expressions.items():
+            self.fn(prefix+f'Line{n}', 'm: Mind, values: Map<Int, Bool>', 'Map<Int, Bool>', [
+                f'    match {body}', f'        true -> Map.set(values, {n}, true)',
+                '        false -> values'])
+        loop = ['    v0 = values']
+        for i,n in enumerate(sorted(expressions)):
+            loop.append(f'    v{i+1} = {prefix}Line{n}(m, v{i})')
+        loop += [f'    match Map.len(v{len(expressions)}) == Map.len(values)',
+                 f'        true -> Map.has(values, {root})',
+                 f'        false -> {prefix}Grow(m, v{len(expressions)})']
+        self.fn(prefix+'Grow', 'm: Mind, values: Map<Int, Bool>', 'Bool', loop)
+        self.fn(prefix, 'm: Mind', 'Bool', prefix+'Grow(m, {})')
+        return prefix+'(m)'
 
     def fn(self, name, args, typ, body):
         if isinstance(body, str):
@@ -173,7 +225,8 @@ class Emitter:
         lines = ['    a0: List<' + typ + '> = []']
         chunks = [values[i:i+16] for i in range(0, len(values), 16)]
         for i,chunk in enumerate(reversed(chunks)):
-            lines.append(f'    a{i+1} = List.concat({seq(chunk)}, a{i})')
+            lines.append(f'    chunk{i}: List<{typ}> = {seq(chunk)}')
+            lines.append(f'    a{i+1} = List.concat(chunk{i}, a{i})')
         lines.append(f'    a{len(chunks)}')
         self.fn(f'constant{n}', '', f'List<{typ}>', lines)
         return f'constant{n}()'
@@ -200,10 +253,15 @@ class Emitter:
             elif tag in ('And', 'Or'):
                 body = both(tag.lower(), [self.word(x, lines, visiting) for x in a])
             elif tag in ('Surely', 'Maybe'): return self.word(a[0], lines, visiting)
-            elif tag == 'Fix': return self.word(['Line', a[0]], a[1], ())
+            elif tag == 'Fix':
+                try:
+                    return self.word(['Line', a[0]], a[1], ())
+                except RecursionError:
+                    return self.fixed(a[0], a[1])
             elif tag == 'Line':
                 assert 0 <= a[0] < len(lines), 'missing named definition'
-                assert a[0] not in visiting, 'recursive word requires fixed-point compilation'
+                if a[0] in visiting:
+                    raise RecursionError('recursive word')
                 return self.word(lines[a[0]], lines, (*visiting, a[0]))
             else: raise ValueError(tag)
         key = (could, body)
@@ -249,7 +307,7 @@ class Emitter:
         raise ValueError(f'unsupported increment {s}')
 
     def scope(self, p, sid, own):
-        assert not p['apart'] and not p['future'] and not p['thing'], 'apart/future/closed entity lowering required'
+        assert not p['apart'] and not p['thing'], 'apart/closed entity lowering required'
         assert p['flags'] == 0, 'closed entity flags require a separate lowering'
         assert all(x['who'] == 0 for x in p['acts']), 'separate participant histories are unsupported'
         assert len(p['acts']) == len(p['buttons']) == len(p['moves'])
@@ -257,8 +315,8 @@ class Emitter:
         selected = lambda values: [(s, ['Known',True] if len(values)==1 else next(selectors)) for s in values]
         questions=[]
         for q in p['asked']:
-            assert not q['ahead'] and not q['about'] and q['side']==0
-            options=selected(q['answers'])
+            assert not q['about'] and q['side']==0
+            options=[selected(q['answers']) for _ in range(2**len(q['ahead']))]
             closed = next(selectors) if q['closes'] else ['Known',False]
             questions.append((q, options, closed))
         moves=[]
@@ -319,16 +377,24 @@ class Emitter:
         self.dispatch(prefix+'Why','event: Int, m: Mind, args: List<String>', 'String', 'event', whycalls, '"not now"')
         self.dispatch(prefix+'Change','event: Int, m: Mind, args: List<String>', 'Mind', 'event',changecalls,'m')
         answerlines=['    args: List<String> = []','    a0: List<AotTables.Seen> = []']
-        for i,(q,opts,closed) in enumerate(questions):
+        for i,(q,alternatives,closed) in enumerate(questions):
             lines=['    args: List<String> = []','    a0: List<String> = []']
+            opts=[]
+            for branch, values in enumerate(alternatives):
+                conditions=[]
+                for bit,group in enumerate(q['ahead']):
+                    mask=sum(1 << e for e in p['aheads'][group])
+                    conditions.append(f'Bits.and(future, {mask}) '+('==' if branch & (1 << (len(q['ahead'])-1-bit)) else '!=')+' 0')
+                opts.extend((s,w,both('and',conditions)) for s,w in values)
             # The non-apart raw machine presents ordinary alternatives before texts.
             opts=sorted(opts,key=lambda x:x[0][0]=='Carried')
-            for j,(s,w) in enumerate(reversed(opts)):
-                lines.append(f'    a{j+1} = AotStore.choose({self.word(w)}, {self.spoken(s)}, a{j})')
+            for j,(s,w,condition) in enumerate(reversed(opts)):
+                lines.append(f'    a{j+1} = AotStore.choose(Bool.and({condition}, {self.word(w)}), {self.spoken(s)}, a{j})')
             lines += [f'    match {self.word(closed)}','        true -> []',f'        false -> AotStore.unique(a{len(opts)})']
-            self.fn(prefix+f'Answer{i}','m: Mind','List<String>',lines)
+            self.fn(prefix+f'Answer{i}','m: Mind, future: Int','List<String>',lines)
+        answerlines.insert(0, f'    future = {prefix}Future(m)' if p['future'] else '    future = 0')
         for j,(i,(q,_,_)) in enumerate(reversed(list(enumerate(questions)))):
-            answerlines.append(f'    a{j+1} = include({lit(q["who"])}, {lit(q["text"])}, {prefix}Answer{i}(m), a{j})')
+            answerlines.append(f'    a{j+1} = include({lit(q["who"])}, {lit(q["text"])}, {prefix}Answer{i}(m, future), a{j})')
         answerlines.append(f'    a{len(questions)}')
         self.fn(prefix+'Answers','m: Mind','List<AotTables.Seen>',answerlines)
         # Compile Flight.loosened/could and Room.onlySilence without a rule evaluator.
@@ -346,8 +412,8 @@ class Emitter:
         self.fn(prefix+'Loose','m: Mind, loose: Map<Int, Bool>','Map<Int, Bool>',lines)
         # mightSay ignores closing selectors, matching the interpreter's conservative analysis.
         silence=[f'Bool.not({self.word(p["acts"][e]["needs"],could=True)})' for e in own]
-        for q,opts,_ in questions:
-            for s,w in opts:
+        for q,alternatives,_ in questions:
+            for s,w in [pair for opts in alternatives for pair in opts]:
                 if s[0]=='Word' and s[1] in ('none','hidden'): continue
                 could=self.word(w,could=True)
                 if s==['Word','no'] and q['who'].startswith('#'):
@@ -355,6 +421,43 @@ class Emitter:
                 else: silence.append(f'Bool.not({could})')
         self.fn(prefix+'Over','m: Mind, asker: String','Bool',[
             f'    loose = {prefix}Loose(m, {{}})',f'    {both("and",silence)}'])
+        if p['future']:
+            assert not any(m['limits'] for m in p['moves']), 'future queries with numeric limits require mapped lowering'
+            self.future(p, prefix)
+
+    def future(self, p, prefix):
+        # Compiled successor functions, breadth-first reachability and the same
+        # early-positive stopping rule as Flight.walked with near=0.
+        total=(1 << len(p['acts']))-1
+        known=both('and',[f'Bits.and(can, {sum(1 << e for e in group)}) != 0' for group in p['aheads']])
+        self.dispatch(prefix+'FutureMay','m: Mind, event: Int','Bool','event',
+                      [self.word(a['needs']) for a in p['acts']],'false')
+        for e,a in enumerate(p['acts']):
+            lines=['    f0 = facts']
+            for i,w in enumerate(a['writes']):
+                lines.append(f'    f{i+1} = AotStore.fact(f{i}, {w["place"]}, {w["value"]})')
+            lines.append(f'    f{len(a["writes"])}')
+            self.fn(prefix+f'FutureStep{e}','facts: Map<Int, Int>','Map<Int, Int>',lines)
+        self.dispatch(prefix+'FutureStep','facts: Map<Int, Int>, event: Int','Map<Int, Int>','event',
+                      [prefix+f'FutureStep{e}(facts)' for e in range(len(p['acts']))],'facts')
+        self.fn(prefix+'Future','m: Mind','Int',f'{prefix}Walk([m.facts], [], {{}}, 0)')
+        self.fn(prefix+'Walk','wave: List<Map<Int, Int>>, next: List<Map<Int, Int>>, seen: Map<List<Tuple<Int, Int>>, Bool>, can: Int','Int',[
+            f'    match {known}',f'        true -> {total}',
+            '        false -> match wave','            [] -> match next','                [] -> can',
+            f'                _ -> {prefix}Walk(List.reverse(next), [], seen, can)',
+            f'            [first, ..rest] -> {prefix}Around(Mind(facts = first, numbers = {{}}, texts = []), 0, rest, next, seen, can)'])
+        self.fn(prefix+'Around','m: Mind, event: Int, wave: List<Map<Int, Int>>, next: List<Map<Int, Int>>, seen: Map<List<Tuple<Int, Int>>, Bool>, can: Int','Int',[
+            f'    match event >= {len(p["acts"])}',f'        true -> {prefix}Walk(wave, next, seen, can)',
+            f'        false -> match {prefix}FutureMay(m, event)',
+            f'            false -> {prefix}Around(m, event + 1, wave, next, seen, can)',
+            f'            true -> {prefix}Met(m, event, wave, next, seen, can)'])
+        self.fn(prefix+'Met','m: Mind, event: Int, wave: List<Map<Int, Int>>, next: List<Map<Int, Int>>, seen: Map<List<Tuple<Int, Int>>, Bool>, can: Int','Int',[
+            f'    fresh = {prefix}FutureStep(m.facts, event)',
+            '    key = Map.entries(fresh)',
+            '    flags = Bits.or(can, Result.withDefault(Bits.shiftLeft(1, event), 0))',
+            '    match Map.has(seen, key)',
+            f'        true -> {prefix}Around(m, event + 1, wave, next, seen, flags)',
+            f'        false -> {prefix}Around(m, event + 1, wave, List.prepend(fresh, next), Map.set(seen, key, true), flags)'])
 
     def dispatch(self,name,args,typ,on,calls,default):
         self.fn(name,args,typ,[f'    match {on}', *[f'        {i} -> {v}' for i,v in enumerate(calls)],f'        _ -> {default}'])
@@ -385,7 +488,6 @@ class Emitter:
 
 
 def build(model, out):
-    assert model['views'], 'use existing closed program backends'
     emit=Emitter()
     for i,p in enumerate([model['shared']]+[v['page'] for v in model['views']]):
         emit.scope(p,i,[] if i==0 else model['views'][i-1]['own'])

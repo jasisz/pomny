@@ -1,0 +1,103 @@
+record DemoInput
+    label: String
+    call: Talk.Call
+    event: Grammar.Event
+    fact: Judge.Fact
+    came: List<String>
+
+fn judgedDemo(source: String, mode: String, events: String, out: String) -> Result<Unit, String>
+    ! [Console.print, Disk.writeText]
+    game = readyFor(source, mode)?
+    inputs = demoInputs(game, Web.start(game), String.split(events, "\n"), [])?
+    guests = demoGuests(inputs, emptyGuests(guestsIn(game)))
+    found = byName(source, guests)?
+    tale = Tale(game = game, memory = Web.start(game), world = Judge.world(found, 4), told = [], names = [])
+    require(Hunt.differ(Web.answers(game, tale.memory), rightly(Judge.answers(tale.world), everybody(guests), [])) == "", "Judge initial answers")?
+    trace = judgeInputs(tale, inputs, everybody(guests), [snapshot(game, tale.memory, "initial", -1, [], false, "")])?
+    Disk.writeText(out, MemoryJson.array(trace))?
+    Console.print("engine + independent Judge event file PASS {List.len(trace) - 1} attempts")
+    Result.Ok(Unit)
+
+fn demoInputs(game: Web.Game, now: Company.Now, rows: List<String>, done: List<DemoInput>) -> Result<List<DemoInput>, String>
+    match rows
+        [] -> Result.Ok(List.reverse(done))
+        [row, ..rest] -> match uncomment(row)
+            "" -> demoInputs(game, now, rest, done)
+            line -> demoInput(game, now, line, rest, done)
+
+fn demoInput(game: Web.Game, now: Company.Now, line: String, rest: List<String>, done: List<DemoInput>) -> Result<List<DemoInput>, String>
+    call = Talk.understood(game.board.page, line)?
+    words = wordsOf(String.split(line, " "))
+    match Grammar.eventNamed(game.board.page.book.events, Text.firstOf(words))
+        Option.None -> Result.Err("missing source event: " + line)
+        Option.Some(event) -> demoFill(game, now, line, call, event, List.drop(words, 1), rest, done)
+
+fn demoFill(game: Web.Game, now: Company.Now, line: String, call: Talk.Call, event: Grammar.Event, words: List<String>, rest: List<String>, done: List<DemoInput>) -> Result<List<DemoInput>, String>
+    book = game.board.page.book
+    new = Grammar.madeBy(book.comers, event.name)
+    plain = sentence(book, wanted(event.args, new), unnamed(book, event, words))
+    namedOne = calledHere(book, event, words)
+    name = match namedOne
+        [] -> "n{Company.made(now) + 1}"
+        [first, .._] -> first
+    values = match new < 0
+        true -> plain
+        false -> List.concat(List.take(plain, new), List.prepend(name, List.drop(plain, new)))
+    thing = match game.board.views
+        [] -> demoThing(event.args, values, book.thing)
+        _ -> ""
+    input = DemoInput(label = line, call = call, event = event, fact = Judge.Fact(name = event.name, values = values, thing = thing, who = ""), came = newOnes(name, new >= 0))
+    demoInputs(game, Company.happen(game.board, now, call.event, call.args), rest, List.prepend(input, done))
+
+fn demoThing(args: List<Grammar.Arg>, values: List<String>, kind: String) -> String
+    match args
+        [] -> ""
+        [first, ..rest] -> match first.kind == kind
+            true -> Text.firstOf(values)
+            false -> demoThing(rest, List.drop(values, 1), kind)
+
+fn emptyGuests(guests: List<Grammar.Kind>) -> List<Grammar.Kind>
+    match guests
+        [] -> []
+        [first, ..rest] -> List.prepend(Grammar.Kind.update(first, values = []), emptyGuests(rest))
+
+fn demoGuests(inputs: List<DemoInput>, guests: List<Grammar.Kind>) -> List<Grammar.Kind>
+    match inputs
+        [] -> guests
+        [first, ..rest] -> demoGuests(rest, demoGuestsIn(first.event.args, first.fact.values, guests))
+
+fn demoGuestsIn(args: List<Grammar.Arg>, values: List<String>, guests: List<Grammar.Kind>) -> List<Grammar.Kind>
+    match args
+        [] -> guests
+        [first, ..rest] -> demoGuestsIn(rest, List.drop(values, 1), demoGuest(guests, first.kind, Text.firstOf(values)))
+
+fn demoGuest(guests: List<Grammar.Kind>, kind: String, name: String) -> List<Grammar.Kind>
+    match guests
+        [] -> []
+        [first, ..rest] -> match Bool.and(first.name == kind, Bool.not(List.contains(first.values, name)))
+            true -> List.prepend(Grammar.Kind.update(first, values = List.concat(first.values, [name])), rest)
+            false -> List.prepend(first, demoGuest(rest, kind, name))
+
+fn judgeInputs(tale: Tale, inputs: List<DemoInput>, all: List<String>, done: List<String>) -> Result<List<String>, String>
+    match inputs
+        [] -> Result.Ok(List.reverse(done))
+        [first, ..rest] -> judgeInput(tale, first, rest, all, done)
+
+fn judgeInput(tale: Tale, input: DemoInput, rest: List<DemoInput>, all: List<String>, done: List<String>) -> Result<List<String>, String>
+    fact = Judge.Fact.update(input.fact, who = whoDoes(tale.world.found.draft, Reader.Happening(event = input.event, values = input.fact.values)))
+    present = match tale.game.board.views
+        [] -> true
+        _ -> Bool.and(Reader.allIn(onlyThose(fact.values, all, true), List.concat(tale.names, input.came)), Bool.or(input.came == [], Bool.not(Reader.allIn(input.came, tale.names))))
+    may = Company.may(tale.game.board, tale.memory, input.call.event, input.call.args)
+    require(may == Bool.and(Judge.may(tale.world, fact), present), "Judge permission: " + input.label)?
+    next = Company.happen(tale.game.board, tale.memory, input.call.event, input.call.args)
+    world = match may
+        true -> Judge.add(tale.world, fact)
+        false -> tale.world
+    names = match may
+        true -> List.concat(tale.names, input.came)
+        false -> tale.names
+    difference = Hunt.differ(Web.answers(tale.game, next), rightly(Judge.answers(world), all, names))
+    require(difference == "", "Judge answers after " + input.label + ": " + difference)?
+    row = snapshot(tale.game, next, input.label, input.call.event, input.call.args, may, Company.whyNot(tale.game.board, tale.memory, input.call.event, input.call.args))
+    judgeInputs(Tale.update(tale, memory = next, world = world, names = names), rest, all, List.prepend(row, done))

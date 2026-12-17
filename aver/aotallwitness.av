@@ -1,0 +1,498 @@
+module AotAllWitness
+    intent = "All-example engine/Judge traces and unchanged event-file playback."
+    exposes [main]
+    depends [AotMapExport, AotScopeExport, AotMapMemory, AotScopeMemory, AotData, Company, Dice, Grammar, Hunt, Judge, Machine, MemoryJson, Program, Reader, Talk, Text, Web]
+    effects [Args.get, Console.print, Disk.readText, Disk.writeText]
+
+fn main() -> Result<Unit, String>
+    ! [Args.get, Console.print, Disk.readText, Disk.writeText]
+    match Args.get()
+        ["map", source, out, limit] -> Disk.writeText(out, AotMapExport.exported(Company.open(Disk.readText(source)?, number(limit))?))
+        ["flight", source, out] -> Disk.writeText(out, AotScopeExport.exported(Company.fly(Disk.readText(source)?, 0)?))
+        ["random", source, mode, out, seed, steps] -> random(Disk.readText(source)?, mode, out, number(seed), number(steps), true)
+        ["history", source, mode, out, seed, steps] -> random(Disk.readText(source)?, mode, out, number(seed), number(steps), false)
+        ["events", source, mode, events, out] -> demo(Disk.readText(source)?, mode, Disk.readText(events)?, out)
+        ["judge-events", source, mode, events, out] -> judgedDemo(Disk.readText(source)?, mode, Disk.readText(events)?, out)
+        ["api", source, mode, events, out] -> api(Disk.readText(source)?, mode, Disk.readText(events)?, out)
+        _ -> Result.Err("all-witness map|flight|random|events ...")
+
+fn readyFor(source: String, mode: String) -> Result<Web.Game, String>
+    game = match mode
+        "mapped" -> Web.openUpTo(source, 200000)
+        _ -> Web.flying(source, 0)
+    match game.why
+        "" -> Result.Ok(game)
+        why -> Result.Err(why)
+
+fn require(ok: Bool, why: String) -> Result<Unit, String>
+    match ok
+        true -> Result.Ok(Unit)
+        false -> Result.Err(why)
+
+fn snapshot(game: Web.Game, now: Company.Now, label: String, event: Int, args: List<String>, may: Bool, why: String) -> String
+    memory = match Company.flies(game.board)
+        true -> AotScopeMemory.stored(now)
+        false -> AotMapMemory.stored(now)
+    MemoryJson.object([("label", MemoryJson.quote(label)), ("event", String.fromInt(event)), ("args", AotScopeExport.strs(args)), ("may", MemoryJson.bool(may)), ("why", MemoryJson.quote(why)), ("answers", AotData.seen(Web.answers(game, now))), ("stored", memory)])
+
+fn random(source: String, mode: String, out: String, seed: Int, steps: Int, judge: Bool) -> Result<Unit, String>
+    ! [Console.print, Disk.writeText]
+    game = readyFor(source, mode)?
+    found = byName(source, guestsIn(game))?
+    tale = Tale(game = game, memory = Web.start(game), world = Judge.world(found, 4), told = [], names = [])
+    trace = walkRandom(tale, seed, steps, judge, [snapshot(game, tale.memory, "initial", -1, [], false, "")])?
+    Disk.writeText(out, MemoryJson.array(trace))?
+    Console.print("engine trace PASS {List.len(trace) - 1} attempts; Judge={judge}")
+    Result.Ok(Unit)
+
+fn walkRandom(tale: Tale, seed: Int, left: Int, judge: Bool, done: List<String>) -> Result<List<String>, String>
+    match left <= 0
+        true -> Result.Ok(List.reverse(done))
+        false -> tryRandom(tale, chooseInput(tale, seed, Int.mod(left, 3) * 8), Dice.child(seed, 5), left, judge, done)
+
+fn chooseInput(tale: Tale, seed: Int, tries: Int) -> Try
+    next = chosen(tale, seed, Dice.roll(seed, List.len(tale.world.found.happenings)))
+    match Bool.or(tries <= 0, Web.may(tale.game, tale.memory, next.line))
+        true -> next
+        false -> chooseInput(tale, Dice.child(seed, 9), tries - 1)
+
+fn tryRandom(tale: Tale, next: Try, seed: Int, left: Int, judge: Bool, done: List<String>) -> Result<List<String>, String>
+    args = String.split(next.line, "\t")
+    event = Result.withDefault(Int.fromString(Text.firstOf(args)), -1)
+    values = List.drop(args, 1)
+    said = Company.may(tale.game.board, tale.memory, event, values)
+    right = match judge
+        false -> said
+        true -> Bool.and(Judge.may(tale.world, next.fact), Bool.and(next.event >= 0, Reader.allIn(onlyThose(next.fact.values, everybody(guestsIn(tale.game)), true), List.concat(tale.names, next.came))))
+    require(said == right, "Judge permission: " + next.line)?
+    memory = Company.happen(tale.game.board, tale.memory, event, values)
+    require(Bool.or(said, memory == tale.memory), "refusal changed memory")?
+    world = match Bool.and(said, judge)
+        true -> Judge.add(tale.world, next.fact)
+        false -> tale.world
+    names = match said
+        true -> List.concat(tale.names, next.came)
+        false -> tale.names
+    difference = match judge
+        false -> ""
+        true -> Hunt.differ(Web.answers(tale.game, memory), rightly(Judge.answers(world), everybody(guestsIn(tale.game)), names))
+    require(difference == "", "Judge answers after " + next.line + ": " + difference)?
+    row = snapshot(tale.game, memory, next.line, event, values, said, Company.whyNot(tale.game.board, tale.memory, event, values))
+    walkRandom(Tale.update(tale, memory = memory, world = world, names = names, told = List.prepend(typed(next.fact), tale.told)), seed, left - 1, judge, List.prepend(row, done))
+
+fn demo(source: String, mode: String, events: String, out: String) -> Result<Unit, String>
+    ! [Console.print, Disk.writeText]
+    game = readyFor(source, mode)?
+    now = Web.start(game)
+    trace = walkEvents(game, now, String.split(events, "\n"), [snapshot(game, now, "initial", -1, [], false, "")])?
+    Disk.writeText(out, MemoryJson.array(trace))?
+    Console.print("engine event file PASS {List.len(trace) - 1} attempts")
+    Result.Ok(Unit)
+
+fn walkEvents(game: Web.Game, now: Company.Now, rows: List<String>, done: List<String>) -> Result<List<String>, String>
+    match rows
+        [] -> Result.Ok(List.reverse(done))
+        [row, ..rest] -> match uncomment(row)
+            "" -> walkEvents(game, now, rest, done)
+            line -> eventLine(game, now, line, Talk.understood(game.board.page, line), rest, done)
+
+fn eventLine(game: Web.Game, now: Company.Now, line: String, call: Result<Talk.Call, String>, rest: List<String>, done: List<String>) -> Result<List<String>, String>
+    match call
+        Result.Err(why) -> Result.Err("event parser: " + line + ": " + why)
+        Result.Ok(c) -> applyEvent(game, now, line, c, rest, done)
+
+fn applyEvent(game: Web.Game, now: Company.Now, line: String, c: Talk.Call, rest: List<String>, done: List<String>) -> Result<List<String>, String>
+    may = Company.may(game.board, now, c.event, c.args)
+    next = Company.happen(game.board, now, c.event, c.args)
+    require(Bool.or(may, next == now), "refusal changed memory")?
+    walkEvents(game, next, rest, List.prepend(snapshot(game, next, line, c.event, c.args, may, Company.whyNot(game.board, now, c.event, c.args)), done))
+
+fn uncomment(row: String) -> String
+    String.trim(Text.firstOf(String.split(" " + row + " ", " -- ")))
+
+fn api(source: String, mode: String, events: String, out: String) -> Result<Unit, String>
+    ! [Console.print, Disk.writeText]
+    game = readyFor(source, mode)?
+    now = Web.start(game)
+    trace = walkApi(game, now, String.split(events, "\n"), [snapshot(game, now, "initial", -1, [], false, "")])?
+    Disk.writeText(out, MemoryJson.array(trace))?
+    Console.print("engine API PASS {List.len(trace) - 1} attempts")
+    Result.Ok(Unit)
+
+fn walkApi(game: Web.Game, now: Company.Now, rows: List<String>, done: List<String>) -> Result<List<String>, String>
+    match rows
+        [] -> Result.Ok(List.reverse(done))
+        ["", ..rest] -> walkApi(game, now, rest, done)
+        [row, ..rest] -> apiRow(game, now, row, String.split(row, "\t"), rest, done)
+
+fn apiRow(game: Web.Game, now: Company.Now, row: String, args: List<String>, rest: List<String>, done: List<String>) -> Result<List<String>, String>
+    event = Result.withDefault(Int.fromString(Text.firstOf(args)), -1)
+    values = List.drop(args, 1)
+    may = Company.may(game.board, now, event, values)
+    next = Company.happen(game.board, now, event, values)
+    require(Bool.or(may, next == now), "refusal changed memory")?
+    walkApi(game, next, rest, List.prepend(snapshot(game, next, row, event, values, may, Company.whyNot(game.board, now, event, values)), done))
+
+record Tale
+    game: Web.Game
+    memory: Company.Now
+    world: Judge.World
+    told: List<String>
+    names: List<String>
+
+record Try
+    event: Int
+    line: String
+    fact: Judge.Fact
+    came: List<String>
+
+fn number(text: String) -> Int
+    ? "Zero when it is not one."
+    Result.withDefault(Int.fromString(text), 0)
+
+fn byName(text: String, guests: List<Grammar.Kind>) -> Result<Reader.Found, String>
+    ? "With everyone who will come known from the start."
+    match guests
+        [] -> Reader.read(text)
+        _ -> Reader.readByName(text, guests)
+
+fn guestsIn(game: Web.Game) -> List<Grammar.Kind>
+    ? "Three names for each kind of those who can meet. Nothing when nobody can."
+    match game.board.views
+        [] -> []
+        views -> threeEach(views, 1)
+
+fn threeEach(views: List<Company.View>, order: Int) -> List<Grammar.Kind>
+    ? "A kind is seen alone once."
+    match views
+        [] -> []
+        [first, ..rest] -> match first.kinds
+            [one] -> List.prepend(Grammar.Kind(name = one, values = ["g{order}1", "g{order}2", "g{order}3"], least = Option.None), threeEach(rest, order + 1))
+            _ -> threeEach(rest, order)
+
+fn chosen(tale: Tale, seed: Int, event: Int) -> Try
+    ? "An event with numbers, texts and a thing filled in."
+    match List.drop(tale.world.found.happenings, event)
+        [] -> Try(event = event, line = "", fact = Judge.Fact(name = "", values = [], thing = "", who = ""), came = [])
+        [first, .._] -> match tale.game.board.views
+            [] -> filled(tale, first, event, thingFor(tale, first, Dice.child(seed, 3)), Dice.child(seed, 4))
+            _ -> amongMany(tale, first, fill(first.event.args, first.values, tale.world.found.draft.book, "", List.len(tale.told), seed), guestsIn(tale.game))
+
+fn thingFor(tale: Tale, one: Reader.Happening, seed: Int) -> String
+    ? "The new one, or one of those made before. Now and then one that is not there."
+    match List.contains(one.values, "@")
+        false -> ""
+        true -> match one.event.name == tale.world.found.draft.book.maker
+            true -> newName(tale.names, Dice.roll(seed, 2))
+            false -> Dice.pick(seed, List.concat(tale.names, ["nobody"]))
+
+fn newName(names: List<String>, coin: Int) -> String
+    ? "The next number, or a name nobody had."
+    match coin
+        0 -> "n{numbered(names) + 1}"
+        _ -> "g{List.len(names)}"
+
+fn numbered(names: List<String>) -> Int
+    ? "How many got no name."
+    match names
+        [] -> 0
+        [first, ..rest] -> match String.startsWith(first, "n")
+            true -> 1 + numbered(rest)
+            false -> numbered(rest)
+
+fn filled(tale: Tale, one: Reader.Happening, event: Int, thing: String, seed: Int) -> Try
+    ? "Both ways of saying it."
+    draft = tale.world.found.draft
+    values = fill(one.event.args, one.values, draft.book, thing, List.len(tale.told), seed)
+    Try(event = event, line = String.join(List.prepend(String.fromInt(event), List.concat(called(thing, one.event.name == draft.book.maker), List.concat(opened(one.values, values), naming(thing, one.event.name == draft.book.maker)))), "\t"), fact = Judge.Fact(name = one.event.name, values = values, thing = thing, who = whoDoes(draft, one)), came = newOnes(thing, one.event.name == draft.book.maker))
+
+fn newOnes(thing: String, makes: Bool) -> List<String>
+    ? "One more thing, or none."
+    match makes
+        true -> [thing]
+        false -> []
+
+fn amongMany(tale: Tale, one: Reader.Happening, values: List<String>, guests: List<Grammar.Kind>) -> Try
+    ? "The same event with everyone in it by name. A name that was there already does not come again."
+    new = newAt(tale.game.board.acts, one.event.name)
+    all = everybody(guests)
+    came = onlyThose(List.take(List.drop(values, new), 1), all, new >= 0)
+    button = String.join(List.prepend(one.event.name, veiled(one.values, all, new)), " ")
+    args = List.concat(onlyThose(without(values, new), all, true), List.concat(opened(one.values, values), came))
+    fact = Judge.Fact(name = one.event.name, values = values, thing = "", who = "")
+    match Bool.and(came != [], Reader.allIn(came, tale.names))
+        true -> Try(event = -1, line = "nobody", fact = fact, came = [])
+        false -> Try(event = 0, line = String.join(List.prepend(String.fromInt(Company.eventAt(tale.game.board.page.buttons, button, 0)), args), "\t"), fact = fact, came = came)
+
+fn newAt(acts: List<Company.Act>, event: String) -> Int
+    ? "Which argument is the new one; -1 when nobody is."
+    match acts
+        [] -> -1
+        [first, ..rest] -> match first.event == event
+            true -> first.new
+            false -> newAt(rest, event)
+
+fn everybody(guests: List<Grammar.Kind>) -> List<String>
+    ? "All their names."
+    match guests
+        [] -> []
+        [first, ..rest] -> List.concat(first.values, everybody(rest))
+
+fn onlyThose(values: List<String>, all: List<String>, so: Bool) -> List<String>
+    ? "Those that are names of somebody."
+    match Bool.and(so, values != [])
+        false -> []
+        true -> match List.contains(all, Text.firstOf(values))
+            true -> List.prepend(Text.firstOf(values), onlyThose(List.drop(values, 1), all, so))
+            false -> onlyThose(List.drop(values, 1), all, so)
+
+fn without(values: List<String>, at: Int) -> List<String>
+    ? "All but this one."
+    match at < 0
+        true -> values
+        false -> List.concat(List.take(values, at), List.drop(values, at + 1))
+
+fn veiled(values: List<String>, all: List<String>, new: Int) -> List<String>
+    ? "The way the buttons are called."
+    match without(values, new)
+        [] -> []
+        [first, ..rest] -> match List.contains(all, first)
+            true -> List.prepend("@", veiled(rest, all, -1))
+            false -> List.prepend(first, veiled(rest, all, -1))
+
+fn whoDoes(draft: Reader.Draft, one: Reader.Happening) -> String
+    ? "Nobody in particular, unless people are apart."
+    match Bool.or(draft.apart == "", one.event.name == draft.sync)
+        true -> ""
+        false -> valueOf(Reader.named(one.event.args, one.values), draft.apart)
+
+fn valueOf(all: List<Tuple<String, String>>, role: String) -> String
+    ? "What this argument is."
+    match all
+        [] -> ""
+        [(name, value), ..rest] -> match name == role
+            true -> value
+            false -> valueOf(rest, role)
+
+fn called(thing: String, makes: Bool) -> List<String>
+    ? "A new thing gets its name from the engine."
+    match Bool.or(thing == "", makes)
+        true -> []
+        false -> [thing]
+
+fn naming(thing: String, makes: Bool) -> List<String>
+    ? "A name that was made up is given last."
+    match Bool.and(makes, Bool.not(String.startsWith(thing, "n")))
+        true -> [thing]
+        false -> []
+
+fn fill(args: List<Grammar.Arg>, values: List<String>, book: Grammar.Book, thing: String, step: Int, seed: Int) -> List<String>
+    ? "Argument by argument. Texts are new every time, or look like an answer."
+    match values
+        [] -> []
+        [first, ..rest] -> match args
+            [] -> []
+            [arg, ..others] -> List.prepend(argumentFor(arg, first, book, thing, step, seed), fill(others, rest, book, thing, step, Dice.child(seed, 1)))
+
+fn argumentFor(arg: Grammar.Arg, value: String, book: Grammar.Book, thing: String, step: Int, seed: Int) -> String
+    ? "A thing, a number, a text or what is on the list."
+    match value == "@"
+        true -> thing
+        false -> match String.startsWith(value, "#")
+            false -> value
+            true -> match Grammar.leastOf(book.kinds, arg.kind)
+                Option.Some(least) -> String.fromInt(least + Dice.roll(seed, 5))
+                Option.None -> match Dice.roll(seed, 5)
+                    0 -> Dice.pick(Dice.child(seed, 2), ["none", "hidden", "yes", "no"])
+                    _ -> "t{step}"
+
+fn opened(marks: List<String>, values: List<String>) -> List<String>
+    ? "Only what was filled in."
+    match marks
+        [] -> []
+        [first, ..rest] -> match String.startsWith(first, "#")
+            true -> List.concat(List.take(values, 1), opened(rest, List.drop(values, 1)))
+            false -> opened(rest, List.drop(values, 1))
+
+fn rightly(right: List<Judge.Heard>, all: List<String>, names: List<String>) -> List<Judge.Heard>
+    ? "What the history says about those who have come."
+    match all
+        [] -> right
+        _ -> aboutThem(right, strangers(all, names))
+
+fn strangers(all: List<String>, names: List<String>) -> List<String>
+    ? "Those who have not come."
+    match all
+        [] -> []
+        [first, ..rest] -> match List.contains(names, first)
+            true -> strangers(rest, names)
+            false -> List.prepend(first, strangers(rest, names))
+
+fn aboutThem(right: List<Judge.Heard>, others: List<String>) -> List<Judge.Heard>
+    ? "Without questions that name a stranger."
+    match right
+        [] -> []
+        [first, ..rest] -> match anyIn("{first.who} {first.label}", others)
+            true -> aboutThem(rest, others)
+            false -> List.prepend(first, aboutThem(rest, others))
+
+fn anyIn(text: String, names: List<String>) -> Bool
+    ? "Does it name one of them?"
+    match names
+        [] -> false
+        [first, ..rest] -> Bool.or(String.contains(text, first), anyIn(text, rest))
+
+fn typed(fact: Judge.Fact) -> String
+    ? "As one would type it."
+    String.join(List.prepend(fact.name, fact.values), " ")
+
+record DemoInput
+    label: String
+    call: Talk.Call
+    event: Grammar.Event
+    fact: Judge.Fact
+    came: List<String>
+
+fn judgedDemo(source: String, mode: String, events: String, out: String) -> Result<Unit, String>
+    ! [Console.print, Disk.writeText]
+    game = readyFor(source, mode)?
+    inputs = demoInputs(game, Web.start(game), String.split(events, "\n"), [])?
+    guests = demoGuests(inputs, emptyGuests(guestsIn(game)))
+    found = byName(source, guests)?
+    tale = Tale(game = game, memory = Web.start(game), world = Judge.world(found, 4), told = [], names = [])
+    require(Hunt.differ(Web.answers(game, tale.memory), rightly(Judge.answers(tale.world), everybody(guests), [])) == "", "Judge initial answers")?
+    trace = judgeInputs(tale, inputs, everybody(guests), [snapshot(game, tale.memory, "initial", -1, [], false, "")])?
+    Disk.writeText(out, MemoryJson.array(trace))?
+    Console.print("engine + independent Judge event file PASS {List.len(trace) - 1} attempts")
+    Result.Ok(Unit)
+
+fn demoInputs(game: Web.Game, now: Company.Now, rows: List<String>, done: List<DemoInput>) -> Result<List<DemoInput>, String>
+    match rows
+        [] -> Result.Ok(List.reverse(done))
+        [row, ..rest] -> match uncomment(row)
+            "" -> demoInputs(game, now, rest, done)
+            line -> demoInput(game, now, line, rest, done)
+
+fn demoInput(game: Web.Game, now: Company.Now, line: String, rest: List<String>, done: List<DemoInput>) -> Result<List<DemoInput>, String>
+    call = Talk.understood(game.board.page, line)?
+    words = wordsOf(String.split(line, " "))
+    match Grammar.eventNamed(game.board.page.book.events, Text.firstOf(words))
+        Option.None -> Result.Err("missing source event: " + line)
+        Option.Some(event) -> demoFill(game, now, line, call, event, List.drop(words, 1), rest, done)
+
+fn demoFill(game: Web.Game, now: Company.Now, line: String, call: Talk.Call, event: Grammar.Event, words: List<String>, rest: List<String>, done: List<DemoInput>) -> Result<List<DemoInput>, String>
+    book = game.board.page.book
+    new = Grammar.madeBy(book.comers, event.name)
+    plain = sentence(book, wanted(event.args, new), unnamed(book, event, words))
+    namedOne = calledHere(book, event, words)
+    name = match namedOne
+        [] -> "n{Company.made(now) + 1}"
+        [first, .._] -> first
+    values = match new < 0
+        true -> plain
+        false -> List.concat(List.take(plain, new), List.prepend(name, List.drop(plain, new)))
+    thing = match game.board.views
+        [] -> demoThing(event.args, values, book.thing)
+        _ -> ""
+    input = DemoInput(label = line, call = call, event = event, fact = Judge.Fact(name = event.name, values = values, thing = thing, who = ""), came = newOnes(name, new >= 0))
+    demoInputs(game, Company.happen(game.board, now, call.event, call.args), rest, List.prepend(input, done))
+
+fn demoThing(args: List<Grammar.Arg>, values: List<String>, kind: String) -> String
+    match args
+        [] -> ""
+        [first, ..rest] -> match first.kind == kind
+            true -> Text.firstOf(values)
+            false -> demoThing(rest, List.drop(values, 1), kind)
+
+fn emptyGuests(guests: List<Grammar.Kind>) -> List<Grammar.Kind>
+    match guests
+        [] -> []
+        [first, ..rest] -> List.prepend(Grammar.Kind.update(first, values = []), emptyGuests(rest))
+
+fn demoGuests(inputs: List<DemoInput>, guests: List<Grammar.Kind>) -> List<Grammar.Kind>
+    match inputs
+        [] -> guests
+        [first, ..rest] -> demoGuests(rest, demoGuestsIn(first.event.args, first.fact.values, guests))
+
+fn demoGuestsIn(args: List<Grammar.Arg>, values: List<String>, guests: List<Grammar.Kind>) -> List<Grammar.Kind>
+    match args
+        [] -> guests
+        [first, ..rest] -> demoGuestsIn(rest, List.drop(values, 1), demoGuest(guests, first.kind, Text.firstOf(values)))
+
+fn demoGuest(guests: List<Grammar.Kind>, kind: String, name: String) -> List<Grammar.Kind>
+    match guests
+        [] -> []
+        [first, ..rest] -> match Bool.and(first.name == kind, Bool.not(List.contains(first.values, name)))
+            true -> List.prepend(Grammar.Kind.update(first, values = List.concat(first.values, [name])), rest)
+            false -> List.prepend(first, demoGuest(rest, kind, name))
+
+fn judgeInputs(tale: Tale, inputs: List<DemoInput>, all: List<String>, done: List<String>) -> Result<List<String>, String>
+    match inputs
+        [] -> Result.Ok(List.reverse(done))
+        [first, ..rest] -> judgeInput(tale, first, rest, all, done)
+
+fn judgeInput(tale: Tale, input: DemoInput, rest: List<DemoInput>, all: List<String>, done: List<String>) -> Result<List<String>, String>
+    fact = Judge.Fact.update(input.fact, who = whoDoes(tale.world.found.draft, Reader.Happening(event = input.event, values = input.fact.values)))
+    present = match tale.game.board.views
+        [] -> true
+        _ -> Bool.and(Reader.allIn(onlyThose(fact.values, all, true), List.concat(tale.names, input.came)), Bool.or(input.came == [], Bool.not(Reader.allIn(input.came, tale.names))))
+    may = Company.may(tale.game.board, tale.memory, input.call.event, input.call.args)
+    require(may == Bool.and(Judge.may(tale.world, fact), present), "Judge permission: " + input.label)?
+    next = Company.happen(tale.game.board, tale.memory, input.call.event, input.call.args)
+    world = match may
+        true -> Judge.add(tale.world, fact)
+        false -> tale.world
+    names = match may
+        true -> List.concat(tale.names, input.came)
+        false -> tale.names
+    difference = Hunt.differ(Web.answers(tale.game, next), rightly(Judge.answers(world), all, names))
+    require(difference == "", "Judge answers after " + input.label + ": " + difference)?
+    row = snapshot(tale.game, next, input.label, input.call.event, input.call.args, may, Company.whyNot(tale.game.board, tale.memory, input.call.event, input.call.args))
+    judgeInputs(Tale.update(tale, memory = next, world = world, names = names), rest, all, List.prepend(row, done))
+fn calledHere(book: Grammar.Book, event: Grammar.Event, words: List<String>) -> List<String>
+    ? "The name of the new one, in its place among the arguments. With a text around nobody could tell."
+    new = Grammar.madeBy(book.comers, event.name)
+    match Bool.and(new >= 0, Bool.and(List.len(words) == List.len(event.args), Bool.not(anyText(book, event.args))))
+        false -> []
+        true -> List.take(List.drop(words, new), 1)
+
+fn anyText(book: Grammar.Book, args: List<Grammar.Arg>) -> Bool
+    ? "Does a text come with it?"
+    match args
+        [] -> false
+        [first, ..rest] -> Bool.or(isText(book, first.kind), anyText(book, rest))
+
+fn unnamed(book: Grammar.Book, event: Grammar.Event, words: List<String>) -> List<String>
+    ? "The other words."
+    match calledHere(book, event, words)
+        [] -> words
+        _ -> List.concat(List.take(words, Grammar.madeBy(book.comers, event.name)), List.drop(words, Grammar.madeBy(book.comers, event.name) + 1))
+
+fn wordsOf(parts: List<String>) -> List<String>
+    ? "Without the empty ones."
+    match parts
+        [] -> []
+        ["", ..rest] -> wordsOf(rest)
+        [first, ..rest] -> List.prepend(first, wordsOf(rest))
+
+fn wanted(args: List<Grammar.Arg>, new: Int) -> List<Grammar.Arg>
+    ? "A new one can have a name or not."
+    match new < 0
+        true -> args
+        false -> List.concat(List.take(args, new), List.drop(args, new + 1))
+
+fn sentence(book: Grammar.Book, args: List<Grammar.Arg>, given: List<String>) -> List<String>
+    ? "A text at the end can have spaces in it."
+    match args
+        [] -> given
+        [last] -> match Bool.and(isText(book, last.kind), List.len(given) > 1)
+            true -> [String.join(given, " ")]
+            false -> given
+        [_, ..rest] -> match given
+            [] -> []
+            [first, ..more] -> List.prepend(first, sentence(book, rest, more))
+
+fn isText(book: Grammar.Book, kind: String) -> Bool
+    ? "Neither a list, nor a number, nor a thing."
+    Bool.and(kind != book.thing, Bool.and(Grammar.kindNamed(book.kinds, kind) == [], Grammar.leastOf(book.kinds, kind) == Option.None))
+

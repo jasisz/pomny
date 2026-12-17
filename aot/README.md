@@ -1,5 +1,82 @@
 # Pomny AOT
 
+Current delivery: [all-example report and measurements](all-report.md).
+
+## General compiler entry
+
+`./pomny aot` accepts an unchanged `.pomny` source and produces both `compiled.av`
+and `compiled.wasm`, plus the source, typed IR, hashes and build logs. It selects
+finite maps or compiled direct-scope functions from the language IR. There are
+no filename-based compiler branches. The 33 examples in this checkout all build,
+including `apart`, recursive words, future queries, numeric/text arguments and
+dynamic identities. The [language inventory](language-coverage.md) describes the
+coverage and the exact engine memory modes used for comparison.
+
+The stronger default-engine memory contract remains incomplete for Checkers,
+Lights, Meadow, Trial and Water: their direct scopes match `Company.fly(source, 0)`.
+They do not reproduce `Web.open`'s automatic near-end landing into another memory
+layout. This is an implementation gap, not an excluded language construct or a
+proof that full AOT support is impossible.
+
+```sh
+rtk proxy perl -e 'alarm 3600; exec @ARGV' ./pomny aot examples/love.pomny \
+  --out build/aot-all/love --aver /path/to/local/aver
+```
+
+The Aver executable must have the Wasm backend. No network is used. Without
+`--exporter`, the compiler runs the build-time exporters with Aver. An offline
+native exporter accelerates repeated builds:
+
+```sh
+rtk proxy perl -e 'alarm 3600; exec @ARGV' python3 aot/export_schema.py
+rtk proxy perl -e 'alarm 3600; exec @ARGV' python3 aot/mapped.py --schema
+rtk proxy perl -e 'alarm 3600; exec @ARGV' python3 aot/make_all_witness.py
+rtk proxy perl -e 'alarm 3600; exec @ARGV' /path/to/aver compile \
+  aver/aotallwitness.av --module-root aver --target rust --name all-witness \
+  -o build/aot-all/witness
+rtk proxy perl -e 'alarm 3600; exec @ARGV' env CARGO_NET_OFFLINE=true RUSTC_WRAPPER= \
+  cargo build --offline --profile iteration --manifest-path build/aot-all/witness/Cargo.toml \
+  --target-dir build/aot-all/exporter/target -j 1
+rtk proxy perl -e 'alarm 3600; exec @ARGV' ./pomny aot examples/water.pomny \
+  --out build/aot-all/water --aver /path/to/aver \
+  --exporter build/aot-all/exporter/target/iteration/all-witness
+```
+
+All deliveries use `load`, `begin`, `may`, `whyNot`, `happen`, `answers`, `render`,
+`stored`, `stat`, `argsEmpty`, and `argPush`. `load` returns immutable metadata;
+`begin` returns a new session. Event IDs are listed in `manifest.json`; arguments
+are `List<String>`. Refusals preserve the state. Generated modules have no host
+imports and require no Pomny parser at runtime.
+
+The mapped lowering also preserves closed-object retirement and apart numeric
+and text coordinates. Direct scopes compile recursive words to least fixed
+points and future questions to reachability over compiled successors. Pair
+memory preserves shared defaults and sparse exceptions in both lowerings.
+
+Reproduce the broad histories and measurements after compiling all sources:
+
+```sh
+rtk proxy perl -e 'alarm 3600; exec @ARGV' /path/to/aver compile aver/aotallengine.av \
+  --module-root aver --target wasm-gc -o build/aot-all/engine
+rtk proxy perl -e 'alarm 3600; exec @ARGV' python3 aot/check_all.py love --measure
+```
+
+Omit the program name to process all examples. The runner compares every prefix
+against the engine, uses the independent history judge for short histories,
+adds longer histories, runs every Wasm at stack limit 250,000, and appends completed
+work to `build/aot-trial/PROGRESS.md`. `--existing` reuses reference traces.
+Measurements use seven fresh processes for cold starts and five warmed event
+rounds, with the same input states/events for AOT and the engine.
+`--measure-only` requires an existing PASS with matching source and Wasm hashes.
+It uses the first legal-play history where available, otherwise the supplied
+event file or first judge history. Both update-only (`happen`) and update-plus-
+answer-rendering timings are recorded, with a result consumer. Argument transfer
+is outside both timed intervals.
+
+The earlier spike commands and reports below remain available for their
+exhaustive tables, symbolic audits and helper proofs. The general entry point
+does not require callers to select one of those historical backends.
+
 The original backend compiles closed, finite Boolean Pomny programs to Aver. Parsing, map derivation,
 future-query evaluation and minimisation run at compile time. The delivered module
 depends only on `AotTables` and `MemoryJson`, and its Wasm has no host imports.
