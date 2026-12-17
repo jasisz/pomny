@@ -623,6 +623,223 @@ class LandingEmitter(Emitter):
         return f'Company.Company(page = {page}, board = {shared}, views = {self.values(views,"Company.View")}, acts = {acts})'
 
 
+def packed7(raw):
+    high=bytearray((len(raw)+6)//7);low=bytearray()
+    for at,value in enumerate(raw):
+        low.append(value&127)
+        if value&128:high[at//7]|=1<<(at%7)
+    return bytes(low+high)
+
+
+def data_literal(raw):
+    named={8:r'\b',12:r'\f',10:r'\n',13:r'\r',9:r'\t',34:r'\"',92:r'\\',123:'{{',125:'}}'}
+    return '"'+''.join(named.get(value,chr(value)) for value in raw)+'"'
+
+
+class LandingBinary:
+    """Intern the expanded flight model into one fixed-width reference graph."""
+    def __init__(self):
+        self.data=bytearray();self.cache={};self.pending=set()
+
+    def u(self,value):
+        assert 0<=value<16777216,value
+        return bytes((value&255,(value>>8)&255,(value>>16)&255))
+
+    def s(self,value):
+        return self.u(value*2 if value>=0 else -value*2-1)
+
+    def b(self,value):return bytes((1 if value else 0,))
+
+    def intern(self,kind,value,make):
+        key=(kind,json.dumps(value,ensure_ascii=False,sort_keys=True,separators=(',',':')))
+        if key in self.cache:return self.cache[key]
+        assert key not in self.pending,'recursive compact value'
+        self.pending.add(key);payload=make();self.pending.remove(key)
+        at=len(self.data);self.data.extend(payload);self.cache[key]=at
+        assert len(self.data)<16777216,'expanded program is larger than compact 24-bit table'
+        return at
+
+    def refs(self,kind,values,one):
+        return self.intern(kind,values,lambda:self.u(len(values))+b''.join(self.u(one(x)) for x in values))
+
+    def string(self,value):
+        return self.intern('string',value,lambda:self.u(len(value.encode()))+value.encode())
+
+    def ints(self,values):
+        return self.intern('ints',values,lambda:self.u(len(values))+b''.join(self.s(x) for x in values))
+
+    def strings(self,values):return self.refs('strings',values,self.string)
+    def int_rows(self,values):return self.refs('intRows',values,self.ints)
+
+    def word(self,value):
+        def make():
+            tag,*a=value;tags={'Is':0,'Known':1,'Not':2,'And':3,'Or':4,'Surely':5,'Maybe':6,'Line':7,'Fix':8}
+            out=bytes((tags[tag],))
+            if tag=='Is':return out+self.s(a[0])+self.s(a[1])
+            if tag=='Known':return out+self.b(a[0])
+            if tag in ('Not','Surely','Maybe'):return out+self.u(self.word(a[0]))
+            if tag in ('And','Or'):return out+self.u(self.word(a[0]))+self.u(self.word(a[1]))
+            if tag=='Line':return out+self.s(a[0])
+            return out+self.s(a[0])+self.u(self.words(a[1]))+self.b(a[2])
+        return self.intern('word',value,make)
+
+    def words(self,values):return self.refs('words',values,self.word)
+
+    def writes(self,values):
+        return self.intern('writes',values,lambda:self.u(len(values))+b''.join(self.s(x['place'])+self.s(x['value']) for x in values))
+
+    def acts(self,values):
+        return self.intern('acts',values,lambda:self.u(len(values))+b''.join(self.s(x['who'])+self.u(self.word(x['needs']))+self.u(self.writes(x['writes'])) for x in values))
+
+    def questions(self,values):
+        return self.intern('questions',values,lambda:self.u(len(values))+b''.join(self.s(x['who'])+self.u(self.word(x['word'])) for x in values))
+
+    def parts(self,values):
+        tags={'Sum':0,'Number':1,'Given':2}
+        return self.intern('parts',values,lambda:self.u(len(values))+b''.join(bytes((tags[x['what'][0]],))+self.s(x['what'][1])+self.s(x['times']) for x in values))
+
+    def said(self,value):
+        def make():
+            tag,*a=value;tags={'Word':0,'Count':1,'Check':2,'All':3,'Any':4,'Carried':5};out=bytes((tags[tag],))
+            if tag=='Word':return out+self.u(self.string(a[0]))
+            if tag=='Count':return out+self.u(self.parts(a[0]))+self.s(a[1])
+            if tag=='Check':return out+self.u(self.string(a[0]))+self.u(self.parts(a[1]))+self.s(a[2])
+            if tag in ('All','Any'):return out+self.u(self.saids(a[0]))
+            return out+self.s(a[0])+self.b(a[1])
+        return self.intern('said',value,make)
+
+    def saids(self,values):return self.refs('saids',values,self.said)
+    def said_rows(self,values):return self.refs('saidRows',values,self.saids)
+
+    def options(self,values):
+        def make():
+            out=bytearray(self.u(len(values)))
+            for value in values:
+                out.extend(self.b(value is not None))
+                if value is not None:out.extend(self.s(value))
+            return bytes(out)
+        return self.intern('options',values,make)
+
+    def button(self,value):
+        return self.intern('button',value,lambda:b''.join([
+            self.u(self.string(value['name'])),self.u(self.string(value['who'])),self.u(self.string(value['needs'])),
+            self.u(self.strings(value['words'])),self.u(self.strings(value['limits'])),self.u(self.options(value['least'])),
+            self.u(self.strings(value['counts'])),self.b(value['named'])]))
+
+    def buttons(self,values):return self.refs('buttons',values,self.button)
+
+    def one_asked(self,value):
+        return self.intern('asked',value,lambda:b''.join([
+            self.u(self.string(value['who'])),self.u(self.string(value['text'])),self.s(value['side']),
+            self.u(self.saids(value['answers'])),self.u(self.ints(value['ahead'])),self.b(value['closes']),
+            self.b(value['about']),self.b(value['hides'])]))
+
+    def asked(self,values):return self.refs('askedList',values,self.one_asked)
+
+    def gains(self,values):
+        return self.intern('gains',values,lambda:self.u(len(values))+b''.join(self.s(x['sum'])+self.u(self.string(x['weight']))+self.u(self.saids(x['amounts'])) for x in values))
+
+    def pairs(self,values):
+        return self.intern('pairs',values,lambda:self.u(len(values))+b''.join(self.s(x[0])+self.s(x[1]) for x in values))
+
+    def move(self,value):
+        return self.intern('move',value,lambda:b''.join([
+            self.s(value['side']),self.u(self.said_rows(value['limits'])),self.u(self.gains(value['gains'])),
+            self.u(self.ints(value['resets'])),self.b(value['makes']),self.b(value['about']),self.u(self.pairs(value['carries']))]))
+
+    def moves(self,values):return self.refs('moves',values,self.move)
+
+    def flags(self,values):
+        return self.intern('flags',values,lambda:self.u(len(values))+b''.join(self.s(x['sum'])+self.s(x['side']) for x in values))
+
+    def kinds(self,values):
+        return self.intern('kinds',values,lambda:self.u(len(values))+b''.join(self.u(self.string(x['name']))+self.u(self.strings(x['values']))+self.s(-1 if x['least'] is None else x['least']) for x in values))
+
+    def comers(self,values):
+        return self.intern('comers',values,lambda:self.u(len(values))+b''.join(self.u(self.string(x['kind']))+self.u(self.string(x['maker']))+self.s(x['place']) for x in values))
+
+    def page(self,value):
+        def make():
+            maker=value['comers'][0]['maker'] if value['comers'] else ''
+            return b''.join([
+                self.s(value['programPeople']),self.s(value['places']),self.u(self.acts(value['acts'])),self.u(self.questions(value['selectors'])),
+                self.u(self.buttons(value['buttons'])),self.u(self.asked(value['asked'])),self.u(self.moves(value['moves'])),
+                self.u(self.strings(value['people'])),self.u(self.int_rows(value['aheads'])),self.b(value['apart']),
+                self.u(self.ints(value['own'])),self.u(self.ints(value['early'])),self.s(value['sums']),self.u(self.flags(value['flags'])),
+                self.u(self.kinds(value['kinds'])),self.u(self.string(value['thing'])),self.u(self.string(maker)),
+                self.u(self.comers(value['comers'])),self.u(self.ints(value['caps']))])
+        return self.intern('page',value,make)
+
+    def company_acts(self,values):
+        return self.intern('companyActs',values,lambda:self.u(len(values))+b''.join(self.u(self.string(x['event']))+self.u(self.strings(x['values']))+self.s(x['new']) for x in values))
+
+    def company(self,model):
+        main=self.page(model.get('page',model['shared']));shared=self.page(model['shared'])
+        view_data=b''.join(self.u(self.strings(x['kinds']))+self.u(self.page(x['page']))+self.u(self.ints(x['own'])) for x in model['views'])
+        payload=self.u(main)+self.u(shared)+self.u(len(model['views']))+view_data+self.u(self.company_acts(model['acts']))
+        at=len(self.data);self.data.extend(payload);return at
+
+
+def compiled_landing_machine(source):
+    """Give a landed Machine one dense transition table built exactly once.
+
+    This transformation is applied only to the copied AOT runtime module.  The
+    oracle engine remains untouched.  Flight/Find/Machine.landing still derive
+    the same spots and migrate the same memory; `finished` merely indexes those
+    already-derived steps so later events do not interpret a per-spot list.
+    """
+    source=source.replace('''    endings: Map<Int, List<String>>
+''','''    endings: Map<Int, List<String>>
+    compiledEventCount: Int
+    compiledSteps: Vector<Option<Step>>
+''',1)
+    old='''    world = World(page = Program.lean(page), moves = moves, spots = Vector.fromList([Spot.update(plain, answers = rawTexts(plain.answers, keeps, inAnswers(plain.answers, keeps, upTo(List.len(keeps), []), []), []))]), gone = Vector.fromList([goneIn(none().world, 0)]), dead = Vector.fromList([false]), endings = {})'''
+    new='''    ready = Spot.update(plain, answers = rawTexts(plain.answers, keeps, inAnswers(plain.answers, keeps, upTo(List.len(keeps), []), []), []))
+    readySpots = [ready]
+    eventCount = List.len(page.buttons)
+    world = World(page = Program.lean(page), moves = moves, spots = Vector.fromList(readySpots), gone = Vector.fromList([goneIn(none().world, 0)]), dead = Vector.fromList([false]), endings = {}, compiledEventCount = eventCount, compiledSteps = compileSteps(readySpots, eventCount))'''
+    assert old in source
+    source=source.replace(old,new,1)
+    old='''    world = World(page = lean, moves = moves, spots = at, dead = lost, gone = Vector.fromList(goneAt(pairs, lost, size, 0, [])), endings = MemorySituations.cache(page.asked, endings(spots, 0, [])))'''
+    new='''    eventCount = List.len(lean.buttons)
+    world = World(page = lean, moves = moves, spots = at, dead = lost, gone = Vector.fromList(goneAt(pairs, lost, size, 0, [])), endings = MemorySituations.cache(page.asked, endings(spots, 0, [])), compiledEventCount = eventCount, compiledSteps = compileSteps(spots, eventCount))'''
+    assert old in source
+    source=source.replace(old,new,1)
+    marker='''fn stepsAt(spots: Vector<Spot>, at: Int) -> List<Step>
+'''
+    compiled='''fn compileSteps(spots: List<Spot>, eventCount: Int) -> Vector<Option<Step>>
+    ? "A compact dense transition index, constructed once when landing finishes."
+    Vector.fromList(List.reverse(compileStepSpots(spots, eventCount, [])))
+
+fn compileStepSpots(spots: List<Spot>, eventCount: Int, done: List<Option<Step>>) -> List<Option<Step>>
+    match spots
+        [] -> done
+        [first, ..rest] -> compileStepRow(rest, first.steps, eventCount, 0, done)
+
+fn compileStepRow(rest: List<Spot>, steps: List<Step>, eventCount: Int, event: Int, done: List<Option<Step>>) -> List<Option<Step>>
+    match event >= eventCount
+        true -> compileStepSpots(rest, eventCount, done)
+        false -> compileStepRow(rest, steps, eventCount, event + 1, List.prepend(stepAt(steps, event), done))
+
+fn compiledStep(world: World, at: Int, event: Int) -> Option<Step>
+    match Bool.or(at < 0, Bool.or(at >= Vector.len(world.spots), Bool.or(event < 0, event >= world.compiledEventCount)))
+        true -> Option.None
+        false -> Option.withDefault(Vector.get(world.compiledSteps, at * world.compiledEventCount + event), Option.None)
+
+'''
+    assert marker in source
+    source=source.replace(marker,compiled+marker,1)
+    replacements={
+        'stepAt(stepsAt(world.spots, first), event)':'compiledStep(world, first, event)',
+        'stepAt(stepsAt(machine.world.spots, at), event)':'compiledStep(machine.world, at, event)',
+    }
+    for old,new in replacements.items():
+        assert old in source
+        source=source.replace(old,new)
+    assert 'stepAt(stepsAt(' not in source
+    return source
+
+
 def copy_runtime_modules(out, roots):
     modules={}
     for path in (ROOT/'aver').glob('*.av'):
@@ -637,18 +854,21 @@ def copy_runtime_modules(out, roots):
         # in this repository and are resolved by Aver itself.
         if path is None:continue
         copied.add(module);source=path.read_text()
+        if module=='Machine':source=compiled_landing_machine(source)
         match=re.search(r'\bdepends\s*\[([^]]*)\]',source,re.S)
         if match:todo.extend(re.findall(r'\b[A-Z]\w*\b',match[1]))
-        shutil.copyfile(path,out/path.name)
+        (out/path.name).write_text(source)
     return sorted(copied)
 
 
 def build(model, out):
-    emit=LandingEmitter();company=emit.company(model)
+    binary=LandingBinary();root=binary.company(model);raw=bytes(binary.data);encoded=packed7(raw)
+    binding='landingProgram: Bytes.Bytes = String.toUtf8('+data_literal(encoded)+')\n\n'
+    company=f'AotLandingData.company(AotBytes.Table(data = landingProgram, size = {len(raw)}), {root})'
     header='''module Compiled
-    intent = "Expanded program constants using Web.open's shared flight landing runtime."
+    intent = "Byte-backed expanded program using Web.open's shared flight landing runtime."
     exposes [load, begin, may, whyNot, happen, answers, render, stored, pairs, stat, argsEmpty, argPush]
-    depends [AotData, AotScopeMemory, Apart, Company, Flight, Grammar, Lives, Machine, Program, Room]
+    depends [AotBytes, AotData, AotLandingData, AotScopeMemory, Apart, Bytes, Company, Flight, Grammar, Lives, Machine, Program, Room]
     effects []
 
 record State
@@ -696,11 +916,14 @@ fn argPush(value: String, rest: List<String>) -> List<String>
 
 '''.replace('COMPANY',company)
     out.mkdir(parents=True,exist_ok=True)
-    (out/'compiled.av').write_text(header+''.join(emit.code))
-    copied=copy_runtime_modules(out,['AotData','AotScopeMemory','Apart','Company','Flight','Grammar','Lives','Machine','Program','Room'])
+    (out/'compiled.av').write_text(header+binding)
+    copied=copy_runtime_modules(out,['AotBytes','AotData','AotLandingData','AotScopeMemory','Apart','Bytes','Company','Flight','Grammar','Lives','Machine','Program','Room'])
     (out/'manifest.json').write_text(json.dumps({'mode':'scoped','events':[b['name'] for b in model['buttons']],
         'companySha256':hashlib.sha256((ROOT/'aver/company.av').read_bytes()).hexdigest(),
         'landing':'Flight.landed/Find.from/Machine.landing near=40','answers':'cached after begin/happen',
+        'landedExecution':'dense state-by-event step table constructed once by Machine.finished',
+        'compactProgram':{'rawBytes':len(raw),'encodedBytes':len(encoded),'rootOffset':root,
+                          'encoding':'fixed-width 24-bit interned graph; low seven bits plus packed high-bit plane'},
         'runtimeModules':copied,
         'scopes':[{'kinds':[],'facts':model['shared']['places']}] + [{'kinds':v['kinds'],'facts':v['page']['places']} for v in model['views']]},indent=2)+'\n')
 

@@ -97,7 +97,97 @@ def plan(machine,at,step,saids,solve):
     return lines
 
 
+def compact_plan(machine,at,step,emit,solve,unsigned,signed):
+    """Encode the same proved equations as data instead of unrolled code."""
+    world=machine['world'];page=world['page'];move=world['moves'][step['event']]
+    old=machine['lines'][at];new=machine['lines'][step['target']]
+    before=bounds_at(machine,at);after=bounds_at(machine,step['target'])
+    for bounds,size in [(before,len(old)),(after,len(new))]:
+        if any(s<0 or s>=size or b['threshold']<0 or b['threshold']>=size or b['threshold'] in bounds for s,b in bounds.items()):
+            raise ValueError('relative default chain')
+    formulas=[]
+    for line in new:
+        terms=solve(pull(line,at,step,machine),old)
+        denominator=lcm(*(c.denominator for _,c in terms)) if terms else 1
+        encoded_terms=[]
+        for slot,coefficient in terms:
+            bound=before.get(slot)
+            encoded_terms.append((slot,int(coefficient*denominator),bound))
+        raw=cells(line);gains=[]
+        for gain in step['adds']:
+            times=raw.get((gain['sum'],move['side']),0)
+            if times:
+                said=int(emit.constant('Program.Said',gain['amount']))
+                gains.append((times,said))
+        cap=-1
+        if len(line)==1 and line[0]['part']==0 and line[0]['times']==1:
+            sum_id=line[0]['sum']
+            if sum_id<len(page['caps']):cap=page['caps'][sum_id]
+        formulas.append((denominator,encoded_terms,gains,cap))
+    out=bytearray(unsigned(len(formulas)))
+    for denominator,terms,gains,cap in formulas:
+        out.extend(unsigned(denominator));out.extend(unsigned(len(terms)))
+        for slot,coefficient,bound in terms:
+            out.extend(unsigned(slot));out.extend(signed(coefficient))
+            out.extend(unsigned(0 if bound is None else bound['threshold']+1))
+            if bound is not None:out.extend(signed(bound['ceiling']))
+        out.extend(unsigned(len(gains)))
+        for times,said in gains:
+            out.extend(signed(times));out.extend(unsigned(said))
+        out.extend(signed(cap))
+    for slot in range(len(formulas)):
+        bound=after.get(slot)
+        out.extend(unsigned(0 if bound is None else bound['threshold']+1))
+        if bound is not None:out.extend(signed(bound['ceiling']))
+    return bytes(out)
+
+
+def compact_numeric(emit,machine,unsigned,signed,little24):
+    layout_ids={};layouts={};solutions={}
+    for layout in machine['lines']:
+        key=tuple(tuple((c['sum'],c['part'],c['times']) for c in line) for line in layout)
+        layout_ids[id(layout)]=layouts.setdefault(key,len(layouts))
+    def solve(wanted,layout):
+        key=(layout_ids[id(layout)],tuple(sorted(wanted.items())))
+        if key not in solutions:solutions[key]=coefficients(wanted,layout)
+        return solutions[key]
+    if all(not layout for layout in machine['lines']):
+        return ({'numericOffsets':b'','numericPlans':b''},
+                {'transitions':sum(len(s['steps']) for s in machine['world']['spots']),'uniqueFunctions':0,'uniquePlans':0,'fallbacks':0,'directEmpty':True},-1)
+    events=len(machine['world']['moves']);spots=machine['world']['spots']
+    offsets=bytearray(len(spots)*events*3);plans=bytearray();known={}
+    count=0;fallbacks=0
+    for at,spot in enumerate(spots):
+        for step in spot['steps']:
+            count+=1
+            try:payload=compact_plan(machine,at,step,emit,solve,unsigned,signed)
+            except ValueError:
+                fallbacks+=1;continue
+            offset=known.get(payload)
+            if offset is None:
+                offset=len(plans);known[payload]=offset;plans.extend(payload)
+            cell=(at*events+step['event'])*3
+            offsets[cell:cell+3]=little24(offset+1)
+    direct_empty=fallbacks==0 and set(known)=={b'\0'}
+    if direct_empty:
+        offsets=bytearray();plans=bytearray();default=-1
+    elif fallbacks==0 and len(known)==1:
+        # A uniform machine needs neither per-transition dispatch nor a dense
+        # offset table.  Decode its one plan directly.
+        offsets=bytearray();default=next(iter(known.values()))+1
+    else:default=0
+    return ({'numericOffsets':bytes(offsets),'numericPlans':bytes(plans)},
+            {'transitions':count,'uniqueFunctions':0,'uniquePlans':len(known),'fallbacks':fallbacks,'directEmpty':direct_empty},default)
+
+
 def emit_updates(emit):
+    if hasattr(emit,'numeric_audits'):
+        body='{}' if emit.numeric_audits and all(x['directEmpty'] for x in emit.numeric_audits) else 'machineTableAfter(machine, step, at, numbers, move, args)'
+        emit.fn('compiledAfter','machine: Machine_Machine, step: Machine_Step, at: Int, numbers: Map<Int, Int>, move: Program_Move, args: List<String>','Map<Int, Int>',
+                body)
+        return {'transitions':sum(x['transitions'] for x in emit.numeric_audits),
+                'uniqueFunctions':0,'uniquePlans':sum(x['uniquePlans'] for x in emit.numeric_audits),
+                'fallbacks':sum(x['fallbacks'] for x in emit.numeric_audits)}
     pool={};count=0;fallbacks=0;machine_calls=[]
     signature='machine: Machine_Machine, step: Machine_Step, at: Int, numbers: Map<Int, Int>, move: Program_Move, args: List<String>'
     fallback='machine_afterGeneric(machine, step, at, numbers, move, args)'

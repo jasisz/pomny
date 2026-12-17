@@ -1,0 +1,95 @@
+module AotBytes
+    intent = "Compact generated tables backed by seven-bit-safe UTF-8 data segments."
+    exposes [Table, Read, get, u16, u24, var, signed, bit, text]
+    depends [Bytes]
+    effects []
+
+record Table
+    data: Bytes.Bytes
+    size: Int
+
+record Read
+    value: Int
+    next: Int
+
+fn get(table: Table, index: Int) -> Int
+    ? "Recover one raw octet from low seven-bit bytes and their packed high bits."
+    match Bool.or(index < 0, index >= table.size)
+        true -> 0
+        false -> low(table, index) + high(table, index) * 128
+
+fn low(table: Table, index: Int) -> Int
+    Option.withDefault(Bytes.get(table.data, index), 0)
+
+fn high(table: Table, index: Int) -> Int
+    packed = Option.withDefault(Bytes.get(table.data, table.size + quotient(index, 7)), 0)
+    Int.mod(quotient(packed, mask(Int.mod(index, 7))), 2)
+
+fn quotient(value: Int, by: Int) -> Int
+    Result.withDefault(Int.div(value, by), 0)
+
+fn mask(position: Int) -> Int
+    match position
+        0 -> 1
+        1 -> 2
+        2 -> 4
+        3 -> 8
+        4 -> 16
+        5 -> 32
+        6 -> 64
+        _ -> 128
+
+fn u16(table: Table, at: Int) -> Int
+    get(table, at) + get(table, at + 1) * 256
+
+fn u24(table: Table, at: Int) -> Int
+    get(table, at) + get(table, at + 1) * 256 + get(table, at + 2) * 65536
+
+fn var(table: Table, at: Int) -> Read
+    varFrom(table, at, 0, 1)
+
+fn varFrom(table: Table, at: Int, value: Int, place: Int) -> Read
+    octet = get(table, at)
+    next = value + Int.mod(octet, 128) * place
+    match octet < 128
+        true -> Read(value = next, next = at + 1)
+        false -> varFrom(table, at + 1, next, place * 128)
+
+fn signed(table: Table, at: Int) -> Read
+    read = var(table, at)
+    match Int.mod(read.value, 2)
+        0 -> Read(value = quotient(read.value, 2), next = read.next)
+        _ -> Read(value = 0 - quotient(read.value + 1, 2), next = read.next)
+
+fn bit(table: Table, index: Int) -> Bool
+    Int.mod(quotient(get(table, quotient(index, 8)), mask(Int.mod(index, 8))), 2) == 1
+
+verify bit
+    bit(Table(data = Bytes.fromList([0, 1]), size = 1), 7) => true
+
+fn text(table: Table, at: Int) -> String
+    ? "A length-prefixed UTF-8 string embedded in a compact table."
+    size = u24(table, at)
+    bytes = Result.withDefault(Bytes.fromList(octets(table, at + 3, size, [])), String.toUtf8(""))
+    Result.withDefault(String.fromUtf8(bytes), "")
+
+fn octets(table: Table, at: Int, left: Int, done: List<Int>) -> List<Int>
+    match left <= 0
+        true -> List.reverse(done)
+        false -> octets(table, at + 1, left - 1, List.prepend(get(table, at), done))
+
+verify get
+    get(Table(data = Bytes.fromList([0, 127, 0, 127, 12]), size = 4), 0) => 0
+    get(Table(data = Bytes.fromList([0, 127, 0, 127, 12]), size = 4), 1) => 127
+    get(Table(data = Bytes.fromList([0, 127, 0, 127, 12]), size = 4), 2) => 128
+    get(Table(data = Bytes.fromList([0, 127, 0, 127, 12]), size = 4), 3) => 255
+    get(Table(data = Bytes.fromList([0, 127, 0, 127, 12]), size = 4), 4) => 0
+
+verify u24
+    u24(Table(data = Bytes.fromList([1, 2, 3, 0]), size = 3), 0) => 197121
+
+verify signed
+    signed(Table(data = Bytes.fromList([0, 1, 2, 3, 0]), size = 4), 0).value => 0
+    signed(Table(data = Bytes.fromList([0, 1, 2, 3, 0]), size = 4), 1).value => -1
+    signed(Table(data = Bytes.fromList([0, 1, 2, 3, 0]), size = 4), 2).value => 1
+    signed(Table(data = Bytes.fromList([0, 1, 2, 3, 0]), size = 4), 3).value => -2
