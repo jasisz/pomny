@@ -47,21 +47,25 @@ the exported program and finite derivation budget; no example name is consulted.
 All six `Program.Said` variants (`Word`, `Count`, `Check`, `All`, `Any`,
 `Carried`) and all three numeric `Thing`
 variants (`Sum`, `Number`, `Given`) have mapped lowerings. `Lives.Word`'s nine
-constructors are covered by mapped derivation and/or compiled direct predicates.
+constructors are covered by mapped derivation and/or the compiled shared landing
+runtime.
 
 Main's own restrictions still apply. In particular it rejects recursive cycles
 through negation, recursion with `new`/`apart`, future questions with `apart`,
 three dynamic participants in one event/question, and unsupported aggregate or
 numeric comparisons. These are front-end errors, not AOT-only feature exclusions.
-The direct path additionally defers apart/closed-object execution and future
-queries with numeric guards to finite derivation, up to 200,000 situations per
-part. Derivation can fail at that resource limit; future search can also be
-exponential. The compiler reports both finite and direct diagnostics when neither
-path can produce an artifact.
+The finite backend derives up to 200,000 situations per part. If that resource
+bound is exceeded, the landing backend embeds the reader-expanded program and
+uses the compiled shared engine semantics instead of deriving the complete map.
+Future search can still be exponential, as it is in the default engine. The
+compiler reports the finite and landing diagnostics if resource exhaustion keeps
+both paths from producing an artifact; this delivery has no AOT-only language
+exclusion among the constructs accepted by main.
 
-Mapped retained memory is compared with `Company.open(source, 200000)`. Direct
-retained memory is compared with `Company.fly(source, 0)`, as in the earlier AOT
-stages. This does **not** assert physical equality to `Web.open`'s automatic
-near-end landing at 40 situations. Landing selects a different memory layout;
-the direct delivery retains the flight layout. That boundary must remain visible
-when assessing the stronger request for identical default-engine kept memory.
+Mapped retained memory is compared with the default selection's equivalent
+`Company.open(source, 200000)` path. Landing retained memory is compared with
+`Company.fly(source, 40)`, including the exact `Flight.landed` / `Find.from` /
+`Machine.landing` transition and `Room.overAloft` retirement behavior used by
+`Web.open`. Thus both backends compare answers, refusals and physical logical
+memory against the default engine, not merely an observationally equivalent
+flight state.

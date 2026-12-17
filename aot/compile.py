@@ -52,20 +52,10 @@ def compile_source(source, out, aver, exporter=None, mode='auto', wasm=True):
         elif mode=='auto':
             # Use the same event-sensitive budget as Web's public opening policy.
             n=len(flight['buttons']);limit=6000 if n<=20 else max(500,120000//n)
-            pages=[flight['shared']]+[v['page'] for v in flight['views']]
-            # Recursive graphs are compiled directly; enumerating their fact
-            # assignments buys nothing and can make build time exponential.
-            def recursive(w, stack=(), lines=()):
-                if not isinstance(w,list) or not w:return False
-                if w[0]=='Fix':return recursive(['Line',w[1]],(),w[2])
-                if w[0]=='Line':return w[1] in stack or recursive(lines[w[1]],(*stack,w[1]),lines)
-                return any(recursive(x,stack,lines) for x in w[1:] if isinstance(x,list))
-            cyclic=any(recursive(a['needs']) for p in pages for a in p['acts']) or any(recursive(q['word']) for p in pages for q in p['selectors'])
-            if not cyclic:
-                try:model=export('map',limit)
-                except ValueError as e:
-                    map_error=str(e)
-                    if 'too many for this version' not in map_error:raise
+            try:model=export('map',limit)
+            except ValueError as e:
+                map_error=str(e)
+                if 'too many for this version' not in map_error:raise
         if model is not None:
             map_build(model,stage);selected='mapped';ir=stage/'map.json'
         else:
@@ -86,14 +76,14 @@ def compile_source(source, out, aver, exporter=None, mode='auto', wasm=True):
         meta=json.loads((stage/'manifest.json').read_text())
         meta.update(sourceSha256=hashlib.sha256(source.read_bytes()).hexdigest(),
                     irSha256=hashlib.sha256(ir.read_bytes()).hexdigest(),
-                    reference='Company.open(source, 200000)' if selected=='mapped' else 'Company.fly(source, 0)',
+                    reference='Web.open(source)',
                     selection={'flightDiagnostic':flight_error,'mapDiagnostic':map_error})
         inputs=sorted((ROOT/'aot').glob('*.py'))+sorted((ROOT/'aver').glob('*.av'))
         digest=hashlib.sha256()
         for path in inputs:
             digest.update(str(path.relative_to(ROOT)).encode()+b'\0'+path.read_bytes()+b'\0')
         meta['compilerInputsSha256']=digest.hexdigest()
-        meta['defaultEngineMemory']='same finite map' if selected=='mapped' else 'automatic landing is not reproduced; reference uses fly(source, 0)'
+        meta['defaultEngineMemory']='exact Web.open state, including automatic landing'
         if wasm:
             run([aver,'compile',str(stage/'compiled.av'),'--module-root',str(stage),'--target','wasm-gc','-o',str(stage)],stage/'wasm.log')
             meta['wasmBytes']=(stage/'compiled.wasm').stat().st_size
@@ -116,8 +106,6 @@ def main():
     try:
         meta=compile_source(a.source,a.out,a.aver,a.exporter,a.mode,not a.aver_only)
         print(f'AOT {meta["mode"]}: {a.out}/compiled.av'+(' + compiled.wasm' if not a.aver_only else ''))
-        if meta['mode']=='scoped':
-            print('Memory reference: Company.fly(source, 0); Web.open automatic landing is not reproduced.')
     except (ValueError, AssertionError, OSError, RecursionError, subprocess.TimeoutExpired) as e:
         print('AOT refused: '+str(e),file=sys.stderr);return 1
     return 0

@@ -487,24 +487,221 @@ class Emitter:
         self.dispatch('scopeOver','board: Scope, m: Mind, asker: String','Bool','board.id',[f's{i}Over(m, asker)' for i in range(len(scopes))],'false')
 
 
+class LandingEmitter(Emitter):
+    """Rebuild expanded runtime values, then use the engine's landing path.
+
+    Reader/Program construction remains a build-time concern.  The delivered
+    value starts at Company/Room/Flight, so Find.from and Machine.landing are
+    exactly the same implementation as Web.open's flight fallback.
+    """
+    def __init__(self):
+        super().__init__()
+        self.data = {}
+        self.indexes = 0
+
+    def cached(self, kind, value, make):
+        key=(kind,json.dumps(value,ensure_ascii=False,sort_keys=True,separators=(',',':')))
+        if key in self.data:
+            return self.data[key]+'()'
+        name='landingData'+str(len(self.data));self.data[key]=name
+        self.fn(name,'',kind,make())
+        return name+'()'
+
+    def values(self, values, typ):
+        return self.constant_list(list(values),typ)
+
+    def strings(self, values):
+        return self.values([lit(x) for x in values],'String')
+
+    def ints(self, values):
+        return self.values([str(x) for x in values],'Int')
+
+    def options(self, values):
+        return self.values(['Option.None' if x is None else f'Option.Some({x})' for x in values],'Option<Int>')
+
+    def word_value(self, value):
+        def make():
+            tag,*a=value
+            if tag=='Is': return f'Lives.Word.Is({a[0]}, {a[1]})'
+            if tag=='Known': return f'Lives.Word.Known({boolean(a[0])})'
+            if tag=='Not': return f'Lives.Word.Not({self.word_value(a[0])})'
+            if tag in ('And','Or'): return f'Lives.Word.{tag}({self.word_value(a[0])}, {self.word_value(a[1])})'
+            if tag in ('Surely','Maybe'): return f'Lives.Word.{tag}({self.word_value(a[0])})'
+            if tag=='Line': return f'Lives.Word.Line({a[0]})'
+            if tag=='Fix':
+                lines=self.values([self.word_value(x) for x in a[1]],'Lives.Word')
+                return f'Lives.Word.Fix({a[0]}, Vector.fromList({lines}), {boolean(a[2])})'
+            raise ValueError('unknown Lives.Word '+tag)
+        return self.cached('Lives.Word',value,make)
+
+    def thing(self, value):
+        return f'Program.Thing.{value[0]}({value[1]})'
+
+    def part(self, value):
+        return f'Program.Part(what = {self.thing(value["what"])}, times = {value["times"]})'
+
+    def said(self, value):
+        def make():
+            tag,*a=value
+            if tag=='Word': return f'Program.Said.Word({lit(a[0])})'
+            if tag=='Count': return f'Program.Said.Count({self.values([self.part(x) for x in a[0]],"Program.Part")}, {a[1]})'
+            if tag=='Check': return f'Program.Said.Check({lit(a[0])}, {self.values([self.part(x) for x in a[1]],"Program.Part")}, {a[2]})'
+            if tag in ('All','Any'): return f'Program.Said.{tag}({self.values([self.said(x) for x in a[0]],"Program.Said")})'
+            if tag=='Carried': return f'Program.Said.Carried({a[0]}, {boolean(a[1])})'
+            raise ValueError('unknown Program.Said '+tag)
+        return self.cached('Program.Said',value,make)
+
+    def button(self, value):
+        return self.cached('Program.Button',value,lambda:
+            f'Program.Button(name = {lit(value["name"])}, who = {lit(value["who"])}, needs = {lit(value["needs"])}, words = {self.strings(value["words"])}, limits = {self.strings(value["limits"])}, least = {self.options(value["least"])}, counts = {self.strings(value["counts"])}, named = {boolean(value["named"])})')
+
+    def asked(self, value):
+        return self.cached('Program.Asked',value,lambda:
+            f'Program.Asked(who = {lit(value["who"])}, text = {lit(value["text"])}, side = {value["side"]}, answers = {self.values([self.said(x) for x in value["answers"]],"Program.Said")}, ahead = {self.ints(value["ahead"])}, closes = {boolean(value["closes"])}, about = {boolean(value["about"])}, hides = {boolean(value["hides"])})')
+
+    def move(self, value):
+        def make():
+            limits=self.values([self.values([self.said(x) for x in row],'Program.Said') for row in value['limits']],'List<Program.Said>')
+            gains=self.values([f'Program.Gain(sum = {g["sum"]}, weight = {lit(g["weight"])}, amounts = {self.values([self.said(x) for x in g["amounts"]],"Program.Said")})' for g in value['gains']],'Program.Gain')
+            carries=self.values([f'({x[0]}, {x[1]})' for x in value['carries']],'Tuple<Int, Int>')
+            return f'Program.Move(side = {value["side"]}, limits = {limits}, gains = {gains}, resets = {self.ints(value["resets"])}, makes = {boolean(value["makes"])}, about = {boolean(value["about"])}, carries = {carries})'
+        return self.cached('Program.Move',value,make)
+
+    def act(self, value):
+        who='Lives.Who.Together' if value['who']==0 else f'Lives.Who.Person({value["who"]-1})'
+        writes=self.values([f'Apart.Write(place = {x["place"]}, value = {x["value"]})' for x in value['writes']],'Apart.Write')
+        return f'Lives.Act(who = {who}, needs = {self.word_value(value["needs"])}, writes = {writes})'
+
+    def question(self, value):
+        who='Lives.Who.Together' if value['who']==0 else f'Lives.Who.Person({value["who"]-1})'
+        return f'Lives.Question(who = {who}, word = {self.word_value(value["word"])})'
+
+    def kind(self, value):
+        least='Option.None' if value['least'] is None else f'Option.Some({value["least"]})'
+        return f'Grammar.Kind(name = {lit(value["name"])}, values = {self.strings(value["values"])}, least = {least})'
+
+    def comer(self, value):
+        return f'Grammar.Comer(kind = {lit(value["kind"])}, maker = {lit(value["maker"])}, place = {value["place"]})'
+
+    def page(self, value):
+        def make():
+            acts=self.values([self.act(x) for x in value['acts']],'Lives.Act')
+            questions=self.values([self.question(x) for x in value['selectors']],'Lives.Question')
+            program=f'Lives.Program(people = {value["programPeople"]}, places = {value["places"]}, acts = {acts}, asked = {questions})'
+            buttons=self.values([self.button(x) for x in value['buttons']],'Program.Button')
+            asked=self.values([self.asked(x) for x in value['asked']],'Program.Asked')
+            moves=self.values([self.move(x) for x in value['moves']],'Program.Move')
+            flags=self.values([f'Program.Flag(sum = {x["sum"]}, side = {x["side"]})' for x in value['flags']],'Program.Flag')
+            kinds=self.values([self.kind(x) for x in value['kinds']],'Grammar.Kind')
+            comers=self.values([self.comer(x) for x in value['comers']],'Grammar.Comer')
+            maker=value['comers'][0]['maker'] if value['comers'] else ''
+            book=f'Grammar.Book(kinds = {kinds}, events = [], words = [], endings = [], people = [], thing = {lit(value["thing"])}, maker = {lit(maker)}, comers = {comers}, everyone = false, circular = [], pool = [])'
+            places='Program.Places(at = [], names = [], lines = [], pool = Lives.Word.Known(false))'
+            aheads=self.values([self.ints(x) for x in value['aheads']],'List<Int>')
+            return f'Program.Page(program = {program}, buttons = {buttons}, asked = {asked}, moves = {moves}, people = {self.strings(value["people"])}, aheads = {aheads}, apart = {boolean(value["apart"])}, own = {self.ints(value["own"])}, early = {self.ints(value["early"])}, sums = {value["sums"]}, flags = {flags}, book = {book}, places = {places}, carried = [], added = [], caps = Vector.fromList({self.ints(value["caps"])}) )'
+        return self.cached('Program.Page',value,make)
+
+    def room(self, page):
+        return f'Room.Room.Aloft(Flight.Flight(page = {self.page(page)}, near = 40))'
+
+    def index(self, buttons):
+        name='landingIndex'+str(self.indexes);self.indexes+=1
+        lines=['    m0: Map<String, Int> = {}']
+        for at,button in enumerate(buttons):
+            lines.append(f'    m{at+1} = Map.set(m{at}, {lit(button["name"])}, {at})')
+        lines.append(f'    m{len(buttons)}')
+        self.fn(name,'','Map<String, Int>',lines)
+        return name+'()'
+
+    def company(self, model):
+        shared=self.room(model['shared'])
+        views=[]
+        for value in model['views']:
+            views.append(f'Company.View(kinds = {self.strings(value["kinds"])}, board = {self.room(value["page"])}, at = {self.index(value["page"]["buttons"])}, dead = [], goneMe = [], goneYou = [], own = {self.ints(value["own"])})')
+        acts=self.values([f'Company.Act(event = {lit(x["event"])}, values = {self.strings(x["values"])}, new = {x["new"]})' for x in model['acts']],'Company.Act')
+        page=self.page(model.get('page',model['shared']))
+        return f'Company.Company(page = {page}, board = {shared}, views = {self.values(views,"Company.View")}, acts = {acts})'
+
+
+def copy_runtime_modules(out, roots):
+    modules={}
+    for path in (ROOT/'aver').glob('*.av'):
+        match=re.search(r'^module (\w+)',path.read_text(),re.M)
+        if match:modules[match[1]]=path
+    todo=list(roots);copied=set()
+    while todo:
+        module=todo.pop()
+        if module in copied:continue
+        path=modules.get(module)
+        # Standard-library modules (Bytes, List, Map, ...) have no source file
+        # in this repository and are resolved by Aver itself.
+        if path is None:continue
+        copied.add(module);source=path.read_text()
+        match=re.search(r'\bdepends\s*\[([^]]*)\]',source,re.S)
+        if match:todo.extend(re.findall(r'\b[A-Z]\w*\b',match[1]))
+        shutil.copyfile(path,out/path.name)
+    return sorted(copied)
+
+
 def build(model, out):
-    emit=Emitter()
-    for i,p in enumerate([model['shared']]+[v['page'] for v in model['views']]):
-        emit.scope(p,i,[] if i==0 else model['views'][i-1]['own'])
-    emit.metadata(model)
+    emit=LandingEmitter();company=emit.company(model)
     header='''module Compiled
-    intent = "Generated scoped flight functions with shared pair defaults and sparse exceptions."
-    exposes [Company, Now, load, begin, may, whyNot, happen, answers, render, stored, pairs, stat, argsEmpty, argPush]
-    depends [AotStore, AotTables, Numeric, MemoryJson]
+    intent = "Expanded program constants using Web.open's shared flight landing runtime."
+    exposes [load, begin, may, whyNot, happen, answers, render, stored, pairs, stat, argsEmpty, argPush]
+    depends [AotData, AotScopeMemory, Apart, Company, Flight, Grammar, Lives, Machine, Program, Room]
     effects []
 
-'''
+record State
+    now: Company.Now
+    seen: List<Machine.Seen>
+
+fn cached(tables: Company.Company, now: Company.Now) -> State
+    State(now = now, seen = Company.answers(tables, now))
+
+fn load() -> Company.Company
+    COMPANY
+
+fn begin(tables: Company.Company) -> State
+    cached(tables, Company.begin(tables))
+
+fn may(tables: Company.Company, state: State, event: Int, args: List<String>) -> Bool
+    Company.may(tables, state.now, event, args)
+
+fn whyNot(tables: Company.Company, state: State, event: Int, args: List<String>) -> String
+    Company.whyNot(tables, state.now, event, args)
+
+fn happen(tables: Company.Company, state: State, event: Int, args: List<String>) -> State
+    cached(tables, Company.happen(tables, state.now, event, args))
+
+fn answers(tables: Company.Company, state: State) -> List<Machine.Seen>
+    state.seen
+
+fn render(tables: Company.Company, state: State) -> String
+    AotData.seen(state.seen)
+
+fn stored(state: State) -> String
+    AotScopeMemory.stored(state.now)
+
+fn pairs(tables: Company.Company, state: State) -> Int
+    Company.pairs(state.now)
+
+fn stat(state: State) -> Int
+    List.len(state.now.people) + List.len(Room.things(state.now.memory))
+
+fn argsEmpty() -> List<String>
+    []
+
+fn argPush(value: String, rest: List<String>) -> List<String>
+    List.prepend(value, rest)
+
+'''.replace('COMPANY',company)
     out.mkdir(parents=True,exist_ok=True)
-    (out/'compiled.av').write_text(header+runtime()+''.join(emit.code)+(ROOT/'aot/scoped_snapshot.av').read_text())
-    for name in ['aotstore.av','aottables.av','numeric.av','memoryjson.av']:
-        shutil.copyfile(ROOT/'aver'/name,out/name)
+    (out/'compiled.av').write_text(header+''.join(emit.code))
+    copied=copy_runtime_modules(out,['AotData','AotScopeMemory','Apart','Company','Flight','Grammar','Lives','Machine','Program','Room'])
     (out/'manifest.json').write_text(json.dumps({'mode':'scoped','events':[b['name'] for b in model['buttons']],
         'companySha256':hashlib.sha256((ROOT/'aver/company.av').read_bytes()).hexdigest(),
+        'landing':'Flight.landed/Find.from/Machine.landing near=40','answers':'cached after begin/happen',
+        'runtimeModules':copied,
         'scopes':[{'kinds':[],'facts':model['shared']['places']}] + [{'kinds':v['kinds'],'facts':v['page']['places']} for v in model['views']]},indent=2)+'\n')
 
 

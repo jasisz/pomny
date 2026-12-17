@@ -1,18 +1,77 @@
 module AotScopeMemory
-    intent = "Read-only normalized physical flight stores for differential validation."
+    intent = "Exact flight/landing stores for differential validation."
     exposes [stored]
-    depends [AotStore, Company, Flight, MemoryJson, Room]
+    depends [AotStore, Apart, Company, Flight, Lives, Machine, MemoryJson, Room]
     effects []
 
 fn mindJson(m: Room.Mind) -> String
     match m
-        Room.Mind.Up(Flight.Place.Far(world, _, memory)) -> MemoryJson.array([AotStore.entries(facts(world.common, 0, {})), AotStore.entries(memory.numbers), stringArray(memory.texts)])
-        _ -> "null"
+        Room.Mind.Up(Flight.Place.Far(world, _, memory)) -> MemoryJson.object([("form", "\"far\""), ("world", worldJson(world)), ("memory", memoryJson(memory))])
+        Room.Mind.Up(Flight.Place.Near(world, _, memory)) -> MemoryJson.object([("form", "\"near\""), ("world", worldJson(world)), ("memory", memoryJson(memory))])
+        Room.Mind.Up(Flight.Place.Stuck(why)) -> MemoryJson.object([("form", "\"stuck\""), ("why", MemoryJson.quote(why))])
+        Room.Mind.Known(memory) -> MemoryJson.object([("form", "\"known\""), ("memory", memoriesJson(memory))])
 
-fn facts(common: List<List<Int>>, at: Int, done: Map<Int, Int>) -> Map<Int, Int>
-    match common
-        [[first, ..rest]] -> facts([rest], at + 1, AotStore.fact(done, at, first))
-        _ -> done
+fn worldJson(world: Lives.World) -> String
+    MemoryJson.object([("common", intLists(world.common)), ("lives", historiesJson(world.lives))])
+
+fn intLists(all: List<List<Int>>) -> String
+    MemoryJson.array(intListItems(all, []))
+
+fn intListItems(all: List<List<Int>>, done: List<String>) -> List<String>
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> intListItems(rest, List.prepend(intList(first), done))
+
+fn intList(all: List<Int>) -> String
+    MemoryJson.array(intItems(all, []))
+
+fn intItems(all: List<Int>, done: List<String>) -> List<String>
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> intItems(rest, List.prepend(String.fromInt(first), done))
+
+fn historiesJson(all: List<List<List<Apart.Write>>>) -> String
+    MemoryJson.array(historiesItems(all, []))
+
+fn historiesItems(all: List<List<List<Apart.Write>>>, done: List<String>) -> List<String>
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> historiesItems(rest, List.prepend(historyJson(first), done))
+
+fn historyJson(all: List<List<Apart.Write>>) -> String
+    MemoryJson.array(historyItems(all, []))
+
+fn historyItems(all: List<List<Apart.Write>>, done: List<String>) -> List<String>
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> historyItems(rest, List.prepend(writesJson(first), done))
+
+fn writesJson(all: List<Apart.Write>) -> String
+    MemoryJson.array(writeItems(all, []))
+
+fn writeItems(all: List<Apart.Write>, done: List<String>) -> List<String>
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> writeItems(rest, List.prepend(MemoryJson.array([String.fromInt(first.place), String.fromInt(first.value)]), done))
+
+fn memoryJson(memory: Machine.Memory) -> String
+    MemoryJson.object([("at", String.fromInt(memory.at)), ("numbers", AotStore.entries(memory.numbers)), ("texts", stringArray(memory.texts)), ("things", thingsJson(memory.things)), ("made", String.fromInt(memory.made))])
+
+fn memoriesJson(all: List<Machine.Memory>) -> String
+    MemoryJson.array(memoriesItems(all, []))
+
+fn memoriesItems(all: List<Machine.Memory>, done: List<String>) -> List<String>
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> memoriesItems(rest, List.prepend(memoryJson(first), done))
+
+fn thingsJson(all: List<Machine.One>) -> String
+    MemoryJson.array(thingsItems(all, []))
+
+fn thingsItems(all: List<Machine.One>, done: List<String>) -> List<String>
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> thingsItems(rest, List.prepend(MemoryJson.object([("name", MemoryJson.quote(first.name)), ("at", String.fromInt(first.at)), ("numbers", AotStore.entries(first.numbers)), ("texts", stringArray(first.texts))]), done))
 
 fn stored(now: Company.Now) -> String
     MemoryJson.object([("memory", mindJson(now.memory)), ("cells", MemoryJson.array(cellsJson(now.cells, []))), ("people", MemoryJson.array(peopleJson(now.people, []))), ("made", String.fromInt(now.made)), ("tally", MemoryJson.array(tallyJson(Map.entries(now.tally), []))), ("defaults", MemoryJson.array(defaultsJson(Map.entries(now.defaults), []))), ("finished", MemoryJson.array(finishedJson(Map.keys(now.finished), []))), ("closed", MemoryJson.array(closedJson(Map.entries(now.closed), [])))])

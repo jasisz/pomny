@@ -13,7 +13,7 @@ fn main() -> Result<Unit, String>
     ! [Args.get, Console.print, Disk.readText, Disk.writeText]
     match Args.get()
         ["map", source, out, limit] -> Disk.writeText(out, AotMapExport.exported(Company.open(Disk.readText(source)?, number(limit))?))
-        ["flight", source, out] -> Disk.writeText(out, AotScopeExport.exported(Company.fly(Disk.readText(source)?, 0)?))
+        ["flight", source, out] -> Disk.writeText(out, AotScopeExport.exported(Company.fly(Disk.readText(source)?, 40)?))
         ["random", source, mode, out, seed, steps] -> random(Disk.readText(source)?, mode, out, number(seed), number(steps), true)
         ["history", source, mode, out, seed, steps] -> random(Disk.readText(source)?, mode, out, number(seed), number(steps), false)
         ["events", source, mode, events, out] -> demo(Disk.readText(source)?, mode, Disk.readText(events)?, out)
@@ -22,9 +22,7 @@ fn main() -> Result<Unit, String>
         _ -> Result.Err("all-witness map|flight|random|events ...")
 
 fn readyFor(source: String, mode: String) -> Result<Web.Game, String>
-    game = match mode
-        "mapped" -> Web.openUpTo(source, 200000)
-        _ -> Web.flying(source, 0)
+    game = Web.open(source)
     match game.why
         "" -> Result.Ok(game)
         why -> Result.Err(why)

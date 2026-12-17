@@ -6,17 +6,18 @@ Current delivery: [all-example report and measurements](all-report.md).
 
 `./pomny aot` accepts an unchanged `.pomny` source and produces both `compiled.av`
 and `compiled.wasm`, plus the source, typed IR, hashes and build logs. It selects
-finite maps or compiled direct-scope functions from the language IR. There are
+finite maps or a source-expanded landing runtime from the language IR. There are
 no filename-based compiler branches. The 33 examples in this checkout all build,
 including `apart`, recursive words, future queries, numeric/text arguments and
 dynamic identities. The [language inventory](language-coverage.md) describes the
 coverage and the exact engine memory modes used for comparison.
 
-The stronger default-engine memory contract remains incomplete for Checkers,
-Lights, Meadow, Trial and Water: their direct scopes match `Company.fly(source, 0)`.
-They do not reproduce `Web.open`'s automatic near-end landing into another memory
-layout. This is an implementation gap, not an excluded language construct or a
-proof that full AOT support is impossible.
+Checkers, Lights, Meadow, Trial and Water use the same compiled `Company` / `Flight`
+/ `Find` / `Machine.landing` path as default `Web.open`, with near distance 40.
+Their numeric and text slots migrate at the same transition, and
+`Room.overAloft` retires Company views and pair defaults identically. The other
+28 examples use finite maps. Both paths are checked against exact default-engine
+answers, refusals and retained logical memory.
 
 ```sh
 rtk proxy perl -e 'alarm 3600; exec @ARGV' ./pomny aot examples/love.pomny \
@@ -49,9 +50,12 @@ are `List<String>`. Refusals preserve the state. Generated modules have no host
 imports and require no Pomny parser at runtime.
 
 The mapped lowering also preserves closed-object retirement and apart numeric
-and text coordinates. Direct scopes compile recursive words to least fixed
-points and future questions to reachability over compiled successors. Pair
-memory preserves shared defaults and sparse exceptions in both lowerings.
+and text coordinates. The landing lowering embeds the expanded immutable program
+and uses the shared engine implementations of recursive fixed points, future
+reachability, landing and retirement; it ships no source parser. Pair memory
+preserves shared defaults and sparse exceptions in both lowerings. Scoped states
+cache ordered answers after `begin` and `happen`, so repeated public answer calls
+do not rerun fixed-point or future-query evaluation.
 
 Reproduce the broad histories and measurements after compiling all sources:
 

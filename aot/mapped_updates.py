@@ -116,18 +116,27 @@ def emit_updates(emit):
             machine_calls.append('{}')
             count+=sum(len(s['steps']) for s in machine['world']['spots'])
             continue
-        rows=[]
+        row_calls=[];all_calls=[];machine_fallbacks=0
         for at,spot in enumerate(machine['world']['spots']):
             calls={}
             for step in spot['steps']:
                 try:body=plan(machine,at,step,emit.saids,solve)
                 except ValueError:
-                    fallbacks+=1;continue
+                    fallbacks+=1;machine_fallbacks+=1;continue
                 key='\n'.join(body)
                 if key not in pool:
                     name='numericUpdate'+str(len(pool));pool[key]=name
                     emit.fn(name,'numbers: Map<Int, Int>, args: List<String>','Map<Int, Int>',body)
-                calls[step['event']]=pool[key]+'(numbers, args)';count+=1
+                call=pool[key]+'(numbers, args)'
+                calls[step['event']]=call;all_calls.append(call);count+=1
+            row_calls.append(calls)
+        # A machine whose every transition has the same proved coordinate
+        # update needs no situation/event dispatch.  Rows is the large case:
+        # 35,842 transitions all have one body.
+        if machine_fallbacks==0 and all_calls and len(set(all_calls))==1:
+            machine_calls.append(all_calls[0]);continue
+        rows=[]
+        for at,calls in enumerate(row_calls):
             name=f'updateMachine{mid}At{at}'
             emit.fn(name,signature,'Map<Int, Int>',[
                 '    match step.event',*[f'        {e} -> {v}' for e,v in sorted(calls.items())],f'        _ -> {fallback}'])
