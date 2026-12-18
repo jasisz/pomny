@@ -1,0 +1,106 @@
+module AotCompiler
+    intent = "The complete Pomny AOT compiler: select a finite representation and emit its Aver module without another language runtime."
+    exposes [main]
+    depends [AotLandingEncode, AotMapExport, AotMappedEncode, AotScopeExport, Company, MemoryJson, Program]
+    effects [Args.get, Console.print, Disk.makeDir, Disk.readText, Disk.writeText]
+
+type Selected
+    Mapped(Company.Company)
+    Scoped(Company.Company)
+
+fn main() -> Result<Unit, String>
+    ! [Args.get, Console.print, Disk.makeDir, Disk.readText, Disk.writeText]
+    match Args.get()
+        [sourcePath, out, mode] -> compile(sourcePath, out, mode)
+        _ -> Result.Err("aot-compiler SOURCE OUT MODE")
+
+fn compile(sourcePath: String, out: String, mode: String) -> Result<Unit, String>
+    ! [Console.print, Disk.makeDir, Disk.readText, Disk.writeText]
+    source = Disk.readText(sourcePath)?
+    Disk.makeDir(out)?
+    selected = select(source, mode)?
+    Disk.writeText(out + "/source.pomny", source)?
+    match selected
+        Selected.Mapped(company) -> emitMapped(sourcePath, out, company)
+        Selected.Scoped(company) -> emitScoped(sourcePath, out, company)
+
+fn select(source: String, mode: String) -> Result<Selected, String>
+    match mode
+        "mapped" -> selectedMapped(Company.open(source, 200000))
+        "scoped" -> selectedScoped(Company.fly(source, 40))
+        "auto" -> automatic(source, Company.fly(source, 40))
+        _ -> Result.Err("unknown AOT mode " + mode)
+
+fn selectedMapped(value: Result<Company.Company, String>) -> Result<Selected, String>
+    match value
+        Result.Ok(company) -> Result.Ok(Selected.Mapped(company))
+        Result.Err(why) -> Result.Err(why)
+
+fn selectedScoped(value: Result<Company.Company, String>) -> Result<Selected, String>
+    match value
+        Result.Ok(company) -> Result.Ok(Selected.Scoped(company))
+        Result.Err(why) -> Result.Err(why)
+
+fn automatic(source: String, flight: Result<Company.Company, String>) -> Result<Selected, String>
+    match flight
+        Result.Err(_) -> selectedMapped(Company.open(source, 200000))
+        Result.Ok(expanded) -> automaticMap(source, expanded, Company.open(source, automaticLimit(List.len(expanded.page.buttons))))
+
+fn automaticMap(source: String, expanded: Company.Company, mapped: Result<Company.Company, String>) -> Result<Selected, String>
+    match mapped
+        Result.Ok(company) -> Result.Ok(Selected.Mapped(company))
+        Result.Err(_) -> Result.Ok(Selected.Scoped(expanded))
+
+fn automaticLimit(events: Int) -> Int
+    match events <= 20
+        true -> 6000
+        false -> Int.max(500, Result.withDefault(Int.div(120000, events), 500))
+
+fn emitMapped(sourcePath: String, out: String, company: Company.Company) -> Result<Unit, String>
+    ! [Console.print, Disk.readText, Disk.writeText]
+    built = AotMappedEncode.build(company)?
+    Disk.writeText(out + "/compiled.av", built.source)?
+    Disk.writeText(out + "/ir.json", AotMapExport.exported(company))?
+    Disk.writeText(out + "/manifest.json", mappedManifest(company, built))?
+    copy(mappedRuntime(), out)?
+    Console.print("AOT mapped: " + out + "/compiled.av")
+    Result.Ok(Unit)
+
+fn emitScoped(sourcePath: String, out: String, company: Company.Company) -> Result<Unit, String>
+    ! [Console.print, Disk.readText, Disk.writeText]
+    built = AotLandingEncode.build(company)
+    Disk.writeText(out + "/compiled.av", built.source)?
+    Disk.writeText(out + "/ir.json", AotScopeExport.exported(company))?
+    Disk.writeText(out + "/manifest.json", scopedManifest(company, built))?
+    copy(scopedRuntime(), out)?
+    Console.print("AOT scoped: " + out + "/compiled.av")
+    Result.Ok(Unit)
+
+fn eventNames(values: List<Program.Button>, done: List<String>) -> List<String>
+    match values
+        [] -> List.reverse(done)
+        [first, ..rest] -> eventNames(rest, List.prepend(MemoryJson.quote(first.name), done))
+
+fn mappedManifest(company: Company.Company, built: AotMappedEncode.Output) -> String
+    MemoryJson.object([("mode", "\"mapped\""), ("events", MemoryJson.array(eventNames(company.page.buttons, []))), ("expressions", String.fromInt(built.expressions)), ("compiler", "\"Aver\""), ("hashing", "\"not available in Aver standard Disk/String capabilities\"")]) + "\n"
+
+fn scopedManifest(company: Company.Company, built: AotLandingEncode.Output) -> String
+    compact = MemoryJson.object([("rawBytes", String.fromInt(built.rawBytes)), ("encodedBytes", String.fromInt(built.encodedBytes)), ("rootOffset", String.fromInt(built.root))])
+    MemoryJson.object([("mode", "\"scoped\""), ("events", MemoryJson.array(eventNames(company.page.buttons, []))), ("compactProgram", compact), ("compiler", "\"Aver\""), ("hashing", "\"not available in Aver standard Disk/String capabilities\"")]) + "\n"
+
+fn mappedRuntime() -> List<String>
+    ["aotbytes.av", "aotmappedruntime.av", "aotstore.av", "aottables.av", "memoryjson.av", "numeric.av"]
+
+fn scopedRuntime() -> List<String>
+    ["alone.av", "aotbytes.av", "aotdata.av", "aotlandingdata.av", "aotscopememory.av", "aotstore.av", "aottables.av", "apart.av", "beside.av", "board.av", "company.av", "cover.av", "crowd.av", "empty.av", "find.av", "flight.av", "forget.av", "glue.av", "grammar.av", "joins.av", "lives.av", "machine.av", "mark.av", "meetings.av", "memoryjson.av", "memorysituations.av", "mix.av", "numeric.av", "pairs.av", "parts.av", "pasts.av", "program.av", "reader.av", "relative.av", "room.av", "rows.av", "short.av", "split.av", "surely.av", "tales.av", "text.av", "whole.av", "worth.av"]
+
+fn copy(files: List<String>, out: String) -> Result<Unit, String>
+    ! [Disk.readText, Disk.writeText]
+    match files
+        [] -> Result.Ok(Unit)
+        [first, ..rest] -> copyOne(first, rest, out)
+
+fn copyOne(first: String, rest: List<String>, out: String) -> Result<Unit, String>
+    ! [Disk.readText, Disk.writeText]
+    Disk.writeText(out + "/" + first, Disk.readText("aver/" + first)?)?
+    copy(rest, out)

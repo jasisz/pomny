@@ -1,0 +1,50 @@
+#!/bin/sh
+# Thin orchestration only. Plans and comparisons are implemented in Aver;
+# JavaScript only transports calls across the Wasm host ABI.
+set -eu
+
+root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+aver=${AVER:-/Users/szymon.tezewski/PycharmProjects/lumen-rs/target/release/aver}
+jsc=${JSC:-/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc}
+base=${AOT_CHECK_BASE:-$root/build/aot-aver-checks}
+histories=${AOT_HISTORIES:-32}
+long_histories=${AOT_LONG_HISTORIES:-8}
+long_steps=${AOT_LONG_STEPS:-100}
+witness=${AOT_WITNESS:-}
+validator=${AOT_VALIDATOR:-}
+
+limited() {
+    perl -e 'alarm 3600; exec @ARGV' "$@"
+}
+
+mkdir -p "$base"
+if [ "$#" -gt 0 ]; then
+    sources=
+    for name in "$@"; do sources="$sources $root/examples/$name.pomny"; done
+else
+    sources="$root"/examples/*.pomny
+fi
+
+for source in $sources; do
+    name=${source##*/}
+    name=${name%.pomny}
+    out=$base/$name
+    event_path=${source%.pomny}.events
+    if [ ! -f "$event_path" ]; then event_path=-; fi
+    mkdir -p "$out"
+    limited "$root/pomny" aot "$source" --out "$out" --aver "$aver"
+    if [ -n "$witness" ]; then
+        limited "$witness" plan-suite "$source" "$event_path" "$out/suite.plan" "$histories" "$long_histories" "$long_steps"
+    else
+        limited "$aver" run "$root/aver/aotallwitness.av" --module-root "$root/aver" -- \
+            plan-suite "$source" "$event_path" "$out/suite.plan" "$histories" "$long_histories" "$long_steps"
+    fi
+    limited "$jsc" --maxPerThreadStackUsage=250000 "$root/web/wasm-loader.js" -- \
+        trace "$out/compiled.wasm" "$out/suite.plan" >"$out/loader.tsv"
+    if [ -n "$validator" ]; then
+        limited "$validator" check "$source" "$out/suite.plan" "$out/loader.tsv"
+    else
+        limited "$aver" run "$root/aver/aotvalidate.av" --module-root "$root/aver" -- \
+            check "$source" "$out/suite.plan" "$out/loader.tsv"
+    fi
+done

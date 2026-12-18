@@ -29,12 +29,25 @@ part of the per-session logical memory comparison.
 ## Compiler
 
 `./pomny aot SOURCE --out DIRECTORY --aver LOCAL_AVER` is the general entry point.
-It uses the main reader and lowering at build time, selects a backend using the
-IR and finite derivation budget, and emits `compiled.av`, `compiled.wasm`, source,
-IR, hashes and logs. There are no example-name branches. `--exporter` accepts the
-offline native exporter for faster builds; it is optional. Historical spike
-scripts remain for their old reports, but callers no longer need to choose among
-them.
+It invokes `aver run aver/aotcompiler.av` to read and lower the source, select a
+backend from the IR and finite derivation budget, export the schema, pack tables,
+and emit an Aver package. It then invokes the same executable's `aver compile`
+Wasm backend. There is no Python process, import, native exporter, generated
+helper, or example-name branch on the compiler path.
+
+`aver/aotmappedencode.av` implements constant/function interning, exact rational
+numeric plans, predicates, table construction, seven-bit Bytes packing and Aver
+source emission. `aver/aotlandingencode.av` implements graph interning,
+fixed-width references, fixed-point definitions, fast-word vectors, Company
+routes and the same Bytes transport for expanded landing programs.
+`aver/aotmapexport.av` and `aver/aotscopeexport.av` serialize the typed IR.
+Invariant mapped execution and serialization live in the real checked
+`aver/aotmappedruntime.av` module. Generated modules depend on it and pass
+program-specific predicate/value callbacks through the public boundary; no
+runtime source is pasted into `compiled.av`, and no `.txt` file holds Aver
+code. The checked-in
+`AotAllWitness`, `AotScopeWitness` and specialized witnesses are Aver modules and
+compile directly without a Python source-generation step.
 
 Mapped expressions become functions; no `Program.Said` AST or source parser is
 delivered in that backend. Numeric updates become compact plans proved
@@ -69,6 +82,91 @@ landed machine, it creates one dense state-by-event step vector. `Machine.may`
 and `Machine.happenAllowed` then read that vector instead of searching a spot's
 step list. No per-program copy of Company, Flight, Machine or Lives is generated.
 Both backends keep Company's shared-default pair representation.
+
+### Aver migration and exact-byte proof
+
+Before removing the previous generator, its complete output was saved under
+`build/aot-python-oracle/`. The public `./pomny aot` path then rebuilt every one
+of the 33 examples into `build/aot-aver-equivalence/`. For every example:
+
+* `compiled.av` is byte-identical to the Python oracle;
+* `compiled.wasm` is byte-identical to the Python oracle;
+* `ir.json` is byte-identical to the Python oracle; and
+* `source.pomny` is byte-identical to the unchanged example.
+
+The automatic Aver selector chose the same five scoped programs (Checkers,
+Lights, Meadow, Trial and Water) and 28 mapped programs. The sequential public
+build and comparison took 545.32 seconds. That byte gate was run before the
+deliberate shared-runtime extraction changed module structure. Post-extraction,
+`aot/check-builds` rebuilds every program and `AotArtifacts` compares source,
+IR, and loader-transported Wasm bytes in Aver.
+
+After this gate, the Python emitters and generators were deleted:
+`compile.py`, `compile_scoped.py`, `mapped.py`, `mapped_updates.py`, `scoped.py`,
+`scoped_cases.py`, `symbolic.py`, `export_schema.py`, `make_all_witness.py`, and
+`make_scope_witness.py`, together with obsolete wrappers that invoked them.
+All remaining Python tools and specialized JavaScript validators were then
+ported or replaced by Aver programs and removed. The working tree has zero
+`.py` files and exactly one `.js`: `web/wasm-loader.js`, a thin cross-host
+ABI/byte/timing transport with no Pomny expected behavior.
+
+Aver's standard `Disk`, `String` and `Bytes` capabilities do not expose SHA-256.
+The smallest working Aver compiler writes the artifacts and records that metadata
+gap in `manifest.json`; exact validation compares transported bytes directly.
+Hashing does not affect the byte-identical generated source, IR, or Wasm, and
+Python was not reintroduced to fill the gap.
+
+End-to-end wall time, including Wasm compilation, is:
+
+| Example | Python baseline | Aver compiler | Aver / Python |
+|---|---:|---:|---:|
+| Marriage (small) | 5.67 s | 3.13 s | 0.55x |
+| Tic-tac-toe (large) | 91.62 s | 119.26 s | 1.30x |
+
+### Aver-only repository inventory
+
+The removed compiler files are `compile.py`, `compile_scoped.py`, `mapped.py`,
+`mapped_updates.py`, `scoped.py`, `scoped_cases.py`, `symbolic.py`,
+`export_schema.py`, `make_all_witness.py`, and `make_scope_witness.py`. The
+remaining Python validators, reproducers, measurement/report tools, stories,
+symbolic test, proof wrapper and browser-fixture builder were also removed.
+All eight AOT validator/history/profiler JavaScript files and all eight Web
+checker JavaScript files were removed. The hand-written Lean proof,
+`scoped_snapshot.av` fragment and the three `.txt` mapped-runtime templates were
+removed as well. The exhaustive old-file-to-Aver-command map is in
+`aot/README.md`.
+
+The added checked modules are `AotCompiler`, `AotMappedEncode`,
+`AotLandingEncode`, `AotMappedRuntime`, `AotValidate`, `AotArtifacts`,
+`AotMeasure`, `WebChecks`, and `WebFixture`. The added extensionless shell entry
+points are `check-all`, `check-exhaustive`, `check-builds`, `compare-builds`, `measure-all`,
+`report-measurements`, and `repo-audit`. `web/wasm-loader.js` is the only added
+JavaScript and the only JavaScript file in the effective tree.
+
+`aot/repo-audit` enumerates `git ls-files --cached --others`, excludes paths
+deleted in this uncommitted worktree, and lets Aver enforce policy and count the
+effective files:
+
+| Extension | Files |
+|---|---:|
+| none | 9 |
+| `.av` | 90 |
+| `.js` | 1 |
+| `.py` | 0 |
+| `.txt` | 0 |
+| `.gitignore` | 1 |
+| `.md` | 8 |
+| `.pomny` | 57 |
+| `.events` | 27 |
+| `.api` | 1 |
+| `.svg` | 3 |
+| `.toml` | 1 |
+| `.nojekyll` | 1 |
+| `.html` | 2 |
+| `.sh` | 1 |
+
+That is 202 files. The browser page’s application script remains inline in
+`web/page.html`, as requested; it is not a second loader or checker file.
 
 ## Shared landed-runtime performance
 
@@ -133,10 +231,10 @@ and compiled predicates.
 
 | Example | Raw table/graph | Wasm before | Wasm after | Cold ms before / after |
 |---|---:|---:|---:|---:|
-| tictactoe | 357,883 | 2,662,150 | 550,337 | 36.138 / 29.316 |
-| snake | 346,133 | 4,585,081 | 900,535 | 75.676 / 33.333 |
-| rows | 174,685 | 2,958,175 | 366,956 | 32.572 / 18.242 |
-| checkers | 170,910 | 1,452,134 | 604,799 | 173.980 / 179.749 |
+| tictactoe | 357,883 | 2,662,150 | 551,169 | 36.138 / 25.886 |
+| snake | 346,133 | 4,585,081 | 901,401 | 75.676 / 31.394 |
+| rows | 174,685 | 2,958,175 | 367,641 | 32.572 / 17.798 |
+| checkers | 170,910 | 1,452,134 | 604,799 | 173.980 / 177.867 |
 
 Rows' final object sections are 141,817 bytes of code and 197,910 bytes of data;
 Checkers' are 287,946 and 223,940 bytes respectively. `wasm-tools print` shows
@@ -173,7 +271,9 @@ All delivered Wasm checks use JSC `--maxPerThreadStackUsage=250000`.
   explicit pair memories and 96 shared defaults at the checked scale snapshot.
 * Exhaustive public-API traversal passes for Marriage (two states/four attempts)
   and Tic-tac-toe (4,523 states/81,414 attempts). States are reached through
-  `begin` and `happen`, without an unchecked state-construction API.
+  `begin` and `happen`, without an unchecked state-construction API. The final
+  rerun uses `aot/check-exhaustive`: the loader enumerates ABI observations and
+  Aver performs all graph and default-engine assertions.
 
 The history counts above total **1,738 histories and 61,280 attempts**, separately
 from the 81,418 exhaustive attempts. These counts refer to corpus entries; some histories overlap. Repeated validation
@@ -194,42 +294,52 @@ aver run aver/hunt.av --module-root aver -- 1 100 4
   58 programs played; 42 refused; 3,120 matching steps
 ```
 
-Logs and per-program hashes/results are under `build/aot-final4/`; supplementary
-fixtures/results are in `aot/fixtures/language/` and
-`build/aot-final4-features/`.
-`build/aot-trial/PROGRESS.md` records each completed example and check. All 33
-programs were built twice into `build/aot-final4` and
-`build/aot-final4-repeat`; every `compiled.av` and `compiled.wasm` pair is
-byte-identical. Wedding's final Wasm hash is
-`bfc78efd549a81905c109e89982e7a525af6128407cfdd0d762b02669391e378`. The earlier
-`same bytes=False` compared artifacts produced before and after compiler changes,
-not two builds from one compiler revision.
+After the compiler migration, Python/JavaScript tool removal and shared-runtime
+extraction, a native executable compiled from `aver/aotallwitness.av` freshly
+regenerated the 1,344 histories and the Aver validator checked all 44,448
+attempts against default `Web.open` at JSC stack 250,000. All 33 passed. The
+repository suites above were rerun on the final engine source: 20,122
+verification cases passed, zero failed, 1,038 were guarded skips; the executable
+test suite exited successfully; Hunt reported 58 played, 42 refused and 3,120
+equal steps. `WebChecks` also passed seven focused public save, restore, landing,
+snapshot and malformed-record checks.
+
+`aver proof aver/aotstore.av --module-root aver --check-json` closed all 11 laws
+universally with no sorry or declined obligation. The three claims formerly in
+hand-written `aot/proofs/FactStore.lean` are now the Aver laws `written`,
+`reset`, and `other`; the Lean file was deleted.
+
+Fresh packages are under `build/aot-aver-checks/`; preserved pre-extraction
+packages are under `build/aot-aver-equivalence/` and second builds are under
+`build/aot-aver-determinism/two/`. Aver compared `compiled.av`, transported
+Wasm bytes, and `ir.json` for every program: **99/99 exact comparisons passed**.
+Wedding is included. `build/aot-trial/PROGRESS.md` records each completed
+example and gate.
 
 These are differential and exhaustive finite checks, not a universal theorem over
 all unbounded histories, and the final modules have not been Wasm-certified.
 No examples were edited. No commits, stash, network access or credential reads
-were used. This stage started from the author's local AOT commit `5641845`; the
-changes described here remain uncommitted in the `aot` worktree.
+were used. The compiler migration started from Pomny main `d453e14` on branch
+`aot-in-aver`; the changes described here remain uncommitted.
 
 ## Measurements
 
 Measured on macOS 27.0 with the system JavaScriptCore and local Aver 0.40.0-dev.
-All runs use stack limit 250,000. The generic interpreter Wasm is
-611,073 bytes. Cold time is the median of seven fresh JSC
-processes and includes Wasm compile, instantiate, load and begin. File reading,
-process launch and source transfer are excluded. Both sides use the reference
-engine selected by default `Web.open`: the scoped comparison calls the equivalent
-`Company.fly(source, 40)` path, and the mapped comparison calls the equivalent
-finite `Company.open(source, 200000)` path, avoiding a second selector pass.
+All runs use stack limit 250,000. The generic interpreter Wasm is 594,744 bytes.
+Cold time is the median of seven fresh JSC processes and includes Wasm compile,
+instantiate, load and begin. File reading, process launch and source transfer are
+excluded. Both sides use exactly the default `Web.open` selection.
 
-Event timings are medians of five warmed rounds over the same prepared input
-states and arguments. The runner uses the first legal-play history where present,
-otherwise the supplied event file or first judge history. Update time measures
-`happen` plus a result consumer. The final column adds answer rendering inside
-Wasm. Argument transfer and JavaScript decoding are excluded; returned results
-remain observable in a bounded ring. The final measurements ran sequentially
-after validation/build jobs finished. Samples and corpus paths are preserved in
-`build/aot-final4/final-results.json` and each program's `checks.json`.
+`AotMeasure` selects the first complete history from each already validated
+suite and writes a small benchmark plan; JavaScript only transports the calls
+and raw nanoseconds. Event timings are medians of five warmed rounds over the
+same prepared states and arguments. Mapped programs use 20,000 calls per sample,
+except Snake (1,000); Checkers and Lights use 1,000, Meadow 500, Trial 300 and
+Water 200 because their individual operations are millisecond-scale. Update
+measures `happen` plus a result consumer. The final column adds answer rendering
+inside Wasm. Returned results remain observable in a bounded ring. All runs were
+sequential after build and validation work. Raw samples and Aver-generated
+tables are under `build/aot-aver-checks/` and `build/aot-aver-before/`.
 
 Scoped AOT state computes answers on demand through the shared runtime. Its
 update path performs no extra answer pass; the final column is the end-to-end
@@ -243,36 +353,86 @@ the default engine, including exact automatic-landing memory where applicable.
 
 | Example | AOT | Wasm bytes | Cold ms | Update µs | Update + answers µs |
 |---|---|---:|---:|---:|---:|
-| bank | Yes | 195,150 | 3.573 / 25.437 | 1.539 / 1.045 | 9.403 / 9.054 |
-| bills | Yes | 195,026 | 3.759 / 18.191 | 7.801 / 8.421 | 24.485 / 24.415 |
-| boxes | Yes | 188,295 | 2.707 / 13.312 | 0.953 / 0.732 | 7.923 / 7.758 |
-| cards | Yes | 163,990 | 3.234 / 26.788 | 0.222 / 0.401 | 22.976 / 23.893 |
-| chat | Yes | 203,380 | 7.008 / 244.322 | 0.290 / 0.447 | 17.120 / 18.479 |
-| chat_offline | Yes | 196,212 | 4.505 / 801.316 | 1.313 / 0.729 | 17.359 / 17.798 |
-| checkers | Yes | 604,799 | 179.749 / 670.957 | 0.187 / 0.194 | 692.597 / 712.999 |
-| coffee | Yes | 186,929 | 2.507 / 8.368 | 0.898 / 0.549 | 3.154 / 3.029 |
-| court | Yes | 191,060 | 3.584 / 92.704 | 1.011 / 0.619 | 6.103 / 5.930 |
-| dance | Yes | 169,964 | 3.338 / 28.938 | 4.410 / 6.546 | 22.898 / 25.374 |
-| door | Yes | 209,167 | 7.832 / 34.310 | 2.567 / 2.401 | 19.589 / 19.540 |
-| flight | Yes | 175,677 | 2.198 / 10.574 | 0.390 / 0.602 | 8.467 / 8.583 |
-| fridge | Yes | 160,442 | 3.085 / 15.994 | 0.217 / 0.339 | 4.712 / 4.835 |
-| grammar | Yes | 164,681 | 3.041 / 20.426 | 0.519 / 0.897 | 15.004 / 15.194 |
-| letter | Yes | 161,513 | 2.796 / 16.601 | 0.328 / 0.441 | 1.597 / 1.764 |
-| lights | Yes | 419,558 | 19.090 / 55.786 | 520.494 / 558.281 | 586.330 / 624.194 |
-| love | Yes | 326,474 | 11.951 / 434.560 | 1.449 / 1.010 | 33.438 / 34.030 |
-| marriage | Yes | 159,489 | 2.005 / 8.514 | 0.214 / 0.367 | 2.851 / 3.002 |
-| meadow | Yes | 464,040 | 17.822 / 42.752 | 600.027 / 920.379 | 890.603 / 1,227.356 |
-| merge | Yes | 160,957 | 2.785 / 16.985 | 0.234 / 0.382 | 5.500 / 5.698 |
-| party | Yes | 188,539 | 2.606 / 13.091 | 0.865 / 0.701 | 7.754 / 7.670 |
-| purse | Yes | 187,754 | 2.617 / 11.259 | 2.027 / 1.278 | 6.508 / 5.984 |
-| purse_shared_safely | Yes | 189,470 | 2.639 / 13.254 | 2.683 / 2.684 | 13.440 / 12.840 |
-| robot | Yes | 199,725 | 3.809 / 31.368 | 0.847 / 0.563 | 5.457 / 5.306 |
-| route | Yes | 207,707 | 5.980 / 44.603 | 1.012 / 0.727 | 6.142 / 5.919 |
-| rows | Yes | 366,956 | 18.242 / 577.418 | 0.379 / 0.555 | 19.025 / 21.018 |
-| servers | Yes | 192,287 | 3.514 / 20.534 | 2.049 / 1.465 | 11.970 / 11.767 |
-| shopping | Yes | 167,383 | 4.287 / 39.522 | 0.403 / 0.718 | 12.679 / 12.755 |
-| snake | Yes | 900,535 | 33.333 / 418.149 | 52.414 / 498.744 | 848.268 / 1,182.336 |
-| tictactoe | Yes | 550,337 | 29.316 / 4,006.049 | 0.225 / 0.351 | 55.806 / 63.803 |
-| trial | Yes | 490,961 | 31.627 / 85.046 | 2,915.200 / 3,439.150 | 2,947.710 / 3,400.100 |
-| water | Yes | 447,591 | 18.686 / 44.469 | 6,620.427 / 6,948.130 | 7,269.231 / 7,445.928 |
-| wedding | Yes | 161,442 | 2.956 / 18.952 | 0.227 / 0.331 | 11.809 / 11.791 |
+| bank | Yes | 195,982 | 3.409 / 22.790 | 2.029 / 1.391 | 11.129 / 10.545 |
+| bills | Yes | 195,751 | 3.283 / 17.636 | 10.009 / 10.240 | 27.492 / 27.512 |
+| boxes | Yes | 189,044 | 2.333 / 12.228 | 1.627 / 1.247 | 9.665 / 9.241 |
+| cards | Yes | 164,681 | 3.344 / 26.496 | 0.398 / 0.612 | 24.242 / 24.123 |
+| chat | Yes | 204,239 | 6.490 / 243.207 | 0.589 / 0.692 | 18.838 / 18.857 |
+| chat_offline | Yes | 197,003 | 4.498 / 810.245 | 1.660 / 1.149 | 18.677 / 18.576 |
+| checkers | Yes | 604,799 | 177.867 / 674.992 | 0.811 / 1.216 | 693.223 / 714.362 |
+| coffee | Yes | 187,666 | 2.118 / 7.413 | 1.440 / 1.020 | 4.522 / 3.920 |
+| court | Yes | 191,796 | 3.458 / 90.707 | 1.440 / 1.098 | 7.684 / 6.725 |
+| dance | Yes | 170,682 | 3.079 / 25.535 | 6.214 / 8.901 | 24.982 / 27.762 |
+| door | Yes | 209,989 | 6.621 / 30.715 | 3.814 / 2.992 | 21.266 / 20.456 |
+| flight | Yes | 176,368 | 2.229 / 10.334 | 0.847 / 0.993 | 9.578 / 9.736 |
+| fridge | Yes | 161,105 | 2.911 / 15.462 | 0.394 / 0.568 | 5.766 / 5.925 |
+| grammar | Yes | 165,342 | 3.079 / 19.704 | 0.719 / 1.069 | 15.928 / 16.215 |
+| letter | Yes | 162,183 | 2.672 / 15.579 | 0.647 / 0.814 | 2.195 / 2.381 |
+| lights | Yes | 419,558 | 18.535 / 55.515 | 547.905 / 588.883 | 614.461 / 654.706 |
+| love | Yes | 327,361 | 11.451 / 431.042 | 2.221 / 1.314 | 34.128 / 34.230 |
+| marriage | Yes | 160,165 | 1.799 / 7.669 | 0.399 / 0.612 | 3.679 / 3.855 |
+| meadow | Yes | 464,040 | 16.659 / 41.372 | 651.313 / 994.668 | 916.634 / 1,252.658 |
+| merge | Yes | 161,614 | 2.671 / 16.273 | 0.395 / 0.601 | 6.544 / 6.717 |
+| party | Yes | 189,289 | 2.648 / 12.810 | 1.481 / 1.185 | 9.409 / 9.074 |
+| purse | Yes | 188,470 | 2.511 / 10.764 | 2.570 / 1.657 | 8.150 / 7.328 |
+| purse_shared_safely | Yes | 190,247 | 2.602 / 12.711 | 4.059 / 3.107 | 14.850 / 14.221 |
+| robot | Yes | 200,602 | 3.705 / 28.823 | 1.397 / 0.995 | 6.934 / 6.548 |
+| route | Yes | 208,569 | 5.668 / 42.669 | 1.313 / 0.934 | 7.707 / 7.016 |
+| rows | Yes | 367,641 | 17.798 / 579.485 | 0.770 / 1.018 | 20.321 / 20.846 |
+| servers | Yes | 193,028 | 3.527 / 19.631 | 2.646 / 1.753 | 13.518 / 12.874 |
+| shopping | Yes | 168,048 | 4.058 / 38.515 | 0.640 / 0.816 | 13.464 / 13.657 |
+| snake | Yes | 901,401 | 31.394 / 417.772 | 75.019 / 507.049 | 875.894 / 1,207.589 |
+| tictactoe | Yes | 551,169 | 25.886 / 4,011.588 | 0.391 / 0.550 | 56.153 / 62.833 |
+| trial | Yes | 490,961 | 29.238 / 83.170 | 3,108.756 / 3,980.962 | 3,209.256 / 4,065.509 |
+| water | Yes | 447,591 | 17.936 / 43.736 | 6,629.980 / 6,969.370 | 7,246.850 / 7,561.824 |
+| wedding | Yes | 162,101 | 2.547 / 18.345 | 0.375 / 0.522 | 12.557 / 12.701 |
+
+### Shared-runtime extraction before / after
+
+The preserved pre-extraction Wasm and the final shared-module Wasm were
+measured with the same Aver-selected plans, loader and call counts in the same
+uncontended session. The five scoped modules do not use the mapped runtime and
+are byte-identical; they were nevertheless independently remeasured, so their
+small timing deltas are pure run-to-run noise.
+Standalone mapped Wasm still links its dependency, so module boundaries add
+657–887 bytes rather than making the final executable smaller. The material
+architectural result is that generated `compiled.av` contains only
+program-dependent data/functions and imports one checked runtime source. Hot
+timing deltas are small; they include measurement noise as well as the shared
+function boundary.
+
+| Example | Wasm bytes before / after | Cold ms before / after | Update µs before / after | Update + answers µs before / after |
+|---|---:|---:|---:|---:|
+| bank | 195,150 / 195,982 | 3.567 / 3.409 | 2.018 / 2.029 | 11.021 / 11.129 |
+| bills | 195,026 / 195,751 | 3.400 / 3.283 | 9.900 / 10.009 | 27.372 / 27.492 |
+| boxes | 188,295 / 189,044 | 2.436 / 2.333 | 1.609 / 1.627 | 9.646 / 9.665 |
+| cards | 163,990 / 164,681 | 3.293 / 3.344 | 0.385 / 0.398 | 24.162 / 24.242 |
+| chat | 203,380 / 204,239 | 6.559 / 6.490 | 0.586 / 0.589 | 18.767 / 18.838 |
+| chat_offline | 196,212 / 197,003 | 4.446 / 4.498 | 1.626 / 1.660 | 18.795 / 18.677 |
+| checkers | 604,799 / 604,799 | 174.441 / 177.867 | 0.797 / 0.811 | 676.722 / 693.223 |
+| coffee | 186,929 / 187,666 | 2.172 / 2.118 | 1.426 / 1.440 | 4.502 / 4.522 |
+| court | 191,060 / 191,796 | 3.303 / 3.458 | 1.410 / 1.440 | 7.682 / 7.684 |
+| dance | 169,964 / 170,682 | 3.203 / 3.079 | 6.099 / 6.214 | 24.833 / 24.982 |
+| door | 209,167 / 209,989 | 6.624 / 6.621 | 3.798 / 3.814 | 21.063 / 21.266 |
+| flight | 175,677 / 176,368 | 2.227 / 2.229 | 0.837 / 0.847 | 9.611 / 9.578 |
+| fridge | 160,442 / 161,105 | 2.833 / 2.911 | 0.387 / 0.394 | 5.747 / 5.766 |
+| grammar | 164,681 / 165,342 | 3.060 / 3.079 | 0.711 / 0.719 | 15.895 / 15.928 |
+| letter | 161,513 / 162,183 | 2.596 / 2.672 | 0.641 / 0.647 | 2.160 / 2.195 |
+| lights | 419,558 / 419,558 | 18.811 / 18.535 | 534.833 / 547.905 | 599.561 / 614.461 |
+| love | 326,474 / 327,361 | 11.310 / 11.451 | 2.203 / 2.221 | 33.983 / 34.128 |
+| marriage | 159,489 / 160,165 | 1.794 / 1.799 | 0.389 / 0.399 | 3.636 / 3.679 |
+| meadow | 464,040 / 464,040 | 16.756 / 16.659 | 636.854 / 651.313 | 897.026 / 916.634 |
+| merge | 160,957 / 161,614 | 2.680 / 2.671 | 0.393 / 0.395 | 6.519 / 6.544 |
+| party | 188,539 / 189,289 | 2.397 / 2.648 | 1.469 / 1.481 | 9.329 / 9.409 |
+| purse | 187,754 / 188,470 | 2.488 / 2.511 | 2.529 / 2.570 | 8.046 / 8.150 |
+| purse_shared_safely | 189,470 / 190,247 | 2.614 / 2.602 | 4.086 / 4.059 | 14.852 / 14.850 |
+| robot | 199,725 / 200,602 | 3.647 / 3.705 | 1.369 / 1.397 | 6.891 / 6.934 |
+| route | 207,707 / 208,569 | 5.505 / 5.668 | 1.302 / 1.313 | 7.605 / 7.707 |
+| rows | 366,956 / 367,641 | 17.523 / 17.798 | 0.752 / 0.770 | 20.103 / 20.321 |
+| servers | 192,287 / 193,028 | 3.373 / 3.527 | 2.624 / 2.646 | 13.480 / 13.518 |
+| shopping | 167,383 / 168,048 | 3.995 / 4.058 | 0.623 / 0.640 | 13.406 / 13.464 |
+| snake | 900,535 / 901,401 | 31.046 / 31.394 | 74.519 / 75.019 | 872.061 / 875.894 |
+| tictactoe | 550,337 / 551,169 | 25.829 / 25.886 | 0.389 / 0.391 | 56.418 / 56.153 |
+| trial | 490,961 / 490,961 | 29.382 / 29.238 | 3,045.806 / 3,108.756 | 3,134.043 / 3,209.256 |
+| water | 447,591 / 447,591 | 17.689 / 17.936 | 6,476.273 / 6,629.980 | 7,103.144 / 7,246.850 |
+| wedding | 161,442 / 162,101 | 2.567 / 2.547 | 0.365 / 0.375 | 12.497 / 12.557 |

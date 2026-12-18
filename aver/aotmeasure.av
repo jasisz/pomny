@@ -1,0 +1,220 @@
+module AotMeasure
+    intent = "Aggregate raw host timing samples and write the AOT/engine table; the Wasm loader only records calls and elapsed nanoseconds."
+    exposes [main, summarize]
+    effects [Args.get, Console.print, Disk.readText, Disk.writeText]
+
+record Samples
+    cold: List<Int>
+    update: List<Int>
+    full: List<Int>
+
+record Summary
+    cold: Int
+    update: Int
+    full: Int
+
+record Measured
+    name: String
+    bytes: String
+    timing: Summary
+
+fn main() -> Result<Unit, String>
+    ! [Args.get, Console.print, Disk.readText, Disk.writeText]
+    match Args.get()
+        ["table", index, out] -> writeTable(Disk.readText(index)?, out)
+        ["compare", before, after, out] -> writeComparison(Disk.readText(before)?, Disk.readText(after)?, out)
+        ["benchmark-plan", plan, out] -> writeBenchmarkPlan(Disk.readText(plan)?, out)
+        ["fault"] -> fault()
+        _ -> Result.Err("aot-measure table INDEX OUT | compare BEFORE_INDEX AFTER_INDEX OUT | benchmark-plan PLAN OUT | fault")
+
+fn writeTable(index: String, out: String) -> Result<Unit, String>
+    ! [Console.print, Disk.readText, Disk.writeText]
+    rows = tableRows(nonempty(String.split(index, "\n"), []), [])?
+    text = "| Example | Wasm bytes | Cold ms AOT / engine | Update µs AOT / engine | Update + answers µs AOT / engine |\n|---|---:|---:|---:|---:|\n" + String.join(rows, "\n") + "\n"
+    Disk.writeText(out, text)?
+    Console.print("PASS Aver measurement report: {List.len(rows)} programs")
+    Result.Ok(Unit)
+
+fn writeComparison(beforeIndex: String, afterIndex: String, out: String) -> Result<Unit, String>
+    ! [Console.print, Disk.readText, Disk.writeText]
+    before = measuredRows(nonempty(String.split(beforeIndex, "\n"), []), [])?
+    after = measuredRows(nonempty(String.split(afterIndex, "\n"), []), [])?
+    rows = comparisonRows(after, before, [])?
+    text = "| Example | Wasm bytes before / after | Cold ms before / after | Update µs before / after | Update + answers µs before / after |\n|---|---:|---:|---:|---:|\n" + String.join(rows, "\n") + "\n"
+    Disk.writeText(out, text)?
+    Console.print("PASS Aver shared-runtime comparison report: {List.len(rows)} programs")
+    Result.Ok(Unit)
+
+fn writeBenchmarkPlan(plan: String, out: String) -> Result<Unit, String>
+    ! [Console.print, Disk.writeText]
+    rows = firstHistory(nonempty(String.split(plan, "\n"), []), false, [])
+    match List.len(rows) > 1
+        true -> benchmarkPlanWritten(out, String.join(rows, "\n") + "\n", List.len(rows) - 1)
+        false -> Result.Err("benchmark plan has no event")
+
+fn benchmarkPlanWritten(out: String, plan: String, events: Int) -> Result<Unit, String>
+    ! [Console.print, Disk.writeText]
+    Disk.writeText(out, plan)?
+    Console.print("PASS Aver benchmark plan: {events} events")
+    Result.Ok(Unit)
+
+fn firstHistory(rows: List<String>, inside: Bool, done: List<String>) -> List<String>
+    match rows
+        [] -> List.reverse(done)
+        ["R", ..rest] -> match inside
+            true -> List.reverse(done)
+            false -> firstHistory(rest, true, ["R"])
+        [first, ..rest] -> match inside
+            true -> firstHistory(rest, true, List.prepend(first, done))
+            false -> firstHistory(rest, false, done)
+
+fn measuredRows(rows: List<String>, done: List<Measured>) -> Result<List<Measured>, String>
+    ! [Disk.readText]
+    match rows
+        [] -> Result.Ok(List.reverse(done))
+        [first, ..rest] -> measuredRow(rest, done, String.split(first, "\t"))
+
+fn measuredRow(rest: List<String>, done: List<Measured>, fields: List<String>) -> Result<List<Measured>, String>
+    ! [Disk.readText]
+    match fields
+        [name, sizePath, aotPath, _] -> measuredRows(rest, List.prepend(Measured(name = name, bytes = wasmSize(Disk.readText(sizePath)?)?, timing = summarize(Disk.readText(aotPath)?)?), done))
+        _ -> Result.Err("measurement index row")
+
+fn measuredFor(name: String, rows: List<Measured>) -> Result<Measured, String>
+    match rows
+        [] -> Result.Err("missing before measurement for " + name)
+        [first, ..rest] -> match first.name == name
+            true -> Result.Ok(first)
+            false -> measuredFor(name, rest)
+
+fn comparisonRows(after: List<Measured>, before: List<Measured>, done: List<String>) -> Result<List<String>, String>
+    match after
+        [] -> Result.Ok(List.reverse(done))
+        [current, ..rest] -> comparisonOne(rest, before, done, current, measuredFor(current.name, before))
+
+fn comparisonOne(rest: List<Measured>, before: List<Measured>, done: List<String>, current: Measured, oldResult: Result<Measured, String>) -> Result<List<String>, String>
+    match oldResult
+        Result.Err(why) -> Result.Err(why)
+        Result.Ok(old) -> comparisonFound(rest, before, done, current, old)
+
+fn comparisonFound(rest: List<Measured>, before: List<Measured>, done: List<String>, current: Measured, old: Measured) -> Result<List<String>, String>
+    line = "| {current.name} | {old.bytes} / {current.bytes} | {milliseconds(old.timing.cold)} / {milliseconds(current.timing.cold)} | {microseconds(old.timing.update)} / {microseconds(current.timing.update)} | {microseconds(old.timing.full)} / {microseconds(current.timing.full)} |"
+    comparisonRows(rest, before, List.prepend(line, done))
+
+fn tableRows(rows: List<String>, done: List<String>) -> Result<List<String>, String>
+    ! [Disk.readText]
+    match rows
+        [] -> Result.Ok(List.reverse(done))
+        [first, ..rest] -> tableRow(rest, done, String.split(first, "\t"))
+
+fn tableRow(rest: List<String>, done: List<String>, fields: List<String>) -> Result<List<String>, String>
+    ! [Disk.readText]
+    match fields
+        [name, sizePath, aotPath, enginePath] -> tableNext(rest, List.prepend(row(name, wasmSize(Disk.readText(sizePath)?)?, summarize(Disk.readText(aotPath)?)?, summarize(Disk.readText(enginePath)?)?), done))
+        _ -> Result.Err("measurement index row")
+
+fn tableNext(rest: List<String>, done: List<String>) -> Result<List<String>, String>
+    ! [Disk.readText]
+    tableRows(rest, done)
+
+fn row(name: String, bytes: String, aot: Summary, engine: Summary) -> String
+    "| {name} | {bytes} | {milliseconds(aot.cold)} / {milliseconds(engine.cold)} | {microseconds(aot.update)} / {microseconds(engine.update)} | {microseconds(aot.full)} / {microseconds(engine.full)} |"
+
+fn wasmSize(text: String) -> Result<String, String>
+    match String.split(String.trim(text), "\t")
+        ["Z", bytes] -> match Int.fromString(bytes)
+            Result.Ok(_) -> Result.Ok(bytes)
+            Result.Err(_) -> Result.Err("Wasm size")
+        _ -> Result.Err("Wasm size row")
+
+fn summarize(text: String) -> Result<Summary, String>
+    samples = sampleRows(nonempty(String.split(text, "\n"), []), Samples(cold = [], update = [], full = []))?
+    match Bool.and(samples.cold != [], Bool.and(samples.update != [], samples.full != []))
+        true -> Result.Ok(Summary(cold = median(samples.cold), update = median(samples.update), full = median(samples.full)))
+        false -> Result.Err("missing cold/update/full timing sample")
+
+fn sampleRows(rows: List<String>, so: Samples) -> Result<Samples, String>
+    match rows
+        [] -> Result.Ok(so)
+        [first, ..rest] -> sampleRow(rest, so, String.split(first, "\t"))
+
+fn sampleRow(rest: List<String>, so: Samples, fields: List<String>) -> Result<Samples, String>
+    match fields
+        ["C", compile, instantiate, load] -> sampleRows(rest, Samples.update(so, cold = List.prepend(number(compile)? + number(instantiate)? + number(load)?, so.cold)))
+        ["M", "happen", calls, elapsed, _] -> sampleRows(rest, Samples.update(so, update = List.prepend(perCall(calls, elapsed)?, so.update)))
+        ["M", "happenRender", calls, elapsed, _] -> sampleRows(rest, Samples.update(so, full = List.prepend(perCall(calls, elapsed)?, so.full)))
+        _ -> Result.Err("timing sample row")
+
+fn perCall(calls: String, elapsed: String) -> Result<Int, String>
+    count = number(calls)?
+    match count > 0
+        true -> Result.Ok(Result.withDefault(Int.div(number(elapsed)?, count), 0))
+        false -> Result.Err("timing call count")
+
+fn number(text: String) -> Result<Int, String>
+    Int.fromString(text)
+
+fn median(values: List<Int>) -> Int
+    ordered = sorted(values, [])
+    nth(ordered, Int.div(List.len(ordered), 2))
+
+fn sorted(values: List<Int>, done: List<Int>) -> List<Int>
+    match values
+        [] -> done
+        [first, ..rest] -> sorted(rest, inserted(first, done))
+
+fn inserted(value: Int, values: List<Int>) -> List<Int>
+    match values
+        [] -> [value]
+        [first, ..rest] -> match value <= first
+            true -> List.prepend(value, values)
+            false -> List.prepend(first, inserted(value, rest))
+
+fn nth(values: List<Int>, at: Int) -> Int
+    match values
+        [] -> 0
+        [first, ..rest] -> match at <= 0
+            true -> first
+            false -> nth(rest, at - 1)
+
+fn milliseconds(ns: Int) -> String
+    fixed(ns, 1000000)
+
+fn microseconds(ns: Int) -> String
+    fixed(ns, 1000)
+
+fn fixed(value: Int, unit: Int) -> String
+    whole = Result.withDefault(Int.div(value, unit), 0)
+    remainder = Result.withDefault(Int.mod(value, unit), 0)
+    fraction = Result.withDefault(Int.div(remainder * 1000, unit), 0)
+    String.fromInt(whole) + "." + pad3(fraction)
+
+fn pad3(value: Int) -> String
+    match value < 10
+        true -> "00" + String.fromInt(value)
+        false -> match value < 100
+            true -> "0" + String.fromInt(value)
+            false -> String.fromInt(value)
+
+fn nonempty(rows: List<String>, done: List<String>) -> List<String>
+    match rows
+        [] -> List.reverse(done)
+        ["", ..rest] -> nonempty(rest, done)
+        [first, ..rest] -> nonempty(rest, List.prepend(first, done))
+
+fn fault() -> Result<Unit, String>
+    ! [Console.print]
+    match summarize("C\t1\t2\t3\nM\thappen\t0\t5\t0\n")
+        Result.Err(_) -> faultCaught()
+        Result.Ok(_) -> Result.Err("injected measurement fault was not caught")
+
+fn faultCaught() -> Result<Unit, String>
+    ! [Console.print]
+    Console.print("PASS injected measurement fault rejected")
+    Result.Ok(Unit)
+
+verify milliseconds
+    milliseconds(1234567) => "1.234"
+
+verify microseconds
+    microseconds(12345) => "12.345"

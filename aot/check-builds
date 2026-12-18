@@ -1,0 +1,36 @@
+#!/bin/sh
+# Build orchestration only; exact comparisons are performed by AotArtifacts.
+set -eu
+
+root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+aver=${AVER:-/Users/szymon.tezewski/PycharmProjects/lumen-rs/target/release/aver}
+jsc=${JSC:-/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc}
+base=${AOT_BUILD_CHECK_BASE:-$root/build/aot-aver-determinism}
+first=${AOT_FIRST_BUILD_BASE:-$root/build/aot-aver-checks}
+index=$base/index.tsv
+
+limited() {
+    perl -e 'alarm 3600; exec @ARGV' "$@"
+}
+
+mkdir -p "$base/two"
+: >"$index"
+if [ "$#" -gt 0 ]; then
+    names="$*"
+else
+    names=
+    for source in "$root"/examples/*.pomny; do name=${source##*/}; names="$names ${name%.pomny}"; done
+fi
+for name in $names; do
+    source=$root/examples/$name.pomny
+    one=$first/$name
+    two=$base/two/$name
+    test -f "$one/compiled.wasm"
+    limited "$root/pomny" aot "$source" --out "$two" --aver "$aver"
+    limited "$jsc" --maxPerThreadStackUsage=250000 "$root/web/wasm-loader.js" -- hex "$one/compiled.wasm" >"$one/compiled.hex"
+    limited "$jsc" --maxPerThreadStackUsage=250000 "$root/web/wasm-loader.js" -- hex "$two/compiled.wasm" >"$two/compiled.hex"
+    printf '%s compiled.av\t%s\t%s\n' "$name" "$one/compiled.av" "$two/compiled.av" >>"$index"
+    printf '%s compiled.wasm\t%s\t%s\n' "$name" "$one/compiled.hex" "$two/compiled.hex" >>"$index"
+    printf '%s ir.json\t%s\t%s\n' "$name" "$one/ir.json" "$two/ir.json" >>"$index"
+done
+limited "$aver" run "$root/aver/aotartifacts.av" --module-root "$root/aver" -- check "$index"

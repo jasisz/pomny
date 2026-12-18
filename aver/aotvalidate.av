@@ -1,0 +1,243 @@
+module AotValidate
+    intent = "Compare generic Wasm-loader observations with the default Pomny engine; all semantics and assertions live in Aver."
+    exposes [main, validateText, validateGraphText]
+    depends [AotData, AotMapMemory, AotScopeMemory, Bytes, Company, Text, Web]
+    effects [Args.get, Console.print, Disk.readText, Disk.writeText]
+
+record Counts
+    histories: Int
+    attempts: Int
+    accepted: Int
+    refused: Int
+
+record GraphWork
+    game: Web.Game
+    states: Map<Int, Company.Now>
+    stateCount: Int
+    ids: Map<String, Int>
+    stateAt: Int
+    eventAt: Int
+    events: Int
+    nodes: Int
+    transitions: Int
+
+fn main() -> Result<Unit, String>
+    ! [Args.get, Console.print, Disk.readText, Disk.writeText]
+    match Args.get()
+        ["check", sourcePath, planPath, actualPath] -> report(validateText(Disk.readText(sourcePath)?, Disk.readText(planPath)?, Disk.readText(actualPath)?))
+        ["events", sourcePath, out] -> writeEventCount(Disk.readText(sourcePath)?, out)
+        ["graph", sourcePath, actualPath] -> reportGraph(validateGraphText(Disk.readText(sourcePath)?, Disk.readText(actualPath)?))
+        ["fault", sourcePath, planPath, actualPath] -> fault(Disk.readText(sourcePath)?, Disk.readText(planPath)?, Disk.readText(actualPath)?)
+        _ -> Result.Err("aot-validate check SOURCE PLAN LOADER_OUTPUT | events SOURCE OUT | graph SOURCE LOADER_GRAPH | fault SOURCE PLAN LOADER_OUTPUT")
+
+fn writeEventCount(source: String, out: String) -> Result<Unit, String>
+    ! [Console.print, Disk.writeText]
+    game = Web.open(source)
+    match game.why
+        "" -> eventCountWritten(out, List.len(game.board.page.buttons))
+        why -> Result.Err(why)
+
+fn eventCountWritten(out: String, count: Int) -> Result<Unit, String>
+    ! [Console.print, Disk.writeText]
+    Disk.writeText(out, String.fromInt(count) + "\n")?
+    Console.print("PASS Aver event count: {count}")
+    Result.Ok(Unit)
+
+fn report(result: Result<Counts, String>) -> Result<Unit, String>
+    ! [Console.print]
+    match result
+        Result.Err(why) -> Result.Err(why)
+        Result.Ok(counts) -> reportCounts(counts)
+
+fn reportCounts(counts: Counts) -> Result<Unit, String>
+    ! [Console.print]
+    Console.print("PASS Aver/Wasm differential: {counts.histories} histories, {counts.attempts} attempts, {counts.accepted} accepted, {counts.refused} refused")
+    Result.Ok(Unit)
+
+fn reportGraph(result: Result<GraphWork, String>) -> Result<Unit, String>
+    ! [Console.print]
+    match result
+        Result.Err(why) -> Result.Err(why)
+        Result.Ok(work) -> reportGraphWork(work)
+
+fn reportGraphWork(work: GraphWork) -> Result<Unit, String>
+    ! [Console.print]
+    Console.print("PASS Aver/Wasm exhaustive graph: {work.nodes} states, {work.transitions} attempts")
+    Result.Ok(Unit)
+
+fn fault(source: String, plan: String, actual: String) -> Result<Unit, String>
+    ! [Console.print]
+    broken = actual + "E\t1\t00\t00\t00\n"
+    match validateText(source, plan, broken)
+        Result.Err(_) -> faultCaught()
+        Result.Ok(_) -> Result.Err("injected differential fault was not caught")
+
+fn faultCaught() -> Result<Unit, String>
+    ! [Console.print]
+    Console.print("PASS injected differential fault rejected")
+    Result.Ok(Unit)
+
+fn validateText(source: String, plan: String, actual: String) -> Result<Counts, String>
+    game = Web.open(source)
+    match game.why
+        "" -> walk(game, Web.start(game), nonempty(String.split(plan, "\n"), []), nonempty(String.split(actual, "\n"), []), Counts(histories = 0, attempts = 0, accepted = 0, refused = 0))
+        why -> Result.Err(why)
+
+fn validateGraphText(source: String, actual: String) -> Result<GraphWork, String>
+    game = Web.open(source)
+    match game.why
+        "" -> validateGraphOpen(game, nonempty(String.split(actual, "\n"), []))
+        why -> Result.Err(why)
+
+fn validateGraphOpen(game: Web.Game, rows: List<String>) -> Result<GraphWork, String>
+    start = Web.start(game)
+    key = stored(game, start)
+    events = List.len(game.board.page.buttons)
+    work = GraphWork(game = game, states = Map.set({}, 0, start), stateCount = 1, ids = Map.set({}, key, 0), stateAt = -1, eventAt = events, events = events, nodes = 0, transitions = 0)
+    graphRows(rows, work)
+
+fn graphRows(rows: List<String>, work: GraphWork) -> Result<GraphWork, String>
+    match rows
+        [] -> graphDone(work)
+        [first, ..rest] -> match String.split(first, "\t")
+            ["G", at, memory, answers] -> graphNode(rest, work, integer(at, "graph state")?, memory, answers)
+            ["T", at, eventText, permission, why, target] -> graphTransition(rest, work, integer(at, "transition state")?, integer(eventText, "transition event")?, permission, why, integer(target, "transition target")?)
+            _ -> Result.Err("loader graph row shape")
+
+fn graphDone(work: GraphWork) -> Result<GraphWork, String>
+    require(work.eventAt == work.events, "loader graph omitted transitions")?
+    require(work.nodes == work.stateCount, "loader graph omitted discovered states")?
+    Result.Ok(work)
+
+fn graphNode(rest: List<String>, work: GraphWork, at: Int, memory: String, answers: String) -> Result<GraphWork, String>
+    require(work.eventAt == work.events, "loader graph started a state before all events")?
+    require(at == work.stateAt + 1, "loader graph state order")?
+    now = graphState(work.states, at)?
+    same(memory, hex(stored(work.game, now)), "graph memory")?
+    same(answers, hex(AotData.seen(Web.answers(work.game, now))), "graph answers")?
+    graphRows(rest, GraphWork.update(work, stateAt = at, eventAt = 0, nodes = work.nodes + 1))
+
+fn graphTransition(rest: List<String>, work: GraphWork, at: Int, eventAt: Int, permission: String, why: String, target: Int) -> Result<GraphWork, String>
+    require(at == work.stateAt, "loader graph transition state")?
+    require(eventAt == work.eventAt, "loader graph event order")?
+    now = graphState(work.states, at)?
+    args: List<String> = []
+    may = Company.may(work.game.board, now, eventAt, args)
+    next = Company.happen(work.game.board, now, eventAt, args)
+    same(permission, boolText(may), "graph permission")?
+    same(why, hex(Company.whyNot(work.game.board, now, eventAt, args)), "graph refusal")?
+    graphTarget(rest, work, next, target)
+
+fn graphTarget(rest: List<String>, work: GraphWork, next: Company.Now, target: Int) -> Result<GraphWork, String>
+    key = stored(work.game, next)
+    match Map.get(work.ids, key)
+        Option.Some(old) -> graphExisting(rest, work, target, old)
+        Option.None -> graphNew(rest, work, next, key, target)
+
+fn graphExisting(rest: List<String>, work: GraphWork, target: Int, expected: Int) -> Result<GraphWork, String>
+    require(target == expected, "graph existing target")?
+    graphRows(rest, GraphWork.update(work, eventAt = work.eventAt + 1, transitions = work.transitions + 1))
+
+fn graphNew(rest: List<String>, work: GraphWork, next: Company.Now, key: String, target: Int) -> Result<GraphWork, String>
+    expected = work.stateCount
+    require(target == expected, "graph new target")?
+    graphRows(rest, GraphWork.update(work, states = Map.set(work.states, expected, next), stateCount = work.stateCount + 1, ids = Map.set(work.ids, key, expected), eventAt = work.eventAt + 1, transitions = work.transitions + 1))
+
+fn graphState(states: Map<Int, Company.Now>, at: Int) -> Result<Company.Now, String>
+    match Map.get(states, at)
+        Option.Some(now) -> Result.Ok(now)
+        Option.None -> Result.Err("graph state outside discovered states")
+
+fn integer(text: String, label: String) -> Result<Int, String>
+    match Int.fromString(text)
+        Result.Ok(value) -> Result.Ok(value)
+        Result.Err(_) -> Result.Err(label + " is not an integer")
+
+fn nonempty(rows: List<String>, done: List<String>) -> List<String>
+    match rows
+        [] -> List.reverse(done)
+        ["", ..rest] -> nonempty(rest, done)
+        [first, ..rest] -> nonempty(rest, List.prepend(first, done))
+
+fn walk(game: Web.Game, now: Company.Now, plans: List<String>, actual: List<String>, counts: Counts) -> Result<Counts, String>
+    match plans
+        [] -> match actual
+            [] -> Result.Ok(counts)
+            _ -> Result.Err("loader emitted extra observations")
+        [plan, ..rest] -> match actual
+            [] -> Result.Err("loader omitted observations")
+            [seen, ..more] -> match plan
+                "R" -> reset(game, rest, more, String.split(seen, "\t"), counts)
+                _ -> event(game, now, rest, more, String.split(plan, "\t"), String.split(seen, "\t"), counts)
+
+fn reset(game: Web.Game, plans: List<String>, actual: List<String>, fields: List<String>, counts: Counts) -> Result<Counts, String>
+    now = Web.start(game)
+    match fields
+        ["I", answers, memory] -> initialMatched(game, now, plans, actual, counts, answers, memory)
+        _ -> Result.Err("loader reset row shape")
+
+fn initialMatched(game: Web.Game, now: Company.Now, plans: List<String>, actual: List<String>, counts: Counts, answers: String, memory: String) -> Result<Counts, String>
+    same(answers, hex(AotData.seen(Web.answers(game, now))), "initial answers")?
+    same(memory, hex(stored(game, now)), "initial memory")?
+    walk(game, now, plans, actual, Counts.update(counts, histories = counts.histories + 1))
+
+fn event(game: Web.Game, now: Company.Now, plans: List<String>, actual: List<String>, call: List<String>, fields: List<String>, counts: Counts) -> Result<Counts, String>
+    match call
+        [] -> Result.Err("empty event row")
+        [eventText, ..args] -> match Int.fromString(eventText)
+            Result.Err(_) -> Result.Err("bad event number " + eventText)
+            Result.Ok(eventAt) -> eventFields(game, now, plans, actual, eventAt, args, fields, counts)
+
+fn eventFields(game: Web.Game, now: Company.Now, plans: List<String>, actual: List<String>, eventAt: Int, args: List<String>, fields: List<String>, counts: Counts) -> Result<Counts, String>
+    match fields
+        ["E", permission, why, answers, memory] -> eventMatched(game, now, plans, actual, eventAt, args, counts, permission, why, answers, memory)
+        _ -> Result.Err("loader event row shape")
+
+fn eventMatched(game: Web.Game, now: Company.Now, plans: List<String>, actual: List<String>, eventAt: Int, args: List<String>, counts: Counts, permission: String, why: String, answers: String, memory: String) -> Result<Counts, String>
+    may = Company.may(game.board, now, eventAt, args)
+    next = Company.happen(game.board, now, eventAt, args)
+    same(permission, boolText(may), "permission")?
+    same(why, hex(Company.whyNot(game.board, now, eventAt, args)), "refusal")?
+    require(Bool.or(may, next == now), "refusal changed engine memory")?
+    same(answers, hex(AotData.seen(Web.answers(game, next))), "answers")?
+    same(memory, hex(stored(game, next)), "memory")?
+    updated = match may
+        true -> Counts.update(counts, attempts = counts.attempts + 1, accepted = counts.accepted + 1)
+        false -> Counts.update(counts, attempts = counts.attempts + 1, refused = counts.refused + 1)
+    walk(game, next, plans, actual, updated)
+
+fn stored(game: Web.Game, now: Company.Now) -> String
+    match Company.flies(game.board)
+        true -> AotScopeMemory.stored(now)
+        false -> AotMapMemory.stored(now)
+
+fn boolText(value: Bool) -> String
+    match value
+        true -> "1"
+        false -> "0"
+
+fn same(actual: String, expected: String, label: String) -> Result<Unit, String>
+    match actual == expected
+        true -> Result.Ok(Unit)
+        false -> Result.Err(label + " differs\nactual " + actual + "\nexpected " + expected)
+
+fn require(value: Bool, why: String) -> Result<Unit, String>
+    match value
+        true -> Result.Ok(Unit)
+        false -> Result.Err(why)
+
+fn hex(text: String) -> String
+    hexBytes(Bytes.octets(String.toUtf8(text)), "")
+
+fn hexBytes(bytes: List<Int>, done: String) -> String
+    match bytes
+        [] -> done
+        [first, ..rest] -> hexBytes(rest, done + digit(Int.div(first, 16)) + digit(Int.mod(first, 16)))
+
+fn digit(value: Int) -> String
+    Option.withDefault(String.charAt("0123456789abcdef", value), "0")
+
+verify hex
+    hex("") => ""
+    hex("A") => "41"
+    hex("ż") => "c5bc"

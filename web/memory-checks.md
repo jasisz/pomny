@@ -59,64 +59,37 @@ contribute to these totals. The allocation counter is bookkeeping.
 The immutable descriptions are cached at open. Each inspection walks only
 current fields, identities and existing scopes. It performs no state search.
 
-Checks, run from the worktree root:
+Checks, run from the worktree root, are Aver programs:
 
-- `aver verify aver/memorytests.av --module-root aver -j 1` covers the new
-  modules and the public export's focused cases.
-- `aver verify aver/tests.av --module-root aver -j 1` covers the engine suite.
-- `aver verify aver/captests.av --module-root aver -j 1` checks threshold
-  boundaries, long increments, resets, exact reads, subtraction, creation,
-  independent participants, sparse defaults, and the history judge.
-- `web/memory-check.js` is a JavaScriptCore script taking Wasm path, example
-  path, and move limit (4). It prints the initial snapshot and every accepted
-  move, checks totals and expected situations, and checks that inspection
-  leaves saved memory, answers and allowed events unchanged. It also restores
-  every checkpoint, compares answers, allowed events and the complete panel,
-  and continues both the uninterrupted and restored memories through the
-  original, reversed and repeated event sequences. Corrupt and truncated
-  saves must start fresh. Run each of the
-  25 examples separately with `--maxPerThreadStackUsage=250000`; concatenate
-  outputs into `reports/number-caps/after-<example>.txt`. Check for `PASS`:
-  some JavaScriptCore builds return status zero even after `quit(1)`.
-  For finished tic-tac-toe paths, pass `9 snapshots tictactoe-win` or
-  `9 snapshots tictactoe-draw` after the example path. Save these runs as
-  `after-tictactoe-win.txt` and `after-tictactoe-draw.txt` for the UI fixture.
-- For `apart`, run `memory-check.js` with move limit `7` for `court`,
-  `chat_offline`, `servers`, `fridge`, `purse_shared_safely`, `shopping`,
-  `love`, and `purse`, each in its own process on the same small stack.
-  The court path shares conflicting rulings before acting on them; the
-  before/after-conference permission regressions live in `aver/tests.av`.
-- `web/number-caps-diff.js BEFORE.wasm AFTER.wasm EXAMPLE` compares answers,
-  all button probes and concrete sequence events at every prefix, and checks
-  mapped and flight save/restore. Use `snake-long` for the supplied event file
-  and `snake-growth` for growth to length 20, tail revisits, and two full laps.
-  The latter also prints retained entries at lengths 1, 3 and 6.
-  It includes scripts for the six examples outside the original panel set.
-- `web/number-caps-relative.js BEFORE.wasm AFTER.wasm` checks 11 focused
-  programs in mapped, raw flight and landing modes, including exact reset
-  zeros, unsafe growth, subtraction, partial resets, `apart`, `new`, and
-  save/restore. Use the same small stack as the panel checks.
-- Compile `aver/hunt.av` to Wasm, then run `web/number-caps-judge.js WASM
-  EXAMPLE` for eight short independent judge attempts per example. Longer
-  focused histories are in `captests.av`; no judge semantics were changed.
-  Compile `aver/captests.av` and pass that Wasm to the same harness with
-  `snake-long` or `snake-growth` to check all 193 events at every prefix.
-  Use JavaScriptCore's default stack for the independent judge: its water
-  history exceeds 250,000 bytes in both pre-merge and merged builds.
-- `web/memory-edge-check.js` takes the Wasm path and checks replacement,
-  deletion, empty and long text, eight identities with seven shared pair defaults and no separate pair memories, restoration,
-  a flight-to-map transition, separate lives and correlated alternatives,
-  capped counters with sparse zeros in both modes, and malformed records with
-  correct checksums on the same small stack.
-- `python3 web/memory-ui-fixture.py /tmp/pomny-memory-ui.html` creates an
-  offline fixture using those real snapshots and the production renderer/CSS.
-  Its optional second argument is a snapshot directory or a combined log.
-  Open the file in a browser to run `memory-ui-check.js`. The fixture constrains
-  the panel to 390 pixels and reports DOM identity, focus, disclosure,
-  animation, grouping, and layout checks. Run with both color themes.
+```sh
+aver verify aver/memorytests.av --module-root aver -j 1
+aver verify aver/kepttests.av --module-root aver -j 1
+aver verify aver/captests.av --module-root aver -j 1
+aver verify aver/tests.av --module-root aver -j 1
+aver run aver/webchecks.av --module-root aver -- check
+aot/check-all
+```
 
-Use the local Aver release binary specified for this worktree. Run the heavy
-commands one at a time. These checks do not require a network connection.
+`MemoryTests` owns the snapshot contract. `KeptTests` owns canonical saves,
+malformed records, mapped/flight/landing restoration, alternatives, identities,
+pairs and continuation. `CapTests` owns exact and relative saturation, sparse
+defaults, resets, `apart`, creation, and the independent history judge.
+`aot/check-all` supplies every example’s demo plus generated Judge and long
+histories, invokes the sole thin Wasm loader at stack 250000, and has Aver
+compare permission, refusal, answers, and retained logical memory.
+
+The offline fixture is also built in Aver:
+
+```sh
+aver run aver/webfixture.av --module-root aver -- \
+  /tmp/pomny-memory-ui.html reports/number-caps/combined.log
+```
+
+Open it with `?theme=light` and `?theme=dark`. Aver has no browser DOM effect,
+so layout, animation, focus and DOM-identity observation remains a manual
+browser review of the production page script; no Python or second JavaScript
+checker is retained. The semantic snapshot and renderer data contracts are
+executable Aver checks. These commands require no network access.
 
 Presentation uses one surface, inline situation counts, compact value rows,
 and one bottom Details disclosure for all expressions, counts and folded

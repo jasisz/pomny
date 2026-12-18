@@ -37,12 +37,11 @@ Offline checks, from the repository root:
 ```sh
 AVER=${AVER:-aver}
 "$AVER" verify aver/tests.av --module-root aver -j 1
-AVER="$AVER" sh web/build.sh
-JSC=${JSC:-jsc}
-for name in coffee marriage fridge water bills purse letter bank party dance love wedding chat boxes lights tictactoe rows snake meadow checkers cards trial flight robot grammar; do
-  "$JSC" --maxPerThreadStackUsage=250000 web/memory-check.js -- build/web.optimized.wasm "examples/$name.pomny" 4
-done
-"$JSC" --maxPerThreadStackUsage=250000 web/memory-edge-check.js -- build/web.optimized.wasm
+"$AVER" verify aver/kepttests.av --module-root aver -j 1
+"$AVER" verify aver/memorytests.av --module-root aver -j 1
+"$AVER" verify aver/captests.av --module-root aver -j 1
+"$AVER" run aver/webchecks.av --module-root aver -- check
+AVER="$AVER" aot/check-all
 ```
 
 `aver/tests.av` includes `KeptTests`: flight starts, numbers, texts, alternatives,
@@ -51,10 +50,10 @@ malformed records with valid checksums, and program mismatch. The ordinary
 engine suite and all changed modules are reached by the same verify command.
 The round-trip helpers have explicit step budgets because they rebuild and compare memory after every event. Lazy-pair checks also compare complete logical memories against the eager update path.
 
-`memory-check.js` reports UTF-8 `saved_bytes`, restore count, permission probes,
-and separate opening/restoration timings. An optional final argument `open` prints only
-the opening time, including start and the first save, for comparison with a
-baseline engine. Example saves after its supplied accepted sequences:
+The focused Aver modules check exact canonical saves and continuations. The
+all-example check uses JSC stack 250000 only as a Wasm host; all expected values
+and comparisons live in Aver. Example saves after the historical supplied
+accepted sequences were:
 
 | Example | Events | Bytes |
 | --- | ---: | ---: |

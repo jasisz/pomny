@@ -1,0 +1,77 @@
+#!/bin/sh
+# Thin process orchestration. Raw samples are interpreted and formatted by AotMeasure.
+set -eu
+
+root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+aver=${AVER:-/Users/szymon.tezewski/PycharmProjects/lumen-rs/target/release/aver}
+jsc=${JSC:-/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc}
+base=${AOT_CHECK_BASE:-$root/build/aot-aver-checks}
+module_base=${AOT_MODULE_BASE:-$base}
+plan_base=${AOT_PLAN_BASE:-$base}
+engine=${AOT_ENGINE_WASM:-$root/build/aot-all/engine/aotallengine.wasm}
+calls=${AOT_TIMING_CALLS:-20000}
+measure_engine=${AOT_MEASURE_ENGINE:-true}
+index=${AOT_MEASURE_INDEX:-$base/measurement-index.tsv}
+report=${AOT_MEASURE_REPORT:-$base/measurements.md}
+witness=${AOT_WITNESS:-}
+
+limited() {
+    perl -e 'alarm 3600; exec @ARGV' "$@"
+}
+
+mkdir -p "$base"
+: >"$index"
+if [ "$#" -gt 0 ]; then
+    names="$*"
+else
+    names=
+    for source in "$root"/examples/*.pomny; do
+        name=${source##*/}; names="$names ${name%.pomny}"
+    done
+fi
+for name in $names; do
+    out=$base/$name
+    module=$module_base/$name/compiled.wasm
+    suite=$plan_base/$name/suite.plan
+    plan=$out/benchmark.plan
+    source=$root/examples/$name.pomny
+    test -f "$module"
+    test -f "$suite"
+    mkdir -p "$out"
+    limited "$aver" run "$root/aver/aotmeasure.av" --module-root "$root/aver" -- benchmark-plan "$suite" "$plan"
+    if [ -n "$witness" ]; then
+        limited "$witness" mode "$source" "$out/mode.txt"
+    else
+        limited "$aver" run "$root/aver/aotallwitness.av" --module-root "$root/aver" -- mode "$source" "$out/mode.txt"
+    fi
+    IFS= read -r mode <"$out/mode.txt"
+    : >"$out/aot-timing.tsv"
+    : >"$out/engine-timing.tsv"
+    limited "$jsc" --maxPerThreadStackUsage=250000 "$root/web/wasm-loader.js" -- size "$module" >"$out/size.tsv"
+    round=0
+    while [ "$round" -lt 7 ]; do
+        limited "$jsc" --maxPerThreadStackUsage=250000 "$root/web/wasm-loader.js" -- cold "$module" - >>"$out/aot-timing.tsv"
+        if [ "$measure_engine" = true ]; then
+            limited "$jsc" --maxPerThreadStackUsage=250000 "$root/web/wasm-loader.js" -- cold "$engine" "$source" "$mode" >>"$out/engine-timing.tsv"
+        fi
+        round=$((round + 1))
+    done
+    for phase in happen happenRender; do
+        limited "$jsc" --maxPerThreadStackUsage=250000 "$root/web/wasm-loader.js" -- time "$module" "$plan" "$phase" 200 - >/dev/null
+        if [ "$measure_engine" = true ]; then
+            limited "$jsc" --maxPerThreadStackUsage=250000 "$root/web/wasm-loader.js" -- time "$engine" "$plan" "$phase" 200 "$source" "$mode" >/dev/null
+        fi
+        round=0
+        while [ "$round" -lt 5 ]; do
+            limited "$jsc" --maxPerThreadStackUsage=250000 "$root/web/wasm-loader.js" -- time "$module" "$plan" "$phase" "$calls" - >>"$out/aot-timing.tsv"
+            if [ "$measure_engine" = true ]; then
+                limited "$jsc" --maxPerThreadStackUsage=250000 "$root/web/wasm-loader.js" -- time "$engine" "$plan" "$phase" "$calls" "$source" "$mode" >>"$out/engine-timing.tsv"
+            fi
+            round=$((round + 1))
+        done
+    done
+    printf '%s\t%s\t%s\t%s\n' "$name" "$out/size.tsv" "$out/aot-timing.tsv" "$out/engine-timing.tsv" >>"$index"
+done
+if [ "$measure_engine" = true ]; then
+    limited "$aver" run "$root/aver/aotmeasure.av" --module-root "$root/aver" -- table "$index" "$report"
+fi

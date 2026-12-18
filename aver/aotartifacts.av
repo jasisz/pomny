@@ -1,0 +1,137 @@
+module AotArtifacts
+    intent = "Exact artifact comparison and generated-source boundary checks in Aver. Binary files are transported as hex text by the shared loader."
+    exposes [main, same]
+    effects [Args.get, Console.print, Disk.readText, Disk.writeText]
+
+record Extension
+    name: String
+    count: Int
+
+fn main() -> Result<Unit, String>
+    ! [Args.get, Console.print, Disk.readText, Disk.writeText]
+    match Args.get()
+        ["check", index] -> report(checkRows(nonempty(String.split(Disk.readText(index)?, "\n"), []), 0))
+        ["audit-mapped", source] -> auditMapped(Disk.readText(source)?)
+        ["repo", index, out] -> auditRepo(nonempty(String.split(Disk.readText(index)?, "\n"), []), out)
+        ["fault"] -> fault()
+        _ -> Result.Err("aot-artifacts check INDEX | audit-mapped COMPILED.av | repo INDEX OUT | fault")
+
+fn checkRows(rows: List<String>, count: Int) -> Result<Int, String>
+    ! [Disk.readText]
+    match rows
+        [] -> Result.Ok(count)
+        [first, ..rest] -> checkRow(rest, count, String.split(first, "\t"))
+
+fn checkRow(rest: List<String>, count: Int, fields: List<String>) -> Result<Int, String>
+    ! [Disk.readText]
+    match fields
+        [label, actual, expected] -> match same(Disk.readText(actual)?, Disk.readText(expected)?, label)
+            Result.Ok(_) -> checkRows(rest, count + 1)
+            Result.Err(why) -> Result.Err(why)
+        _ -> Result.Err("artifact index row")
+
+fn same(actual: String, expected: String, label: String) -> Result<Unit, String>
+    match actual == expected
+        true -> Result.Ok(Unit)
+        false -> Result.Err(label + " differs: " + String.fromInt(String.len(actual)) + " vs " + String.fromInt(String.len(expected)) + " text bytes")
+
+fn report(result: Result<Int, String>) -> Result<Unit, String>
+    ! [Console.print]
+    match result
+        Result.Err(why) -> Result.Err(why)
+        Result.Ok(count) -> passed(count)
+
+fn passed(count: Int) -> Result<Unit, String>
+    ! [Console.print]
+    Console.print("PASS Aver exact artifact comparison: {count} files")
+    Result.Ok(Unit)
+
+fn auditMapped(source: String) -> Result<Unit, String>
+    ! [Console.print]
+    require(String.contains(source, "AotMappedRuntime"), "mapped module does not depend on shared runtime")?
+    require(Bool.not(String.contains(source, "fn company_begin")), "mapped module pastes company runtime")?
+    require(Bool.not(String.contains(source, "fn machine_happen")), "mapped module pastes machine runtime")?
+    Console.print("PASS generated mapped module contains data/functions only; shared runtime is a dependency")
+    Result.Ok(Unit)
+
+fn require(value: Bool, why: String) -> Result<Unit, String>
+    match value
+        true -> Result.Ok(Unit)
+        false -> Result.Err(why)
+
+fn auditRepo(paths: List<String>, out: String) -> Result<Unit, String>
+    ! [Console.print, Disk.writeText]
+    extensions = repoRows(paths, [])?
+    require(extensionCount(".py", extensions) == 0, "repository still has Python")?
+    require(extensionCount(".js", extensions) == 1, "repository must have exactly one JavaScript loader")?
+    require(hasLoader(paths), "sole JavaScript is not web/wasm-loader.js")?
+    rows = extensionLines(extensions, [])
+    Disk.writeText(out, "| Extension | Files |\n|---|---:|\n" + String.join(rows, "\n") + "\n")?
+    Console.print("PASS Aver repository audit: zero Python, one JavaScript, {List.len(paths)} files")
+    Result.Ok(Unit)
+
+fn hasLoader(paths: List<String>) -> Bool
+    match paths
+        [] -> false
+        ["web/wasm-loader.js", .._] -> true
+        [_, ..rest] -> hasLoader(rest)
+
+fn repoRows(paths: List<String>, extensions: List<Extension>) -> Result<List<Extension>, String>
+    match paths
+        [] -> Result.Ok(extensions)
+        [first, ..rest] -> match String.endsWith(first, ".js")
+            true -> match first == "web/wasm-loader.js"
+                true -> repoRows(rest, increment(extension(first), extensions, []))
+                false -> Result.Err("unexpected JavaScript: " + first)
+            false -> repoRows(rest, increment(extension(first), extensions, []))
+
+fn extension(path: String) -> String
+    parts = String.split(path, ".")
+    match List.len(parts) <= 1
+        true -> "(none)"
+        false -> "." + last(parts, "")
+
+fn last(parts: List<String>, so: String) -> String
+    match parts
+        [] -> so
+        [first, ..rest] -> last(rest, first)
+
+fn increment(name: String, extensions: List<Extension>, done: List<Extension>) -> List<Extension>
+    match extensions
+        [] -> List.reverse(List.prepend(Extension(name = name, count = 1), done))
+        [first, ..rest] -> match first.name == name
+            true -> List.concat(List.reverse(done), List.prepend(Extension.update(first, count = first.count + 1), rest))
+            false -> increment(name, rest, List.prepend(first, done))
+
+fn extensionCount(name: String, extensions: List<Extension>) -> Int
+    match extensions
+        [] -> 0
+        [first, ..rest] -> match first.name == name
+            true -> first.count
+            false -> extensionCount(name, rest)
+
+fn extensionLines(extensions: List<Extension>, done: List<String>) -> List<String>
+    match extensions
+        [] -> List.reverse(done)
+        [first, ..rest] -> extensionLines(rest, List.prepend("| `" + first.name + "` | " + String.fromInt(first.count) + " |", done))
+
+fn fault() -> Result<Unit, String>
+    ! [Console.print]
+    match same("right", "wrong", "injected")
+        Result.Err(_) -> faultCaught()
+        Result.Ok(_) -> Result.Err("injected artifact fault was not caught")
+
+fn faultCaught() -> Result<Unit, String>
+    ! [Console.print]
+    Console.print("PASS injected artifact fault rejected")
+    Result.Ok(Unit)
+
+fn nonempty(rows: List<String>, done: List<String>) -> List<String>
+    match rows
+        [] -> List.reverse(done)
+        ["", ..rest] -> nonempty(rest, done)
+        [first, ..rest] -> nonempty(rest, List.prepend(first, done))
+
+verify same
+    same("a", "a", "one") => Result.Ok(Unit)
+    same("a", "b", "one") => Result.Err("one differs: 1 vs 1 text bytes")

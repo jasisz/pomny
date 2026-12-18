@@ -234,11 +234,12 @@ Exhaustive local checks and structural validation:
   nine interior cells × 32) were checked against the engine, including all 50
   event attempts per assignment: **25,600** attempts. Each lamp's relevant Boolean
   truth table is covered. This is not enumeration of all 2^25 global states.
-- Eight helper laws close in Aver's proof kernel. Independent Lean proofs close
-  the two sparse-write readback laws; both named proofs depend only on `propext`
-  and `Quot.sound`, with no `sorryAx`. The proof gate records source/model hashes.
-  The generated unsuccessful automatic proof attempts are not used by these two
-  proofs. This establishes ten source/model laws, not delivered-byte credit.
+- The sparse fact store is specified directly by Aver laws for writing a
+  nonzero value, resetting with zero, and preserving an unrelated slot. Normal
+  `aver proof aver/aotstore.av --module-root aver --check-json` closes all of
+  them universally with zero sorries and zero declined obligations. The former
+  hand-written `aot/proofs/FactStore.lean` and Python proof driver were deleted;
+  Pomny has no side proof language beside the Aver source.
 
 Sampling against the engine and independent puzzle rules:
 

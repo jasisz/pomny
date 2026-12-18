@@ -1,0 +1,763 @@
+module AotLandingEncode
+    intent = "Encode the expanded Flight program into the exact compact landing graph used by delivered AOT modules."
+    exposes [Output, build, literal, packed7]
+    depends [AotScopeExport, Apart, Board, Bytes, Company, Grammar, Lives, MemoryJson, Program, Room]
+    effects []
+
+record Output
+    source: String
+    rawBytes: Int
+    encodedBytes: Int
+    root: Int
+
+record State
+    data: List<Int>
+    size: Int
+    cache: Map<String, Int>
+    fixKeys: Map<String, Int>
+    fixOffsets: Map<Int, Int>
+    fixCount: Int
+
+record At
+    at: Int
+    state: State
+
+record Ats
+    values: List<Int>
+    state: State
+
+fn empty() -> State
+    State(data = [], size = 0, cache = {}, fixKeys = {}, fixOffsets = {}, fixCount = 0)
+
+fn u(value: Int) -> List<Int>
+    [Int.mod(value, 256), Int.mod(Int.div(value, 256), 256), Int.mod(Int.div(value, 65536), 256)]
+
+fn signed(value: Int) -> List<Int>
+    match value >= 0
+        true -> u(value * 2)
+        false -> u(0 - value * 2 - 1)
+
+fn yes(value: Bool) -> List<Int>
+    match value
+        true -> [1]
+        false -> [0]
+
+fn found(kind: String, key: String, state: State) -> Option<Int>
+    Map.get(state.cache, kind + ":" + key)
+
+fn saved(kind: String, key: String, payload: List<Int>, state: State) -> At
+    at = state.size
+    At(at = at, state = State.update(state, data = List.concat(List.reverse(payload), state.data), size = state.size + List.len(payload), cache = Map.set(state.cache, kind + ":" + key, at)))
+
+fn refs(values: List<Int>) -> List<Int>
+    List.concat(u(List.len(values)), refItems(values))
+
+fn refItems(values: List<Int>) -> List<Int>
+    match values
+        [] -> []
+        [first, ..rest] -> List.concat(u(first), refItems(rest))
+
+fn signedItems(values: List<Int>) -> List<Int>
+    match values
+        [] -> []
+        [first, ..rest] -> List.concat(signed(first), signedItems(rest))
+
+fn string(value: String, state: State) -> At
+    key = MemoryJson.quote(value)
+    match found("string", key, state)
+        Option.Some(at) -> At(at = at, state = state)
+        Option.None -> stringBytes(value, key, Bytes.octets(String.toUtf8(value)), state)
+
+fn stringBytes(value: String, key: String, bytes: List<Int>, state: State) -> At
+    saved("string", key, List.concat(u(List.len(bytes)), bytes), state)
+
+fn strings(values: List<String>, state: State) -> At
+    key = AotScopeExport.strs(values)
+    match found("strings", key, state)
+        Option.Some(at) -> At(at = at, state = state)
+        Option.None -> stringsDone(key, stringItems(values, [], state))
+
+fn stringItems(values: List<String>, done: List<Int>, state: State) -> Ats
+    match values
+        [] -> Ats(values = List.reverse(done), state = state)
+        [first, ..rest] -> stringItem(rest, done, string(first, state))
+
+fn stringItem(rest: List<String>, done: List<Int>, one: At) -> Ats
+    stringItems(rest, List.prepend(one.at, done), one.state)
+
+fn stringsDone(key: String, all: Ats) -> At
+    saved("strings", key, refs(all.values), all.state)
+
+fn ints(values: List<Int>, state: State) -> At
+    key = AotScopeExport.ints(values)
+    match found("ints", key, state)
+        Option.Some(at) -> At(at = at, state = state)
+        Option.None -> saved("ints", key, List.concat(u(List.len(values)), signedItems(values)), state)
+
+fn intRows(values: List<List<Int>>, state: State) -> At
+    key = AotScopeExport.intLists(values)
+    match found("intRows", key, state)
+        Option.Some(at) -> At(at = at, state = state)
+        Option.None -> intRowsDone(key, intRowItems(values, [], state))
+
+fn intRowItems(values: List<List<Int>>, done: List<Int>, state: State) -> Ats
+    match values
+        [] -> Ats(values = List.reverse(done), state = state)
+        [first, ..rest] -> intRowItem(rest, done, ints(first, state))
+
+fn intRowItem(rest: List<List<Int>>, done: List<Int>, one: At) -> Ats
+    intRowItems(rest, List.prepend(one.at, done), one.state)
+
+fn intRowsDone(key: String, all: Ats) -> At
+    saved("intRows", key, refs(all.values), all.state)
+
+fn word(value: Lives.Word, state: State) -> At
+    key = AotScopeExport.word(value)
+    match found("word", key, state)
+        Option.Some(at) -> At(at = at, state = state)
+        Option.None -> wordNew(value, key, state)
+
+fn wordNew(value: Lives.Word, key: String, state: State) -> At
+    match value
+        Lives.Word.Is(place, wanted) -> saved("word", key, List.concat([0], List.concat(signed(place), signed(wanted))), state)
+        Lives.Word.Known(so) -> saved("word", key, List.concat([1], yes(so)), state)
+        Lives.Word.Not(inner) -> unaryWord(2, key, word(inner, state))
+        Lives.Word.And(one, two) -> binaryWord(3, key, one, two, state)
+        Lives.Word.Or(one, two) -> binaryWord(4, key, one, two, state)
+        Lives.Word.Surely(inner) -> unaryWord(5, key, word(inner, state))
+        Lives.Word.Maybe(inner) -> unaryWord(6, key, word(inner, state))
+        Lives.Word.Line(index) -> saved("word", key, List.concat([7], signed(index)), state)
+        Lives.Word.Fix(root, lines, least) -> fixedWord(key, root, wordVector(lines, 0, []), least, state)
+
+fn unaryWord(tag: Int, key: String, inner: At) -> At
+    saved("word", key, List.concat([tag], u(inner.at)), inner.state)
+
+fn binaryWord(tag: Int, key: String, one: Lives.Word, two: Lives.Word, state: State) -> At
+    first = word(one, state)
+    second = word(two, first.state)
+    saved("word", key, List.concat([tag], List.concat(u(first.at), u(second.at))), second.state)
+
+fn fixedWord(key: String, root: Int, lines: List<Lives.Word>, least: Bool, state: State) -> At
+    definitions = words(lines, state)
+    match Map.get(definitions.state.fixKeys, key)
+        Option.Some(index) -> fixedWordSaved(key, root, definitions.at, index, least, definitions.state)
+        Option.None -> fixedWordIndex(key, root, definitions.at, least, definitions.state)
+
+fn fixedWordIndex(key: String, root: Int, definitions: Int, least: Bool, state: State) -> At
+    index = state.fixCount
+    next = State.update(state, fixKeys = Map.set(state.fixKeys, key, index), fixCount = index + 1)
+    fixedWordSaved(key, root, definitions, index, least, next)
+
+fn fixedWordSaved(key: String, root: Int, definitions: Int, index: Int, least: Bool, state: State) -> At
+    one = saved("word", key, List.concat([8], List.concat(signed(root), List.concat(u(definitions), List.concat(u(index), yes(least))))), state)
+    At(at = one.at, state = State.update(one.state, fixOffsets = Map.set(one.state.fixOffsets, index, one.at)))
+
+fn wordVector(values: Vector<Lives.Word>, at: Int, done: List<Lives.Word>) -> List<Lives.Word>
+    match Vector.get(values, at)
+        Option.None -> List.reverse(done)
+        Option.Some(one) -> wordVector(values, at + 1, List.prepend(one, done))
+
+fn words(values: List<Lives.Word>, state: State) -> At
+    key = AotScopeExport.words(values)
+    match found("words", key, state)
+        Option.Some(at) -> At(at = at, state = state)
+        Option.None -> wordsDone(key, wordItems(values, [], state))
+
+fn wordItems(values: List<Lives.Word>, done: List<Int>, state: State) -> Ats
+    match values
+        [] -> Ats(values = List.reverse(done), state = state)
+        [first, ..rest] -> wordItem(rest, done, word(first, state))
+
+fn wordItem(rest: List<Lives.Word>, done: List<Int>, one: At) -> Ats
+    wordItems(rest, List.prepend(one.at, done), one.state)
+
+fn wordsDone(key: String, all: Ats) -> At
+    saved("words", key, refs(all.values), all.state)
+
+fn writes(values: List<Apart.Write>, state: State) -> At
+    key = AotScopeExport.writes(values)
+    match found("writes", key, state)
+        Option.Some(at) -> At(at = at, state = state)
+        Option.None -> saved("writes", key, List.concat(u(List.len(values)), writeBytes(values)), state)
+
+fn writeBytes(values: List<Apart.Write>) -> List<Int>
+    match values
+        [] -> []
+        [first, ..rest] -> List.concat(signed(first.place), List.concat(signed(first.value), writeBytes(rest)))
+
+fn acts(values: List<Lives.Act>, state: State) -> At
+    key = AotScopeExport.acts(values)
+    match found("acts", key, state)
+        Option.Some(at) -> At(at = at, state = state)
+        Option.None -> actsDone(key, List.len(values), actItems(values, [], state))
+
+fn actItems(values: List<Lives.Act>, done: List<List<Int>>, state: State) -> Tuple<List<List<Int>>, State>
+    match values
+        [] -> (List.reverse(done), state)
+        [first, ..rest] -> actNeed(rest, done, first, word(first.needs, state))
+
+fn actNeed(rest: List<Lives.Act>, done: List<List<Int>>, value: Lives.Act, need: At) -> Tuple<List<List<Int>>, State>
+    actWrites(rest, done, value, need.at, writes(value.writes, need.state))
+
+fn actWrites(rest: List<Lives.Act>, done: List<List<Int>>, value: Lives.Act, need: Int, allWrites: At) -> Tuple<List<List<Int>>, State>
+    payload = List.concat(signed(whoValue(value.who)), List.concat(u(need), u(allWrites.at)))
+    actItems(rest, List.prepend(payload, done), allWrites.state)
+
+fn whoValue(value: Lives.Who) -> Int
+    match value
+        Lives.Who.Together -> 0
+        Lives.Who.Person(index) -> index + 1
+
+fn actsDone(key: String, count: Int, built: Tuple<List<List<Int>>, State>) -> At
+    match built
+        (payloads, state) -> saved("acts", key, List.concat(u(count), flatten(payloads)), state)
+
+fn flatten(values: List<List<Int>>) -> List<Int>
+    match values
+        [] -> []
+        [first, ..rest] -> List.concat(first, flatten(rest))
+
+fn questions(values: List<Lives.Question>, state: State) -> At
+    key = AotScopeExport.questions(values)
+    match found("questions", key, state)
+        Option.Some(at) -> At(at = at, state = state)
+        Option.None -> questionsDone(key, List.len(values), questionItems(values, [], state))
+
+fn questionItems(values: List<Lives.Question>, done: List<List<Int>>, state: State) -> Tuple<List<List<Int>>, State>
+    match values
+        [] -> (List.reverse(done), state)
+        [first, ..rest] -> questionWord(rest, done, first, word(first.word, state))
+
+fn questionWord(rest: List<Lives.Question>, done: List<List<Int>>, value: Lives.Question, one: At) -> Tuple<List<List<Int>>, State>
+    who = match value.who
+        Lives.Who.Together -> 0
+        Lives.Who.Person(index) -> index + 1
+    questionItems(rest, List.prepend(List.concat(signed(who), u(one.at)), done), one.state)
+
+fn questionsDone(key: String, count: Int, built: Tuple<List<List<Int>>, State>) -> At
+    match built
+        (payloads, state) -> saved("questions", key, List.concat(u(count), flatten(payloads)), state)
+
+fn parts(values: List<Program.Part>, state: State) -> At
+    key = AotScopeExport.parts(values)
+    match found("parts", key, state)
+        Option.Some(at) -> At(at = at, state = state)
+        Option.None -> saved("parts", key, List.concat(u(List.len(values)), partBytes(values)), state)
+
+fn partBytes(values: List<Program.Part>) -> List<Int>
+    match values
+        [] -> []
+        [first, ..rest] -> List.concat(thingTag(first.what), List.concat(signed(thingValue(first.what)), List.concat(signed(first.times), partBytes(rest))))
+
+fn thingTag(value: Program.Thing) -> List<Int>
+    match value
+        Program.Thing.Sum(_) -> [0]
+        Program.Thing.Number(_) -> [1]
+        Program.Thing.Given(_) -> [2]
+
+fn thingValue(value: Program.Thing) -> Int
+    match value
+        Program.Thing.Sum(at) -> at
+        Program.Thing.Number(at) -> at
+        Program.Thing.Given(at) -> at
+
+fn said(value: Program.Said, state: State) -> At
+    key = AotScopeExport.said(value)
+    match found("said", key, state)
+        Option.Some(at) -> At(at = at, state = state)
+        Option.None -> saidNew(value, key, state)
+
+fn saidNew(value: Program.Said, key: String, state: State) -> At
+    match value
+        Program.Said.Word(text) -> saidWord(key, string(text, state))
+        Program.Said.Count(allParts, known) -> saidCount(key, known, parts(allParts, state))
+        Program.Said.Check(sign, allParts, known) -> saidCheck(key, allParts, known, string(sign, state))
+        Program.Said.All(more) -> saidMany(3, key, saids(more, state))
+        Program.Said.Any(more) -> saidMany(4, key, saids(more, state))
+        Program.Said.Carried(slot, fresh) -> saved("said", key, List.concat([5], List.concat(signed(slot), yes(fresh))), state)
+
+fn saidWord(key: String, text: At) -> At
+    saved("said", key, List.concat([0], u(text.at)), text.state)
+
+fn saidCount(key: String, known: Int, allParts: At) -> At
+    saved("said", key, List.concat([1], List.concat(u(allParts.at), signed(known))), allParts.state)
+
+fn saidCheck(key: String, allParts: List<Program.Part>, known: Int, sign: At) -> At
+    included = parts(allParts, sign.state)
+    saved("said", key, List.concat([2], List.concat(u(sign.at), List.concat(u(included.at), signed(known)))), included.state)
+
+fn saidMany(tag: Int, key: String, more: At) -> At
+    saved("said", key, List.concat([tag], u(more.at)), more.state)
+
+fn saids(values: List<Program.Said>, state: State) -> At
+    key = MemoryJson.array(saidKeys(values, []))
+    match found("saids", key, state)
+        Option.Some(at) -> At(at = at, state = state)
+        Option.None -> saidsDone(key, saidItems(values, [], state))
+
+fn saidKeys(values: List<Program.Said>, done: List<String>) -> List<String>
+    match values
+        [] -> List.reverse(done)
+        [first, ..rest] -> saidKeys(rest, List.prepend(AotScopeExport.said(first), done))
+
+fn saidItems(values: List<Program.Said>, done: List<Int>, state: State) -> Ats
+    match values
+        [] -> Ats(values = List.reverse(done), state = state)
+        [first, ..rest] -> saidItem(rest, done, said(first, state))
+
+fn saidItem(rest: List<Program.Said>, done: List<Int>, one: At) -> Ats
+    saidItems(rest, List.prepend(one.at, done), one.state)
+
+fn saidsDone(key: String, all: Ats) -> At
+    saved("saids", key, refs(all.values), all.state)
+
+fn saidRows(values: List<List<Program.Said>>, state: State) -> At
+    key = AotScopeExport.saidLists(values)
+    match found("saidRows", key, state)
+        Option.Some(at) -> At(at = at, state = state)
+        Option.None -> saidRowsDone(key, saidRowItems(values, [], state))
+
+fn saidRowItems(values: List<List<Program.Said>>, done: List<Int>, state: State) -> Ats
+    match values
+        [] -> Ats(values = List.reverse(done), state = state)
+        [first, ..rest] -> saidRowItem(rest, done, saids(first, state))
+
+fn saidRowItem(rest: List<List<Program.Said>>, done: List<Int>, one: At) -> Ats
+    saidRowItems(rest, List.prepend(one.at, done), one.state)
+
+fn saidRowsDone(key: String, all: Ats) -> At
+    saved("saidRows", key, refs(all.values), all.state)
+
+fn options(values: List<Option<Int>>, state: State) -> At
+    key = AotScopeExport.options(values)
+    match found("options", key, state)
+        Option.Some(at) -> At(at = at, state = state)
+        Option.None -> saved("options", key, List.concat(u(List.len(values)), optionBytes(values)), state)
+
+fn optionBytes(values: List<Option<Int>>) -> List<Int>
+    match values
+        [] -> []
+        [Option.None, ..rest] -> List.concat([0], optionBytes(rest))
+        [Option.Some(value), ..rest] -> List.concat([1], List.concat(signed(value), optionBytes(rest)))
+
+fn button(value: Program.Button, state: State) -> At
+    key = AotScopeExport.button(value)
+    match found("button", key, state)
+        Option.Some(at) -> At(at = at, state = state)
+        Option.None -> buttonName(value, key, string(value.name, state))
+
+fn buttonName(value: Program.Button, key: String, name: At) -> At
+    who = string(value.who, name.state)
+    needs = string(value.needs, who.state)
+    wordsAt = strings(value.words, needs.state)
+    limitsAt = strings(value.limits, wordsAt.state)
+    leastAt = options(value.least, limitsAt.state)
+    countsAt = strings(value.counts, leastAt.state)
+    payload = List.concat(u(name.at), List.concat(u(who.at), List.concat(u(needs.at), List.concat(u(wordsAt.at), List.concat(u(limitsAt.at), List.concat(u(leastAt.at), List.concat(u(countsAt.at), yes(value.named))))))))
+    saved("button", key, payload, countsAt.state)
+
+fn buttons(values: List<Program.Button>, state: State) -> At
+    key = AotScopeExport.buttons(values)
+    match found("buttons", key, state)
+        Option.Some(at) -> At(at = at, state = state)
+        Option.None -> buttonsDone(key, buttonItems(values, [], state))
+
+fn buttonItems(values: List<Program.Button>, done: List<Int>, state: State) -> Ats
+    match values
+        [] -> Ats(values = List.reverse(done), state = state)
+        [first, ..rest] -> buttonItem(rest, done, button(first, state))
+
+fn buttonItem(rest: List<Program.Button>, done: List<Int>, one: At) -> Ats
+    buttonItems(rest, List.prepend(one.at, done), one.state)
+
+fn buttonsDone(key: String, all: Ats) -> At
+    saved("buttons", key, refs(all.values), all.state)
+
+fn oneAsked(value: Program.Asked, state: State) -> At
+    key = AotScopeExport.asked(value)
+    match found("asked", key, state)
+        Option.Some(at) -> At(at = at, state = state)
+        Option.None -> askedWho(value, key, string(value.who, state))
+
+fn askedWho(value: Program.Asked, key: String, who: At) -> At
+    textAt = string(value.text, who.state)
+    answersAt = saids(value.answers, textAt.state)
+    aheadAt = ints(value.ahead, answersAt.state)
+    payload = List.concat(u(who.at), List.concat(u(textAt.at), List.concat(signed(value.side), List.concat(u(answersAt.at), List.concat(u(aheadAt.at), List.concat(yes(value.closes), List.concat(yes(value.about), yes(value.hides))))))))
+    saved("asked", key, payload, aheadAt.state)
+
+fn asked(values: List<Program.Asked>, state: State) -> At
+    key = AotScopeExport.asks(values)
+    match found("askedList", key, state)
+        Option.Some(at) -> At(at = at, state = state)
+        Option.None -> askedDone(key, askedItems(values, [], state))
+
+fn askedItems(values: List<Program.Asked>, done: List<Int>, state: State) -> Ats
+    match values
+        [] -> Ats(values = List.reverse(done), state = state)
+        [first, ..rest] -> askedItem(rest, done, oneAsked(first, state))
+
+fn askedItem(rest: List<Program.Asked>, done: List<Int>, one: At) -> Ats
+    askedItems(rest, List.prepend(one.at, done), one.state)
+
+fn askedDone(key: String, all: Ats) -> At
+    saved("askedList", key, refs(all.values), all.state)
+
+fn gains(values: List<Program.Gain>, state: State) -> At
+    key = AotScopeExport.gains(values)
+    match found("gains", key, state)
+        Option.Some(at) -> At(at = at, state = state)
+        Option.None -> gainsDone(key, List.len(values), gainItems(values, [], state))
+
+fn gainItems(values: List<Program.Gain>, done: List<List<Int>>, state: State) -> Tuple<List<List<Int>>, State>
+    match values
+        [] -> (List.reverse(done), state)
+        [first, ..rest] -> gainWeight(rest, done, first, string(first.weight, state))
+
+fn gainWeight(rest: List<Program.Gain>, done: List<List<Int>>, value: Program.Gain, weight: At) -> Tuple<List<List<Int>>, State>
+    amounts = saids(value.amounts, weight.state)
+    gainItems(rest, List.prepend(List.concat(signed(value.sum), List.concat(u(weight.at), u(amounts.at))), done), amounts.state)
+
+fn gainsDone(key: String, count: Int, built: Tuple<List<List<Int>>, State>) -> At
+    match built
+        (payloads, state) -> saved("gains", key, List.concat(u(count), flatten(payloads)), state)
+
+fn pairs(values: List<Tuple<Int, Int>>, state: State) -> At
+    key = AotScopeExport.pairs(values)
+    match found("pairs", key, state)
+        Option.Some(at) -> At(at = at, state = state)
+        Option.None -> saved("pairs", key, List.concat(u(List.len(values)), pairBytes(values)), state)
+
+fn pairBytes(values: List<Tuple<Int, Int>>) -> List<Int>
+    match values
+        [] -> []
+        [(one, two), ..rest] -> List.concat(signed(one), List.concat(signed(two), pairBytes(rest)))
+
+fn move(value: Program.Move, state: State) -> At
+    key = AotScopeExport.move(value)
+    match found("move", key, state)
+        Option.Some(at) -> At(at = at, state = state)
+        Option.None -> moveLimits(value, key, saidRows(value.limits, state))
+
+fn moveLimits(value: Program.Move, key: String, limits: At) -> At
+    gainsAt = gains(value.gains, limits.state)
+    resetsAt = ints(value.resets, gainsAt.state)
+    carriesAt = pairs(value.carries, resetsAt.state)
+    payload = List.concat(signed(value.side), List.concat(u(limits.at), List.concat(u(gainsAt.at), List.concat(u(resetsAt.at), List.concat(yes(value.makes), List.concat(yes(value.about), u(carriesAt.at)))))))
+    saved("move", key, payload, carriesAt.state)
+
+fn moves(values: List<Program.Move>, state: State) -> At
+    key = AotScopeExport.moves(values)
+    match found("moves", key, state)
+        Option.Some(at) -> At(at = at, state = state)
+        Option.None -> movesDone(key, moveItems(values, [], state))
+
+fn moveItems(values: List<Program.Move>, done: List<Int>, state: State) -> Ats
+    match values
+        [] -> Ats(values = List.reverse(done), state = state)
+        [first, ..rest] -> moveItem(rest, done, move(first, state))
+
+fn moveItem(rest: List<Program.Move>, done: List<Int>, one: At) -> Ats
+    moveItems(rest, List.prepend(one.at, done), one.state)
+
+fn movesDone(key: String, all: Ats) -> At
+    saved("moves", key, refs(all.values), all.state)
+
+fn flags(values: List<Program.Flag>, state: State) -> At
+    key = AotScopeExport.flags(values)
+    match found("flags", key, state)
+        Option.Some(at) -> At(at = at, state = state)
+        Option.None -> saved("flags", key, List.concat(u(List.len(values)), flagBytes(values)), state)
+
+fn flagBytes(values: List<Program.Flag>) -> List<Int>
+    match values
+        [] -> []
+        [first, ..rest] -> List.concat(signed(first.sum), List.concat(signed(first.side), flagBytes(rest)))
+
+fn kinds(values: List<Grammar.Kind>, state: State) -> At
+    key = AotScopeExport.kinds(values)
+    match found("kinds", key, state)
+        Option.Some(at) -> At(at = at, state = state)
+        Option.None -> kindsDone(key, List.len(values), kindItems(values, [], state))
+
+fn kindItems(values: List<Grammar.Kind>, done: List<List<Int>>, state: State) -> Tuple<List<List<Int>>, State>
+    match values
+        [] -> (List.reverse(done), state)
+        [first, ..rest] -> kindName(rest, done, first, string(first.name, state))
+
+fn kindName(rest: List<Grammar.Kind>, done: List<List<Int>>, value: Grammar.Kind, name: At) -> Tuple<List<List<Int>>, State>
+    valuesAt = strings(value.values, name.state)
+    least = match value.least
+        Option.None -> -1
+        Option.Some(one) -> one
+    kindItems(rest, List.prepend(List.concat(u(name.at), List.concat(u(valuesAt.at), signed(least))), done), valuesAt.state)
+
+fn kindsDone(key: String, count: Int, built: Tuple<List<List<Int>>, State>) -> At
+    match built
+        (payloads, state) -> saved("kinds", key, List.concat(u(count), flatten(payloads)), state)
+
+fn comers(values: List<Grammar.Comer>, state: State) -> At
+    key = AotScopeExport.comers(values)
+    match found("comers", key, state)
+        Option.Some(at) -> At(at = at, state = state)
+        Option.None -> comersDone(key, List.len(values), comerItems(values, [], state))
+
+fn comerItems(values: List<Grammar.Comer>, done: List<List<Int>>, state: State) -> Tuple<List<List<Int>>, State>
+    match values
+        [] -> (List.reverse(done), state)
+        [first, ..rest] -> comerKind(rest, done, first, string(first.kind, state))
+
+fn comerKind(rest: List<Grammar.Comer>, done: List<List<Int>>, value: Grammar.Comer, kindAt: At) -> Tuple<List<List<Int>>, State>
+    makerAt = string(value.maker, kindAt.state)
+    comerItems(rest, List.prepend(List.concat(u(kindAt.at), List.concat(u(makerAt.at), signed(value.place))), done), makerAt.state)
+
+fn comersDone(key: String, count: Int, built: Tuple<List<List<Int>>, State>) -> At
+    match built
+        (payloads, state) -> saved("comers", key, List.concat(u(count), flatten(payloads)), state)
+
+fn fastWord(value: Lives.Word) -> List<Int>
+    match value
+        Lives.Word.Is(place, wanted) -> [0, place, wanted]
+        Lives.Word.Known(answer) -> List.concat([1], yes(answer))
+        Lives.Word.Not(inner) -> fastUnary(2, fastWord(inner))
+        Lives.Word.And(one, two) -> fastBinary(3, fastWord(one), fastWord(two))
+        Lives.Word.Or(one, two) -> fastBinary(4, fastWord(one), fastWord(two))
+        Lives.Word.Surely(inner) -> fastWord(inner)
+        Lives.Word.Maybe(inner) -> fastWord(inner)
+        _ -> []
+
+fn fastUnary(tag: Int, inner: List<Int>) -> List<Int>
+    match inner
+        [] -> []
+        _ -> List.prepend(tag, inner)
+
+fn fastBinary(tag: Int, one: List<Int>, two: List<Int>) -> List<Int>
+    match Bool.or(one == [], two == [])
+        true -> []
+        false -> List.concat([tag], List.concat(one, two))
+
+fn boundedFastWord(value: Lives.Word) -> List<Int>
+    code = fastWord(value)
+    match List.len(code) <= 32
+        true -> code
+        false -> []
+
+fn questionCodes(people: Int, values: List<Lives.Question>) -> List<List<Int>>
+    match people == 0
+        false -> []
+        true -> nonemptyRows(questionCodeRows(values, []))
+
+fn questionCodeRows(values: List<Lives.Question>, done: List<List<Int>>) -> List<List<Int>>
+    match values
+        [] -> List.reverse(done)
+        [first, ..rest] -> questionCodeRows(rest, List.prepend(boundedFastWord(first.word), done))
+
+fn actCodes(people: Int, values: List<Lives.Act>) -> List<List<Int>>
+    match people == 0
+        false -> []
+        true -> nonemptyRows(actCodeRows(values, []))
+
+fn actCodeRows(values: List<Lives.Act>, done: List<List<Int>>) -> List<List<Int>>
+    match values
+        [] -> List.reverse(done)
+        [first, ..rest] -> actCodeRows(rest, List.prepend(boundedFastWord(first.needs), done))
+
+fn nonemptyRows(values: List<List<Int>>) -> List<List<Int>>
+    match hasNonempty(values)
+        true -> values
+        false -> []
+
+fn hasNonempty(values: List<List<Int>>) -> Bool
+    match values
+        [] -> false
+        [first, ..rest] -> Bool.or(first != [], hasNonempty(rest))
+
+fn maker(values: List<Grammar.Comer>) -> String
+    match values
+        [] -> ""
+        [first, .._] -> first.maker
+
+fn page(value: Program.Page, state: State) -> At
+    key = AotScopeExport.page(value)
+    match found("page", key, state)
+        Option.Some(at) -> At(at = at, state = state)
+        Option.None -> pageActs(value, key, acts(value.program.acts, state))
+
+fn pageActs(value: Program.Page, key: String, actsAt: At) -> At
+    questionsAt = questions(value.program.asked, actsAt.state)
+    buttonsAt = buttons(value.buttons, questionsAt.state)
+    askedAt = asked(value.asked, buttonsAt.state)
+    movesAt = moves(value.moves, askedAt.state)
+    peopleAt = strings(value.people, movesAt.state)
+    aheadsAt = intRows(value.aheads, peopleAt.state)
+    ownAt = ints(value.own, aheadsAt.state)
+    earlyAt = ints(value.early, ownAt.state)
+    flagsAt = flags(value.flags, earlyAt.state)
+    kindsAt = kinds(value.book.kinds, flagsAt.state)
+    thingAt = string(value.book.thing, kindsAt.state)
+    makerAt = string(maker(value.book.comers), thingAt.state)
+    comersAt = comers(value.book.comers, makerAt.state)
+    capsAt = ints(AotScopeExport.intVector(value.caps, 0, []), comersAt.state)
+    questionCodesAt = intRows(questionCodes(value.program.people, value.program.asked), capsAt.state)
+    actCodesAt = intRows(actCodes(value.program.people, value.program.acts), questionCodesAt.state)
+    payload = flatten([signed(value.program.people), signed(value.program.places), u(actsAt.at), u(questionsAt.at), u(buttonsAt.at), u(askedAt.at), u(movesAt.at), u(peopleAt.at), u(aheadsAt.at), yes(value.apart), u(ownAt.at), u(earlyAt.at), signed(value.sums), u(flagsAt.at), u(kindsAt.at), u(thingAt.at), u(makerAt.at), u(comersAt.at), u(capsAt.at), u(questionCodesAt.at), u(actCodesAt.at)])
+    saved("page", key, payload, actCodesAt.state)
+
+fn companyActs(values: List<Company.Act>, state: State) -> At
+    key = AotScopeExport.companyActs(values)
+    match found("companyActs", key, state)
+        Option.Some(at) -> At(at = at, state = state)
+        Option.None -> companyActsDone(key, List.len(values), companyActItems(values, [], state))
+
+fn companyActItems(values: List<Company.Act>, done: List<List<Int>>, state: State) -> Tuple<List<List<Int>>, State>
+    match values
+        [] -> (List.reverse(done), state)
+        [first, ..rest] -> companyActEvent(rest, done, first, string(first.event, state))
+
+fn companyActEvent(rest: List<Company.Act>, done: List<List<Int>>, value: Company.Act, eventAt: At) -> Tuple<List<List<Int>>, State>
+    valuesAt = strings(value.values, eventAt.state)
+    companyActItems(rest, List.prepend(List.concat(u(eventAt.at), List.concat(u(valuesAt.at), signed(value.new))), done), valuesAt.state)
+
+fn companyActsDone(key: String, count: Int, built: Tuple<List<List<Int>>, State>) -> At
+    match built
+        (payloads, state) -> saved("companyActs", key, List.concat(u(count), flatten(payloads)), state)
+
+fn buttonMap(values: List<Program.Button>, at: Int, done: Map<String, Int>) -> Map<String, Int>
+    match values
+        [] -> done
+        [first, ..rest] -> buttonMap(rest, at + 1, Map.set(done, first.name, at))
+
+fn routeValues(values: List<String>, code: Int, other: Int, done: List<String>) -> List<String>
+    match values
+        [] -> List.reverse(done)
+        [first, ..rest] -> match String.startsWith(first, "else__")
+            false -> routeValues(rest, code, other, List.prepend(first, done))
+            true -> routeElse(rest, code, other, done, first, Int.mod(Result.withDefault(Int.div(code, power3(other)), 0), 3))
+
+fn routeElse(rest: List<String>, code: Int, other: Int, done: List<String>, original: String, digit: Int) -> List<String>
+    value = match digit
+        0 -> original
+        1 -> "me__"
+        _ -> "you__"
+    routeValues(rest, code, other + 1, List.prepend(value, done))
+
+fn power3(value: Int) -> Int
+    match value <= 0
+        true -> 1
+        false -> 3 * power3(value - 1)
+
+fn routeCodes(act: Company.Act, buttonsByName: Map<String, Int>, code: Int, done: List<Int>) -> List<Int>
+    match code >= 9
+        true -> List.reverse(done)
+        false -> routeCodes(act, buttonsByName, code + 1, List.prepend(Option.withDefault(Map.get(buttonsByName, String.join(List.prepend(act.event, routeValues(act.values, code, 0, [])), " ")), -1), done))
+
+fn actRoutes(values: List<Company.Act>, buttonsByName: Map<String, Int>, done: List<Int>) -> List<Int>
+    match values
+        [] -> List.reverse(done)
+        [first, ..rest] -> actRoutes(rest, buttonsByName, List.concat(List.reverse(routeCodes(first, buttonsByName, 0, [])), done))
+
+fn companyRoutes(views: List<Company.View>, actsAll: List<Company.Act>, done: List<Int>) -> List<Int>
+    match views
+        [] -> List.reverse(done)
+        [first, ..rest] -> companyRoutes(rest, actsAll, List.concat(List.reverse(actRoutes(actsAll, buttonMap(Room.board(first.board).page.buttons, 0, {}), [])), done))
+
+fn viewPayloads(values: List<Company.View>, done: List<List<Int>>, state: State) -> Tuple<List<List<Int>>, State>
+    match values
+        [] -> (List.reverse(done), state)
+        [first, ..rest] -> viewKinds(rest, done, first, strings(first.kinds, state))
+
+fn viewKinds(rest: List<Company.View>, done: List<List<Int>>, value: Company.View, kindsAt: At) -> Tuple<List<List<Int>>, State>
+    pageAt = page(Room.board(value.board).page, kindsAt.state)
+    ownAt = ints(value.own, pageAt.state)
+    viewPayloads(rest, List.prepend(List.concat(u(kindsAt.at), List.concat(u(pageAt.at), u(ownAt.at))), done), ownAt.state)
+
+fn fixOffsetItems(left: Int, at: Int, values: Map<Int, Int>, done: List<Int>) -> List<Int>
+    match left <= 0
+        true -> List.reverse(done)
+        false -> fixOffsetItems(left - 1, at + 1, values, List.prepend(Option.withDefault(Map.get(values, at), 0), done))
+
+fn fixRefs(state: State) -> At
+    values = fixOffsetItems(state.fixCount, 0, state.fixOffsets, [])
+    key = AotScopeExport.ints(values)
+    match found("fixOffsets", key, state)
+        Option.Some(at) -> At(at = at, state = state)
+        Option.None -> saved("fixOffsets", key, refs(values), state)
+
+fn company(value: Company.Company, state: State) -> At
+    mainAt = page(value.page, state)
+    sharedAt = page(Room.board(value.board).page, mainAt.state)
+    companyViews(value, mainAt.at, sharedAt.at, viewPayloads(value.views, [], sharedAt.state))
+
+fn companyViews(value: Company.Company, mainAt: Int, sharedAt: Int, built: Tuple<List<List<Int>>, State>) -> At
+    match built
+        (viewData, state) -> companyActsAt(value, mainAt, sharedAt, viewData, companyActs(value.acts, state))
+
+fn companyActsAt(value: Company.Company, mainAt: Int, sharedAt: Int, viewData: List<List<Int>>, actsAt: At) -> At
+    routesAt = ints(companyRoutes(value.views, value.acts, []), actsAt.state)
+    fixesAt = fixRefs(routesAt.state)
+    payload = List.concat(u(fixesAt.at), List.concat(u(mainAt), List.concat(u(sharedAt), List.concat(u(List.len(value.views)), List.concat(flatten(viewData), List.concat(u(actsAt.at), u(routesAt.at)))))))
+    root = fixesAt.state.size
+    next = State.update(fixesAt.state, data = List.concat(List.reverse(payload), fixesAt.state.data), size = root + List.len(payload))
+    At(at = root, state = next)
+
+fn low7(values: List<Int>) -> List<Int>
+    match values
+        [] -> []
+        [first, ..rest] -> List.prepend(Int.mod(first, 128), low7(rest))
+
+fn highBit(value: Int) -> Int
+    match value >= 128
+        true -> 1
+        false -> 0
+
+fn highGroup(values: List<Int>, power: Int) -> Int
+    match values
+        [] -> 0
+        [first, ..rest] -> highBit(first) * power + highGroup(rest, power * 2)
+
+fn high7(values: List<Int>) -> List<Int>
+    match values
+        [] -> []
+        _ -> List.prepend(highGroup(List.take(values, 7), 1), high7(List.drop(values, 7)))
+
+fn packed7(raw: List<Int>) -> List<Int>
+    List.concat(low7(raw), high7(raw))
+
+fn oneByte(value: Int) -> String
+    bytes = Result.withDefault(Bytes.fromList([value]), String.toUtf8(""))
+    Result.withDefault(String.fromUtf8(bytes), "")
+
+fn literalByte(value: Int) -> String
+    match value
+        8 -> "\\b"
+        12 -> "\\f"
+        10 -> "\\n"
+        13 -> "\\r"
+        9 -> "\\t"
+        34 -> "\\\""
+        92 -> "\\\\"
+        123 -> "{{{{"
+        125 -> "}}}}"
+        _ -> oneByte(value)
+
+fn literalItems(raw: List<Int>, done: List<String>) -> List<String>
+    match raw
+        [] -> List.reverse(done)
+        [first, ..rest] -> literalItems(rest, List.prepend(literalByte(first), done))
+
+fn literal(raw: List<Int>) -> String
+    "\"" + String.join(literalItems(raw, []), "") + "\""
+
+fn header(companyCall: String, alone: Bool) -> String
+    shape = match alone
+        true -> "Alone"
+        false -> ""
+    "module Compiled\n    intent = \"Byte-backed expanded program using Web.open's shared flight landing runtime.\"\n    exposes [load, begin, may, whyNot, happen, answers, render, stored, pairs, stat, argsEmpty, argPush]\n    depends [AotBytes, AotData, AotLandingData, AotScopeMemory, Apart, Bytes, Company, Flight, Grammar, Lives, Machine, Program, Room]\n    effects []\n\nfn load() -> Company.Company\n    {companyCall}\n\nfn begin(tables: Company.Company) -> Company.Now\n    Company.begin(tables)\n\nfn may(tables: Company.Company, state: Company.Now, event: Int, args: List<String>) -> Bool\n    Company.may{shape}(tables, state, event, args)\n\nfn whyNot(tables: Company.Company, state: Company.Now, event: Int, args: List<String>) -> String\n    Company.whyNot{shape}(tables, state, event, args)\n\nfn happen(tables: Company.Company, state: Company.Now, event: Int, args: List<String>) -> Company.Now\n    Company.happen{shape}(tables, state, event, args)\n\nfn answers(tables: Company.Company, state: Company.Now) -> List<Machine.Seen>\n    Company.answers{shape}(tables, state)\n\nfn render(tables: Company.Company, state: Company.Now) -> String\n    AotData.seen(Company.answers{shape}(tables, state))\n\nfn stored(state: Company.Now) -> String\n    AotScopeMemory.stored(state)\n\nfn pairs(tables: Company.Company, state: Company.Now) -> Int\n    Company.pairs(state)\n\nfn stat(state: Company.Now) -> Int\n    List.len(state.people) + List.len(Room.things(state.memory))\n\nfn argsEmpty() -> List<String>\n    []\n\nfn argPush(value: String, rest: List<String>) -> List<String>\n    List.prepend(value, rest)\n\n"
+
+fn build(value: Company.Company) -> Output
+    encoded = company(value, empty())
+    raw = List.reverse(encoded.state.data)
+    packed = packed7(raw)
+    call = "AotLandingData.company(AotBytes.Table(data = landingProgram, size = {List.len(raw)}), {encoded.at})"
+    binding = "landingProgram: Bytes.Bytes = String.toUtf8({literal(packed)})\n\n"
+    Output(source = header(call, value.views == []) + binding, rawBytes = List.len(raw), encodedBytes = List.len(packed), root = encoded.at)

@@ -1,0 +1,32 @@
+#!/bin/sh
+# Exhaustive Wasm graph enumeration is transported by the loader and asserted by Aver.
+set -eu
+
+root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+aver=${AVER:-/Users/szymon.tezewski/PycharmProjects/lumen-rs/target/release/aver}
+jsc=${JSC:-/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc}
+base=${AOT_CHECK_BASE:-$root/build/aot-aver-checks}
+validator=${AOT_VALIDATOR:-}
+
+limited() {
+    perl -e 'alarm 3600; exec @ARGV' "$@"
+}
+
+if [ "$#" -gt 0 ]; then names="$*"; else names="marriage tictactoe"; fi
+for name in $names; do
+    source=$root/examples/$name.pomny
+    out=$base/$name
+    test -f "$out/compiled.wasm"
+    if [ -n "$validator" ]; then
+        limited "$validator" events "$source" "$out/event-count.txt"
+    else
+        limited "$aver" run "$root/aver/aotvalidate.av" --module-root "$root/aver" -- events "$source" "$out/event-count.txt"
+    fi
+    IFS= read -r events <"$out/event-count.txt"
+    limited "$jsc" --maxPerThreadStackUsage=250000 "$root/web/wasm-loader.js" -- graph "$out/compiled.wasm" "$events" >"$out/graph.tsv"
+    if [ -n "$validator" ]; then
+        limited "$validator" graph "$source" "$out/graph.tsv"
+    else
+        limited "$aver" run "$root/aver/aotvalidate.av" --module-root "$root/aver" -- graph "$source" "$out/graph.tsv"
+    fi
+done

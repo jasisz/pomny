@@ -1,0 +1,31 @@
+#!/bin/sh
+# Assemble already-collected samples; AotMeasure owns parsing and reporting.
+set -eu
+
+root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+aver=${AVER:-/Users/szymon.tezewski/PycharmProjects/lumen-rs/target/release/aver}
+base=${AOT_CHECK_BASE:-$root/build/aot-aver-checks}
+index=${AOT_MEASURE_INDEX:-$base/measurement-index.tsv}
+report=${AOT_MEASURE_REPORT:-$base/measurements.md}
+
+: >"$index"
+for source in "$root"/examples/*.pomny; do
+    name=${source##*/}; name=${name%.pomny}
+    out=$base/$name
+    test -f "$out/size.tsv"
+    test -f "$out/aot-timing.tsv"
+    test -f "$out/engine-timing.tsv"
+    printf '%s\t%s\t%s\t%s\n' "$name" "$out/size.tsv" "$out/aot-timing.tsv" "$out/engine-timing.tsv" >>"$index"
+done
+perl -e 'alarm 3600; exec @ARGV' "$aver" run "$root/aver/aotmeasure.av" --module-root "$root/aver" -- table "$index" "$report"
+before=${AOT_BEFORE_MEASURE_BASE:-$root/build/aot-aver-before}
+before_index=$before/measurement-index.tsv
+: >"$before_index"
+for source in "$root"/examples/*.pomny; do
+    name=${source##*/}; name=${name%.pomny}
+    old=$before/$name
+    test -f "$old/size.tsv"
+    test -f "$old/aot-timing.tsv"
+    printf '%s\t%s\t%s\t%s\n' "$name" "$old/size.tsv" "$old/aot-timing.tsv" "$old/engine-timing.tsv" >>"$before_index"
+done
+perl -e 'alarm 3600; exec @ARGV' "$aver" run "$root/aver/aotmeasure.av" --module-root "$root/aver" -- compare "$before_index" "$index" "$base/shared-runtime-delta.md"

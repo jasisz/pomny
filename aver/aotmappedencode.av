@@ -1,0 +1,1569 @@
+module AotMappedEncode
+    intent = "Emit the exact byte-backed finite-map module from typed engine values, entirely in Aver."
+    exposes [Output, build]
+    depends [AotLandingEncode, AotMapExport, AotScopeExport, Board, Bytes, Company, Grammar, Lives, Machine, MemoryJson, Program, Relative, Room]
+    effects []
+
+record Output
+    source: String
+    expressions: Int
+    machines: Int
+
+record State
+    constants: Map<String, String>
+    saidIds: Map<String, Int>
+    saidValues: List<Program.Said>
+    code: List<String>
+    bindings: List<String>
+    listId: Int
+    machineCount: Int
+    allDirectEmpty: Bool
+
+record Expr
+    value: String
+    state: State
+
+record Named
+    name: String
+    fresh: Bool
+    state: State
+
+record Exprs
+    values: List<String>
+    state: State
+
+record BytesAt
+    values: List<Int>
+    state: State
+
+record TableData
+    spotCount: Int
+    eventCount: Int
+    questionCount: Int
+    flagCount: Int
+    numericDefault: Int
+    transitionWidth: Int
+    detailSparseCount: Int
+    detailKeyWidth: Int
+    detailValueWidth: Int
+    detailOffsets: List<Int>
+    details: List<Int>
+    answerOffsets: List<Int>
+    answers: List<Int>
+    lineOffsets: List<Int>
+    lines: List<Int>
+    boundOffsets: List<Int>
+    bounds: List<Int>
+    goneOffsets: List<Int>
+    gone: List<Int>
+    flagBits: List<Int>
+    deadBits: List<Int>
+    numericOffsets: List<Int>
+    numericPlans: List<Int>
+    transitions: List<Int>
+    detailSparse: List<Int>
+    state: State
+
+fn empty() -> State
+    State(constants = {}, saidIds = {}, saidValues = [], code = [], bindings = [], listId = 0, machineCount = 0, allDirectEmpty = true)
+
+fn lit(value: String) -> String
+    String.replace(MemoryJson.quote(value), "\{", "\\\{")
+
+fn boolText(value: Bool) -> String
+    match value
+        true -> "true"
+        false -> "false"
+
+fn addCode(source: String, state: State) -> State
+    State.update(state, code = List.prepend(source, state.code))
+
+fn addBinding(source: String, state: State) -> State
+    State.update(state, bindings = List.prepend(source, state.bindings))
+
+fn oneFn(name: String, args: String, result: String, body: String, state: State) -> State
+    addCode("fn {name}({args}) -> {result}\n    {body}\n\n", state)
+
+fn linesFn(name: String, args: String, result: String, lines: List<String>, state: State) -> State
+    addCode("fn {name}({args}) -> {result}\n" + String.join(lines, "\n") + "\n\n", state)
+
+fn reserve(category: String, key: String, state: State) -> Named
+    full = category + ":" + key
+    match Map.get(state.constants, full)
+        Option.Some(name) -> Named(name = name, fresh = false, state = state)
+        Option.None -> reserveFresh(full, state)
+
+fn reserveFresh(key: String, state: State) -> Named
+    name = "data" + String.fromInt(Map.len(state.constants))
+    Named(name = name, fresh = true, state = State.update(state, constants = Map.set(state.constants, key, name)))
+
+fn existing(named: Named) -> Expr
+    Expr(value = named.name + "()", state = named.state)
+
+fn chunks(values: List<String>, done: List<List<String>>) -> List<List<String>>
+    match values
+        [] -> List.reverse(done)
+        _ -> chunks(List.drop(values, 16), List.prepend(List.take(values, 16), done))
+
+fn listLines(left: List<List<String>>, at: Int, done: List<String>) -> List<String>
+    match left
+        [] -> List.concat(List.reverse(done), ["    a{at}"])
+        [first, ..rest] -> listLines(rest, at + 1, List.prepend("    a{at + 1} = List.concat(chunk{at}, a{at})", List.prepend("    chunk{at}: List<TYPE> = [{String.join(first, ", ")}]", done)))
+
+fn replaceType(lines: List<String>, typ: String, done: List<String>) -> List<String>
+    match lines
+        [] -> List.reverse(done)
+        [first, ..rest] -> replaceType(rest, typ, List.prepend(String.replace(first, "TYPE", typ), done))
+
+fn constantList(values: List<String>, typ: String, state: State) -> Expr
+    name = "constant" + String.fromInt(state.listId)
+    allLines = replaceType(listLines(List.reverse(chunks(values, [])), 0, ["    a0: List<TYPE> = []"]), typ, [])
+    next = linesFn(name, "", "List<{typ}>", allLines, State.update(state, listId = state.listId + 1))
+    Expr(value = name + "()", state = next)
+
+fn finishCollection(named: Named, values: List<String>, elementType: String, resultType: String, wrapper: String) -> Expr
+    built = constantList(values, elementType, named.state)
+    body = match wrapper
+        "" -> built.value
+        _ -> wrapper + "(" + built.value + ")"
+    next = oneFn(named.name, "", resultType, body, built.state)
+    Expr(value = named.name + "()", state = next)
+
+fn said(value: Program.Said, state: State) -> Expr
+    key = AotScopeExport.said(value)
+    match Map.get(state.saidIds, key)
+        Option.Some(at) -> Expr(value = String.fromInt(at), state = state)
+        Option.None -> saidFresh(value, key, state)
+
+fn saidFresh(value: Program.Said, key: String, state: State) -> Expr
+    at = Map.len(state.saidIds)
+    next = State.update(state, saidIds = Map.set(state.saidIds, key, at), saidValues = List.prepend(value, state.saidValues))
+    Expr(value = String.fromInt(at), state = next)
+
+fn stringExprs(values: List<String>, done: List<String>) -> List<String>
+    match values
+        [] -> List.reverse(done)
+        [first, ..rest] -> stringExprs(rest, List.prepend(lit(first), done))
+
+fn intExprs(values: List<Int>, done: List<String>) -> List<String>
+    match values
+        [] -> List.reverse(done)
+        [first, ..rest] -> intExprs(rest, List.prepend(String.fromInt(first), done))
+
+fn boolExprs(values: List<Bool>, done: List<String>) -> List<String>
+    match values
+        [] -> List.reverse(done)
+        [first, ..rest] -> boolExprs(rest, List.prepend(boolText(first), done))
+
+fn optionExprs(values: List<Option<Int>>, done: List<String>) -> List<String>
+    match values
+        [] -> List.reverse(done)
+        [Option.None, ..rest] -> optionExprs(rest, List.prepend("Option.None", done))
+        [Option.Some(value), ..rest] -> optionExprs(rest, List.prepend("Option.Some({value})", done))
+
+fn listStrings(values: List<String>, state: State) -> Expr
+    named = reserve("List<String>", AotMapExport.json5(values), state)
+    match named.fresh
+        false -> existing(named)
+        true -> finishCollection(named, stringExprs(values, []), "String", "List<String>", "")
+
+fn listInts(values: List<Int>, state: State) -> Expr
+    named = reserve("List<Int>", AotMapExport.json10(values), state)
+    match named.fresh
+        false -> existing(named)
+        true -> finishCollection(named, intExprs(values, []), "Int", "List<Int>", "")
+
+fn listOptions(values: List<Option<Int>>, state: State) -> Expr
+    named = reserve("List<Option<Int>>", AotMapExport.json6(values), state)
+    match named.fresh
+        false -> existing(named)
+        true -> finishCollection(named, optionExprs(values, []), "Option<Int>", "List<Option<Int>>", "")
+
+fn vectorInts(values: Vector<Int>, state: State) -> Expr
+    named = reserve("Vector<Int>", AotMapExport.json16(values), state)
+    match named.fresh
+        false -> existing(named)
+        true -> finishCollection(named, intExprs(AotScopeExport.intVector(values, 0, []), []), "Int", "Vector<Int>", "Vector.fromList")
+
+fn vectorBools(values: Vector<Bool>, state: State) -> Expr
+    named = reserve("Vector<Bool>", AotMapExport.json40(values), state)
+    match named.fresh
+        false -> existing(named)
+        true -> finishCollection(named, boolExprs(vectorBoolList(values, 0, []), []), "Bool", "Vector<Bool>", "Vector.fromList")
+
+fn vectorBoolList(values: Vector<Bool>, at: Int, done: List<Bool>) -> List<Bool>
+    match Vector.get(values, at)
+        Option.None -> List.reverse(done)
+        Option.Some(value) -> vectorBoolList(values, at + 1, List.prepend(value, done))
+
+fn livesProgram(value: Lives.Program, state: State) -> Expr
+    named = reserve("Lives.Program", AotMapExport.json2(value), state)
+    match named.fresh
+        false -> existing(named)
+        true -> Expr(value = named.name + "()", state = oneFn(named.name, "", "Lives_Program", "Lives_Program(people = {value.people})", named.state))
+
+fn button(value: Program.Button, state: State) -> Expr
+    named = reserve("Program.Button", AotMapExport.json4(value), state)
+    match named.fresh
+        false -> existing(named)
+        true -> buttonNew(value, named)
+
+fn buttonNew(value: Program.Button, named: Named) -> Expr
+    words = listStrings(value.words, named.state)
+    limits = listStrings(value.limits, words.state)
+    least = listOptions(value.least, limits.state)
+    counts = listStrings(value.counts, least.state)
+    body = "Program_Button(name = {lit(value.name)}, who = {lit(value.who)}, needs = {lit(value.needs)}, words = {words.value}, limits = {limits.value}, least = {least.value}, counts = {counts.value}, named = {boolText(value.named)})"
+    Expr(value = named.name + "()", state = oneFn(named.name, "", "Program_Button", body, counts.state))
+
+fn buttonExprs(values: List<Program.Button>, done: List<String>, state: State) -> Exprs
+    match values
+        [] -> Exprs(values = List.reverse(done), state = state)
+        [first, ..rest] -> buttonNext(rest, done, button(first, state))
+
+fn buttonNext(rest: List<Program.Button>, done: List<String>, one: Expr) -> Exprs
+    buttonExprs(rest, List.prepend(one.value, done), one.state)
+
+fn listButtons(values: List<Program.Button>, state: State) -> Expr
+    named = reserve("List<Program.Button>", AotMapExport.json3(values), state)
+    match named.fresh
+        false -> existing(named)
+        true -> listButtonsNew(values, named)
+
+fn listButtonsNew(values: List<Program.Button>, named: Named) -> Expr
+    all = buttonExprs(values, [], named.state)
+    finishCollection(Named.update(named, state = all.state), all.values, "Program_Button", "List<Program_Button>", "")
+
+fn vectorButtons(values: Vector<Program.Button>, state: State) -> Expr
+    asList = vectorButtonList(values, 0, [])
+    named = reserve("Vector<Program.Button>", AotMapExport.json3(asList), state)
+    match named.fresh
+        false -> existing(named)
+        true -> vectorButtonsNew(asList, named)
+
+fn vectorButtonList(values: Vector<Program.Button>, at: Int, done: List<Program.Button>) -> List<Program.Button>
+    match Vector.get(values, at)
+        Option.None -> List.reverse(done)
+        Option.Some(value) -> vectorButtonList(values, at + 1, List.prepend(value, done))
+
+fn vectorButtonsNew(values: List<Program.Button>, named: Named) -> Expr
+    all = buttonExprs(values, [], named.state)
+    finishCollection(Named.update(named, state = all.state), all.values, "Program_Button", "Vector<Program_Button>", "Vector.fromList")
+
+fn askedOne(value: Program.Asked, state: State) -> Expr
+    named = reserve("Program.Asked", AotMapExport.json9(value), state)
+    match named.fresh
+        false -> existing(named)
+        true -> Expr(value = named.name + "()", state = oneFn(named.name, "", "Program_Asked", "Program_Asked(who = {lit(value.who)}, text = {lit(value.text)}, side = {value.side})", named.state))
+
+fn askedExprs(values: List<Program.Asked>, done: List<String>, state: State) -> Exprs
+    match values
+        [] -> Exprs(values = List.reverse(done), state = state)
+        [first, ..rest] -> askedNext(rest, done, askedOne(first, state))
+
+fn askedNext(rest: List<Program.Asked>, done: List<String>, one: Expr) -> Exprs
+    askedExprs(rest, List.prepend(one.value, done), one.state)
+
+fn listAsked(values: List<Program.Asked>, state: State) -> Expr
+    named = reserve("List<Program.Asked>", AotMapExport.json8(values), state)
+    match named.fresh
+        false -> existing(named)
+        true -> listAskedNew(values, named)
+
+fn listAskedNew(values: List<Program.Asked>, named: Named) -> Expr
+    all = askedExprs(values, [], named.state)
+    finishCollection(Named.update(named, state = all.state), all.values, "Program_Asked", "List<Program_Asked>", "")
+
+fn flag(value: Program.Flag, state: State) -> Expr
+    named = reserve("Program.Flag", AotMapExport.json12(value), state)
+    match named.fresh
+        false -> existing(named)
+        true -> Expr(value = named.name + "()", state = oneFn(named.name, "", "Program_Flag", "Program_Flag(sum = {value.sum}, side = {value.side})", named.state))
+
+fn flagExprs(values: List<Program.Flag>, done: List<String>, state: State) -> Exprs
+    match values
+        [] -> Exprs(values = List.reverse(done), state = state)
+        [first, ..rest] -> flagNext(rest, done, flag(first, state))
+
+fn flagNext(rest: List<Program.Flag>, done: List<String>, one: Expr) -> Exprs
+    flagExprs(rest, List.prepend(one.value, done), one.state)
+
+fn listFlags(values: List<Program.Flag>, state: State) -> Expr
+    named = reserve("List<Program.Flag>", AotMapExport.json11(values), state)
+    match named.fresh
+        false -> existing(named)
+        true -> listFlagsNew(values, named)
+
+fn listFlagsNew(values: List<Program.Flag>, named: Named) -> Expr
+    all = flagExprs(values, [], named.state)
+    finishCollection(Named.update(named, state = all.state), all.values, "Program_Flag", "List<Program_Flag>", "")
+
+fn kind(value: Grammar.Kind, state: State) -> Expr
+    named = reserve("Grammar.Kind", AotMapExport.json15(value), state)
+    match named.fresh
+        false -> existing(named)
+        true -> kindNew(value, named)
+
+fn kindNew(value: Grammar.Kind, named: Named) -> Expr
+    values = listStrings(value.values, named.state)
+    least = match value.least
+        Option.None -> "Option.None"
+        Option.Some(one) -> "Option.Some({one})"
+    body = "Grammar_Kind(name = {lit(value.name)}, values = {values.value}, least = {least})"
+    Expr(value = named.name + "()", state = oneFn(named.name, "", "Grammar_Kind", body, values.state))
+
+fn kindExprs(values: List<Grammar.Kind>, done: List<String>, state: State) -> Exprs
+    match values
+        [] -> Exprs(values = List.reverse(done), state = state)
+        [first, ..rest] -> kindNext(rest, done, kind(first, state))
+
+fn kindNext(rest: List<Grammar.Kind>, done: List<String>, one: Expr) -> Exprs
+    kindExprs(rest, List.prepend(one.value, done), one.state)
+
+fn listKinds(values: List<Grammar.Kind>, state: State) -> Expr
+    named = reserve("List<Grammar.Kind>", AotMapExport.json14(values), state)
+    match named.fresh
+        false -> existing(named)
+        true -> listKindsNew(values, named)
+
+fn listKindsNew(values: List<Grammar.Kind>, named: Named) -> Expr
+    all = kindExprs(values, [], named.state)
+    finishCollection(Named.update(named, state = all.state), all.values, "Grammar_Kind", "List<Grammar_Kind>", "")
+
+fn book(value: Grammar.Book, state: State) -> Expr
+    named = reserve("Grammar.Book", AotMapExport.json13(value), state)
+    match named.fresh
+        false -> existing(named)
+        true -> bookNew(value, named)
+
+fn bookNew(value: Grammar.Book, named: Named) -> Expr
+    kindsAt = listKinds(value.kinds, named.state)
+    Expr(value = named.name + "()", state = oneFn(named.name, "", "Grammar_Book", "Grammar_Book(kinds = {kindsAt.value})", kindsAt.state))
+
+fn page(value: Program.Page, state: State) -> Expr
+    named = reserve("Program.Page", AotMapExport.json1(value), state)
+    match named.fresh
+        false -> existing(named)
+        true -> pageNew(value, named)
+
+fn pageNew(value: Program.Page, named: Named) -> Expr
+    programAt = livesProgram(value.program, named.state)
+    buttonsAt = listButtons(value.buttons, programAt.state)
+    buttonIndexAt = vectorButtons(Vector.fromList([]), buttonsAt.state)
+    askedAt = listAsked(value.asked, buttonIndexAt.state)
+    peopleAt = listStrings(value.people, askedAt.state)
+    ownAt = listInts(value.own, peopleAt.state)
+    earlyAt = listInts(value.early, ownAt.state)
+    flagsAt = listFlags(value.flags, earlyAt.state)
+    bookAt = book(value.book, flagsAt.state)
+    capsAt = vectorInts(value.caps, bookAt.state)
+    body = "Program_Page(program = {programAt.value}, buttons = {buttonsAt.value}, buttonIndex = {buttonIndexAt.value}, asked = {askedAt.value}, people = {peopleAt.value}, apart = {boolText(value.apart)}, own = {ownAt.value}, early = {earlyAt.value}, sums = {value.sums}, flags = {flagsAt.value}, book = {bookAt.value}, caps = {capsAt.value})"
+    Expr(value = named.name + "()", state = oneFn(named.name, "", "Program_Page", body, capsAt.state))
+
+fn part(value: Program.Part, state: State) -> Expr
+    key = AotScopeExport.part(value)
+    named = reserve("Program.Part", key, state)
+    match named.fresh
+        false -> existing(named)
+        true -> partNew(value, named)
+
+fn thingExpr(value: Program.Thing) -> String
+    match value
+        Program.Thing.Sum(at) -> "Program_Thing.Sum({at})"
+        Program.Thing.Number(at) -> "Program_Thing.Number({at})"
+        Program.Thing.Given(at) -> "Program_Thing.Given({at})"
+
+fn partNew(value: Program.Part, named: Named) -> Expr
+    body = "Program_Part(what = {thingExpr(value.what)}, times = {value.times})"
+    Expr(value = named.name + "()", state = oneFn(named.name, "", "Program_Part", body, named.state))
+
+fn partExprs(values: List<Program.Part>, done: List<String>, state: State) -> Exprs
+    match values
+        [] -> Exprs(values = List.reverse(done), state = state)
+        [first, ..rest] -> partNext(rest, done, part(first, state))
+
+fn partNext(rest: List<Program.Part>, done: List<String>, one: Expr) -> Exprs
+    partExprs(rest, List.prepend(one.value, done), one.state)
+
+fn listParts(values: List<Program.Part>, state: State) -> Expr
+    named = reserve("List<Program.Part>", AotScopeExport.parts(values), state)
+    match named.fresh
+        false -> existing(named)
+        true -> listPartsNew(values, named)
+
+fn listPartsNew(values: List<Program.Part>, named: Named) -> Expr
+    all = partExprs(values, [], named.state)
+    finishCollection(Named.update(named, state = all.state), all.values, "Program_Part", "List<Program_Part>", "")
+
+fn saidRowExprs(values: List<List<Program.Said>>, done: List<String>, state: State) -> Exprs
+    match values
+        [] -> Exprs(values = List.reverse(done), state = state)
+        [first, ..rest] -> saidRowNext(rest, done, listSaidIds(first, state))
+
+fn saidRowNext(rest: List<List<Program.Said>>, done: List<String>, one: Expr) -> Exprs
+    saidRowExprs(rest, List.prepend(one.value, done), one.state)
+
+fn saidIdExprs(values: List<Program.Said>, done: List<String>, state: State) -> Exprs
+    match values
+        [] -> Exprs(values = List.reverse(done), state = state)
+        [first, ..rest] -> saidIdNext(rest, done, said(first, state))
+
+fn saidIdNext(rest: List<Program.Said>, done: List<String>, one: Expr) -> Exprs
+    saidIdExprs(rest, List.prepend(one.value, done), one.state)
+
+fn listSaidIds(values: List<Program.Said>, state: State) -> Expr
+    named = reserve("List<Program.Said>", AotMapExport.json26(values), state)
+    match named.fresh
+        false -> existing(named)
+        true -> listSaidIdsNew(values, named)
+
+fn listSaidIdsNew(values: List<Program.Said>, named: Named) -> Expr
+    all = saidIdExprs(values, [], named.state)
+    finishCollection(Named.update(named, state = all.state), all.values, "Int", "List<Int>", "")
+
+fn listSaidRows(values: List<List<Program.Said>>, state: State) -> Expr
+    named = reserve("List<List<Program.Said>>", AotMapExport.json25(values), state)
+    match named.fresh
+        false -> existing(named)
+        true -> listSaidRowsNew(values, named)
+
+fn listSaidRowsNew(values: List<List<Program.Said>>, named: Named) -> Expr
+    all = saidRowExprs(values, [], named.state)
+    finishCollection(Named.update(named, state = all.state), all.values, "List<Int>", "List<List<Int>>", "")
+
+fn gain(value: Program.Gain, state: State) -> Expr
+    named = reserve("Program.Gain", AotMapExport.json29(value), state)
+    match named.fresh
+        false -> existing(named)
+        true -> gainNew(value, named)
+
+fn gainNew(value: Program.Gain, named: Named) -> Expr
+    amountsAt = listSaidIds(value.amounts, named.state)
+    body = "Program_Gain(sum = {value.sum}, weight = {lit(value.weight)}, amounts = {amountsAt.value})"
+    Expr(value = named.name + "()", state = oneFn(named.name, "", "Program_Gain", body, amountsAt.state))
+
+fn gainExprs(values: List<Program.Gain>, done: List<String>, state: State) -> Exprs
+    match values
+        [] -> Exprs(values = List.reverse(done), state = state)
+        [first, ..rest] -> gainNext(rest, done, gain(first, state))
+
+fn gainNext(rest: List<Program.Gain>, done: List<String>, one: Expr) -> Exprs
+    gainExprs(rest, List.prepend(one.value, done), one.state)
+
+fn listGains(values: List<Program.Gain>, state: State) -> Expr
+    named = reserve("List<Program.Gain>", AotMapExport.json28(values), state)
+    match named.fresh
+        false -> existing(named)
+        true -> listGainsNew(values, named)
+
+fn listGainsNew(values: List<Program.Gain>, named: Named) -> Expr
+    all = gainExprs(values, [], named.state)
+    finishCollection(Named.update(named, state = all.state), all.values, "Program_Gain", "List<Program_Gain>", "")
+
+fn pairExprs(values: List<Tuple<Int, Int>>, done: List<String>) -> List<String>
+    match values
+        [] -> List.reverse(done)
+        [(one, two), ..rest] -> pairExprs(rest, List.prepend("({one}, {two})", done))
+
+fn listPairs(values: List<Tuple<Int, Int>>, state: State) -> Expr
+    named = reserve("List<Tuple<Int, Int>>", AotMapExport.json30(values), state)
+    match named.fresh
+        false -> existing(named)
+        true -> finishCollection(named, pairExprs(values, []), "Tuple<Int, Int>", "List<Tuple<Int, Int>>", "")
+
+fn move(value: Program.Move, state: State) -> Expr
+    named = reserve("Program.Move", AotMapExport.json24(value), state)
+    match named.fresh
+        false -> existing(named)
+        true -> moveNew(value, named)
+
+fn moveNew(value: Program.Move, named: Named) -> Expr
+    limitsAt = listSaidRows(value.limits, named.state)
+    gainsAt = listGains(value.gains, limitsAt.state)
+    resetsAt = listInts(value.resets, gainsAt.state)
+    carriesAt = listPairs(value.carries, resetsAt.state)
+    body = "Program_Move(side = {value.side}, limits = {limitsAt.value}, gains = {gainsAt.value}, resets = {resetsAt.value}, makes = {boolText(value.makes)}, about = {boolText(value.about)}, carries = {carriesAt.value})"
+    Expr(value = named.name + "()", state = oneFn(named.name, "", "Program_Move", body, carriesAt.state))
+
+fn moveExprs(values: List<Program.Move>, done: List<String>, state: State) -> Exprs
+    match values
+        [] -> Exprs(values = List.reverse(done), state = state)
+        [first, ..rest] -> moveNext(rest, done, move(first, state))
+
+fn moveNext(rest: List<Program.Move>, done: List<String>, one: Expr) -> Exprs
+    moveExprs(rest, List.prepend(one.value, done), one.state)
+
+fn vectorMoves(values: Vector<Program.Move>, state: State) -> Expr
+    asList = vectorMoveList(values, 0, [])
+    named = reserve("Vector<Program.Move>", AotMapExport.json23(values), state)
+    match named.fresh
+        false -> existing(named)
+        true -> vectorMovesNew(asList, named)
+
+fn vectorMoveList(values: Vector<Program.Move>, at: Int, done: List<Program.Move>) -> List<Program.Move>
+    match Vector.get(values, at)
+        Option.None -> List.reverse(done)
+        Option.Some(value) -> vectorMoveList(values, at + 1, List.prepend(value, done))
+
+fn vectorMovesNew(values: List<Program.Move>, named: Named) -> Expr
+    all = moveExprs(values, [], named.state)
+    finishCollection(Named.update(named, state = all.state), all.values, "Program_Move", "Vector<Program_Move>", "Vector.fromList")
+
+fn companyAct(value: Company.Act, state: State) -> Expr
+    named = reserve("Company.Act", AotMapExport.json57(value), state)
+    match named.fresh
+        false -> existing(named)
+        true -> companyActNew(value, named)
+
+fn companyActNew(value: Company.Act, named: Named) -> Expr
+    valuesAt = listStrings(value.values, named.state)
+    body = "Company_Act(event = {lit(value.event)}, values = {valuesAt.value}, new = {value.new})"
+    Expr(value = named.name + "()", state = oneFn(named.name, "", "Company_Act", body, valuesAt.state))
+
+fn companyActExprs(values: List<Company.Act>, done: List<String>, state: State) -> Exprs
+    match values
+        [] -> Exprs(values = List.reverse(done), state = state)
+        [first, ..rest] -> companyActNext(rest, done, companyAct(first, state))
+
+fn companyActNext(rest: List<Company.Act>, done: List<String>, one: Expr) -> Exprs
+    companyActExprs(rest, List.prepend(one.value, done), one.state)
+
+fn listCompanyActs(values: List<Company.Act>, state: State) -> Expr
+    named = reserve("List<Company.Act>", AotMapExport.json56(values), state)
+    match named.fresh
+        false -> existing(named)
+        true -> listCompanyActsNew(values, named)
+
+fn listCompanyActsNew(values: List<Company.Act>, named: Named) -> Expr
+    all = companyActExprs(values, [], named.state)
+    finishCollection(Named.update(named, state = all.state), all.values, "Company_Act", "List<Company_Act>", "")
+
+fn vectorCompanyActs(values: Vector<Company.Act>, state: State) -> Expr
+    asList = vectorCompanyActList(values, 0, [])
+    key = AotMapExport.json56(asList)
+    named = reserve("Vector<Company.Act>", key, state)
+    match named.fresh
+        false -> existing(named)
+        true -> vectorCompanyActsNew(asList, named)
+
+fn vectorCompanyActList(values: Vector<Company.Act>, at: Int, done: List<Company.Act>) -> List<Company.Act>
+    match Vector.get(values, at)
+        Option.None -> List.reverse(done)
+        Option.Some(value) -> vectorCompanyActList(values, at + 1, List.prepend(value, done))
+
+fn vectorCompanyActsNew(values: List<Company.Act>, named: Named) -> Expr
+    all = companyActExprs(values, [], named.state)
+    finishCollection(Named.update(named, state = all.state), all.values, "Company_Act", "Vector<Company_Act>", "Vector.fromList")
+
+fn mapStringInt(value: Map<String, Int>, state: State) -> Expr
+    named = reserve("Map<String, Int>", AotMapExport.json52(value), state)
+    match named.fresh
+        false -> existing(named)
+        true -> finishCollection(named, stringIntPairExprs(Map.entries(value), []), "Tuple<String, Int>", "Map<String, Int>", "Map.fromList")
+
+fn stringIntPairExprs(values: List<Tuple<String, Int>>, done: List<String>) -> List<String>
+    match values
+        [] -> List.reverse(done)
+        [(one, two), ..rest] -> stringIntPairExprs(rest, List.prepend("({lit(one)}, {two})", done))
+
+fn vectorBoolExprs(values: List<Vector<Bool>>, done: List<String>, state: State) -> Exprs
+    match values
+        [] -> Exprs(values = List.reverse(done), state = state)
+        [first, ..rest] -> vectorBoolNext(rest, done, vectorBools(first, state))
+
+fn vectorBoolNext(rest: List<Vector<Bool>>, done: List<String>, one: Expr) -> Exprs
+    vectorBoolExprs(rest, List.prepend(one.value, done), one.state)
+
+fn listVectorBools(values: List<Vector<Bool>>, state: State) -> Expr
+    named = reserve("List<Vector<Bool>>", AotMapExport.json55(values), state)
+    match named.fresh
+        false -> existing(named)
+        true -> listVectorBoolsNew(values, named)
+
+fn listVectorBoolsNew(values: List<Vector<Bool>>, named: Named) -> Expr
+    all = vectorBoolExprs(values, [], named.state)
+    finishCollection(Named.update(named, state = all.state), all.values, "Vector<Bool>", "List<Vector<Bool>>", "")
+
+record DetailWork
+    offsets: Map<Int, Int>
+    details: List<Int>
+    ids: Map<List<Int>, Int>
+    cells: List<Tuple<Int, Int>>
+    state: State
+
+record PoolWork
+    offsets: List<Int>
+    data: List<Int>
+    ids: Map<List<Int>, Int>
+    state: State
+
+record Rational
+    top: Int
+    bottom: Int
+
+record NumericTerm
+    slot: Int
+    coefficient: Rational
+
+record Terms
+    values: List<NumericTerm>
+    state: State
+
+record NumericWork
+    offsets: Map<Int, Int>
+    plans: List<Int>
+    ids: Map<List<Int>, Int>
+    fallbacks: Int
+    count: Int
+    state: State
+
+record NumericData
+    offsets: List<Int>
+    plans: List<Int>
+    default: Int
+    directEmpty: Bool
+    state: State
+
+fn unsigned(value: Int) -> List<Int>
+    quotient = Int.div(value, 128)
+    low = Int.mod(value, 128)
+    match quotient == 0
+        true -> [low]
+        false -> List.prepend(low + 128, unsigned(quotient))
+
+fn signed(value: Int) -> List<Int>
+    match value >= 0
+        true -> unsigned(value * 2)
+        false -> unsigned(0 - value * 2 - 1)
+
+fn little24(value: Int) -> List<Int>
+    [Int.mod(value, 256), Int.mod(Int.div(value, 256), 256), Int.mod(Int.div(value, 65536), 256)]
+
+fn width(value: Int) -> Int
+    match value < 128
+        true -> 1
+        false -> match value < 16384
+            true -> 2
+            false -> 3
+
+fn sevenDigits(value: Int, left: Int) -> List<Int>
+    match left <= 0
+        true -> []
+        false -> List.prepend(Int.mod(value, 128), sevenDigits(Int.div(value, 128), left - 1))
+
+fn spotList(values: Vector<Machine.Spot>, at: Int, done: List<Machine.Spot>) -> List<Machine.Spot>
+    match Vector.get(values, at)
+        Option.None -> List.reverse(done)
+        Option.Some(value) -> spotList(values, at + 1, List.prepend(value, done))
+
+fn intRowsList(values: Vector<List<Int>>, at: Int, done: List<List<Int>>) -> List<List<Int>>
+    match Vector.get(values, at)
+        Option.None -> List.reverse(done)
+        Option.Some(value) -> intRowsList(values, at + 1, List.prepend(value, done))
+
+fn deadList(values: Vector<Bool>, at: Int, done: List<Bool>) -> List<Bool>
+    match Vector.get(values, at)
+        Option.None -> List.reverse(done)
+        Option.Some(value) -> deadList(values, at + 1, List.prepend(value, done))
+
+fn lineLayouts(values: Vector<List<List<Machine.Cell>>>, at: Int, done: List<List<List<Machine.Cell>>>) -> List<List<List<Machine.Cell>>>
+    match Vector.get(values, at)
+        Option.None -> List.reverse(done)
+        Option.Some(value) -> lineLayouts(values, at + 1, List.prepend(value, done))
+
+fn boundLayouts(values: Vector<Map<Int, Relative.Bound>>, at: Int, done: List<Map<Int, Relative.Bound>>) -> List<Map<Int, Relative.Bound>>
+    match Vector.get(values, at)
+        Option.None -> List.reverse(done)
+        Option.Some(value) -> boundLayouts(values, at + 1, List.prepend(value, done))
+
+fn stepAt(steps: List<Machine.Step>, event: Int) -> Option<Machine.Step>
+    match steps
+        [] -> Option.None
+        [first, ..rest] -> match first.event == event
+            true -> Option.Some(first)
+            false -> stepAt(rest, event)
+
+fn transitionRow(steps: List<Machine.Step>, event: Int, events: Int, widthAt: Int, done: List<Int>) -> List<Int>
+    match event >= events
+        true -> List.reverse(done)
+        false -> transitionCell(steps, event, events, widthAt, done, stepAt(steps, event))
+
+fn transitionCell(steps: List<Machine.Step>, event: Int, events: Int, widthAt: Int, done: List<Int>, found: Option<Machine.Step>) -> List<Int>
+    target = match found
+        Option.None -> 0
+        Option.Some(step) -> step.target + 1
+    transitionRow(steps, event + 1, events, widthAt, List.concat(List.reverse(sevenDigits(target, widthAt)), done))
+
+fn transitions(spots: List<Machine.Spot>, events: Int, widthAt: Int, done: List<Int>) -> List<Int>
+    match spots
+        [] -> List.reverse(done)
+        [first, ..rest] -> transitions(rest, events, widthAt, List.concat(List.reverse(transitionRow(first.steps, 0, events, widthAt, [])), done))
+
+fn anyStepDetails(steps: List<Machine.Step>) -> Bool
+    match steps
+        [] -> false
+        [first, ..rest] -> Bool.or(Bool.or(first.names != [], first.limits != []), Bool.or(first.adds != [], anyStepDetails(rest)))
+
+fn anyDetails(spots: List<Machine.Spot>) -> Bool
+    match spots
+        [] -> false
+        [first, ..rest] -> Bool.or(anyStepDetails(first.steps), anyDetails(rest))
+
+fn signedMany(values: List<Int>, done: List<Int>) -> List<Int>
+    match values
+        [] -> List.reverse(done)
+        [first, ..rest] -> signedMany(rest, List.concat(List.reverse(signed(first)), done))
+
+fn detailLimits(values: List<Program.Said>, count: Int, done: List<Int>, state: State) -> BytesAt
+    match values
+        [] -> BytesAt(values = List.concat(unsigned(count), List.reverse(done)), state = state)
+        [first, ..rest] -> detailLimitNext(rest, count, done, said(first, state))
+
+fn detailLimitNext(rest: List<Program.Said>, count: Int, done: List<Int>, one: Expr) -> BytesAt
+    detailLimits(rest, count, List.concat(List.reverse(unsigned(Result.withDefault(Int.fromString(one.value), 0))), done), one.state)
+
+fn detailAdds(values: List<Machine.Add>, count: Int, done: List<Int>, state: State) -> BytesAt
+    match values
+        [] -> BytesAt(values = List.concat(unsigned(count), List.reverse(done)), state = state)
+        [first, ..rest] -> detailAddNext(rest, count, done, first, said(first.amount, state))
+
+fn detailAddNext(rest: List<Machine.Add>, count: Int, done: List<Int>, value: Machine.Add, one: Expr) -> BytesAt
+    bytes = List.concat(signed(value.sum), unsigned(Result.withDefault(Int.fromString(one.value), 0)))
+    detailAdds(rest, count, List.concat(List.reverse(bytes), done), one.state)
+
+fn detailPayload(step: Machine.Step, state: State) -> BytesAt
+    limitsAt = detailLimits(step.limits, List.len(step.limits), [], state)
+    addsAt = detailAdds(step.adds, List.len(step.adds), [], limitsAt.state)
+    names = List.concat(unsigned(List.len(step.names)), signedMany(step.names, []))
+    BytesAt(values = List.concat(names, List.concat(limitsAt.values, addsAt.values)), state = addsAt.state)
+
+fn detailSteps(steps: List<Machine.Step>, spot: Int, events: Int, work: DetailWork) -> DetailWork
+    match steps
+        [] -> work
+        [first, ..rest] -> match Bool.or(first.names != [], Bool.or(first.limits != [], first.adds != []))
+            false -> detailSteps(rest, spot, events, work)
+            true -> detailStep(rest, spot, events, work, first, detailPayload(first, work.state))
+
+fn detailStep(rest: List<Machine.Step>, spot: Int, events: Int, work: DetailWork, step: Machine.Step, payload: BytesAt) -> DetailWork
+    offset = Option.withDefault(Map.get(work.ids, payload.values), List.len(work.details))
+    fresh = Bool.not(Map.has(work.ids, payload.values))
+    detailsAt = match fresh
+        true -> List.concat(work.details, payload.values)
+        false -> work.details
+    idsAt = match fresh
+        true -> Map.set(work.ids, payload.values, offset)
+        false -> work.ids
+    slot = spot * events + step.event
+    next = DetailWork(offsets = Map.set(work.offsets, slot, offset + 1), details = detailsAt, ids = idsAt, cells = List.prepend((slot, offset + 1), work.cells), state = payload.state)
+    detailSteps(rest, spot, events, next)
+
+fn detailSpots(spots: List<Machine.Spot>, spot: Int, events: Int, work: DetailWork) -> DetailWork
+    match spots
+        [] -> DetailWork.update(work, cells = List.reverse(work.cells))
+        [first, ..rest] -> detailSpots(rest, spot + 1, events, detailSteps(first.steps, spot, events, work))
+
+fn denseOffsets(totalCells: Int, at: Int, values: Map<Int, Int>, done: List<Int>) -> List<Int>
+    match at >= totalCells
+        true -> List.reverse(done)
+        false -> denseOffsets(totalCells, at + 1, values, List.concat(List.reverse(little24(Option.withDefault(Map.get(values, at), 0))), done))
+
+fn sparseCells(values: List<Tuple<Int, Int>>, keyWidth: Int, valueWidth: Int, done: List<Int>) -> List<Int>
+    match values
+        [] -> List.reverse(done)
+        [(key, value), ..rest] -> sparseCells(rest, keyWidth, valueWidth, List.concat(List.reverse(List.concat(sevenDigits(key, keyWidth), sevenDigits(value, valueWidth))), done))
+
+fn answerSaid(values: List<Program.Said>, count: Int, done: List<Int>, state: State) -> BytesAt
+    match values
+        [] -> BytesAt(values = List.concat(unsigned(count), List.reverse(done)), state = state)
+        [first, ..rest] -> answerSaidNext(rest, count, done, said(first, state))
+
+fn answerSaidNext(rest: List<Program.Said>, count: Int, done: List<Int>, one: Expr) -> BytesAt
+    answerSaid(rest, count, List.concat(List.reverse(unsigned(Result.withDefault(Int.fromString(one.value), 0))), done), one.state)
+
+fn answerRows(values: List<List<Program.Said>>, done: List<Int>, state: State) -> BytesAt
+    match values
+        [] -> BytesAt(values = List.reverse(done), state = state)
+        [first, ..rest] -> answerRowsNext(rest, done, answerSaid(first, List.len(first), [], state))
+
+fn answerRowsNext(rest: List<List<Program.Said>>, done: List<Int>, one: BytesAt) -> BytesAt
+    answerRows(rest, List.concat(List.reverse(one.values), done), one.state)
+
+fn answerPool(spots: List<Machine.Spot>, work: PoolWork) -> PoolWork
+    match spots
+        [] -> work
+        [first, ..rest] -> answerPoolStep(rest, work, answerRows(first.answers, [], work.state))
+
+fn answerPoolStep(rest: List<Machine.Spot>, work: PoolWork, payload: BytesAt) -> PoolWork
+    offset = Option.withDefault(Map.get(work.ids, payload.values), List.len(work.data))
+    fresh = Bool.not(Map.has(work.ids, payload.values))
+    dataAt = match fresh
+        true -> List.concat(work.data, payload.values)
+        false -> work.data
+    idsAt = match fresh
+        true -> Map.set(work.ids, payload.values, offset)
+        false -> work.ids
+    next = PoolWork(offsets = List.concat(work.offsets, little24(offset)), data = dataAt, ids = idsAt, state = payload.state)
+    answerPool(rest, next)
+
+fn lineBytes(lines: List<List<Machine.Cell>>) -> List<Int>
+    List.concat(unsigned(List.len(lines)), lineRowsBytes(lines))
+
+fn lineRowsBytes(lines: List<List<Machine.Cell>>) -> List<Int>
+    match lines
+        [] -> []
+        [first, ..rest] -> List.concat(unsigned(List.len(first)), List.concat(cellBytes(first), lineRowsBytes(rest)))
+
+fn cellBytes(values: List<Machine.Cell>) -> List<Int>
+    match values
+        [] -> []
+        [first, ..rest] -> List.concat(signed(first.sum), List.concat(signed(first.part), List.concat(signed(first.times), cellBytes(rest))))
+
+fn boundBytes(bounds: Map<Int, Relative.Bound>) -> List<Int>
+    entries = Map.entries(bounds)
+    List.concat(unsigned(List.len(entries)), boundEntryBytes(entries))
+
+fn boundEntryBytes(values: List<Tuple<Int, Relative.Bound>>) -> List<Int>
+    match values
+        [] -> []
+        [(slot, bound), ..rest] -> List.concat(signed(slot), List.concat(signed(bound.threshold), List.concat(signed(bound.ceiling), boundEntryBytes(rest))))
+
+fn goneBytes(values: List<Int>) -> List<Int>
+    List.concat(unsigned(List.len(values)), signedMany(values, []))
+
+fn rawPool(rows: List<List<Int>>, work: PoolWork) -> PoolWork
+    match rows
+        [] -> work
+        [first, ..rest] -> rawPoolAdd(rest, work, first)
+
+fn rawPoolAdd(rest: List<List<Int>>, work: PoolWork, payload: List<Int>) -> PoolWork
+    offset = Option.withDefault(Map.get(work.ids, payload), List.len(work.data))
+    fresh = Bool.not(Map.has(work.ids, payload))
+    dataAt = match fresh
+        true -> List.concat(work.data, payload)
+        false -> work.data
+    idsAt = match fresh
+        true -> Map.set(work.ids, payload, offset)
+        false -> work.ids
+    next = PoolWork(offsets = List.concat(work.offsets, little24(offset)), data = dataAt, ids = idsAt, state = work.state)
+    rawPool(rest, next)
+
+fn encodedLines(values: List<List<List<Machine.Cell>>>, done: List<List<Int>>) -> List<List<Int>>
+    match values
+        [] -> List.reverse(done)
+        [first, ..rest] -> encodedLines(rest, List.prepend(lineBytes(first), done))
+
+fn encodedBounds(values: List<Map<Int, Relative.Bound>>, done: List<List<Int>>) -> List<List<Int>>
+    match values
+        [] -> List.reverse(done)
+        [first, ..rest] -> encodedBounds(rest, List.prepend(boundBytes(first), done))
+
+fn encodedGone(values: List<List<Int>>, done: List<List<Int>>) -> List<List<Int>>
+    match values
+        [] -> List.reverse(done)
+        [first, ..rest] -> encodedGone(rest, List.prepend(goneBytes(first), done))
+
+fn absolute(value: Int) -> Int
+    match value < 0
+        true -> 0 - value
+        false -> value
+
+fn gcd(one: Int, two: Int) -> Int
+    match two == 0
+        true -> absolute(one)
+        false -> gcd(two, Result.withDefault(Int.mod(one, two), 0))
+
+fn rational(top: Int, bottom: Int) -> Rational
+    sign = match bottom < 0
+        true -> -1
+        false -> 1
+    divisor = Int.max(1, gcd(top, bottom))
+    Rational(top = Result.withDefault(Int.div(top * sign, divisor), 0), bottom = Result.withDefault(Int.div(absolute(bottom), divisor), 1))
+
+fn ratAdd(one: Rational, two: Rational) -> Rational
+    rational(one.top * two.bottom + two.top * one.bottom, one.bottom * two.bottom)
+
+fn ratScale(value: Rational, scale: Int) -> Rational
+    rational(value.top * scale, value.bottom)
+
+fn intCoordinate(values: Map<Tuple<Int, Int>, Int>, key: Tuple<Int, Int>) -> Int
+    Option.withDefault(Map.get(values, key), 0)
+
+fn addCoordinate(values: Map<Tuple<Int, Int>, Int>, key: Tuple<Int, Int>, delta: Int) -> Map<Tuple<Int, Int>, Int>
+    next = intCoordinate(values, key) + delta
+    match next == 0
+        true -> Map.remove(values, key)
+        false -> Map.set(values, key, next)
+
+fn ratCoordinate(values: Map<Tuple<Int, Int>, Rational>, key: Tuple<Int, Int>) -> Rational
+    Option.withDefault(Map.get(values, key), Rational(top = 0, bottom = 1))
+
+fn addRatCoordinate(values: Map<Tuple<Int, Int>, Rational>, key: Tuple<Int, Int>, delta: Rational) -> Map<Tuple<Int, Int>, Rational>
+    next = ratAdd(ratCoordinate(values, key), delta)
+    match next.top == 0
+        true -> Map.remove(values, key)
+        false -> Map.set(values, key, next)
+
+fn cells(values: List<Machine.Cell>, done: Map<Tuple<Int, Int>, Int>) -> Map<Tuple<Int, Int>, Int>
+    match values
+        [] -> done
+        [first, ..rest] -> cells(rest, addCoordinate(done, (first.sum, first.part), first.times))
+
+fn moveAt(values: Vector<Program.Move>, at: Int) -> Program.Move
+    Option.withDefault(Vector.get(values, at), Program.Move(side = 0, limits = [], gains = [], resets = [], makes = false, about = false, carries = []))
+
+fn lineAt(values: Vector<List<List<Machine.Cell>>>, at: Int) -> List<List<Machine.Cell>>
+    Option.withDefault(Vector.get(values, at), [])
+
+fn boundsAt(values: Vector<Map<Int, Relative.Bound>>, at: Int) -> Map<Int, Relative.Bound>
+    Option.withDefault(Vector.get(values, at), {})
+
+fn goneAt(values: Vector<List<Int>>, at: Int) -> List<Int>
+    Option.withDefault(Vector.get(values, at), [])
+
+fn machineSpotAt(values: Vector<Machine.Spot>, at: Int) -> Machine.Spot
+    Option.withDefault(Vector.get(values, at), Machine.Spot(made = false, answers = [], steps = [], flags = []))
+
+fn retiredPull(retired: List<Int>, wantedSum: Int, weight: Int, event: Int, pageSums: Int, spots: Vector<Machine.Spot>, done: Map<Tuple<Int, Int>, Int>) -> Map<Tuple<Int, Int>, Int>
+    match retired
+        [] -> done
+        [first, ..rest] -> retiredPullNext(rest, wantedSum, weight, event, pageSums, spots, done, first, stepAt(machineSpotAt(spots, first).steps, event))
+
+fn retiredPullNext(rest: List<Int>, wantedSum: Int, weight: Int, event: Int, pageSums: Int, spots: Vector<Machine.Spot>, done: Map<Tuple<Int, Int>, Int>, retired: Int, found: Option<Machine.Step>) -> Map<Tuple<Int, Int>, Int>
+    next = match found
+        Option.Some(way) -> match pageSums + way.target == wantedSum
+            true -> addCoordinate(done, (pageSums + retired, 0), weight)
+            false -> done
+        Option.None -> done
+    retiredPull(rest, wantedSum, weight, event, pageSums, spots, next)
+
+fn participantPull(left: Int, sum: Int, weight: Int, done: Map<Tuple<Int, Int>, Int>) -> Map<Tuple<Int, Int>, Int>
+    match left < 0
+        true -> done
+        false -> participantPull(left - 1, sum, weight, addCoordinate(done, (sum, left), weight))
+
+fn pullCells(values: List<Machine.Cell>, at: Int, step: Machine.Step, model: Machine.Machine, moveAtValue: Program.Move, done: Map<Tuple<Int, Int>, Int>) -> Map<Tuple<Int, Int>, Int>
+    match values
+        [] -> done
+        [first, ..rest] -> pullCell(rest, at, step, model, moveAtValue, done, first)
+
+fn pullCell(rest: List<Machine.Cell>, at: Int, step: Machine.Step, model: Machine.Machine, moveAtValue: Program.Move, done: Map<Tuple<Int, Int>, Int>, cell: Machine.Cell) -> Map<Tuple<Int, Int>, Int>
+    pageAt = model.world.page
+    next = match cell.sum >= pageAt.sums
+        true -> retiredPull(goneAt(model.world.gone, at), cell.sum, cell.times, step.event, pageAt.sums, model.world.spots, done)
+        false -> match Bool.or(List.contains(moveAtValue.resets, cell.sum), Bool.and(moveAtValue.makes, Bool.not(List.contains(pageAt.early, cell.sum))))
+            true -> done
+            false -> match Bool.and(pageAt.apart, moveAtValue.side == 0)
+                true -> match cell.part == 0
+                    true -> participantPull(pageAt.program.people, cell.sum, cell.times, done)
+                    false -> done
+                false -> addCoordinate(done, (cell.sum, cell.part), cell.times)
+    pullCells(rest, at, step, model, moveAtValue, next)
+
+fn pull(line: List<Machine.Cell>, at: Int, step: Machine.Step, model: Machine.Machine) -> Map<Tuple<Int, Int>, Int>
+    pullCells(line, at, step, model, moveAt(model.world.moves, step.event), {})
+
+fn rebuildCells(values: List<Machine.Cell>, coefficient: Rational, done: Map<Tuple<Int, Int>, Rational>) -> Map<Tuple<Int, Int>, Rational>
+    match values
+        [] -> done
+        [first, ..rest] -> rebuildCells(rest, coefficient, addRatCoordinate(done, (first.sum, first.part), ratScale(coefficient, first.times)))
+
+fn coefficientRows(wanted: Map<Tuple<Int, Int>, Int>, layout: List<List<Machine.Cell>>, slot: Int, terms: List<NumericTerm>, rebuilt: Map<Tuple<Int, Int>, Rational>) -> Result<Tuple<List<NumericTerm>, Map<Tuple<Int, Int>, Rational>>, String>
+    match layout
+        [] -> Result.Ok((List.reverse(terms), rebuilt))
+        [line, ..rest] -> coefficientLine(wanted, rest, slot, terms, rebuilt, line)
+
+fn coefficientLine(wanted: Map<Tuple<Int, Int>, Int>, rest: List<List<Machine.Cell>>, slot: Int, terms: List<NumericTerm>, rebuilt: Map<Tuple<Int, Int>, Rational>, line: List<Machine.Cell>) -> Result<Tuple<List<NumericTerm>, Map<Tuple<Int, Int>, Rational>>, String>
+    match line
+        [] -> coefficientRows(wanted, rest, slot + 1, terms, rebuilt)
+        [lead, .._] -> match lead.times == 0
+            true -> Result.Err("zero numeric pivot")
+            false -> coefficientRow(wanted, rest, slot, terms, rebuilt, line, lead)
+
+fn coefficientRow(wanted: Map<Tuple<Int, Int>, Int>, rest: List<List<Machine.Cell>>, slot: Int, terms: List<NumericTerm>, rebuilt: Map<Tuple<Int, Int>, Rational>, line: List<Machine.Cell>, lead: Machine.Cell) -> Result<Tuple<List<NumericTerm>, Map<Tuple<Int, Int>, Rational>>, String>
+    coefficient = rational(intCoordinate(wanted, (lead.sum, lead.part)), lead.times)
+    match coefficient.top == 0
+        true -> coefficientRows(wanted, rest, slot + 1, terms, rebuilt)
+        false -> coefficientRows(wanted, rest, slot + 1, List.prepend(NumericTerm(slot = slot, coefficient = coefficient), terms), rebuildCells(line, coefficient, rebuilt))
+
+fn wantedMatches(values: List<Tuple<Tuple<Int, Int>, Int>>, rebuilt: Map<Tuple<Int, Int>, Rational>) -> Bool
+    match values
+        [] -> true
+        [(key, value), ..rest] -> Bool.and(ratCoordinate(rebuilt, key) == Rational(top = value, bottom = 1), wantedMatches(rest, rebuilt))
+
+fn rebuiltMatches(values: List<Tuple<Tuple<Int, Int>, Rational>>, wanted: Map<Tuple<Int, Int>, Int>) -> Bool
+    match values
+        [] -> true
+        [(key, value), ..rest] -> Bool.and(value == Rational(top = intCoordinate(wanted, key), bottom = 1), rebuiltMatches(rest, wanted))
+
+fn coefficients(wanted: Map<Tuple<Int, Int>, Int>, layout: List<List<Machine.Cell>>) -> Result<List<NumericTerm>, String>
+    match coefficientRows(wanted, layout, 0, [], {})?
+        (termsAt, rebuilt) -> match Bool.and(wantedMatches(Map.entries(wanted), rebuilt), rebuiltMatches(Map.entries(rebuilt), wanted))
+            true -> Result.Ok(termsAt)
+            false -> Result.Err("numeric coordinate reconstruction failed")
+
+fn boundsValidEntries(values: List<Tuple<Int, Relative.Bound>>, size: Int, all: Map<Int, Relative.Bound>) -> Bool
+    match values
+        [] -> true
+        [(slot, bound), ..rest] -> Bool.and(Bool.and(slot >= 0, slot < size), Bool.and(Bool.and(bound.threshold >= 0, bound.threshold < size), Bool.and(Bool.not(Map.has(all, bound.threshold)), boundsValidEntries(rest, size, all))))
+
+fn boundsValid(values: Map<Int, Relative.Bound>, size: Int) -> Bool
+    boundsValidEntries(Map.entries(values), size, values)
+
+fn lcm(one: Int, two: Int) -> Int
+    match Bool.or(one == 0, two == 0)
+        true -> 0
+        false -> absolute(Result.withDefault(Int.div(one, gcd(one, two)), 0) * two)
+
+fn termDenominator(values: List<NumericTerm>, found: Int) -> Int
+    match values
+        [] -> found
+        [first, ..rest] -> termDenominator(rest, lcm(found, first.coefficient.bottom))
+
+fn encodedCoefficient(value: Rational, denominator: Int) -> Int
+    Result.withDefault(Int.div(value.top * denominator, value.bottom), 0)
+
+fn numericTermBytes(values: List<NumericTerm>, denominator: Int, bounds: Map<Int, Relative.Bound>) -> List<Int>
+    match values
+        [] -> []
+        [first, ..rest] -> List.concat(unsigned(first.slot), List.concat(signed(encodedCoefficient(first.coefficient, denominator)), List.concat(boundReadBytes(Map.get(bounds, first.slot)), numericTermBytes(rest, denominator, bounds))))
+
+fn boundReadBytes(value: Option<Relative.Bound>) -> List<Int>
+    match value
+        Option.None -> unsigned(0)
+        Option.Some(bound) -> List.concat(unsigned(bound.threshold + 1), signed(bound.ceiling))
+
+fn gainBytes(values: List<Machine.Add>, raw: Map<Tuple<Int, Int>, Int>, side: Int, state: State) -> BytesAt
+    gainByteItems(values, raw, side, gainCount(values, raw, side, 0), [], state)
+
+fn gainByteItems(values: List<Machine.Add>, raw: Map<Tuple<Int, Int>, Int>, side: Int, count: Int, done: List<Int>, state: State) -> BytesAt
+    match values
+        [] -> BytesAt(values = List.concat(unsigned(count), List.reverse(done)), state = state)
+        [first, ..rest] -> gainBytesOne(rest, raw, side, count, done, state, first, intCoordinate(raw, (first.sum, side)))
+
+fn gainCount(values: List<Machine.Add>, raw: Map<Tuple<Int, Int>, Int>, side: Int, found: Int) -> Int
+    match values
+        [] -> found
+        [first, ..rest] -> gainCountNext(rest, raw, side, found, intCoordinate(raw, (first.sum, side)) != 0)
+
+fn gainCountNext(rest: List<Machine.Add>, raw: Map<Tuple<Int, Int>, Int>, side: Int, found: Int, included: Bool) -> Int
+    match included
+        true -> gainCount(rest, raw, side, found + 1)
+        false -> gainCount(rest, raw, side, found)
+
+fn gainBytesOne(rest: List<Machine.Add>, raw: Map<Tuple<Int, Int>, Int>, side: Int, count: Int, done: List<Int>, state: State, value: Machine.Add, times: Int) -> BytesAt
+    match times == 0
+        true -> gainByteItems(rest, raw, side, count, done, state)
+        false -> gainBytesSaid(rest, raw, side, count, done, times, said(value.amount, state))
+
+fn gainBytesSaid(rest: List<Machine.Add>, raw: Map<Tuple<Int, Int>, Int>, side: Int, count: Int, done: List<Int>, times: Int, one: Expr) -> BytesAt
+    bytes = List.concat(signed(times), unsigned(Result.withDefault(Int.fromString(one.value), 0)))
+    gainByteItems(rest, raw, side, count, List.concat(List.reverse(bytes), done), one.state)
+
+fn capFor(line: List<Machine.Cell>, caps: Vector<Int>) -> Int
+    match line
+        [one] -> match Bool.and(one.part == 0, one.times == 1)
+            true -> Option.withDefault(Vector.get(caps, one.sum), -1)
+            false -> -1
+        _ -> -1
+
+fn formulaBytes(lines: List<List<Machine.Cell>>, old: List<List<Machine.Cell>>, before: Map<Int, Relative.Bound>, at: Int, step: Machine.Step, model: Machine.Machine, done: List<Int>, state: State) -> Result<BytesAt, String>
+    match lines
+        [] -> Result.Ok(BytesAt(values = List.reverse(done), state = state))
+        [first, ..rest] -> formulaOne(rest, old, before, at, step, model, done, state, first, coefficients(pull(first, at, step, model), old)?)
+
+fn formulaOne(rest: List<List<Machine.Cell>>, old: List<List<Machine.Cell>>, before: Map<Int, Relative.Bound>, at: Int, step: Machine.Step, model: Machine.Machine, done: List<Int>, state: State, line: List<Machine.Cell>, termsAt: List<NumericTerm>) -> Result<BytesAt, String>
+    denominator = termDenominator(termsAt, 1)
+    moveAtValue = moveAt(model.world.moves, step.event)
+    gainsAt = gainBytes(step.adds, cells(line, {}), moveAtValue.side, state)
+    bytes = List.concat(unsigned(denominator), List.concat(unsigned(List.len(termsAt)), List.concat(numericTermBytes(termsAt, denominator, before), List.concat(gainsAt.values, signed(capFor(line, model.world.page.caps))))))
+    formulaBytes(rest, old, before, at, step, model, List.concat(List.reverse(bytes), done), gainsAt.state)
+
+fn packBoundBytes(slot: Int, left: Int, bounds: Map<Int, Relative.Bound>) -> List<Int>
+    match slot >= left
+        true -> []
+        false -> List.concat(boundReadBytes(Map.get(bounds, slot)), packBoundBytes(slot + 1, left, bounds))
+
+fn compactPlan(model: Machine.Machine, at: Int, step: Machine.Step, state: State) -> Result<BytesAt, String>
+    old = lineAt(model.lines, at)
+    new = lineAt(model.lines, step.target)
+    before = boundsAt(model.bounds, at)
+    after = boundsAt(model.bounds, step.target)
+    match Bool.and(boundsValid(before, List.len(old)), boundsValid(after, List.len(new)))
+        false -> Result.Err("relative default chain")
+        true -> compactPlanFormulas(model, at, step, before, after, old, new, formulaBytes(new, old, before, at, step, model, [], state)?)
+
+fn compactPlanFormulas(model: Machine.Machine, at: Int, step: Machine.Step, before: Map<Int, Relative.Bound>, after: Map<Int, Relative.Bound>, old: List<List<Machine.Cell>>, new: List<List<Machine.Cell>>, formulas: BytesAt) -> Result<BytesAt, String>
+    payload = List.concat(unsigned(List.len(new)), List.concat(formulas.values, packBoundBytes(0, List.len(new), after)))
+    Result.Ok(BytesAt(values = payload, state = formulas.state))
+
+fn numericSteps(steps: List<Machine.Step>, spot: Int, events: Int, model: Machine.Machine, work: NumericWork) -> NumericWork
+    match steps
+        [] -> work
+        [first, ..rest] -> numericPlanResult(rest, spot, events, model, work, first, compactPlan(model, spot, first, work.state))
+
+fn numericPlanResult(rest: List<Machine.Step>, spot: Int, events: Int, model: Machine.Machine, work: NumericWork, step: Machine.Step, result: Result<BytesAt, String>) -> NumericWork
+    match result
+        Result.Err(_) -> numericSteps(rest, spot, events, model, NumericWork.update(work, fallbacks = work.fallbacks + 1, count = work.count + 1))
+        Result.Ok(payload) -> numericPlan(rest, spot, events, model, work, step, payload)
+
+fn numericPlan(rest: List<Machine.Step>, spot: Int, events: Int, model: Machine.Machine, work: NumericWork, step: Machine.Step, payload: BytesAt) -> NumericWork
+    offset = Option.withDefault(Map.get(work.ids, payload.values), List.len(work.plans))
+    fresh = Bool.not(Map.has(work.ids, payload.values))
+    plansAt = match fresh
+        true -> List.concat(work.plans, payload.values)
+        false -> work.plans
+    idsAt = match fresh
+        true -> Map.set(work.ids, payload.values, offset)
+        false -> work.ids
+    cell = spot * events + step.event
+    next = NumericWork(offsets = Map.set(work.offsets, cell, offset + 1), plans = plansAt, ids = idsAt, fallbacks = work.fallbacks, count = work.count + 1, state = payload.state)
+    numericSteps(rest, spot, events, model, next)
+
+fn numericSpots(spots: List<Machine.Spot>, spot: Int, events: Int, model: Machine.Machine, work: NumericWork) -> NumericWork
+    match spots
+        [] -> work
+        [first, ..rest] -> numericSpots(rest, spot + 1, events, model, numericSteps(first.steps, spot, events, model, work))
+
+fn firstPlanOffset(values: Map<List<Int>, Int>) -> Int
+    match Map.values(values)
+        [] -> 0
+        [first, .._] -> first + 1
+
+fn soleEmptyPlan(values: Map<List<Int>, Int>) -> Bool
+    match Map.entries(values)
+        [([0], _)] -> true
+        _ -> false
+
+fn compactNumeric(model: Machine.Machine, spots: List<Machine.Spot>, events: Int, state: State) -> NumericData
+    layouts = lineLayouts(model.lines, 0, [])
+    match Bool.not(anyLineRows(layouts))
+        true -> NumericData(offsets = [], plans = [], default = -1, directEmpty = true, state = state)
+        false -> compactNumericBuilt(spots, events, model, numericSpots(spots, 0, events, model, NumericWork(offsets = {}, plans = [], ids = {}, fallbacks = 0, count = 0, state = state)))
+
+fn compactNumericBuilt(spots: List<Machine.Spot>, events: Int, model: Machine.Machine, work: NumericWork) -> NumericData
+    unique = Map.len(work.ids)
+    match Bool.and(work.fallbacks == 0, soleEmptyPlan(work.ids))
+        true -> NumericData(offsets = [], plans = [], default = -1, directEmpty = true, state = work.state)
+        false -> match Bool.and(work.fallbacks == 0, unique == 1)
+            true -> NumericData(offsets = [], plans = work.plans, default = firstPlanOffset(work.ids), directEmpty = false, state = work.state)
+            false -> NumericData(offsets = denseOffsets(List.len(spots) * events, 0, work.offsets, []), plans = work.plans, default = 0, directEmpty = false, state = work.state)
+
+fn maxFlags(spots: List<Machine.Spot>, found: Int) -> Int
+    match spots
+        [] -> found
+        [first, ..rest] -> maxFlags(rest, Int.max(found, List.len(first.flags)))
+
+fn maxQuestions(spots: List<Machine.Spot>, found: Int) -> Int
+    match spots
+        [] -> found
+        [first, ..rest] -> maxQuestions(rest, Int.max(found, List.len(first.answers)))
+
+fn boolAt(values: List<Bool>, at: Int) -> Bool
+    match values
+        [] -> false
+        [first, ..rest] -> match at <= 0
+            true -> first
+            false -> boolAt(rest, at - 1)
+
+fn spotAt(values: List<Machine.Spot>, at: Int) -> Option<Machine.Spot>
+    match values
+        [] -> Option.None
+        [first, ..rest] -> match at <= 0
+            true -> Option.Some(first)
+            false -> spotAt(rest, at - 1)
+
+fn flagBit(spots: List<Machine.Spot>, flags: Int, at: Int) -> Bool
+    spot = Result.withDefault(Int.div(at, flags), 0)
+    flagAt = Result.withDefault(Int.mod(at, flags), 0)
+    match spotAt(spots, spot)
+        Option.None -> false
+        Option.Some(value) -> boolAt(value.flags, flagAt)
+
+fn bitValue(yesAt: Bool, power: Int) -> Int
+    match yesAt
+        true -> power
+        false -> 0
+
+fn flagByte(spots: List<Machine.Spot>, flags: Int, at: Int, bit: Int, power: Int) -> Int
+    match bit >= 8
+        true -> 0
+        false -> bitValue(flagBit(spots, flags, at + bit), power) + flagByte(spots, flags, at, bit + 1, power * 2)
+
+fn flagBytes(spots: List<Machine.Spot>, flags: Int, at: Int, total: Int, done: List<Int>) -> List<Int>
+    match at >= total
+        true -> List.reverse(done)
+        false -> flagBytes(spots, flags, at + 8, total, List.prepend(flagByte(spots, flags, at, 0, 1), done))
+
+fn deadByte(values: List<Bool>, at: Int, bit: Int, power: Int) -> Int
+    match bit >= 8
+        true -> 0
+        false -> bitValue(boolAt(values, at + bit), power) + deadByte(values, at, bit + 1, power * 2)
+
+fn deadBytes(values: List<Bool>, at: Int, done: List<Int>) -> List<Int>
+    match at >= List.len(values)
+        true -> List.reverse(done)
+        false -> deadBytes(values, at + 8, List.prepend(deadByte(values, at, 0, 1), done))
+
+fn anyLineRows(values: List<List<List<Machine.Cell>>>) -> Bool
+    match values
+        [] -> false
+        [first, ..rest] -> Bool.or(first != [], anyLineRows(rest))
+
+fn anyBoundRows(values: List<Map<Int, Relative.Bound>>) -> Bool
+    match values
+        [] -> false
+        [first, ..rest] -> Bool.or(Map.len(first) > 0, anyBoundRows(rest))
+
+fn anyGoneRows(values: List<List<Int>>) -> Bool
+    match values
+        [] -> false
+        [first, ..rest] -> Bool.or(first != [], anyGoneRows(rest))
+
+fn emptyPool(state: State) -> PoolWork
+    PoolWork(offsets = [], data = [], ids = {}, state = state)
+
+fn tableData(model: Machine.Machine, state: State) -> TableData
+    spots = spotList(model.world.spots, 0, [])
+    events = Vector.len(model.world.moves)
+    widthAt = match List.len(spots) < 128
+        true -> 1
+        false -> match List.len(spots) < 16384
+            true -> 2
+            false -> 3
+    detailsAt = detailSpots(spots, 0, events, DetailWork(offsets = {}, details = [], ids = {}, cells = [], state = state))
+    sparse = Bool.and(List.len(detailsAt.cells) > 0, List.len(detailsAt.cells) <= 16)
+    keyWidth = width(List.len(spots) * events)
+    valueWidth = width(List.len(detailsAt.details) + 1)
+    sparseBytes = match sparse
+        true -> sparseCells(detailsAt.cells, keyWidth, valueWidth, [])
+        false -> []
+    offsetsAt = match sparse
+        true -> []
+        false -> match anyDetails(spots)
+            true -> denseOffsets(List.len(spots) * events, 0, detailsAt.offsets, [])
+            false -> []
+    answersAt = answerPool(spots, emptyPool(detailsAt.state))
+    lineRows = lineLayouts(model.lines, 0, [])
+    linePool = match anyLineRows(lineRows)
+        true -> rawPool(encodedLines(lineRows, []), emptyPool(answersAt.state))
+        false -> emptyPool(answersAt.state)
+    boundRows = boundLayouts(model.bounds, 0, [])
+    boundPool = match anyBoundRows(boundRows)
+        true -> rawPool(encodedBounds(boundRows, []), emptyPool(linePool.state))
+        false -> emptyPool(linePool.state)
+    goneRows = intRowsList(model.world.gone, 0, [])
+    gonePool = match anyGoneRows(goneRows)
+        true -> rawPool(encodedGone(goneRows, []), emptyPool(boundPool.state))
+        false -> emptyPool(boundPool.state)
+    flags = maxFlags(spots, 0)
+    numeric = compactNumeric(model, spots, events, gonePool.state)
+    next = State.update(numeric.state, allDirectEmpty = Bool.and(numeric.state.allDirectEmpty, numeric.directEmpty))
+    sparseCount = match sparse
+        true -> List.len(detailsAt.cells)
+        false -> 0
+    sparseKeyWidth = match sparse
+        true -> keyWidth
+        false -> 0
+    sparseValueWidth = match sparse
+        true -> valueWidth
+        false -> 0
+    allFlagBits = match flags <= 0
+        true -> []
+        false -> flagBytes(spots, flags, 0, List.len(spots) * flags, [])
+    TableData(spotCount = List.len(spots), eventCount = events, questionCount = maxQuestions(spots, 0), flagCount = flags, numericDefault = numeric.default, transitionWidth = widthAt, detailSparseCount = sparseCount, detailKeyWidth = sparseKeyWidth, detailValueWidth = sparseValueWidth, detailOffsets = offsetsAt, details = detailsAt.details, answerOffsets = answersAt.offsets, answers = answersAt.data, lineOffsets = linePool.offsets, lines = linePool.data, boundOffsets = boundPool.offsets, bounds = boundPool.data, goneOffsets = gonePool.offsets, gone = gonePool.data, flagBits = allFlagBits, deadBits = deadBytes(deadList(model.world.dead, 0, []), 0, []), numericOffsets = numeric.offsets, numericPlans = numeric.plans, transitions = transitions(spots, events, widthAt, []), detailSparse = sparseBytes, state = next)
+
+fn tableBinding(mid: Int, label: String, raw: List<Int>, state: State) -> Expr
+    name = "machine{mid}{label}"
+    encoded = AotLandingEncode.packed7(raw)
+    source = "{name}: Bytes.Bytes = String.toUtf8({AotLandingEncode.literal(encoded)})\n"
+    Expr(value = "AotBytes.Table(data = {name}, size = {List.len(raw)})", state = addBinding(source, state))
+
+fn sevenBinding(mid: Int, label: String, raw: List<Int>, state: State) -> Expr
+    name = "machine{mid}{label}"
+    source = "{name}: Bytes.Bytes = String.toUtf8({AotLandingEncode.literal(raw)})\n"
+    Expr(value = name, state = addBinding(source, state))
+
+record BoundTables
+    detailOffsets: String
+    details: String
+    answerOffsets: String
+    answers: String
+    lineOffsets: String
+    lines: String
+    boundOffsets: String
+    bounds: String
+    goneOffsets: String
+    gone: String
+    flagBits: String
+    deadBits: String
+    numericOffsets: String
+    numericPlans: String
+    transitions: String
+    detailSparse: String
+    state: State
+
+fn bindTables(mid: Int, table: TableData) -> BoundTables
+    d0 = tableBinding(mid, "DetailOffsets", table.detailOffsets, table.state)
+    d1 = tableBinding(mid, "Details", table.details, d0.state)
+    a0 = tableBinding(mid, "AnswerOffsets", table.answerOffsets, d1.state)
+    a1 = tableBinding(mid, "Answers", table.answers, a0.state)
+    l0 = tableBinding(mid, "LineOffsets", table.lineOffsets, a1.state)
+    l1 = tableBinding(mid, "Lines", table.lines, l0.state)
+    b0 = tableBinding(mid, "BoundOffsets", table.boundOffsets, l1.state)
+    b1 = tableBinding(mid, "Bounds", table.bounds, b0.state)
+    g0 = tableBinding(mid, "GoneOffsets", table.goneOffsets, b1.state)
+    g1 = tableBinding(mid, "Gone", table.gone, g0.state)
+    f0 = tableBinding(mid, "FlagBits", table.flagBits, g1.state)
+    d2 = tableBinding(mid, "DeadBits", table.deadBits, f0.state)
+    n0 = tableBinding(mid, "NumericOffsets", table.numericOffsets, d2.state)
+    n1 = tableBinding(mid, "NumericPlans", table.numericPlans, n0.state)
+    tr = sevenBinding(mid, "Transitions", table.transitions, n1.state)
+    ds = sevenBinding(mid, "DetailSparse", table.detailSparse, tr.state)
+    BoundTables(detailOffsets = d0.value, details = d1.value, answerOffsets = a0.value, answers = a1.value, lineOffsets = l0.value, lines = l1.value, boundOffsets = b0.value, bounds = b1.value, goneOffsets = g0.value, gone = g1.value, flagBits = f0.value, deadBits = d2.value, numericOffsets = n0.value, numericPlans = n1.value, transitions = tr.value, detailSparse = ds.value, state = ds.state)
+
+fn machine(value: Machine.Machine, state: State) -> Expr
+    named = reserve("Machine.Machine", AotMapExport.json21(value), state)
+    match named.fresh
+        false -> existing(named)
+        true -> machineNew(value, named)
+
+fn machineNew(value: Machine.Machine, named: Named) -> Expr
+    mid = named.state.machineCount
+    numbered = State.update(named.state, machineCount = mid + 1)
+    table = tableData(value, numbered)
+    bound = bindTables(mid, table)
+    pageAt = page(value.world.page, bound.state)
+    movesAt = vectorMoves(value.world.moves, pageAt.state)
+    fields = "detailOffsets = {bound.detailOffsets}, details = {bound.details}, answerOffsets = {bound.answerOffsets}, answers = {bound.answers}, lineOffsets = {bound.lineOffsets}, lines = {bound.lines}, boundOffsets = {bound.boundOffsets}, bounds = {bound.bounds}, goneOffsets = {bound.goneOffsets}, gone = {bound.gone}, flagBits = {bound.flagBits}, deadBits = {bound.deadBits}, numericOffsets = {bound.numericOffsets}, numericPlans = {bound.numericPlans}"
+    tableExpr = "Machine_Table(spotCount = {table.spotCount}, eventCount = {table.eventCount}, questionCount = {table.questionCount}, flagCount = {table.flagCount}, numericDefault = {table.numericDefault}, transitionWidth = {table.transitionWidth}, transitions = {bound.transitions}, detailSparse = {bound.detailSparse}, detailSparseCount = {table.detailSparseCount}, detailKeyWidth = {table.detailKeyWidth}, detailValueWidth = {table.detailValueWidth}, {fields})"
+    body = "machineTableMachine({mid}, {pageAt.value}, {movesAt.value}, {tableExpr}, {value.start})"
+    Expr(value = named.name + "()", state = oneFn(named.name, "", "Machine_Machine", body, movesAt.state))
+
+fn boardPart(value: Board.Part, state: State) -> Expr
+    named = reserve("Board.Part", AotMapExport.json20(value), state)
+    match named.fresh
+        false -> existing(named)
+        true -> boardPartNew(value, named)
+
+fn boardPartNew(value: Board.Part, named: Named) -> Expr
+    machineAt = machine(value.machine, named.state)
+    needsAt = listInts(value.needs, machineAt.state)
+    busyAt = listInts(value.busy, needsAt.state)
+    body = "Board_Part(machine = {machineAt.value}, needs = {needsAt.value}, busy = {busyAt.value})"
+    Expr(value = named.name + "()", state = oneFn(named.name, "", "Board_Part", body, busyAt.state))
+
+fn boardPartExprs(values: List<Board.Part>, done: List<String>, state: State) -> Exprs
+    match values
+        [] -> Exprs(values = List.reverse(done), state = state)
+        [first, ..rest] -> boardPartNext(rest, done, boardPart(first, state))
+
+fn boardPartNext(rest: List<Board.Part>, done: List<String>, one: Expr) -> Exprs
+    boardPartExprs(rest, List.prepend(one.value, done), one.state)
+
+fn listBoardParts(values: List<Board.Part>, state: State) -> Expr
+    named = reserve("List<Board.Part>", AotMapExport.json19(values), state)
+    match named.fresh
+        false -> existing(named)
+        true -> listBoardPartsNew(values, named)
+
+fn listBoardPartsNew(values: List<Board.Part>, named: Named) -> Expr
+    all = boardPartExprs(values, [], named.state)
+    finishCollection(Named.update(named, state = all.state), all.values, "Board_Part", "List<Board_Part>", "")
+
+fn board(value: Board.Board, state: State) -> Expr
+    named = reserve("Board.Board", AotMapExport.json18(value), state)
+    match named.fresh
+        false -> existing(named)
+        true -> boardNew(value, named)
+
+fn boardNew(value: Board.Board, named: Named) -> Expr
+    pageAt = page(value.page, named.state)
+    partsAt = listBoardParts(value.parts, pageAt.state)
+    body = "Board_Board(page = {pageAt.value}, parts = {partsAt.value})"
+    Expr(value = named.name + "()", state = oneFn(named.name, "", "Board_Board", body, partsAt.state))
+
+fn companyView(value: Company.View, state: State) -> Expr
+    named = reserve("Company.View", AotMapExport.json51(value), state)
+    match named.fresh
+        false -> existing(named)
+        true -> companyViewNew(value, named)
+
+fn companyViewNew(value: Company.View, named: Named) -> Expr
+    kindsAt = listStrings(value.kinds, named.state)
+    boardAt = board(Room.board(value.board), kindsAt.state)
+    atAt = mapStringInt(value.at, boardAt.state)
+    deadAt = listVectorBools(value.dead, atAt.state)
+    goneMeAt = listVectorBools(value.goneMe, deadAt.state)
+    goneYouAt = listVectorBools(value.goneYou, goneMeAt.state)
+    ownAt = listInts(value.own, goneYouAt.state)
+    body = "Company_View(kinds = {kindsAt.value}, board = {boardAt.value}, at = {atAt.value}, dead = {deadAt.value}, goneMe = {goneMeAt.value}, goneYou = {goneYouAt.value}, own = {ownAt.value})"
+    Expr(value = named.name + "()", state = oneFn(named.name, "", "Company_View", body, ownAt.state))
+
+fn companyViewExprs(values: List<Company.View>, done: List<String>, state: State) -> Exprs
+    match values
+        [] -> Exprs(values = List.reverse(done), state = state)
+        [first, ..rest] -> companyViewNext(rest, done, companyView(first, state))
+
+fn companyViewNext(rest: List<Company.View>, done: List<String>, one: Expr) -> Exprs
+    companyViewExprs(rest, List.prepend(one.value, done), one.state)
+
+fn listCompanyViews(values: List<Company.View>, state: State) -> Expr
+    named = reserve("List<Company.View>", AotMapExport.json50(values), state)
+    match named.fresh
+        false -> existing(named)
+        true -> listCompanyViewsNew(values, named)
+
+fn listCompanyViewsNew(values: List<Company.View>, named: Named) -> Expr
+    all = companyViewExprs(values, [], named.state)
+    finishCollection(Named.update(named, state = all.state), all.values, "Company_View", "List<Company_View>", "")
+
+fn company(value: Company.Company, state: State) -> Expr
+    named = reserve("Company.Company", AotMapExport.json0(value), state)
+    match named.fresh
+        false -> existing(named)
+        true -> companyNew(value, named)
+
+fn companyNew(value: Company.Company, named: Named) -> Expr
+    pageAt = page(value.page, named.state)
+    boardAt = board(Room.board(value.board), pageAt.state)
+    viewsAt = listCompanyViews(value.views, boardAt.state)
+    actsAt = listCompanyActs(value.acts, viewsAt.state)
+    actIndexAt = vectorCompanyActs(Vector.fromList([]), actsAt.state)
+    routesAt = vectorInts(Vector.fromList([]), actIndexAt.state)
+    body = "Company_Company(page = {pageAt.value}, board = {boardAt.value}, views = {viewsAt.value}, acts = {actsAt.value}, actIndex = {actIndexAt.value}, routeEvents = 0, routes = {routesAt.value})"
+    Expr(value = named.name + "()", state = oneFn(named.name, "", "Company_Company", body, routesAt.state))
+
+fn balance(op: String, values: List<String>) -> String
+    match values
+        [] -> match op == "and"
+            true -> "true"
+            false -> "false"
+        [one] -> one
+        _ -> balance(op, balancePairs(op, values, []))
+
+fn balancePairs(op: String, values: List<String>, done: List<String>) -> List<String>
+    match values
+        [] -> List.reverse(done)
+        [one] -> List.reverse(List.prepend(one, done))
+        [one, two, ..rest] -> balancePairs(op, rest, List.prepend("Bool.{op}({one}, {two})", done))
+
+fn brought(values: List<Program.Part>, done: List<String>) -> List<String>
+    match values
+        [] -> List.reverse(done)
+        [first, ..rest] -> match first.what
+            Program.Thing.Given(at) -> brought(rest, List.prepend("({first.times} * machine_whole(machine_argAt(args, {at})))", done))
+            _ -> brought(rest, done)
+
+fn counted(partsAt: List<Program.Part>, known: Int, state: State) -> Expr
+    all = listParts(partsAt, state)
+    Expr(value = "{known} + machine_counted({all.value}, side, machine, memory, thing, args)", state = all.state)
+
+fn met(value: Program.Said, state: State) -> Expr
+    match value
+        Program.Said.Check(sign, partsAt, known) -> metCheck(sign, counted(partsAt, known, state))
+        Program.Said.All(more) -> metMany("and", more, [], state)
+        Program.Said.Any(more) -> metMany("or", more, [], state)
+        _ -> Expr(value = "true", state = state)
+
+fn metCheck(sign: String, count: Expr) -> Expr
+    operator = match sign == "="
+        true -> "=="
+        false -> sign
+    Expr(value = "({count.value}) {operator} 0", state = count.state)
+
+fn metMany(op: String, values: List<Program.Said>, done: List<String>, state: State) -> Expr
+    match values
+        [] -> Expr(value = balance(op, List.reverse(done)), state = state)
+        [first, ..rest] -> metManyNext(op, rest, done, met(first, state))
+
+fn metManyNext(op: String, rest: List<Program.Said>, done: List<String>, one: Expr) -> Expr
+    metMany(op, rest, List.prepend(one.value, done), one.state)
+
+fn countText(partsAt: List<Program.Part>, known: Int, state: State) -> Expr
+    counted(partsAt, known, state)
+
+fn amount(value: Program.Said) -> String
+    match value
+        Program.Said.Word(text) -> match Int.fromString(text)
+            Result.Ok(number) -> String.fromInt(number)
+            Result.Err(_) -> "0"
+        Program.Said.Count(partsAt, known) -> String.fromInt(known) + " + " + String.join(List.prepend("0", brought(partsAt, [])), " + ")
+        _ -> "0"
+
+fn sayText(value: Program.Said, id: Int, state: State) -> Expr
+    match value
+        Program.Said.Word(text) -> Expr(value = lit(text), state = state)
+        Program.Said.Count(partsAt, known) -> sayCount(countText(partsAt, known, state))
+        Program.Said.Carried(slot, _) -> Expr(value = "program_quoted(machine_written({slot}, memory, thing))", state = state)
+        _ -> Expr(value = "machine_yesNo(test{id}(side, machine, memory, thing, args))", state = state)
+
+fn sayCount(value: Expr) -> Expr
+    Expr(value = "String.fromInt({value.value})", state = value.state)
+
+fn predicates(values: List<Program.Said>, at: Int, tests: List<String>, amounts: List<String>, spoken: List<String>, state: State) -> State
+    match values
+        [] -> predicateDispatch(List.reverse(tests), List.reverse(amounts), List.reverse(spoken), state)
+        [first, ..rest] -> predicateOne(rest, at, tests, amounts, spoken, first, met(first, state))
+
+fn predicateOne(rest: List<Program.Said>, at: Int, tests: List<String>, amounts: List<String>, spoken: List<String>, value: Program.Said, test: Expr) -> State
+    common = "side: Int, machine: Machine_Machine, memory: Machine_Memory, thing: Option<Machine_One>, args: List<String>"
+    withTest = oneFn("test{at}", common, "Bool", test.value, test.state)
+    withAmount = oneFn("amount{at}", "args: List<String>", "Int", amount(value), withTest)
+    text = sayText(value, at, withAmount)
+    withSay = oneFn("say{at}", common, "String", text.value, text.state)
+    predicates(rest, at + 1, List.prepend("test{at}(side, machine, memory, thing, args)", tests), List.prepend("amount{at}(args)", amounts), List.prepend("say{at}(side, machine, memory, thing, [])", spoken), withSay)
+
+fn dispatchLines(calls: List<String>, at: Int, done: List<String>) -> List<String>
+    match calls
+        [] -> List.reverse(done)
+        [first, ..rest] -> dispatchLines(rest, at + 1, List.prepend("        {at} -> {first}", done))
+
+fn dispatch(name: String, args: String, result: String, on: String, calls: List<String>, default: String, state: State) -> State
+    lines = List.concat(["    match {on}"], List.concat(dispatchLines(calls, 0, []), ["        _ -> {default}"]))
+    linesFn(name, args, result, lines, state)
+
+fn predicateDispatch(tests: List<String>, amounts: List<String>, spoken: List<String>, state: State) -> State
+    common = "side: Int, machine: Machine_Machine, memory: Machine_Memory, thing: Option<Machine_One>, args: List<String>"
+    first = dispatch("compiledTest", "said: Int, " + common, "Bool", "said", tests, "false", state)
+    second = dispatch("machine_amount", "said: Int, args: List<String>", "Int", "said", amounts, "0", first)
+    dispatch("machine_spoken", "said: Int, side: Int, machine: Machine_Machine, memory: Machine_Memory, thing: Option<Machine_One>", "String", "said", spoken, "\"\"", second)
+
+fn compiledAfter(state: State) -> State
+    body = match state.allDirectEmpty
+        true -> "\{\}"
+        false -> "machineTableAfter(machine_amount, machine, step, at, numbers, move, args)"
+    oneFn("compiledAfter", "machine: Machine_Machine, step: Machine_Step, at: Int, numbers: Map<Int, Int>, move: Program_Move, args: List<String>", "Map<Int, Int>", body, state)
+
+fn runtimeNames() -> List<String>
+    ["Machine_TableValues", "Machine_TableCells", "Machine_TableAdds", "Machine_TableInts", "Company_Company", "Company_Deciding", "Company_Hearing", "Company_Person", "Company_Cell", "Company_Call", "Company_Act", "Company_View", "Company_Now", "Machine_Machine", "Machine_Memory", "Machine_World", "Machine_Table", "Machine_Step", "Machine_Seen", "Machine_Spot", "Machine_Road", "Machine_Read", "Machine_One", "Machine_Cell", "Machine_Add", "Program_Button", "Program_Asked", "Program_Thing", "Program_Part", "Program_Page", "Program_Move", "Program_Gain", "Program_Flag", "Relative_Bound", "Grammar_Kind", "Grammar_Book", "Lives_Program", "Board_Board", "Board_Part", "machineTableMachine", "machineTableAfter", "machine_argAt", "machine_counted", "machine_whole", "machine_written", "machine_yesNo", "program_quoted"]
+
+fn qualified(source: String) -> String
+    names = runtimeNames()
+    expanded(marked(source, names, 0), names, 0)
+
+fn marked(source: String, names: List<String>, at: Int) -> String
+    match names
+        [] -> source
+        [first, ..rest] -> marked(String.replace(source, first, marker(at)), rest, at + 1)
+
+fn expanded(source: String, names: List<String>, at: Int) -> String
+    match names
+        [] -> source
+        [first, ..rest] -> expanded(String.replace(source, marker(at), "AotMappedRuntime." + first), rest, at + 1)
+
+fn marker(at: Int) -> String
+    "__aot_runtime_" + String.fromInt(at) + "__"
+
+fn deliveryHeader() -> String
+    String.join(["module Compiled", "    intent = \"Ahead-of-time finite maps: program-dependent constants and expressions over the shared mapped runtime.\"", "    exposes [load, begin, may, whyNot, happen, answers, render, stored, stat, argsEmpty, argPush]", "    depends [AotBytes, AotMappedRuntime, Bytes, MemoryJson, AotStore]", "    effects []", ""], "\n")
+
+fn deliveryTail() -> String
+    String.join(["", "fn load() -> AotMappedRuntime.Company_Company", "    data0()", "", "fn begin(t: AotMappedRuntime.Company_Company) -> AotMappedRuntime.Company_Now", "    AotMappedRuntime.company_begin(machine_spoken, t)", "", "fn may(t: AotMappedRuntime.Company_Company, s: AotMappedRuntime.Company_Now, event: Int, args: List<String>) -> Bool", "    AotMappedRuntime.company_may(compiledTest, t, s, event, args)", "", "fn whyNot(t: AotMappedRuntime.Company_Company, s: AotMappedRuntime.Company_Now, event: Int, args: List<String>) -> String", "    AotMappedRuntime.company_whyNot(compiledTest, t, s, event, args)", "", "fn happen(t: AotMappedRuntime.Company_Company, s: AotMappedRuntime.Company_Now, event: Int, args: List<String>) -> AotMappedRuntime.Company_Now", "    AotMappedRuntime.company_happen(compiledTest, machine_amount, machine_spoken, compiledAfter, t, s, event, args)", "", "fn answers(t: AotMappedRuntime.Company_Company, s: AotMappedRuntime.Company_Now) -> List<AotMappedRuntime.Machine_Seen>", "    AotMappedRuntime.company_answers(machine_spoken, t, s)", "", "fn render(t: AotMappedRuntime.Company_Company, s: AotMappedRuntime.Company_Now) -> String", "    AotMappedRuntime.json28(AotMappedRuntime.company_answers(machine_spoken, t, s))", "", "fn stored(s: AotMappedRuntime.Company_Now) -> String", "    AotMappedRuntime.json0(s)", "", "fn stat(s: AotMappedRuntime.Company_Now) -> Int", "    List.len(s.people) + List.len(AotMappedRuntime.board_things(s.memory))", "", "fn argsEmpty() -> List<String>", "    []", "", "fn argPush(value: String, rest: List<String>) -> List<String>", "    List.prepend(value, rest)", ""], "\n")
+
+fn build(value: Company.Company) -> Result<Output, String>
+    root = company(value, empty())
+    withPredicates = predicates(List.reverse(root.state.saidValues), 0, [], [], [], root.state)
+    finished = compiledAfter(withPredicates)
+    generated = String.join(List.reverse(finished.bindings), "") + "\n" + String.join(List.reverse(finished.code), "")
+    source = deliveryHeader() + qualified(generated) + deliveryTail()
+    Result.Ok(Output(source = source, expressions = Map.len(finished.saidIds), machines = finished.machineCount))

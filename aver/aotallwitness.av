@@ -14,7 +14,48 @@ fn main() -> Result<Unit, String>
         ["events", source, mode, events, out] -> demo(Disk.readText(source)?, mode, Disk.readText(events)?, out)
         ["judge-events", source, mode, events, out] -> judgedDemo(Disk.readText(source)?, mode, Disk.readText(events)?, out)
         ["api", source, mode, events, out] -> api(Disk.readText(source)?, mode, Disk.readText(events)?, out)
-        _ -> Result.Err("all-witness map|flight|random|events ...")
+        ["plan-random", source, out, seed, histories, steps] -> planBatch(Disk.readText(source)?, out, number(seed), number(histories), number(steps), true)
+        ["plan-long", source, out, seed, histories, steps] -> planBatch(Disk.readText(source)?, out, number(seed), number(histories), number(steps), false)
+        ["plan-events", source, events, out] -> planEvents(Disk.readText(source)?, Disk.readText(events)?, out)
+        ["plan-suite", source, events, out, histories, longHistories, longSteps] -> planSuite(Disk.readText(source)?, events, out, number(histories), number(longHistories), number(longSteps))
+        ["mode", source, out] -> writeMode(Disk.readText(source)?, out)
+        _ -> Result.Err("all-witness map|flight|random|events|plan-random|plan-long|plan-events ...")
+
+fn writeMode(source: String, out: String) -> Result<Unit, String>
+    ! [Disk.writeText]
+    game = readyFor(source, "auto")?
+    mode = match Company.flies(game.board)
+        true -> "scoped"
+        false -> "mapped"
+    Disk.writeText(out, mode + "\n")
+
+fn planSuite(source: String, eventsPath: String, out: String, histories: Int, longHistories: Int, longSteps: Int) -> Result<Unit, String>
+    ! [Console.print, Disk.readText, Disk.writeText]
+    game = readyFor(source, "auto")?
+    steps = match game.board.page.apart
+        true -> 7
+        false -> 20
+    demos = match eventsPath
+        "-" -> Result.Ok([])
+        _ -> suiteEvents(source, Disk.readText(eventsPath)?)
+    demoRows = demos?
+    found = byName(source, guestsIn(game))?
+    judge = planHistoriesReady(game, found, 17, histories, steps, true, [])?
+    long = planHistoriesReady(game, found, 1237, longHistories, longSteps, false, [])?
+    all = List.concat(demoRows, List.concat(judge, long))
+    Disk.writeText(out, String.join(all, "\n") + "\n")?
+    Console.print("Aver suite plan PASS: demo={List.len(demoRows) > 0}, Judge histories={histories}, long histories={longHistories}, attempts={countPlan(all)}")
+    Result.Ok(Unit)
+
+fn suiteEvents(source: String, events: String) -> Result<List<String>, String>
+    game = readyFor(source, "auto")?
+    walkPlanEvents(game, Web.start(game), String.split(events, "\n"), ["R"])
+
+fn countPlan(rows: List<String>) -> Int
+    match rows
+        [] -> 0
+        ["R", ..rest] -> countPlan(rest)
+        [_, ..rest] -> 1 + countPlan(rest)
 
 fn readyFor(source: String, mode: String) -> Result<Web.Game, String>
     game = Web.open(source)
@@ -130,6 +171,94 @@ fn apiRow(game: Web.Game, now: Company.Now, row: String, args: List<String>, res
     next = Company.happen(game.board, now, event, values)
     require(Bool.or(may, next == now), "refusal changed memory")?
     walkApi(game, next, rest, List.prepend(snapshot(game, next, row, event, values, may, Company.whyNot(game.board, now, event, values)), done))
+
+fn planBatch(source: String, out: String, seed: Int, histories: Int, steps: Int, judge: Bool) -> Result<Unit, String>
+    ! [Console.print, Disk.writeText]
+    rows = planHistories(source, seed, histories, steps, judge, [])?
+    Disk.writeText(out, String.join(rows, "\n") + "\n")?
+    Console.print("Aver plan PASS: {histories} histories, {histories * steps} attempts; Judge={judge}")
+    Result.Ok(Unit)
+
+fn planHistories(source: String, seed: Int, left: Int, steps: Int, judge: Bool, done: List<String>) -> Result<List<String>, String>
+    game = readyFor(source, "auto")?
+    found = byName(source, guestsIn(game))?
+    planHistoriesReady(game, found, seed, left, steps, judge, done)
+
+fn planHistoriesReady(game: Web.Game, found: Reader.Found, seed: Int, left: Int, steps: Int, judge: Bool, done: List<String>) -> Result<List<String>, String>
+    match left <= 0
+        true -> Result.Ok(List.reverse(done))
+        false -> planHistoryReadyMore(game, found, seed, left, steps, judge, done, planOneReady(game, found, seed, steps, judge)?)
+
+fn planHistoryReadyMore(game: Web.Game, found: Reader.Found, seed: Int, left: Int, steps: Int, judge: Bool, done: List<String>, rows: List<String>) -> Result<List<String>, String>
+    planHistoriesReady(game, found, seed + 104729, left - 1, steps, judge, List.concat(List.reverse(rows), done))
+
+fn planHistoryMore(source: String, seed: Int, left: Int, steps: Int, judge: Bool, done: List<String>, rows: List<String>) -> Result<List<String>, String>
+    planHistories(source, seed + 104729, left - 1, steps, judge, List.concat(List.reverse(rows), done))
+
+fn planOne(source: String, seed: Int, steps: Int, judge: Bool) -> Result<List<String>, String>
+    game = readyFor(source, "auto")?
+    found = byName(source, guestsIn(game))?
+    planOneReady(game, found, seed, steps, judge)
+
+fn planOneReady(game: Web.Game, found: Reader.Found, seed: Int, steps: Int, judge: Bool) -> Result<List<String>, String>
+    tale = Tale(game = game, memory = Web.start(game), world = Judge.world(found, 4), told = [], names = [])
+    walkPlanRandom(tale, seed, steps, judge, ["R"])
+
+fn walkPlanRandom(tale: Tale, seed: Int, left: Int, judge: Bool, done: List<String>) -> Result<List<String>, String>
+    match left <= 0
+        true -> Result.Ok(List.reverse(done))
+        false -> tryPlanRandom(tale, chooseInput(tale, seed, Int.mod(left, 3) * 8), Dice.child(seed, 5), left, judge, done)
+
+fn tryPlanRandom(tale: Tale, next: Try, seed: Int, left: Int, judge: Bool, done: List<String>) -> Result<List<String>, String>
+    fields = String.split(next.line, "\t")
+    event = Result.withDefault(Int.fromString(Text.firstOf(fields)), -1)
+    values = List.drop(fields, 1)
+    said = Company.may(tale.game.board, tale.memory, event, values)
+    right = match judge
+        false -> said
+        true -> Bool.and(Judge.may(tale.world, next.fact), Bool.and(next.event >= 0, Reader.allIn(onlyThose(next.fact.values, everybody(guestsIn(tale.game)), true), List.concat(tale.names, next.came))))
+    require(said == right, "Judge permission: " + next.line)?
+    memory = Company.happen(tale.game.board, tale.memory, event, values)
+    require(Bool.or(said, memory == tale.memory), "refusal changed memory")?
+    world = match Bool.and(said, judge)
+        true -> Judge.add(tale.world, next.fact)
+        false -> tale.world
+    names = match said
+        true -> List.concat(tale.names, next.came)
+        false -> tale.names
+    difference = match judge
+        false -> ""
+        true -> Hunt.differ(Web.answers(tale.game, memory), rightly(Judge.answers(world), everybody(guestsIn(tale.game)), names))
+    require(difference == "", "Judge answers after " + next.line + ": " + difference)?
+    line = String.join(List.prepend(String.fromInt(event), values), "\t")
+    walkPlanRandom(Tale.update(tale, memory = memory, world = world, names = names, told = List.prepend(typed(next.fact), tale.told)), seed, left - 1, judge, List.prepend(line, done))
+
+fn planEvents(source: String, events: String, out: String) -> Result<Unit, String>
+    ! [Console.print, Disk.writeText]
+    game = readyFor(source, "auto")?
+    rows = walkPlanEvents(game, Web.start(game), String.split(events, "\n"), ["R"])?
+    Disk.writeText(out, String.join(rows, "\n") + "\n")?
+    Console.print("Aver event plan PASS: {List.len(rows) - 1} attempts")
+    Result.Ok(Unit)
+
+fn walkPlanEvents(game: Web.Game, now: Company.Now, rows: List<String>, done: List<String>) -> Result<List<String>, String>
+    match rows
+        [] -> Result.Ok(List.reverse(done))
+        [row, ..rest] -> match uncomment(row)
+            "" -> walkPlanEvents(game, now, rest, done)
+            line -> planEventLine(game, now, line, Talk.understood(game.board.page, line), rest, done)
+
+fn planEventLine(game: Web.Game, now: Company.Now, line: String, call: Result<Talk.Call, String>, rest: List<String>, done: List<String>) -> Result<List<String>, String>
+    match call
+        Result.Err(why) -> Result.Err("event parser: " + line + ": " + why)
+        Result.Ok(c) -> planEventCall(game, now, c, rest, done)
+
+fn planEventCall(game: Web.Game, now: Company.Now, call: Talk.Call, rest: List<String>, done: List<String>) -> Result<List<String>, String>
+    may = Company.may(game.board, now, call.event, call.args)
+    next = Company.happen(game.board, now, call.event, call.args)
+    require(Bool.or(may, next == now), "refusal changed memory")?
+    row = String.join(List.prepend(String.fromInt(call.event), call.args), "\t")
+    walkPlanEvents(game, next, rest, List.prepend(row, done))
 
 record Tale
     game: Web.Game
