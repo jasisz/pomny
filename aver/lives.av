@@ -2,7 +2,7 @@ module Lives
     intent =
         "Runs a whole Pomny program of yes/no words and last values, together or apart."
         "Someone who was apart sees the shared past and their own events. A meeting keeps every order that was pasts."
-    exposes [fix, Word, Who, Act, Question, Program, World, events, begin, step, stepAllowed, shows, may, run, tells, always, at, flat, every, settle, surely, empty, nobody, lifeOf, number, act, anew, put, lived, life, told, meet, ending, stories, readings, possible, happened, admitted, answered, permitted, numbers, showsMade, eventsMade]
+    exposes [prepared, fits, plain, compiledTables, fastWord, questionCodes, actCodes, sharedFixLines, questionRoots, fix, Word, Who, Act, Question, Program, World, events, begin, step, stepAllowed, shows, may, run, tells, always, at, flat, every, settle, surely, empty, nobody, lifeOf, number, act, anew, put, lived, life, told, meet, ending, stories, readings, possible, happened, admitted, answered, permitted, numbers, showsMade, eventsMade]
     depends [Forget, Apart, Empty, Pasts, Joins, Crowd]
     effects []
 
@@ -473,6 +473,222 @@ fn switch() -> Program
 verify switch
     List.len(switch().acts) => 2
 
+fn bit(answer: Bool) -> List<Int>
+    ? "A yes or no as a number in compiled code."
+    match answer
+        true -> [1]
+        false -> [0]
+
+verify bit
+    bit(true) => [1]
+
+fn fastWord(value: Word) -> List<Int>
+    ? "The one-past code of a word, as fastRead reads it. Empty when the word needs the full engine."
+    match value
+        Word.Is(place, wanted) -> [0, place, wanted]
+        Word.Known(answer) -> List.concat([1], bit(answer))
+        Word.Not(inner) -> fastUnary(2, fastWord(inner))
+        Word.And(one, two) -> fastBinary(3, fastWord(one), fastWord(two))
+        Word.Or(one, two) -> fastBinary(4, fastWord(one), fastWord(two))
+        Word.Surely(inner) -> fastWord(inner)
+        Word.Maybe(inner) -> fastWord(inner)
+        _ -> []
+
+verify fastWord
+    fastWord(Word.Not(Word.Is(0, 1))) => [2, 0, 0, 1]
+    fastWord(Word.Line(0)) => []
+
+verify fastWord law oneTruth
+    given word: Word = [Word.Is(0, 1), Word.Not(Word.Is(0, 1)), Word.Surely(Word.And(Word.Is(0, 1), Word.Known(true))), Word.Maybe(Word.Or(Word.Is(0, 0), Word.Not(Word.Is(1, 1)))), Word.Line(0)]
+    given store: List<Int> = [[0], [1], [1, 1]]
+    given rest: List<Int> = [[], [3, 4]]
+    when fastWord(word) != []
+    induction word
+    using []
+    fastRead(List.concat(fastWord(word), rest), store) => (surely(word, [store]), rest)
+
+fn fastUnary(tag: Int, inner: List<Int>) -> List<Int>
+    ? "One operand, or nothing when it has no code."
+    match inner
+        [] -> []
+        _ -> List.prepend(tag, inner)
+
+verify fastUnary
+    fastUnary(2, []) => []
+
+fn fastBinary(tag: Int, one: List<Int>, two: List<Int>) -> List<Int>
+    ? "Two operands, or nothing when one of them has no code."
+    match Bool.or(one == [], two == [])
+        true -> []
+        false -> List.concat([tag], List.concat(one, two))
+
+verify fastBinary
+    fastBinary(3, [1, 1], []) => []
+
+fn boundedFastWord(value: Word) -> List<Int>
+    ? "Short code only; a long one is left to the engine."
+    code = fastWord(value)
+    match List.len(code) <= 32
+        true -> code
+        false -> []
+
+verify boundedFastWord
+    boundedFastWord(Word.Is(0, 1)) => [0, 0, 1]
+
+fn questionCodes(people: Int, values: List<Question>) -> List<List<Int>>
+    ? "One-past code for every question, when there is only one past to ask about."
+    match people == 0
+        false -> []
+        true -> nonemptyRows(questionCodeRows(values, []))
+
+verify questionCodes
+    questionCodes(0, [Question(who = Who.Together, word = Word.Is(0, 1))]) => [[0, 0, 1]]
+    questionCodes(1, [Question(who = Who.Together, word = Word.Is(0, 1))]) => []
+
+fn questionCodeRows(values: List<Question>, done: List<List<Int>>) -> List<List<Int>>
+    ? "The same, gathered as it goes."
+    match values
+        [] -> List.reverse(done)
+        [first, ..rest] -> questionCodeRows(rest, List.prepend(boundedFastWord(first.word), done))
+
+verify questionCodeRows
+    questionCodeRows([], []) => []
+
+fn actCodes(people: Int, values: List<Act>) -> List<List<Int>>
+    ? "One-past code for every event condition, when there is only one past."
+    match people == 0
+        false -> []
+        true -> nonemptyRows(actCodeRows(values, []))
+
+verify actCodes
+    actCodes(0, switch().acts) => [[2, 0, -1, 1], [2, 0, -1, 1]]
+
+fn actCodeRows(values: List<Act>, done: List<List<Int>>) -> List<List<Int>>
+    ? "The same, gathered as it goes."
+    match values
+        [] -> List.reverse(done)
+        [first, ..rest] -> actCodeRows(rest, List.prepend(boundedFastWord(first.needs), done))
+
+verify actCodeRows
+    actCodeRows([], []) => []
+
+fn nonemptyRows(values: List<List<Int>>) -> List<List<Int>>
+    ? "No table at all when no row has code."
+    match hasNonempty(values)
+        true -> values
+        false -> []
+
+verify nonemptyRows
+    nonemptyRows([[], []]) => []
+
+fn hasNonempty(values: List<List<Int>>) -> Bool
+    ? "Has some row code?"
+    match values
+        [] -> false
+        [first, ..rest] -> Bool.or(first != [], hasNonempty(rest))
+
+verify hasNonempty
+    hasNonempty([[], [1, 1]]) => true
+
+fn sharedFixLines(people: Int, allQuestions: List<Question>) -> Vector<Word>
+    ? "A no-people program gives every Together question the same single past."
+    match people == 0
+        false -> Vector.fromList([])
+        true -> firstFixLines(allQuestions)
+
+verify sharedFixLines
+    sharedFixLines(1, []) => Vector.fromList([])
+
+fn firstFixLines(allQuestions: List<Question>) -> Vector<Word>
+    ? "The lines of the first question that depends on itself."
+    match allQuestions
+        [] -> Vector.fromList([])
+        [first, ..rest] -> match first.word
+            Word.Fix(_, lines, _) -> lines
+            _ -> firstFixLines(rest)
+
+verify firstFixLines
+    firstFixLines([Question(who = Who.Together, word = Word.Fix(0, Vector.fromList([Word.Line(0)]), false))]) => Vector.fromList([Word.Line(0)])
+
+fn questionRoots(lines: Vector<Word>, allQuestions: List<Question>, done: List<Int>) -> Vector<Int>
+    ? "For every question, its line in the shared lines, or -1."
+    match Vector.len(lines) <= 0
+        true -> Vector.fromList([])
+        false -> match allQuestions
+            [] -> Vector.fromList(List.reverse(done))
+            [first, ..rest] -> questionRoots(lines, rest, List.prepend(questionRoot(lines, first), done))
+
+verify questionRoots
+    questionRoots(Vector.fromList([]), [], []) => Vector.fromList([])
+
+fn questionRoot(lines: Vector<Word>, question: Question) -> Int
+    ? "Its line, when the question is about these lines. A word whose lines ask surely or maybe is settled by the engine first, so it can't be read off the shared lines."
+    match question.word
+        Word.Fix(root, own, asks) -> match Bool.and(own == lines, Bool.not(asks))
+            true -> root
+            false -> -1
+        _ -> -1
+
+verify questionRoot
+    questionRoot(Vector.fromList([]), Question(who = Who.Together, word = Word.Is(0, 1))) => -1
+    questionRoot(Vector.fromList([Word.Line(0)]), Question(who = Who.Together, word = fix(0, [Word.Line(0)]))) => 0
+    questionRoot(Vector.fromList([Word.Surely(Word.Is(0, 1))]), Question(who = Who.Together, word = fix(0, [Word.Surely(Word.Is(0, 1))]))) => -1
+
+fn sameOr(table: Int, same: Bool) -> Bool
+    ? "A table is fine when it is empty or the same as worked out."
+    match table == 0
+        true -> true
+        false -> same
+
+verify sameOr
+    sameOr(0, false) => true
+
+fn prepared(program: Program) -> Bool
+    ? "Every table a compiler may fill in is empty, or exactly what the engine works out from the events and questions."
+    Bool.and(sameOr(Vector.len(program.actIndex), program.actIndex == Vector.fromList(program.acts)), Bool.and(sameOr(Vector.len(program.fixLines), program.fixLines == sharedFixLines(program.people, program.asked)), Bool.and(sameOr(Vector.len(program.questionFixRoots), program.questionFixRoots == questionRoots(program.fixLines, program.asked, [])), Bool.and(sameOr(Vector.len(program.questionCodes), program.questionCodes == Vector.fromList(questionCodes(program.people, program.asked))), sameOr(Vector.len(program.actCodes), program.actCodes == Vector.fromList(actCodes(program.people, program.acts)))))))
+
+verify prepared
+    prepared(switch()) => true
+    prepared(compiledTables(switch())) => true
+    prepared(Program.update(switch(), questionCodes = Vector.fromList([[1, 0]]))) => false
+
+fn plain(people: Int, places: Int, acts: List<Act>, asked: List<Question>) -> Program
+    ? "A program as the source gives it, with no compiled tables."
+    Program(people = people, places = places, acts = acts, asked = asked, actIndex = Vector.fromList([]), fixLines = Vector.fromList([]), questionFixRoots = Vector.fromList([]), questionCodes = Vector.fromList([]), actCodes = Vector.fromList([]))
+
+verify plain
+    plain(0, 1, switch().acts, switch().asked) => switch()
+
+verify plain law prepared
+    given people: Int = [0, 2]
+    given places: Int = [0, 1]
+    given acts: List<Act> = [[], switch().acts]
+    given asked: List<Question> = [[], switch().asked]
+    using []
+    prepared(plain(people, places, acts, asked)) holds
+
+fn compiledTables(program: Program) -> Program
+    ? "The program with every table filled in the way a compiler fills it."
+    Program(people = program.people, places = program.places, acts = program.acts, asked = program.asked, actIndex = Vector.fromList(program.acts), fixLines = sharedFixLines(program.people, program.asked), questionFixRoots = questionRoots(sharedFixLines(program.people, program.asked), program.asked, []), questionCodes = Vector.fromList(questionCodes(program.people, program.asked)), actCodes = Vector.fromList(actCodes(program.people, program.acts)))
+
+verify compiledTables
+    compiledTables(switch()).actIndex => Vector.fromList(switch().acts)
+
+verify compiledTables law prepared
+    given program: Program = [switch(), compiledTables(switch())]
+    using []
+    prepared(compiledTables(program)) holds
+
+fn fits(program: Program, world: World) -> Bool
+    ? "A world this program can be in: with nobody apart, nobody has a life of their own."
+    match program.people == 0
+        false -> true
+        true -> world.lives == []
+
+verify fits
+    fits(switch(), begin(switch())) => true
+    fits(switch(), World(common = [[0]], lives = [[]])) => false
+
 fn act(acts: List<Act>, event: Int) -> Act
     ? "The event with this number. There is nothing to do when there is none."
     match acts
@@ -493,6 +709,13 @@ fn indexedAct(program: Program, event: Int) -> Act
 verify indexedAct
     indexedAct(switch(), 1).writes => [Apart.Write(place = 0, value = 0)]
 
+verify indexedAct law plain
+    given program: Program = [switch(), compiledTables(switch()), Program.update(switch(), questionCodes = Vector.fromList([[1, 0]]))]
+    given event: Int = [-1, 0, 1, 2]
+    when prepared(program)
+    using []
+    indexedAct(program, event) => act(program.acts, event)
+
 fn allows(program: Program, world: World, event: Int, done: Act) -> Bool
     ? "Use compiler-provided one-past boolean code, or the full epistemic evaluator."
     match Vector.get(program.actCodes, event)
@@ -505,6 +728,14 @@ fn allows(program: Program, world: World, event: Int, done: Act) -> Bool
 
 verify allows
     allows(switch(), begin(switch()), 0, indexedAct(switch(), 0)) => true
+
+verify allows law plain
+    given program: Program = [switch(), compiledTables(switch()), Program.update(switch(), questionCodes = Vector.fromList([[1, 0]]))]
+    given world: World = [begin(switch()), World(common = [[0], [1]], lives = []), World(common = [[1]], lives = [[]])]
+    given event: Int = [-1, 0, 1, 2]
+    when Bool.and(prepared(program), fits(program, world))
+    using [fastWord.oneTruth]
+    allows(program, world, event, act(program.acts, event)) => surely(act(program.acts, event).needs, view(world, act(program.acts, event).who))
 
 fn may(program: Program, world: World, event: Int) -> Bool
     ? "Is this event surely allowed, as far as the one who does it can tell?"
@@ -616,6 +847,13 @@ fn indexedAnswers(program: Program, world: World) -> List<Bool>
 verify indexedAnswers
     indexedAnswers(switch(), begin(switch())) => [false, false]
 
+verify indexedAnswers law plain
+    given program: Program = [switch(), compiledTables(switch()), Program.update(switch(), questionCodes = Vector.fromList([[1, 0]])), compiledTables(Program.update(switch(), asked = [Question(who = Who.Together, word = fix(0, [Word.Surely(Word.Is(0, 1))])), Question(who = Who.Together, word = Word.Is(0, 1))]))]
+    given world: World = [begin(switch()), World(common = [[0], [1]], lives = []), World(common = [[1]], lives = []), World(common = [[1]], lives = [[]])]
+    when Bool.and(prepared(program), fits(program, world))
+    using [fastWord.oneTruth]
+    indexedAnswers(program, world) => answersMade(program.asked, world, [])
+
 fn fixedAnswers(questions: List<Question>, codes: Vector<List<Int>>, roots: Vector<Int>, position: Int, values: Vector<Bool>, store: List<Int>, world: World, done: List<Bool>) -> List<Bool>
     ? "Question order stays unchanged; only direct roots of the shared graph use the batch result."
     match questions
@@ -679,6 +917,13 @@ fn indexedAllowed(program: Program, world: World) -> List<Bool>
 verify indexedAllowed
     indexedAllowed(switch(), begin(switch())) => [true, true]
 
+verify indexedAllowed law plain
+    given program: Program = [switch(), compiledTables(switch()), Program.update(switch(), questionCodes = Vector.fromList([[1, 0]]))]
+    given world: World = [begin(switch()), World(common = [[0], [1]], lives = []), World(common = [[1]], lives = [[]])]
+    when Bool.and(prepared(program), fits(program, world))
+    using [fastWord.oneTruth]
+    indexedAllowed(program, world) => allowedMade(program.acts, world, [])
+
 fn compiledAllowed(acts: List<Act>, codes: Vector<List<Int>>, position: Int, store: List<Int>, world: World, done: List<Bool>) -> List<Bool>
     ? "Event order is unchanged; unsupported expressions retain the full evaluator."
     match acts
@@ -695,9 +940,10 @@ fn showsMade(program: Program, world: World) -> List<Bool>
     List.concat(indexedAnswers(program, world), indexedAllowed(program, world))
 
 verify showsMade law theSame
-    given program: Program = [switch()]
-    given world: World = [begin(switch())]
-    using [answersMade.onTop, allowedMade.onTop]
+    given program: Program = [switch(), compiledTables(switch()), compiledTables(Program.update(switch(), asked = [Question(who = Who.Together, word = fix(0, [Word.Surely(Word.Is(0, 1))])), Question(who = Who.Together, word = Word.Is(0, 1))])), Program.update(switch(), questionCodes = Vector.fromList([[1, 0]]))]
+    given world: World = [begin(switch()), World(common = [[1]], lives = []), World(common = [[0], [1]], lives = []), World(common = [[1]], lives = [[]])]
+    when Bool.and(prepared(program), fits(program, world))
+    using [answersMade.onTop, allowedMade.onTop, indexedAnswers.plain, indexedAllowed.plain]
     showsMade(program, world) => shows(program, world)
 
 fn run(program: Program, attempts: List<Int>) -> World
@@ -708,6 +954,13 @@ fn run(program: Program, attempts: List<Int>) -> World
 
 verify run
     shows(switch(), run(switch(), [1, 0, 0])) => [false, false, true, true]
+
+verify run law fits
+    given program: Program = [switch(), wedding(), compiledTables(switch())]
+    given attempts: List<Int> = [[], [0], [1, 0], [2, 1, 0]]
+    induction attempts
+    using []
+    fits(program, run(program, attempts)) holds
 
 fn put(lives: List<List<List<Apart.Write>>>, person: Int, writes: List<Apart.Write>) -> List<List<List<Apart.Write>>>
     ? "One more event in this person's life. Nothing is forgotten here."
@@ -1005,6 +1258,13 @@ fn replay(program: Program, past: List<Int>) -> World
 verify replay
     replay(switch(), [0]) => run(switch(), [0])
 
+verify replay law fits
+    given program: Program = [switch(), wedding()]
+    given past: List<Int> = [[], [0], [1, 0], [2, 1, 0]]
+    induction past
+    using []
+    fits(program, replay(program, past)) holds
+
 verify forget law asShortened
     given lives: List<List<List<Apart.Write>>> = [[], [[], []], [[[Apart.Write(place = 0, value = 1)], [Apart.Write(place = 1, value = 3)]], [[Apart.Write(place = 0, value = 2)]], []]]
     given person: Int = [0, 1, 5]
@@ -1252,12 +1512,15 @@ verify step law asTheHistory
     given program: Program = [switch(), wedding()]
     given past: List<Int> = [[], [0], [1, 0], [2, 1, 0], [0, 2, 1, 0]]
     given event: Int = [0, 1, 2, 5]
-    using [surely.asTheHistory]
+    when prepared(program)
+    because fits(program, replay(program, past))
+    using [surely.asTheHistory, indexedAct.plain, allows.plain, replay.fits]
     step(program, replay(program, past), event) => replay(program, admitted(program, event, past))
 
 verify run law isReplay
     given program: Program = [switch(), wedding()]
     given attempts: List<Int> = [[], [0], [1, 0], [2, 1, 0], [0, 2, 1, 0], [1, 5, 2, 2, 0, 1, 0]]
+    when prepared(program)
     induction attempts
     using [step.asTheHistory]
     run(program, attempts) => replay(program, happened(program, attempts))
@@ -1281,5 +1544,6 @@ verify allowed law asTheHistory
 verify run law showsLikeHistory
     given program: Program = [switch(), wedding()]
     given attempts: List<Int> = [[], [0], [1, 0], [2, 1, 0], [2, 0, 1], [0, 2, 1, 0], [2, 1, 2, 1, 1, 0, 1], [1, 5, 2, 2, 0, 1, 0], [2, 2, 1, 2, 1, 0]]
+    when prepared(program)
     using [run.isReplay, answers.asTheHistory, allowed.asTheHistory]
     shows(program, run(program, attempts)) => tells(program, attempts)
