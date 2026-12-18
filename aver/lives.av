@@ -198,12 +198,71 @@ fn unlitAll(bits: List<Bool>) -> Int
 verify unlitAll
     unlitAll([false, true, false]) => 2
 
+verify unlitAll law trueInSameContextDoesNotAdd
+    given before: List<Bool> = [[], [false, true]]
+    given old: Bool = [false, true]
+    given after: List<Bool> = [[], [false, true]]
+    unlitAll(List.concat(before, List.prepend(true, after))) <= unlitAll(List.concat(before, List.prepend(old, after))) holds
+
+verify unlitAll law trueInsteadOfFalseRemovesOne
+    given before: List<Bool> = [[], [false, true]]
+    given after: List<Bool> = [[], [false, true]]
+    unlitAll(List.concat(before, List.prepend(true, after))) < unlitAll(List.concat(before, List.prepend(false, after))) holds
+
+verify unlitAll law vectorSetTrueDoesNotAdd
+    given values: Vector<Bool> = [Vector.fromList([false]), Vector.fromList([true, false])]
+    given one: Int = [0, 1]
+    when within(one, Vector.len(values))
+    using [Vector.toList.afterSet, Vector.toList.at, unlitAll.trueInSameContextDoesNotAdd]
+    unlitAll(List.fromVector(Option.withDefault(Vector.set(values, one, true), values))) <= unlitAll(List.fromVector(values)) holds
+
+verify unlitAll law vectorSetTrueNeverAdds
+    given values: Vector<Bool> = [Vector.fromList([]), Vector.fromList([false]), Vector.fromList([true, false])]
+    given one: Int = [-1, 0, 1, 2]
+    using [unlitAll.vectorSetTrueDoesNotAdd, within.notIsOutside, Vector.set.outOfRange]
+    unlitAll(List.fromVector(Option.withDefault(Vector.set(values, one, true), values))) <= unlitAll(List.fromVector(values)) holds
+
+verify unlitAll law vectorSetFreshRemovesOne
+    given values: Vector<Bool> = [Vector.fromList([false]), Vector.fromList([true, false])]
+    given one: Int = [0, 1]
+    when Bool.and(within(one, Vector.len(values)), Bool.not(Option.withDefault(Vector.get(values, one), true)))
+    using [Vector.toList.afterSet, Vector.toList.at, unlitAll.trueInsteadOfFalseRemovesOne]
+    unlitAll(List.fromVector(Option.withDefault(Vector.set(values, one, true), values))) < unlitAll(List.fromVector(values)) holds
+
 fn unlit(values: Vector<Bool>) -> Int
     ? "How many vector entries are still false."
     unlitAll(List.fromVector(values))
 
 verify unlit
     unlit(Vector.fromList([false, true, false])) => 2
+
+verify unlit law setTrueDoesNotAdd
+    given values: Vector<Bool> = [Vector.fromList([false]), Vector.fromList([true, false])]
+    given one: Int = [0, 1]
+    when within(one, Vector.len(values))
+    using [unlitAll.vectorSetTrueDoesNotAdd]
+    unlit(Option.withDefault(Vector.set(values, one, true), values)) <= unlit(values) holds
+
+verify unlit law setTrueNeverAdds
+    given values: Vector<Bool> = [Vector.fromList([]), Vector.fromList([false]), Vector.fromList([true, false])]
+    given one: Int = [-1, 0, 1, 2]
+    using [unlitAll.vectorSetTrueNeverAdds]
+    unlit(Option.withDefault(Vector.set(values, one, true), values)) <= unlit(values) holds
+
+verify unlitAll law afterVectorSetTrueDoesNotAdd
+    given result: Vector<Bool> = [Vector.fromList([]), Vector.fromList([true])]
+    given values: Vector<Bool> = [Vector.fromList([]), Vector.fromList([false])]
+    given one: Int = [-1, 0, 1]
+    when unlitAll(List.fromVector(result)) <= unlitAll(List.fromVector(Option.withDefault(Vector.set(values, one, true), values)))
+    using [unlitAll.vectorSetTrueNeverAdds]
+    unlitAll(List.fromVector(result)) <= unlitAll(List.fromVector(values)) holds
+
+verify unlit law setFreshStrictlyRemovesOne
+    given values: Vector<Bool> = [Vector.fromList([false]), Vector.fromList([true, false])]
+    given one: Int = [0, 1]
+    when Bool.and(within(one, Vector.len(values)), Bool.not(Option.withDefault(Vector.get(values, one), true)))
+    using [unlitAll.vectorSetFreshRemovesOne]
+    unlit(Option.withDefault(Vector.set(values, one, true), values)) < unlit(values) holds
 
 fn pending(changed: Bool) -> Int
     ? "Whether another fixed-point round is pending."
@@ -218,6 +277,12 @@ verify pending
 fn within(one: Int, size: Int) -> Bool
     ? "Is this a vector position?"
     Bool.and(0 <= one, one < size)
+
+verify within law notIsOutside
+    given one: Int = [-1, 0, 1, 2]
+    given size: Int = [0, 1, 2]
+    when within(one, size) == false
+    Bool.or(one < 0, one >= size) holds
 
 fn allWithin(items: List<Int>, size: Int) -> Bool
     ? "Are all of these vector positions?"
@@ -234,6 +299,31 @@ fn freshFor(fresh: List<Int>, reached: Vector<Bool>) -> Bool
     match fresh
         [] -> true
         [one, ..rest] -> Bool.and(Bool.not(Option.withDefault(Vector.get(reached, one), true)), freshFor(rest, reached))
+
+verify freshFor law hasHeadWithin
+    given one: Int = [0, 1]
+    given rest: List<Int> = [[], [0]]
+    given reached: Vector<Bool> = [Vector.fromList([false]), Vector.fromList([false, false])]
+    when freshFor(List.prepend(one, rest), reached)
+    using [Vector.get.belowZero, Vector.get.pastEnd]
+    within(one, Vector.len(reached)) holds
+
+verify freshFor law allWithin
+    given fresh: List<Int> = [[], [0], [1, 0]]
+    given reached: Vector<Bool> = [Vector.fromList([]), Vector.fromList([false, false])]
+    when freshFor(fresh, reached)
+    using [freshFor.hasHeadWithin]
+    allWithin(fresh, Vector.len(reached)) holds
+
+verify unlitAll law freshHeadSetRemovesOne
+    given one: Int = [0, 1]
+    given rest: List<Int> = [[], [0]]
+    given reached: Vector<Bool> = [Vector.fromList([false]), Vector.fromList([false, false])]
+    when freshFor(List.prepend(one, rest), reached)
+    because within(one, Vector.len(reached))
+    because Bool.not(Option.withDefault(Vector.get(reached, one), true))
+    using [freshFor.hasHeadWithin, unlitAll.vectorSetFreshRemovesOne]
+    unlitAll(List.fromVector(Option.withDefault(Vector.set(reached, one, true), reached))) < unlitAll(List.fromVector(reached)) holds
 
 verify allWithin law hasHead
     given one: Int = [0, 1]
@@ -315,6 +405,7 @@ verify marked law doesNotAddUnlit
     given answer: Bool = [false, true]
     given values: Vector<Bool> = [Vector.fromList([false]), Vector.fromList([true])]
     when within(one, Vector.len(values))
+    using [unlit.setTrueDoesNotAdd]
     unlit(marked(one, answer, values)) <= unlit(values) holds
 
 fn markAll(fresh: List<Int>, reached: Vector<Bool>) -> Vector<Bool>
@@ -331,11 +422,32 @@ verify markAll law keepsLength
     given reached: Vector<Bool> = [Vector.fromList([]), Vector.fromList([false, false])]
     Vector.len(markAll(fresh, reached)) => Vector.len(reached)
 
+verify markAll law doesNotAddUnlit
+    given fresh: List<Int> = [[], [0], [1, 0]]
+    given reached: Vector<Bool> = [Vector.fromList([]), Vector.fromList([false, false])]
+    induction fresh
+    using [unlitAll.afterVectorSetTrueDoesNotAdd]
+    unlitAll(List.fromVector(markAll(fresh, reached))) <= unlitAll(List.fromVector(reached)) holds
+
+verify markAll law freshHeadRemovesUnlit
+    given one: Int = [0, 1]
+    given rest: List<Int> = [[], [0]]
+    given reached: Vector<Bool> = [Vector.fromList([false]), Vector.fromList([false, false])]
+    when freshFor(List.prepend(one, rest), reached)
+    because within(one, Vector.len(reached))
+    because Bool.not(Option.withDefault(Vector.get(reached, one), true))
+    because unlitAll(List.fromVector(markAll(rest, Option.withDefault(Vector.set(reached, one, true), reached)))) <= unlitAll(List.fromVector(Option.withDefault(Vector.set(reached, one, true), reached)))
+    because unlitAll(List.fromVector(Option.withDefault(Vector.set(reached, one, true), reached))) < unlitAll(List.fromVector(reached))
+    using [freshFor.hasHeadWithin, unlitAll.vectorSetFreshRemovesOne, markAll.doesNotAddUnlit]
+    unlitAll(List.fromVector(markAll(List.prepend(one, rest), reached))) < unlitAll(List.fromVector(reached)) holds
+
 verify markAll law usesFresh
     given fresh: List<Int> = [[0], [1, 0]]
     given reached: Vector<Bool> = [Vector.fromList([false]), Vector.fromList([false, false])]
     when Bool.and(freshFor(fresh, reached), List.len(fresh) > 0)
-    unlit(markAll(fresh, reached)) < unlit(reached) holds
+    induction fresh
+    using [markAll.freshHeadRemovesUnlit]
+    unlitAll(List.fromVector(markAll(fresh, reached))) < unlitAll(List.fromVector(reached)) holds
 
 fn newLines(looked: List<Int>, reached: Vector<Bool>, done: List<Int>) -> List<Int>
     ? "The lines looked at that were not reached before, each once."
@@ -361,6 +473,14 @@ verify allWithin law joined
     given suffix: List<Int> = [[], [1]]
     when Bool.and(allWithin(items, size), allWithin(suffix, size))
     allWithin(List.concat(items, suffix), size) holds
+
+verify allWithin law afterVectorSet
+    given items: List<Int> = [[], [0], [1, 0]]
+    given values: Vector<Bool> = [Vector.fromList([]), Vector.fromList([false, false])]
+    given one: Int = [-1, 0, 1, 2]
+    when allWithin(items, Vector.len(values))
+    using [Vector.len.afterSet]
+    allWithin(items, Vector.len(Option.withDefault(Vector.set(values, one, true), values))) holds
 
 verify grow law ends
     when growState(todo, values, reached, all)
