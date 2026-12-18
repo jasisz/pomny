@@ -2,7 +2,7 @@ module Lives
     intent =
         "Runs a whole Pomny program of yes/no words and last values, together or apart."
         "Someone who was apart sees the shared past and their own events. A meeting keeps every order that was pasts."
-    exposes [prepared, fits, plain, compiledTables, fastWord, questionCodes, actCodes, sharedFixLines, questionRoots, fix, Word, Who, Act, Question, Program, World, events, begin, step, stepAllowed, shows, may, run, tells, always, at, flat, every, settle, surely, empty, nobody, lifeOf, number, act, anew, put, lived, life, told, meet, ending, stories, readings, possible, happened, admitted, answered, permitted, numbers, showsMade, eventsMade]
+    exposes [founded, foundedWord, foundedActs, foundedQuestions, prepared, fits, plain, compiledTables, fastWord, questionCodes, actCodes, sharedFixLines, questionRoots, fix, Word, Who, Act, Question, Program, World, events, begin, step, stepAllowed, shows, may, run, tells, always, at, flat, every, settle, surely, empty, nobody, lifeOf, number, act, anew, put, lived, life, told, meet, ending, stories, readings, possible, happened, admitted, answered, permitted, numbers, showsMade, eventsMade]
     depends [Forget, Apart, Empty, Pasts, Joins, Crowd]
     effects []
 
@@ -291,6 +291,14 @@ verify pending
     pending(true) => 1
     pending(false) => 0
 
+verify pending law orderedProgress
+    given before: Int = [0, 1, 2]
+    given after: Int = [0, 1, 2]
+    given changed: Bool = [false, true]
+    given next: Bool = [false, true]
+    when Bool.and(after <= before, Bool.or(Bool.not(next), Bool.or(changed, after < before)))
+    Bool.or(after < before, Bool.and(after == before, Bool.or(pending(next) < pending(changed), pending(next) == pending(changed)))) holds
+
 fn within(one: Int, size: Int) -> Bool
     ? "Is this a vector position?"
     Bool.and(0 <= one, one < size)
@@ -433,6 +441,38 @@ verify marked law newAnswerRemovesOne
     using [unlitAll.vectorSetWasFalseRemovesOne]
     unlit(marked(one, answer, values)) < unlit(values) holds
 
+verify marked law listViewDoesNotAddUnlit
+    given one: Int = [0]
+    given answer: Bool = [false, true]
+    given values: Vector<Bool> = [Vector.fromList([false]), Vector.fromList([true])]
+    when within(one, Vector.len(values))
+    because unlit(marked(one, answer, values)) <= unlit(values)
+    using [marked.doesNotAddUnlit]
+    unlitAll(List.fromVector(marked(one, answer, values))) <= unlitAll(List.fromVector(values)) holds
+
+verify marked law listViewNewAnswerRemovesOne
+    given one: Int = [0, 1]
+    given answer: Bool = [false, true]
+    given values: Vector<Bool> = [Vector.fromList([false]), Vector.fromList([true, false])]
+    when Bool.and(within(one, Vector.len(values)), Bool.and(answer, Bool.not(Option.withDefault(Vector.get(values, one), false))))
+    because unlit(marked(one, answer, values)) < unlit(values)
+    using [marked.newAnswerRemovesOne]
+    unlitAll(List.fromVector(marked(one, answer, values))) < unlitAll(List.fromVector(values)) holds
+
+verify marked law rankFalls
+    given one: Int = [0]
+    given answer: Bool = [false, true]
+    given changed: Bool = [false, true]
+    given values: Vector<Bool> = [Vector.fromList([false]), Vector.fromList([true])]
+    given reached: Vector<Bool> = [Vector.fromList([false]), Vector.fromList([true])]
+    when within(one, Vector.len(values))
+    because unlitAll(List.fromVector(marked(one, answer, values))) <= unlitAll(List.fromVector(values))
+    because Bool.or(Bool.not(Bool.and(answer, Bool.not(Option.withDefault(Vector.get(values, one), false)))), unlitAll(List.fromVector(marked(one, answer, values))) < unlitAll(List.fromVector(values)))
+    because unlitAll(List.fromVector(marked(one, answer, values))) + unlitAll(List.fromVector(reached)) <= unlitAll(List.fromVector(values)) + unlitAll(List.fromVector(reached))
+    because Bool.or(Bool.not(Bool.or(changed, Bool.and(answer, Bool.not(Option.withDefault(Vector.get(values, one), false))))), Bool.or(changed, unlitAll(List.fromVector(marked(one, answer, values))) + unlitAll(List.fromVector(reached)) < unlitAll(List.fromVector(values)) + unlitAll(List.fromVector(reached))))
+    using [pending.orderedProgress, marked.listViewDoesNotAddUnlit, marked.listViewNewAnswerRemovesOne, unlitAll.vectorSetTrueNeverAdds, unlitAll.vectorSetWasFalseRemovesOne]
+    Bool.or(unlitAll(List.fromVector(marked(one, answer, values))) + unlitAll(List.fromVector(reached)) < unlitAll(List.fromVector(values)) + unlitAll(List.fromVector(reached)), Bool.and(unlitAll(List.fromVector(marked(one, answer, values))) + unlitAll(List.fromVector(reached)) == unlitAll(List.fromVector(values)) + unlitAll(List.fromVector(reached)), Bool.or(pending(Bool.or(changed, Bool.and(answer, Bool.not(Option.withDefault(Vector.get(values, one), false))))) < pending(changed), pending(Bool.or(changed, Bool.and(answer, Bool.not(Option.withDefault(Vector.get(values, one), false))))) == pending(changed)))) holds
+
 fn markAll(fresh: List<Int>, reached: Vector<Bool>) -> Vector<Bool>
     ? "These lines are reached now."
     match fresh
@@ -551,7 +591,7 @@ verify grow law ends
 
 verify grown law ends
     when Bool.and(growState(todo, values, reached, all), within(one, Vector.len(values)))
-    using [marked.doesNotAddUnlit, marked.newAnswerRemovesOne, marked.keepsLength, newLines.emptyAreFresh, growState.afterMarked, unlit.nonnegative]
+    using [marked.rankFalls, marked.keepsLength, newLines.emptyAreFresh, growState.afterMarked, unlit.nonnegative, unlitAll.nonnegative]
     shrinks
         unlit(values) + unlit(reached)
         pending(changed)
@@ -560,7 +600,7 @@ verify grown law ends
 
 verify joined law ends
     when Bool.and(growState(todo, values, reached, all), freshFor(fresh, reached))
-    using [markAll.usesFresh, markAll.keepsLength, freshFor.allWithin, allWithin.joined, growState.joinedFresh, unlit.nonnegative]
+    using [markAll.usesFresh, markAll.keepsLength, freshFor.allWithin, allWithin.joined, growState.joinedFresh, unlit.nonnegative, unlitAll.nonnegative]
     shrinks
         unlit(values) + unlit(reached)
         pending(changed)
@@ -603,6 +643,185 @@ fn bothSides(first: Tuple<Bool, List<Int>>, two: Word, lines: Vector<Word>, stor
 verify bothSides
     bothSides((false, []), Word.Is(0, 1), Vector.fromList([]), [1], Vector.fromList([]), false) => (false, [])
     bothSides((true, []), Word.Is(0, 1), Vector.fromList([]), [1], Vector.fromList([]), false) => (true, [])
+
+fn lineRefs(word: Word) -> List<Int>
+    ? "References in this fixed-point graph. A nested Fix owns a different graph."
+    match word
+        Word.Line(one) -> [one]
+        Word.Not(inner) -> lineRefs(inner)
+        Word.Surely(inner) -> lineRefs(inner)
+        Word.Maybe(inner) -> lineRefs(inner)
+        Word.And(one, two) -> List.concat(lineRefs(one), lineRefs(two))
+        Word.Or(one, two) -> List.concat(lineRefs(one), lineRefs(two))
+        _ -> []
+
+fn sealedRefs(word: Word) -> List<Int>
+    ? "Edges that leave the monotone and/or part, including a double not."
+    match word
+        Word.Not(inner) -> lineRefs(inner)
+        Word.Surely(inner) -> lineRefs(inner)
+        Word.Maybe(inner) -> lineRefs(inner)
+        Word.And(one, two) -> List.concat(sealedRefs(one), sealedRefs(two))
+        Word.Or(one, two) -> List.concat(sealedRefs(one), sealedRefs(two))
+        _ -> []
+
+fn reachesLine(one: Int, home: Int, lines: Vector<Word>, left: Int) -> Bool
+    ? "A path to home of at most left edges. A simple path needs fewer edges than there are lines."
+    match one == home
+        true -> true
+        false -> match left <= 0
+            true -> false
+            false -> match Vector.get(lines, one)
+                Option.None -> false
+                Option.Some(word) -> reachesAny(lineRefs(word), home, lines, left - 1)
+
+fn reachesAny(todo: List<Int>, home: Int, lines: Vector<Word>, left: Int) -> Bool
+    ? "Does one of these starts have a bounded path back?"
+    match todo
+        [] -> false
+        [first, ..rest] -> Bool.or(reachesLine(first, home, lines, left), reachesAny(rest, home, lines, left))
+
+fn remaining(left: Int) -> Int
+    ? "The number of graph edges still allowed, clipped at zero."
+    Int.max(left, 0)
+
+verify remaining law nonnegative
+    given left: Int = [-1, 0, 1]
+    using []
+    remaining(left) >= 0 holds
+
+verify reachesLine law ends
+    using [remaining.nonnegative]
+    shrinks
+        remaining(left)
+        0
+        0
+
+verify reachesAny law ends
+    using [remaining.nonnegative]
+    shrinks
+        remaining(left)
+        List.len(todo) + 1
+        0
+
+verify reachesLine law exhausted
+    given one: Int = [0, 1]
+    given home: Int = [0, 1]
+    given lines: Vector<Word> = [Vector.fromList([])]
+    given left: Int = [-1, 0]
+    when Bool.and(one != home, left <= 0)
+    using []
+    reachesLine(one, home, lines, left) => false
+
+fn foundedLines(todo: List<Word>, lines: Vector<Word>, one: Int) -> Bool
+    ? "Every reference is in range, and no non-and/or edge can return to its own line."
+    match todo
+        [] -> true
+        [first, ..rest] -> Bool.and(allWithin(lineRefs(first), Vector.len(lines)), Bool.and(Bool.not(reachesAny(sealedRefs(first), one, lines, Vector.len(lines))), foundedLines(rest, lines, one + 1)))
+
+fn foundedFix(one: Int, lines: Vector<Word>) -> Bool
+    ? "An existing root in a finite graph whose cycles use only and and or."
+    Bool.and(within(one, Vector.len(lines)), foundedLines(List.fromVector(lines), lines, 0))
+
+verify foundedFix
+    foundedFix(0, Vector.fromList([Word.Line(0)])) => true
+    foundedFix(0, Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)])) => true
+    foundedFix(0, Vector.fromList([Word.Not(Word.Line(0))])) => false
+    foundedFix(0, Vector.fromList([Word.Not(Word.Line(1)), Word.Line(0)])) => false
+    foundedFix(0, Vector.fromList([Word.Not(Word.Not(Word.Line(0)))])) => false
+    foundedFix(0, Vector.fromList([Word.Surely(Word.Line(0))])) => false
+    foundedFix(0, Vector.fromList([Word.Maybe(Word.Line(0))])) => false
+    foundedFix(1, Vector.fromList([Word.Known(true)])) => false
+    foundedFix(-1, Vector.fromList([Word.Known(true)])) => false
+    foundedFix(0, Vector.fromList([Word.Line(1)])) => false
+    foundedFix(0, Vector.fromList([])) => false
+
+fn foundedWord(word: Word) -> Bool
+    ? "Every nested fixed-point word has a bounded, stratified graph. A bare Line is the engine's constant false."
+    match word
+        Word.Not(inner) -> foundedWord(inner)
+        Word.And(one, two) -> Bool.and(foundedWord(one), foundedWord(two))
+        Word.Or(one, two) -> Bool.and(foundedWord(one), foundedWord(two))
+        Word.Surely(inner) -> foundedWord(inner)
+        Word.Maybe(inner) -> foundedWord(inner)
+        Word.Fix(one, lines, _) -> Bool.and(foundedFix(one, lines), foundedWords(List.fromVector(lines)))
+        _ -> true
+
+fn foundedWords(words: List<Word>) -> Bool
+    ? "Nested fixed-point words are checked too, by descending into their vector fields."
+    match words
+        [] -> true
+        [first, ..rest] -> Bool.and(foundedWord(first), foundedWords(rest))
+
+fn foundedActs(acts: List<Act>) -> Bool
+    ? "Every event condition is founded."
+    match acts
+        [] -> true
+        [first, ..rest] -> Bool.and(foundedWord(first.needs), foundedActs(rest))
+
+fn foundedQuestions(questions: List<Question>) -> Bool
+    ? "Every question is founded."
+    match questions
+        [] -> true
+        [first, ..rest] -> Bool.and(foundedWord(first.word), foundedQuestions(rest))
+
+fn founded(program: Program) -> Bool
+    ? "Words can depend on themselves only through and/or, and every fixed-point root and reference exists. Tables are checked separately by prepared."
+    Bool.and(foundedActs(program.acts), foundedQuestions(program.asked))
+
+verify foundedWord
+    foundedWord(fix(0, [Word.Line(0)])) => true
+    foundedWord(fix(0, [Word.Not(Word.Line(1)), Word.Known(true)])) => true
+    foundedWord(fix(0, [fix(0, [Word.Not(Word.Line(0))])])) => false
+
+verify plain law switchFounded
+    given people: Int = [0, 2]
+    given places: Int = [0, 1]
+    using []
+    founded(plain(people, places, switch().acts, switch().asked)) holds
+
+verify plain law weddingFounded
+    given people: Int = [0, 2]
+    given places: Int = [0, 1]
+    using []
+    founded(plain(people, places, wedding().acts, wedding().asked)) holds
+
+verify foundedWord law negativeFact
+    given place: Int = [-1, 0]
+    given value: Int = [0, 1]
+    using []
+    foundedWord(Word.Not(Word.Is(place, value))) holds
+
+verify plain law founded
+    given people: Int = [0, 2]
+    given places: Int = [0, 1]
+    given acts: List<Act> = [[], switch().acts]
+    given asked: List<Question> = [[], switch().asked]
+    when foundedActs(acts)
+    when foundedQuestions(asked)
+    using []
+    founded(plain(people, places, acts, asked)) holds
+
+verify compiledTables law founded
+    given program: Program = [switch(), compiledTables(switch())]
+    when founded(program)
+    using []
+    founded(compiledTables(program)) holds
+
+verify foundedFix law rootWithin
+    given one: Int = [0, 1]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)])]
+    when foundedFix(one, lines)
+    using []
+    within(one, Vector.len(lines)) holds
+
+verify sealed law foundedLine
+    given one: Int = [0]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)])]
+    given store: List<Int> = [[], [0], [1]]
+    when foundedFix(one, lines)
+    using []
+    sealed(Word.Line(one), lines, store) => fixed(one, lines, store)
 
 fn every(word: Word, pasts: List<List<Int>>) -> Bool
     ? "Yes in each of these pasts."
@@ -1036,6 +1255,24 @@ verify indexedAct law plain
     when prepared(program)
     using []
     indexedAct(program, event) => act(program.acts, event)
+
+verify act law founded
+    given acts: List<Act> = [[], switch().acts]
+    given event: Int = [-1, 0, 1, 3]
+    when foundedActs(acts)
+    induction acts
+    using [foundedWord.negativeFact]
+    foundedWord(act(acts, event).needs) holds
+
+verify indexedAct law founded
+    given program: Program = [switch(), compiledTables(switch())]
+    given event: Int = [-1, 0, 1, 3]
+    when prepared(program)
+    when founded(program)
+    because foundedActs(program.acts)
+    because foundedWord(act(program.acts, event).needs)
+    using [indexedAct.plain, act.founded]
+    foundedWord(indexedAct(program, event).needs) holds
 
 fn allows(program: Program, world: World, event: Int, done: Act) -> Bool
     ? "Use compiler-provided one-past boolean code, or the full epistemic evaluator."
@@ -1813,6 +2050,7 @@ verify surelyAlike law always
     given word: Word = [Word.Is(0, 1), Word.Maybe(Word.Surely(Word.Is(0, 1)))]
     given one: List<List<Int>> = [[], [[1]], [[2], [1]]]
     given two: List<List<Int>> = [[[1], [2]], [[1]]]
+    when foundedWord(word)
     because settledSteps(word, one, two)
     because agreed(settle(word, one), one, two)
     because bothSettle(word, one, two)
@@ -1824,6 +2062,7 @@ verify surely law asTheHistory
     given program: Program = [switch(), wedding()]
     given past: List<Int> = [[], [0], [1, 0], [2, 1, 0], [0, 2, 1, 0]]
     given who: Who = [Who.Person(0), Who.Person(1), Who.Together]
+    when foundedWord(word)
     because Pasts.alike(view(replay(program, past), who), possible(program, past, who))
     because surelyAlike(word, view(replay(program, past), who), possible(program, past, who))
     using [view.likePossible, surelyAlike.always]
@@ -1833,14 +2072,16 @@ verify step law asTheHistory
     given program: Program = [switch(), wedding()]
     given past: List<Int> = [[], [0], [1, 0], [2, 1, 0], [0, 2, 1, 0]]
     given event: Int = [0, 1, 2, 5]
+    when founded(program)
     when prepared(program)
     because fits(program, replay(program, past))
-    using [surely.asTheHistory, indexedAct.plain, allows.plain, replay.fits]
+    using [surely.asTheHistory, indexedAct.plain, allows.plain, replay.fits, act.founded, indexedAct.founded]
     step(program, replay(program, past), event) => replay(program, admitted(program, event, past))
 
 verify run law isReplay
     given program: Program = [switch(), wedding()]
     given attempts: List<Int> = [[], [0], [1, 0], [2, 1, 0], [0, 2, 1, 0], [1, 5, 2, 2, 0, 1, 0]]
+    when founded(program)
     when prepared(program)
     induction attempts
     using [step.asTheHistory]
@@ -1850,6 +2091,7 @@ verify answers law asTheHistory
     given questions: List<Question> = [[], wedding().asked]
     given program: Program = [switch(), wedding()]
     given past: List<Int> = [[], [0], [1, 0], [2, 1, 0], [0, 2, 1, 0]]
+    when foundedQuestions(questions)
     induction questions
     using [surely.asTheHistory]
     answers(questions, replay(program, past)) => answered(questions, program, past)
@@ -1858,6 +2100,7 @@ verify allowed law asTheHistory
     given acts: List<Act> = [[], wedding().acts]
     given program: Program = [switch(), wedding()]
     given past: List<Int> = [[], [0], [1, 0], [2, 1, 0], [0, 2, 1, 0]]
+    when foundedActs(acts)
     induction acts
     using [surely.asTheHistory]
     allowed(acts, replay(program, past)) => permitted(acts, program, past)
@@ -1865,6 +2108,7 @@ verify allowed law asTheHistory
 verify run law showsLikeHistory
     given program: Program = [switch(), wedding()]
     given attempts: List<Int> = [[], [0], [1, 0], [2, 1, 0], [2, 0, 1], [0, 2, 1, 0], [2, 1, 2, 1, 1, 0, 1], [1, 5, 2, 2, 0, 1, 0], [2, 2, 1, 2, 1, 0]]
+    when founded(program)
     when prepared(program)
     using [run.isReplay, answers.asTheHistory, allowed.asTheHistory]
     shows(program, run(program, attempts)) => tells(program, attempts)
