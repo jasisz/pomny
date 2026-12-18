@@ -436,3 +436,114 @@ function boundary.
 | trial | 490,961 / 490,961 | 29.382 / 29.238 | 3,045.806 / 3,108.756 | 3,134.043 / 3,209.256 |
 | water | 447,591 / 447,591 | 17.689 / 17.936 | 6,476.273 / 6,629.980 | 7,103.144 / 7,246.850 |
 | wedding | 161,442 / 162,101 | 2.567 / 2.547 | 0.365 / 0.375 | 12.497 / 12.557 |
+
+## aot-opt2: shared mapped hot paths (2026-12-18)
+
+This round started from Pomny main `e724cef` and remeasured the 14-program
+union implicated by the previous table before changing code. The regression
+reproduced: twelve named mapped programs were slower on update, and thirteen
+of the fourteen were slower on update plus answers.
+
+Phase timing separated `may`, `whyNot`, `happen`, `render`, and `stored` using
+the existing thin loader. For Coffee, for example, render was effectively tied
+(2.590 vs 2.571 us), while `happen` was 0.963 vs 0.656 us. Building a dense
+transition index alone did not move that result. The dominant fixed cost was
+decoding the compact numeric-plan Bytes on every event: that representation is
+excellent for large plans, but loses to the already-decoded shared
+`Machine` representation for small plans.
+
+The retained changes stay on the golden-middle architecture:
+
+- `Machine_Table.numericGeneric` is a compile-time-selected data flag. Plans
+  up to 10,000 packed bytes use shared `machine_afterGeneric`; larger plans
+  keep the compact shared table evaluator. No program gets a private copy of
+  engine logic. Door's 6,912-byte plan moved from 3.157 vs 2.817 us to 2.206
+  vs 2.780 us in the cutoff experiment.
+- Mapped worlds build the shared dense step vector once at load. Both ordinary
+  permission checks and the fused checked-update path read the same index.
+- A Company with no views is known at compile time, so generated entry points
+  call shared `company_*Alone` functions. This removes repeated shape checks,
+  avoids allocating a new Company wrapper for refusals, and lets Binaryen
+  discard the unused view runtime. Representative small Wasm modules lost
+  about 30 KB.
+- Known `Program.Part` tags, sums, and coefficients are emitted as scalar Aver
+  constants into shared `machine_countedSum` and `machine_countedNumber`
+  helpers. This is the requested constants experiment: Binaryen no longer sees
+  a rebuilt tagged list that shared code scans four times. On Court, the
+  isolated constant form reduced update+answers from 6.331 to 6.194 us and
+  Wasm from 163,591 to 160,299 bytes; the general empty-forgotten-count fast
+  path then produced 5.858 vs 5.905 us at 100,000 calls. The final high-count
+  result below is 5.792 vs 5.906 us. The experiment was therefore retained.
+
+A separate one-part Company wrapper experiment moved timings only within noise
+and is not selected by the generator. No plain-engine fallback was needed.
+The optional Aver-compiler optimization was not pursued after profiling found
+the runtime causes above; Tic-tac-toe remains the known large compiler case.
+
+### Final validation
+
+- Full exact differential: all 33 examples, 1,344 histories and 44,448
+  attempts, including supplied events, long histories, independent Judge,
+  answers, refusal text, kept memory, automatic landing, and JSC stack 250000.
+- Exhaustive public-Wasm graphs: Marriage 2 states/4 attempts; Tic-tac-toe
+  4,523 states/81,414 attempts.
+- Two-build determinism: 99/99 exact comparisons of generated Aver, IR, and
+  Wasm bytes.
+- `aver verify aver/tests.av`: 20,122 passed, zero failed, 1,038 guarded skips.
+  `aver run aver/tests.av` passed. Hunt `1 100 4`: 58 programs, 3,120 matching
+  steps. `aver proof aver/aotstore.av`: all 11 laws universal, zero sorries.
+- Repository audit: 202 effective files, zero Python, one JavaScript (the thin
+  Wasm loader). No examples changed.
+
+### Final 33-row measurement
+
+All measurements are sequential and uncontended. Mapped programs use 50,000
+calls per sample; Bank and Court were rechecked at 200,000 calls because their
+first combined medians were within noise. The five millisecond-scale scoped
+programs use 1,000 calls. Each event result is the median of five warmed
+samples; cold start is the median of seven fresh JSC processes. Raw samples and
+the Aver-generated table are in `build/aot-opt2-final/`.
+
+In every pair below, **AOT / default engine**. AOT is faster in all 33 cold,
+update, and update-plus-answer rows. Therefore the requested short table of
+rows where AOT is not faster is empty.
+
+| Example | Wasm bytes | Cold ms AOT / engine | Update us AOT / engine | Update + answers us AOT / engine |
+|---|---:|---:|---:|---:|
+| bank | 162206 | 3.533 / 24.303 | 0.898 / 1.047 | 9.132 / 9.221 |
+| bills | 190794 | 3.316 / 17.883 | 6.397 / 9.089 | 23.482 / 26.241 |
+| boxes | 154103 | 2.349 / 12.380 | 0.777 / 0.897 | 8.038 / 8.405 |
+| cards | 151449 | 3.429 / 26.004 | 0.321 / 0.504 | 23.464 / 24.161 |
+| chat | 182762 | 7.288 / 246.503 | 0.453 / 0.568 | 17.960 / 18.485 |
+| chat_offline | 165089 | 4.702 / 823.137 | 0.824 / 0.892 | 16.942 / 18.091 |
+| checkers | 604799 | 181.123 / 679.172 | 0.823 / 1.203 | 697.755 / 715.600 |
+| coffee | 152837 | 2.137 / 7.402 | 0.661 / 0.755 | 3.409 / 3.515 |
+| court | 159296 | 3.579 / 90.725 | 0.681 / 0.702 | 5.792 / 5.906 |
+| dance | 187442 | 3.473 / 26.707 | 5.060 / 7.945 | 23.714 / 26.694 |
+| door | 175181 | 6.821 / 30.103 | 2.254 / 2.837 | 19.533 / 19.823 |
+| flight | 155178 | 2.232 / 10.415 | 0.566 / 0.759 | 8.743 / 9.077 |
+| fridge | 147891 | 2.941 / 14.940 | 0.325 / 0.455 | 5.141 / 5.293 |
+| grammar | 152119 | 3.147 / 19.554 | 0.536 / 0.912 | 15.059 / 15.644 |
+| letter | 148967 | 2.693 / 15.983 | 0.505 / 0.617 | 2.099 / 2.196 |
+| lights | 419558 | 18.617 / 55.109 | 555.350 / 597.861 | 631.120 / 673.068 |
+| love | 295361 | 13.106 / 434.618 | 1.064 / 1.171 | 32.379 / 33.602 |
+| marriage | 146960 | 1.953 / 7.748 | 0.342 / 0.489 | 3.342 / 3.461 |
+| meadow | 464040 | 17.026 / 42.495 | 637.480 / 986.021 | 896.934 / 1241.499 |
+| merge | 148399 | 2.758 / 16.602 | 0.322 / 0.501 | 5.961 / 6.098 |
+| party | 157420 | 2.393 / 12.378 | 0.700 / 0.841 | 7.775 / 8.247 |
+| purse | 153630 | 2.366 / 10.757 | 1.197 / 1.422 | 6.411 / 6.564 |
+| purse_shared_safely | 155440 | 2.526 / 12.530 | 2.692 / 2.899 | 13.381 / 13.427 |
+| robot | 165669 | 3.825 / 29.540 | 0.644 / 0.727 | 5.663 / 5.771 |
+| route | 174332 | 5.981 / 43.151 | 0.586 / 0.784 | 6.233 / 6.373 |
+| rows | 346953 | 24.603 / 581.120 | 0.542 / 0.758 | 19.453 / 20.340 |
+| servers | 158190 | 3.516 / 20.594 | 1.192 / 1.567 | 11.794 / 12.177 |
+| shopping | 154823 | 4.323 / 39.022 | 0.467 / 0.734 | 12.631 / 13.123 |
+| snake | 895953 | 33.600 / 422.772 | 56.377 / 517.159 | 1057.872 / 1183.109 |
+| tictactoe | 537837 | 30.716 / 4024.673 | 0.327 / 0.439 | 55.727 / 61.832 |
+| trial | 490961 | 29.489 / 83.348 | 3184.768 / 4070.173 | 3243.962 / 4112.337 |
+| water | 447591 | 18.714 / 44.785 | 6902.905 / 7250.226 | 7431.367 / 7790.521 |
+| wedding | 148887 | 2.688 / 18.515 | 0.303 / 0.430 | 12.047 / 12.124 |
+
+| Rows where AOT is not faster | Cold | Update | Update + answers |
+|---|---:|---:|---:|
+| None | 0 | 0 | 0 |

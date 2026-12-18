@@ -1335,7 +1335,8 @@ fn machineNew(value: Machine.Machine, named: Named) -> Expr
     pageAt = page(value.world.page, bound.state)
     movesAt = vectorMoves(value.world.moves, pageAt.state)
     fields = "detailOffsets = {bound.detailOffsets}, details = {bound.details}, answerOffsets = {bound.answerOffsets}, answers = {bound.answers}, lineOffsets = {bound.lineOffsets}, lines = {bound.lines}, boundOffsets = {bound.boundOffsets}, bounds = {bound.bounds}, goneOffsets = {bound.goneOffsets}, gone = {bound.gone}, flagBits = {bound.flagBits}, deadBits = {bound.deadBits}, numericOffsets = {bound.numericOffsets}, numericPlans = {bound.numericPlans}"
-    tableExpr = "Machine_Table(spotCount = {table.spotCount}, eventCount = {table.eventCount}, questionCount = {table.questionCount}, flagCount = {table.flagCount}, numericDefault = {table.numericDefault}, transitionWidth = {table.transitionWidth}, transitions = {bound.transitions}, detailSparse = {bound.detailSparse}, detailSparseCount = {table.detailSparseCount}, detailKeyWidth = {table.detailKeyWidth}, detailValueWidth = {table.detailValueWidth}, {fields})"
+    numericGeneric = Bool.and(table.numericDefault == 0, List.len(table.numericPlans) <= 10000)
+    tableExpr = "Machine_Table(spotCount = {table.spotCount}, eventCount = {table.eventCount}, questionCount = {table.questionCount}, flagCount = {table.flagCount}, numericDefault = {table.numericDefault}, numericGeneric = {boolText(numericGeneric)}, transitionWidth = {table.transitionWidth}, transitions = {bound.transitions}, detailSparse = {bound.detailSparse}, detailSparseCount = {table.detailSparseCount}, detailKeyWidth = {table.detailKeyWidth}, detailValueWidth = {table.detailValueWidth}, {fields})"
     body = "machineTableMachine({mid}, {pageAt.value}, {movesAt.value}, {tableExpr}, {value.start})"
     Expr(value = named.name + "()", state = oneFn(named.name, "", "Machine_Machine", body, movesAt.state))
 
@@ -1455,8 +1456,15 @@ fn brought(values: List<Program.Part>, done: List<String>) -> List<String>
             _ -> brought(rest, done)
 
 fn counted(partsAt: List<Program.Part>, known: Int, state: State) -> Expr
-    all = listParts(partsAt, state)
-    Expr(value = "{known} + machine_counted({all.value}, side, machine, memory, thing, args)", state = all.state)
+    Expr(value = String.join(List.prepend(String.fromInt(known), countedParts(partsAt, [])), " + "), state = state)
+
+fn countedParts(partsAt: List<Program.Part>, done: List<String>) -> List<String>
+    match partsAt
+        [] -> List.reverse(done)
+        [first, ..rest] -> match first.what
+            Program.Thing.Given(at) -> countedParts(rest, List.prepend("({first.times} * machine_whole(machine_argAt(args, {at})))", done))
+            Program.Thing.Sum(sum) -> countedParts(rest, List.prepend("machine_countedSum({sum}, {first.times}, side, machine, memory, thing)", done))
+            Program.Thing.Number(sum) -> countedParts(rest, List.prepend("machine_countedNumber({sum}, {first.times}, side, machine, memory)", done))
 
 fn met(value: Program.Said, state: State) -> Expr
     match value
@@ -1535,7 +1543,7 @@ fn compiledAfter(state: State) -> State
     oneFn("compiledAfter", "machine: Machine_Machine, step: Machine_Step, at: Int, numbers: Map<Int, Int>, move: Program_Move, args: List<String>", "Map<Int, Int>", body, state)
 
 fn runtimeNames() -> List<String>
-    ["Machine_TableValues", "Machine_TableCells", "Machine_TableAdds", "Machine_TableInts", "Company_Company", "Company_Deciding", "Company_Hearing", "Company_Person", "Company_Cell", "Company_Call", "Company_Act", "Company_View", "Company_Now", "Machine_Machine", "Machine_Memory", "Machine_World", "Machine_Table", "Machine_Step", "Machine_Seen", "Machine_Spot", "Machine_Road", "Machine_Read", "Machine_One", "Machine_Cell", "Machine_Add", "Program_Button", "Program_Asked", "Program_Thing", "Program_Part", "Program_Page", "Program_Move", "Program_Gain", "Program_Flag", "Relative_Bound", "Grammar_Kind", "Grammar_Book", "Lives_Program", "Board_Board", "Board_Part", "machineTableMachine", "machineTableAfter", "machine_argAt", "machine_counted", "machine_whole", "machine_written", "machine_yesNo", "program_quoted"]
+    ["Machine_TableValues", "Machine_TableCells", "Machine_TableAdds", "Machine_TableInts", "Company_Company", "Company_Deciding", "Company_Hearing", "Company_Person", "Company_Cell", "Company_Call", "Company_Act", "Company_View", "Company_Now", "Machine_Machine", "Machine_Memory", "Machine_World", "Machine_Table", "Machine_Step", "Machine_Seen", "Machine_Spot", "Machine_Road", "Machine_Read", "Machine_One", "Machine_Cell", "Machine_Add", "Program_Button", "Program_Asked", "Program_Thing", "Program_Part", "Program_Page", "Program_Move", "Program_Gain", "Program_Flag", "Relative_Bound", "Grammar_Kind", "Grammar_Book", "Lives_Program", "Board_Board", "Board_Part", "machineTableMachine", "machineTableAfter", "machine_argAt", "machine_counted", "machine_countedSum", "machine_countedNumber", "machine_whole", "machine_written", "machine_yesNo", "program_quoted"]
 
 fn qualified(source: String) -> String
     names = runtimeNames()
@@ -1557,13 +1565,26 @@ fn marker(at: Int) -> String
 fn deliveryHeader() -> String
     String.join(["module Compiled", "    intent = \"Ahead-of-time finite maps: program-dependent constants and expressions over the shared mapped runtime.\"", "    exposes [load, begin, may, whyNot, happen, answers, render, stored, stat, argsEmpty, argPush]", "    depends [AotBytes, AotMappedRuntime, Bytes, MemoryJson, AotStore]", "    effects []", ""], "\n")
 
-fn deliveryTail() -> String
-    String.join(["", "fn load() -> AotMappedRuntime.Company_Company", "    data0()", "", "fn begin(t: AotMappedRuntime.Company_Company) -> AotMappedRuntime.Company_Now", "    AotMappedRuntime.company_begin(machine_spoken, t)", "", "fn may(t: AotMappedRuntime.Company_Company, s: AotMappedRuntime.Company_Now, event: Int, args: List<String>) -> Bool", "    AotMappedRuntime.company_may(compiledTest, t, s, event, args)", "", "fn whyNot(t: AotMappedRuntime.Company_Company, s: AotMappedRuntime.Company_Now, event: Int, args: List<String>) -> String", "    AotMappedRuntime.company_whyNot(compiledTest, t, s, event, args)", "", "fn happen(t: AotMappedRuntime.Company_Company, s: AotMappedRuntime.Company_Now, event: Int, args: List<String>) -> AotMappedRuntime.Company_Now", "    AotMappedRuntime.company_happen(compiledTest, machine_amount, machine_spoken, compiledAfter, t, s, event, args)", "", "fn answers(t: AotMappedRuntime.Company_Company, s: AotMappedRuntime.Company_Now) -> List<AotMappedRuntime.Machine_Seen>", "    AotMappedRuntime.company_answers(machine_spoken, t, s)", "", "fn render(t: AotMappedRuntime.Company_Company, s: AotMappedRuntime.Company_Now) -> String", "    AotMappedRuntime.json28(AotMappedRuntime.company_answers(machine_spoken, t, s))", "", "fn stored(s: AotMappedRuntime.Company_Now) -> String", "    AotMappedRuntime.json0(s)", "", "fn stat(s: AotMappedRuntime.Company_Now) -> Int", "    List.len(s.people) + List.len(AotMappedRuntime.board_things(s.memory))", "", "fn argsEmpty() -> List<String>", "    []", "", "fn argPush(value: String, rest: List<String>) -> List<String>", "    List.prepend(value, rest)", ""], "\n")
+fn deliveryTail(alone: Bool) -> String
+    mayCall = match alone
+        true -> "AotMappedRuntime.company_mayAlone(compiledTest, t, s, event, args)"
+        false -> "AotMappedRuntime.company_may(compiledTest, t, s, event, args)"
+    whyCall = match alone
+        true -> "AotMappedRuntime.company_whyNotAlone(compiledTest, t, s, event, args)"
+        false -> "AotMappedRuntime.company_whyNot(compiledTest, t, s, event, args)"
+    happenCall = match alone
+        true -> "AotMappedRuntime.company_happenAlone(compiledTest, machine_amount, compiledAfter, t, s, event, args)"
+        false -> "AotMappedRuntime.company_happen(compiledTest, machine_amount, machine_spoken, compiledAfter, t, s, event, args)"
+    answersCall = match alone
+        true -> "AotMappedRuntime.company_answersAlone(machine_spoken, t, s)"
+        false -> "AotMappedRuntime.company_answers(machine_spoken, t, s)"
+    String.join(["", "fn load() -> AotMappedRuntime.Company_Company", "    data0()", "", "fn begin(t: AotMappedRuntime.Company_Company) -> AotMappedRuntime.Company_Now", "    AotMappedRuntime.company_begin(machine_spoken, t)", "", "fn may(t: AotMappedRuntime.Company_Company, s: AotMappedRuntime.Company_Now, event: Int, args: List<String>) -> Bool", "    {mayCall}", "", "fn whyNot(t: AotMappedRuntime.Company_Company, s: AotMappedRuntime.Company_Now, event: Int, args: List<String>) -> String", "    {whyCall}", "", "fn happen(t: AotMappedRuntime.Company_Company, s: AotMappedRuntime.Company_Now, event: Int, args: List<String>) -> AotMappedRuntime.Company_Now", "    {happenCall}", "", "fn answers(t: AotMappedRuntime.Company_Company, s: AotMappedRuntime.Company_Now) -> List<AotMappedRuntime.Machine_Seen>", "    {answersCall}", "", "fn render(t: AotMappedRuntime.Company_Company, s: AotMappedRuntime.Company_Now) -> String", "    AotMappedRuntime.json28({answersCall})", "", "fn stored(s: AotMappedRuntime.Company_Now) -> String", "    AotMappedRuntime.json0(s)", "", "fn stat(s: AotMappedRuntime.Company_Now) -> Int", "    List.len(s.people) + List.len(AotMappedRuntime.board_things(s.memory))", "", "fn argsEmpty() -> List<String>", "    []", "", "fn argPush(value: String, rest: List<String>) -> List<String>", "    List.prepend(value, rest)", ""], "\n")
 
 fn build(value: Company.Company) -> Result<Output, String>
     root = company(value, empty())
     withPredicates = predicates(List.reverse(root.state.saidValues), 0, [], [], [], root.state)
     finished = compiledAfter(withPredicates)
     generated = String.join(List.reverse(finished.bindings), "") + "\n" + String.join(List.reverse(finished.code), "")
-    source = deliveryHeader() + qualified(generated) + deliveryTail()
+    alone = value.views == []
+    source = deliveryHeader() + qualified(generated) + deliveryTail(alone)
     Result.Ok(Output(source = source, expressions = Map.len(finished.saidIds), machines = finished.machineCount))
