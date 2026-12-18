@@ -198,6 +198,11 @@ fn unlitAll(bits: List<Bool>) -> Int
 verify unlitAll
     unlitAll([false, true, false]) => 2
 
+verify unlitAll law nonnegative
+    given bits: List<Bool> = [[], [true], [false, true]]
+    induction bits
+    unlitAll(bits) >= 0 holds
+
 verify unlitAll law trueInSameContextDoesNotAdd
     given before: List<Bool> = [[], [false, true]]
     given old: Bool = [false, true]
@@ -229,12 +234,24 @@ verify unlitAll law vectorSetFreshRemovesOne
     using [Vector.toList.afterSet, Vector.toList.at, unlitAll.trueInsteadOfFalseRemovesOne]
     unlitAll(List.fromVector(Option.withDefault(Vector.set(values, one, true), values))) < unlitAll(List.fromVector(values)) holds
 
+verify unlitAll law vectorSetWasFalseRemovesOne
+    given values: Vector<Bool> = [Vector.fromList([false]), Vector.fromList([true, false])]
+    given one: Int = [0, 1]
+    when Bool.and(within(one, Vector.len(values)), Bool.not(Option.withDefault(Vector.get(values, one), false)))
+    using [Vector.toList.afterSet, Vector.toList.at, unlitAll.trueInsteadOfFalseRemovesOne]
+    unlitAll(List.fromVector(Option.withDefault(Vector.set(values, one, true), values))) < unlitAll(List.fromVector(values)) holds
+
 fn unlit(values: Vector<Bool>) -> Int
     ? "How many vector entries are still false."
     unlitAll(List.fromVector(values))
 
 verify unlit
     unlit(Vector.fromList([false, true, false])) => 2
+
+verify unlit law nonnegative
+    given values: Vector<Bool> = [Vector.fromList([]), Vector.fromList([false, true])]
+    using [unlitAll.nonnegative]
+    unlit(values) >= 0 holds
 
 verify unlit law setTrueDoesNotAdd
     given values: Vector<Bool> = [Vector.fromList([false]), Vector.fromList([true, false])]
@@ -408,6 +425,14 @@ verify marked law doesNotAddUnlit
     using [unlit.setTrueDoesNotAdd]
     unlit(marked(one, answer, values)) <= unlit(values) holds
 
+verify marked law newAnswerRemovesOne
+    given one: Int = [0, 1]
+    given answer: Bool = [false, true]
+    given values: Vector<Bool> = [Vector.fromList([false]), Vector.fromList([true, false])]
+    when Bool.and(within(one, Vector.len(values)), Bool.and(answer, Bool.not(Option.withDefault(Vector.get(values, one), false))))
+    using [unlitAll.vectorSetWasFalseRemovesOne]
+    unlit(marked(one, answer, values)) < unlit(values) holds
+
 fn markAll(fresh: List<Int>, reached: Vector<Bool>) -> Vector<Bool>
     ? "These lines are reached now."
     match fresh
@@ -467,6 +492,13 @@ verify newLines law areFresh
     when freshFor(done, reached)
     freshFor(newLines(looked, reached, done), reached) holds
 
+verify newLines law emptyAreFresh
+    given looked: List<Int> = [[], [0], [1, 0, 1]]
+    given reached: Vector<Bool> = [Vector.fromList([]), Vector.fromList([true, false])]
+    because freshFor([], reached)
+    using [newLines.areFresh]
+    freshFor(newLines(looked, reached, []), reached) holds
+
 verify allWithin law joined
     given items: List<Int> = [[], [0], [1, 0]]
     given size: Int = [0, 2]
@@ -482,6 +514,32 @@ verify allWithin law afterVectorSet
     using [Vector.len.afterSet]
     allWithin(items, Vector.len(Option.withDefault(Vector.set(values, one, true), values))) holds
 
+verify growState law afterMarked
+    given todo: List<Int> = [[], [0]]
+    given one: Int = [0, 1]
+    given answer: Bool = [false, true]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given reached: Vector<Bool> = [Vector.fromList([false, false])]
+    given all: List<Int> = [[0, 1]]
+    when growState(todo, values, reached, all)
+    using [marked.keepsLength]
+    growState(todo, marked(one, answer, values), reached, all) holds
+
+verify growState law joinedFresh
+    given todo: List<Int> = [[], [0]]
+    given fresh: List<Int> = [[], [1]]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given reached: Vector<Bool> = [Vector.fromList([false, false])]
+    given all: List<Int> = [[0, 1]]
+    when Bool.and(growState(todo, values, reached, all), freshFor(fresh, reached))
+    because Vector.len(values) == Vector.len(reached)
+    because allWithin(fresh, Vector.len(reached))
+    because allWithin(fresh, Vector.len(values))
+    because allWithin(List.concat(todo, fresh), Vector.len(values))
+    because allWithin(List.concat(all, fresh), Vector.len(values))
+    using [markAll.keepsLength, freshFor.allWithin, allWithin.joined]
+    growState(List.concat(todo, fresh), values, markAll(fresh, reached), List.concat(all, fresh)) holds
+
 verify grow law ends
     when growState(todo, values, reached, all)
     when 0 <= unlit(values) + unlit(reached)
@@ -493,7 +551,7 @@ verify grow law ends
 
 verify grown law ends
     when Bool.and(growState(todo, values, reached, all), within(one, Vector.len(values)))
-    using [marked.doesNotAddUnlit, marked.keepsLength, newLines.areFresh]
+    using [marked.doesNotAddUnlit, marked.newAnswerRemovesOne, marked.keepsLength, newLines.emptyAreFresh, growState.afterMarked, unlit.nonnegative]
     shrinks
         unlit(values) + unlit(reached)
         pending(changed)
@@ -502,7 +560,7 @@ verify grown law ends
 
 verify joined law ends
     when Bool.and(growState(todo, values, reached, all), freshFor(fresh, reached))
-    using [markAll.usesFresh, markAll.keepsLength, freshFor.allWithin, allWithin.joined]
+    using [markAll.usesFresh, markAll.keepsLength, freshFor.allWithin, allWithin.joined, growState.joinedFresh, unlit.nonnegative]
     shrinks
         unlit(values) + unlit(reached)
         pending(changed)
