@@ -187,6 +187,84 @@ fn fastPair(first: Tuple<Bool, List<Int>>, store: List<Int>, either: Bool) -> Tu
 verify fastPair
     fastPair((true, [1, 0]), [], false) => (false, [])
 
+fn unlitAll(bits: List<Bool>) -> Int
+    ? "How many entries are still false."
+    match bits
+        [] -> 0
+        [flag, ..rest] -> match flag
+            true -> unlitAll(rest)
+            false -> 1 + unlitAll(rest)
+
+verify unlitAll
+    unlitAll([false, true, false]) => 2
+
+fn unlit(values: Vector<Bool>) -> Int
+    ? "How many vector entries are still false."
+    unlitAll(List.fromVector(values))
+
+verify unlit
+    unlit(Vector.fromList([false, true, false])) => 2
+
+fn pending(changed: Bool) -> Int
+    ? "Whether another fixed-point round is pending."
+    match changed
+        true -> 1
+        false -> 0
+
+verify pending
+    pending(true) => 1
+    pending(false) => 0
+
+fn within(one: Int, size: Int) -> Bool
+    ? "Is this a vector position?"
+    Bool.and(0 <= one, one < size)
+
+fn allWithin(items: List<Int>, size: Int) -> Bool
+    ? "Are all of these vector positions?"
+    match items
+        [] -> true
+        [one, ..rest] -> Bool.and(within(one, size), allWithin(rest, size))
+
+fn growState(todo: List<Int>, values: Vector<Bool>, reached: Vector<Bool>, all: List<Int>) -> Bool
+    ? "The work lists address both fixed-point vectors."
+    Bool.and(Vector.len(values) <= Vector.len(reached), Bool.and(Vector.len(reached) <= Vector.len(values), Bool.and(allWithin(todo, Vector.len(values)), allWithin(all, Vector.len(values)))))
+
+fn freshFor(fresh: List<Int>, reached: Vector<Bool>) -> Bool
+    ? "Every newly reached position is in range and was not already marked."
+    match fresh
+        [] -> true
+        [one, ..rest] -> Bool.and(Bool.not(Option.withDefault(Vector.get(reached, one), true)), freshFor(rest, reached))
+
+verify allWithin law hasHead
+    given one: Int = [0, 1]
+    given rest: List<Int> = [[], [0]]
+    given size: Int = [1, 2]
+    when allWithin(List.prepend(one, rest), size)
+    within(one, size) holds
+
+verify allWithin law hasTail
+    given one: Int = [0, 1]
+    given rest: List<Int> = [[], [0]]
+    given size: Int = [1, 2]
+    when allWithin(List.prepend(one, rest), size)
+    allWithin(rest, size) holds
+
+verify growState law takesTail
+    given one: Int = [0]
+    given rest: List<Int> = [[], [1]]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given reached: Vector<Bool> = [Vector.fromList([false, false])]
+    given all: List<Int> = [[0, 1]]
+    when growState(List.prepend(one, rest), values, reached, all)
+    Bool.and(growState(rest, values, reached, all), within(one, Vector.len(values))) holds
+
+verify growState law restartsAll
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given reached: Vector<Bool> = [Vector.fromList([false, false])]
+    given all: List<Int> = [[], [0, 1]]
+    when growState([], values, reached, all)
+    growState(all, values, reached, all) holds
+
 fn grow(lines: Vector<Word>, store: List<Int>, todo: List<Int>, values: Vector<Bool>, reached: Vector<Bool>, changed: Bool, all: List<Int>) -> Vector<Bool>
     ? "One round over the lines reached so far, each seeing what the others already know."
       "A round that makes nothing new yes and reaches no new line is the last."
@@ -226,6 +304,19 @@ verify marked
     marked(0, true, Vector.fromList([false])) => Vector.fromList([true])
     marked(0, false, Vector.fromList([true])) => Vector.fromList([true])
 
+verify marked law keepsLength
+    given one: Int = [0]
+    given answer: Bool = [false, true]
+    given values: Vector<Bool> = [Vector.fromList([]), Vector.fromList([false])]
+    Vector.len(marked(one, answer, values)) => Vector.len(values)
+
+verify marked law doesNotAddUnlit
+    given one: Int = [0]
+    given answer: Bool = [false, true]
+    given values: Vector<Bool> = [Vector.fromList([false]), Vector.fromList([true])]
+    when within(one, Vector.len(values))
+    unlit(marked(one, answer, values)) <= unlit(values) holds
+
 fn markAll(fresh: List<Int>, reached: Vector<Bool>) -> Vector<Bool>
     ? "These lines are reached now."
     match fresh
@@ -234,6 +325,17 @@ fn markAll(fresh: List<Int>, reached: Vector<Bool>) -> Vector<Bool>
 
 verify markAll
     markAll([1], Vector.fromList([false, false])) => Vector.fromList([false, true])
+
+verify markAll law keepsLength
+    given fresh: List<Int> = [[], [0], [1, 0]]
+    given reached: Vector<Bool> = [Vector.fromList([]), Vector.fromList([false, false])]
+    Vector.len(markAll(fresh, reached)) => Vector.len(reached)
+
+verify markAll law usesFresh
+    given fresh: List<Int> = [[0], [1, 0]]
+    given reached: Vector<Bool> = [Vector.fromList([false]), Vector.fromList([false, false])]
+    when Bool.and(freshFor(fresh, reached), List.len(fresh) > 0)
+    unlit(markAll(fresh, reached)) < unlit(reached) holds
 
 fn newLines(looked: List<Int>, reached: Vector<Bool>, done: List<Int>) -> List<Int>
     ? "The lines looked at that were not reached before, each once."
@@ -245,6 +347,45 @@ fn newLines(looked: List<Int>, reached: Vector<Bool>, done: List<Int>) -> List<I
 
 verify newLines
     newLines([1, 0, 1], Vector.fromList([true, false]), []) => [1]
+
+verify newLines law areFresh
+    given looked: List<Int> = [[], [0], [1, 0, 1]]
+    given reached: Vector<Bool> = [Vector.fromList([]), Vector.fromList([true, false])]
+    given done: List<Int> = [[], [1]]
+    when freshFor(done, reached)
+    freshFor(newLines(looked, reached, done), reached) holds
+
+verify allWithin law joined
+    given items: List<Int> = [[], [0], [1, 0]]
+    given size: Int = [0, 2]
+    given suffix: List<Int> = [[], [1]]
+    when Bool.and(allWithin(items, size), allWithin(suffix, size))
+    allWithin(List.concat(items, suffix), size) holds
+
+verify grow law ends
+    when growState(todo, values, reached, all)
+    when 0 <= unlit(values) + unlit(reached)
+    shrinks
+        unlit(values) + unlit(reached)
+        pending(changed)
+        List.len(todo)
+        0
+
+verify grown law ends
+    when Bool.and(growState(todo, values, reached, all), within(one, Vector.len(values)))
+    shrinks
+        unlit(values) + unlit(reached)
+        pending(changed)
+        List.len(todo)
+        2
+
+verify joined law ends
+    when Bool.and(growState(todo, values, reached, all), freshFor(fresh, reached))
+    shrinks
+        unlit(values) + unlit(reached)
+        pending(changed)
+        List.len(todo)
+        1
 
 fn lineValue(word: Word, lines: Vector<Word>, store: List<Int>, values: Vector<Bool>, looked: List<Int>) -> Tuple<Bool, List<Int>>
     ? "One line with what is known so far, and which lines it looked at. What can't change the answer is not looked at."
