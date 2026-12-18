@@ -820,6 +820,7 @@ verify sealed law foundedLine
     given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)])]
     given store: List<Int> = [[], [0], [1]]
     when foundedFix(one, lines)
+    when foundedWords(List.fromVector(lines))
     using []
     sealed(Word.Line(one), lines, store) => fixed(one, lines, store)
 
@@ -1240,6 +1241,21 @@ fn act(acts: List<Act>, event: Int) -> Act
 verify act
     act(switch().acts, 1).writes => [Apart.Write(place = 0, value = 0)]
 
+verify act law belowZero
+    given acts: List<Act> = [[], switch().acts]
+    given event: Int = [-2, -1]
+    when event < 0
+    induction acts
+    using []
+    act(acts, event) => Act(who = Who.Together, needs = Word.Not(always()), writes = [])
+
+verify act law indexed
+    given acts: List<Act> = [[], switch().acts]
+    given event: Int = [-1, 0, 1, 3]
+    induction acts
+    using []
+    Option.withDefault(Vector.get(Vector.fromList(acts), event), Act(who = Who.Together, needs = Word.Not(always()), writes = [])) => act(acts, event)
+
 fn indexedAct(program: Program, event: Int) -> Act
     ? "A compiler-provided direct event index, with the ordinary list as the general fallback."
     match Vector.len(program.actIndex) > 0
@@ -1253,7 +1269,7 @@ verify indexedAct law plain
     given program: Program = [switch(), compiledTables(switch()), Program.update(switch(), questionCodes = Vector.fromList([[1, 0]]))]
     given event: Int = [-1, 0, 1, 2]
     when prepared(program)
-    using []
+    using [act.indexed]
     indexedAct(program, event) => act(program.acts, event)
 
 verify act law founded
@@ -1716,6 +1732,15 @@ fn agreed(word: Word, one: List<List<Int>>, two: List<List<Int>>) -> Bool
         false -> true
         true -> every(word, one) == every(word, two)
 
+verify agreed law answers
+    given word: Word = [Word.Known(true)]
+    given one: List<List<Int>> = [[]]
+    given two: List<List<Int>> = [[]]
+    when Pasts.alike(one, two)
+    when agreed(word, one, two)
+    using []
+    every(word, one) => every(word, two)
+
 verify agreed law always
     given word: Word = [Word.Is(0, 1), Word.Not(Word.Is(0, 1))]
     given one: List<List<Int>> = [[], [[1]], [[2], [1]]]
@@ -1746,13 +1771,50 @@ verify settledSteps law always
     using [agreed.always]
     settledSteps(word, one, two) holds
 
+verify settledSteps law notInside
+    given word: Word = [Word.Known(true)]
+    given one: List<List<Int>> = [[]]
+    given two: List<List<Int>> = [[]]
+    using []
+    settledSteps(Word.Not(word), one, two) => settledSteps(word, one, two)
+
+verify settledSteps law andParts
+    given word: Word = [Word.Known(true)]
+    given other: Word = [Word.Known(false)]
+    given one: List<List<Int>> = [[]]
+    given two: List<List<Int>> = [[]]
+    using []
+    settledSteps(Word.And(word, other), one, two) => Bool.and(settledSteps(word, one, two), settledSteps(other, one, two))
+
+verify settledSteps law orParts
+    given word: Word = [Word.Known(true)]
+    given other: Word = [Word.Known(false)]
+    given one: List<List<Int>> = [[]]
+    given two: List<List<Int>> = [[]]
+    using []
+    settledSteps(Word.Or(word, other), one, two) => Bool.and(settledSteps(word, one, two), settledSteps(other, one, two))
+
+verify settledSteps law surelyParts
+    given word: Word = [Word.Known(true)]
+    given one: List<List<Int>> = [[]]
+    given two: List<List<Int>> = [[]]
+    using []
+    settledSteps(Word.Surely(word), one, two) => Bool.and(settledSteps(word, one, two), agreed(settle(word, one), one, two))
+
+verify settledSteps law maybeParts
+    given word: Word = [Word.Known(true)]
+    given one: List<List<Int>> = [[]]
+    given two: List<List<Int>> = [[]]
+    using []
+    settledSteps(Word.Maybe(word), one, two) => Bool.and(settledSteps(word, one, two), agreed(Word.Not(settle(word, one)), one, two))
+
 verify settle law samePasts
     given word: Word = [Word.Is(0, 1), Word.Maybe(Word.Surely(Word.Is(0, 1)))]
     given one: List<List<Int>> = [[], [[1]], [[2], [1]]]
     given two: List<List<Int>> = [[[1], [2]], [[1]]]
     when Bool.and(Pasts.alike(one, two), settledSteps(word, one, two))
     induction word
-    using []
+    using [settledSteps.notInside, settledSteps.andParts, settledSteps.orParts, settledSteps.surelyParts, settledSteps.maybeParts, agreed.answers]
     settle(word, one) => settle(word, two)
 
 verify readings law mineOnTop
