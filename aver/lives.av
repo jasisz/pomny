@@ -580,6 +580,197 @@ verify growState law joinedFresh
     using [markAll.keepsLength, freshFor.allWithin, allWithin.joined]
     growState(List.concat(todo, fresh), values, markAll(fresh, reached), List.concat(all, fresh)) holds
 
+// Candidate complete-cycle measures. Their graph-coverage bridge remains a separate obligation.
+fn wordMass(word: Word) -> Int
+    ? "A finite syntax size, reserving two units around a nested fixed-point vector."
+    match word
+        Word.Not(inner) -> 1 + wordMass(inner)
+        Word.And(one, two) -> 1 + wordMass(one) + wordMass(two)
+        Word.Or(one, two) -> 1 + wordMass(one) + wordMass(two)
+        Word.Surely(inner) -> 1 + wordMass(inner)
+        Word.Maybe(inner) -> 1 + wordMass(inner)
+        Word.Fix(_, lines, _) -> 2 + wordsMass(List.fromVector(lines))
+        _ -> 1
+
+fn wordsMass(words: List<Word>) -> Int
+    ? "The total syntax size of the remaining words in a container."
+    match words
+        [] -> 0
+        [first, ..rest] -> wordMass(first) + wordsMass(rest)
+
+verify wordMass
+    wordMass(Word.Fix(0, Vector.fromList([Word.Not(Word.Line(0))]), false)) => 4
+
+verify wordsMass
+    wordsMass([Word.Line(0), Word.Known(false)]) => 2
+
+verify wordMass law positive
+    given word: Word = [Word.Known(false), Word.Not(Word.Line(0)), Word.Fix(0, Vector.fromList([]), false)]
+    induction word
+    using []
+    wordMass(word) >= 1 holds
+
+verify wordsMass law nonnegative
+    given words: List<Word> = [[], [Word.Known(false)]]
+    induction words
+    using [wordMass.positive]
+    wordsMass(words) >= 0 holds
+
+verify wordsMass law containsHead
+    given first: Word = [Word.Known(false)]
+    given rest: List<Word> = [[], [Word.Line(0)]]
+    using [wordsMass.nonnegative]
+    wordsMass(List.prepend(first, rest)) >= wordMass(first) holds
+
+fn storedLevel(one: Int, table: Vector<Int>) -> Int
+    ? "A nonnegative level at an index, including absent entries."
+    Int.max(Option.withDefault(Vector.get(table, one), 0), 0)
+
+verify storedLevel
+    storedLevel(-1, Vector.fromList([3])) => 0
+    storedLevel(0, Vector.fromList([-2])) => 0
+
+verify storedLevel law nonnegative
+    given one: Int = [-1, 0, 1]
+    given table: Vector<Int> = [Vector.fromList([]), Vector.fromList([2])]
+    using []
+    storedLevel(one, table) >= 0 holds
+
+fn closedLevel(word: Word, table: Vector<Int>) -> Int
+    ? "References evaluated independently must be strictly below this reading level. A nested Fix owns a different graph."
+    match word
+        Word.Line(one) -> storedLevel(one, table) + 1
+        Word.Not(inner) -> closedLevel(inner, table)
+        Word.And(one, two) -> Int.max(closedLevel(one, table), closedLevel(two, table))
+        Word.Or(one, two) -> Int.max(closedLevel(one, table), closedLevel(two, table))
+        Word.Surely(inner) -> closedLevel(inner, table)
+        Word.Maybe(inner) -> closedLevel(inner, table)
+        Word.Is(_, _) -> 0
+        Word.Known(_) -> 0
+        Word.Fix(_, _, _) -> 0
+
+verify closedLevel
+    closedLevel(Word.Not(Word.Line(0)), Vector.fromList([2])) => 3
+
+verify closedLevel law nonnegative
+    given word: Word = [Word.Known(false), Word.Not(Word.Line(0))]
+    given table: Vector<Int> = [Vector.fromList([]), Vector.fromList([2])]
+    induction word
+    using [storedLevel.nonnegative]
+    closedLevel(word, table) >= 0 holds
+
+fn openLevel(word: Word, table: Vector<Int>) -> Int
+    ? "And/or edges preserve a level; every sealed reference requires a strictly lower level."
+    match word
+        Word.Line(one) -> storedLevel(one, table)
+        Word.And(one, two) -> Int.max(openLevel(one, table), openLevel(two, table))
+        Word.Or(one, two) -> Int.max(openLevel(one, table), openLevel(two, table))
+        Word.Not(inner) -> closedLevel(inner, table)
+        Word.Surely(inner) -> closedLevel(inner, table)
+        Word.Maybe(inner) -> closedLevel(inner, table)
+        Word.Is(_, _) -> 0
+        Word.Known(_) -> 0
+        Word.Fix(_, _, _) -> 0
+
+verify openLevel
+    openLevel(Word.Line(0), Vector.fromList([2])) => 2
+    openLevel(Word.Not(Word.Not(Word.Line(0))), Vector.fromList([2])) => 3
+
+verify openLevel law nonnegative
+    given word: Word = [Word.Known(false), Word.Not(Word.Line(0))]
+    given table: Vector<Int> = [Vector.fromList([]), Vector.fromList([2])]
+    induction word
+    using [storedLevel.nonnegative, closedLevel.nonnegative]
+    openLevel(word, table) >= 0 holds
+
+fn levelPass(words: List<Word>, previous: Vector<Int>) -> List<Int>
+    ? "One simultaneous relaxation of the levels of every line."
+    match words
+        [] -> []
+        [first, ..rest] -> List.prepend(openLevel(first, previous), levelPass(rest, previous))
+
+verify levelPass
+    levelPass([Word.Not(Word.Line(1)), Word.Known(true)], Vector.fromList([0, 0])) => [1, 0]
+
+fn graphLevels(fuel: List<Word>, lines: Vector<Word>) -> Vector<Int>
+    ? "A bounded number of relaxation passes; structural recursion on fuel makes this total even on an unfounded graph."
+    match fuel
+        [] -> Result.withDefault(Vector.new(Vector.len(lines), 0), Vector.fromList([]))
+        [_, ..rest] -> Vector.fromList(levelPass(List.fromVector(lines), graphLevels(rest, lines)))
+
+verify graphLevels
+    graphLevels([Word.Known(false), Word.Known(false)], Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)])) => Vector.fromList([1, 0])
+
+fn levels(lines: Vector<Word>) -> Vector<Int>
+    ? "At most one pass per graph vertex suffices if no cycle contains a sealed edge. The stabilization claim is a separate proof obligation."
+    graphLevels(List.fromVector(lines), lines)
+
+verify levels
+    levels(Vector.fromList([Word.Line(0)])) => Vector.fromList([0])
+    levels(Vector.fromList([Word.Not(Word.Line(0))])) => Vector.fromList([1])
+    levels(Vector.fromList([Word.Not(Word.Not(Word.Line(1))), Word.Known(true)])) => Vector.fromList([1, 0])
+
+fn levelsCover(words: List<Word>, table: Vector<Int>, one: Int) -> Bool
+    ? "Check the proposed table against every line, rather than assuming bounded relaxation stabilized."
+    match words
+        [] -> true
+        [first, ..rest] -> Bool.and(openLevel(first, table) <= storedLevel(one, table), levelsCover(rest, table, one + 1))
+
+verify levelsCover
+    levelsCover([Word.Not(Word.Line(0))], Vector.fromList([1]), 0) => false
+
+fn ranked(lines: Vector<Word>) -> Bool
+    ? "The computed levels are a checked upper bound on the levels needed by each line."
+    levelsCover(List.fromVector(lines), levels(lines), 0)
+
+verify ranked
+    ranked(Vector.fromList([Word.Not(Word.Line(0))])) => false
+    ranked(Vector.fromList([Word.Line(0)])) => true
+    ranked(Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)])) => true
+
+fn topLevel(roots: List<Int>, table: Vector<Int>) -> Int
+    ? "The highest level among the roots reached so far, or zero."
+    match roots
+        [] -> 0
+        [one, ..rest] -> Int.max(storedLevel(one, table), topLevel(rest, table))
+
+verify topLevel
+    topLevel([0, 0, 1], Vector.fromList([2, 1])) => 2
+
+verify topLevel law nonnegative
+    given roots: List<Int> = [[], [0], [1, 0]]
+    given table: Vector<Int> = [Vector.fromList([]), Vector.fromList([2, 1])]
+    induction roots
+    using [storedLevel.nonnegative]
+    topLevel(roots, table) >= 0 holds
+
+fn rootsBelow(roots: List<Int>, table: Vector<Int>, ceiling: Int) -> Bool
+    ? "Every listed reference respects the current graph-level bound; duplicate roots are permitted."
+    match roots
+        [] -> true
+        [one, ..rest] -> Bool.and(storedLevel(one, table) <= ceiling, rootsBelow(rest, table, ceiling))
+
+verify rootsBelow
+    rootsBelow([0, 0], Vector.fromList([2]), 2) => true
+
+verify rootsBelow law takesTail
+    given one: Int = [0]
+    given rest: List<Int> = [[], [1]]
+    given table: Vector<Int> = [Vector.fromList([2, 1])]
+    given ceiling: Int = [0, 2]
+    when rootsBelow(List.prepend(one, rest), table, ceiling)
+    using []
+    rootsBelow(rest, table, ceiling) holds
+
+verify rootsBelow law hasHead
+    given one: Int = [0]
+    given rest: List<Int> = [[], [1]]
+    given table: Vector<Int> = [Vector.fromList([2, 1])]
+    given ceiling: Int = [0, 2]
+    when rootsBelow(List.prepend(one, rest), table, ceiling)
+    using []
+    storedLevel(one, table) <= ceiling holds
+
 verify grow law ends
     when growState(todo, values, reached, all)
     when 0 <= unlit(values) + unlit(reached)
@@ -1807,6 +1998,56 @@ verify settledSteps law maybeParts
     given two: List<List<Int>> = [[]]
     using []
     settledSteps(Word.Maybe(word), one, two) => Bool.and(settledSteps(word, one, two), agreed(Word.Not(settle(word, one)), one, two))
+
+verify settledSteps law surelyChild
+    given word: Word = [Word.Known(true)]
+    given one: List<List<Int>> = [[]]
+    given two: List<List<Int>> = [[]]
+    when settledSteps(Word.Surely(word), one, two)
+    using []
+    settledSteps(word, one, two) holds
+
+verify settledSteps law surelyAgreement
+    given word: Word = [Word.Known(true)]
+    given one: List<List<Int>> = [[]]
+    given two: List<List<Int>> = [[]]
+    when settledSteps(Word.Surely(word), one, two)
+    using []
+    agreed(settle(word, one), one, two) holds
+
+verify settledSteps law maybeChild
+    given word: Word = [Word.Known(true)]
+    given one: List<List<Int>> = [[]]
+    given two: List<List<Int>> = [[]]
+    when settledSteps(Word.Maybe(word), one, two)
+    using []
+    settledSteps(word, one, two) holds
+
+verify settledSteps law maybeAgreement
+    given word: Word = [Word.Known(true)]
+    given one: List<List<Int>> = [[]]
+    given two: List<List<Int>> = [[]]
+    when settledSteps(Word.Maybe(word), one, two)
+    using []
+    agreed(Word.Not(settle(word, one)), one, two) holds
+
+verify settledSteps law surelyShiftedAgreement
+    given word: Word = [Word.Known(true)]
+    given one: List<List<Int>> = [[]]
+    given two: List<List<Int>> = [[]]
+    when settledSteps(Word.Surely(word), one, two)
+    when settle(word, one) == settle(word, two)
+    using [settledSteps.surelyAgreement]
+    agreed(settle(word, two), one, two) holds
+
+verify settledSteps law maybeShiftedAgreement
+    given word: Word = [Word.Known(true)]
+    given one: List<List<Int>> = [[]]
+    given two: List<List<Int>> = [[]]
+    when settledSteps(Word.Maybe(word), one, two)
+    when settle(word, one) == settle(word, two)
+    using [settledSteps.maybeAgreement]
+    agreed(Word.Not(settle(word, two)), one, two) holds
 
 verify settle law samePasts
     given word: Word = [Word.Is(0, 1), Word.Maybe(Word.Surely(Word.Is(0, 1)))]
