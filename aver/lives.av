@@ -118,7 +118,7 @@ verify unsure
 fn fixed(root: Int, lines: Vector<Word>, store: List<Int>) -> Bool
     ? "A word that depends on itself: lines that only grow from no, through and and or. The answer is where they stop growing."
       "Only the lines the answer reaches are worked out, starting from the root. A line nobody looks at can't change it."
-    none = Result.withDefault(Vector.new(Vector.len(lines), false), Vector.fromList([]))
+    none = Vector.fromList(lineBits(List.fromVector(lines), false, []))
     so = grow(lines, store, [root], none, Option.withDefault(Vector.set(none, root, true), none), false, [root])
     Option.withDefault(Vector.get(so, root), false)
 
@@ -132,8 +132,8 @@ verify fixed
 fn fixedAll(lines: Vector<Word>, store: List<Int>) -> Vector<Bool>
     ? "Solve every root of one shared monotone graph in one fixed-point pass."
     roots = allRoots(Vector.len(lines), [])
-    none = Result.withDefault(Vector.new(Vector.len(lines), false), Vector.fromList([]))
-    reached = Result.withDefault(Vector.new(Vector.len(lines), true), Vector.fromList([]))
+    none = Vector.fromList(lineBits(List.fromVector(lines), false, []))
+    reached = Vector.fromList(lineBits(List.fromVector(lines), true, []))
     grow(lines, store, roots, none, reached, false, roots)
 
 verify fixedAll
@@ -634,6 +634,8 @@ verify newLines law areFresh
     given reached: Vector<Bool> = [Vector.fromList([]), Vector.fromList([true, false])]
     given done: List<Int> = [[], [1]]
     when freshFor(done, reached)
+    induction looked
+    using [freshFor.newHead]
     freshFor(newLines(looked, reached, done), reached) holds
 
 verify newLines law emptyAreFresh
@@ -799,7 +801,7 @@ verify levelPass
 fn graphLevels(fuel: List<Word>, lines: Vector<Word>) -> Vector<Int>
     ? "A bounded number of relaxation passes; structural recursion on fuel makes this total even on an unfounded graph."
     match fuel
-        [] -> Result.withDefault(Vector.new(Vector.len(lines), 0), Vector.fromList([]))
+        [] -> Vector.fromList(emptyMade(Vector.len(lines), []))
         [_, ..rest] -> Vector.fromList(levelPass(List.fromVector(lines), graphLevels(rest, lines)))
 
 verify graphLevels
@@ -3885,3 +3887,205 @@ verify indexedAllowed law compiledWorld
     because world.lives == []
     using [rowSources.preparedTable, prepared.actCodesNobody, fits.noLives, compiledAllowed.fromSources]
     indexedAllowed(program, world) => allowedMade(program.acts, world, [])
+
+
+// Total list-backed engine initialization and its length/read invariants.
+fn lineBits(words: List<Word>, value: Bool, done: List<Bool>) -> List<Bool>
+    ? "Prepend one copy of value for each line."
+    match words
+        [] -> done
+        [_, ..rest] -> lineBits(rest, value, List.prepend(value, done))
+
+verify lineBits
+    lineBits([], false, []) => []
+    lineBits([Word.Known(true), Word.Known(false)], false, []) => [false, false]
+    lineBits([Word.Known(false)], true, [false]) => [true, false]
+
+verify lineBits law length
+    given words: List<Word> = [[], [Word.Known(false)], [Word.Known(true), Word.Known(false)]]
+    given value: Bool = [false, true]
+    given done: List<Bool> = [[], [true], [false, true]]
+    induction words
+    using []
+    List.len(lineBits(words, value, done)) => List.len(words) + List.len(done)
+
+fn sameBits(bits: List<Bool>, value: Bool) -> Bool
+    ? "Every bit has this value."
+    match bits
+        [] -> true
+        [first, ..rest] -> Bool.and(value == first, sameBits(rest, value))
+
+verify sameBits law head
+    given first: Bool = [false, true]
+    given rest: List<Bool> = [[], [true], [false]]
+    given value: Bool = [false, true]
+    when sameBits(List.prepend(first, rest), value)
+    using []
+    value == first holds
+
+verify sameBits law tail
+    given first: Bool = [false, true]
+    given rest: List<Bool> = [[], [true], [false]]
+    given value: Bool = [false, true]
+    when sameBits(List.prepend(first, rest), value)
+    using []
+    sameBits(rest, value) holds
+
+fn bitLookup(bits: List<Bool>, index: Int) -> Option<Bool>
+    ? "The optional flag at a list position."
+    match bits
+        [] -> Option.None
+        [first, ..rest] -> match index <= 0
+            true -> match index == 0
+                true -> Option.Some(first)
+                false -> Option.None
+            false -> bitLookup(rest, index - 1)
+
+verify bitLookup law indexed
+    given bits: List<Bool> = [[], [true], [false, false], [true, false]]
+    given index: Int = [-1, 0, 1, 2]
+    induction bits
+    using []
+    bitLookup(bits, index) => Vector.get(Vector.fromList(bits), index)
+
+verify bitLookup law uniform
+    given bits: List<Bool> = [[], [true], [false, false], [true, false]]
+    given value: Bool = [false, true]
+    given index: Int = [-1, 0, 1, 2]
+    when sameBits(bits, value)
+    when 0 <= index
+    when index < List.len(bits)
+    induction bits
+    using [sameBits.head, sameBits.tail]
+    bitLookup(bits, index) => Option.Some(value)
+
+verify bitLookup law fromVector
+    given bits: List<Bool> = [[], [true], [false, false], [true, false]]
+    given index: Int = [-1, 0, 1, 2]
+    using [bitLookup.indexed]
+    Vector.get(Vector.fromList(bits), index) => bitLookup(bits, index)
+
+verify sameBits law indexed
+    given bits: List<Bool> = [[], [true], [false, false], [true, false]]
+    given value: Bool = [false, true]
+    given index: Int = [-1, 0, 1, 2]
+    when sameBits(bits, value)
+    when 0 <= index
+    when index < List.len(bits)
+    using [bitLookup.fromVector, bitLookup.uniform]
+    Vector.get(Vector.fromList(bits), index) => Option.Some(value)
+
+verify lineBits law uniform
+    given words: List<Word> = [[], [Word.Known(false)], [Word.Known(true), Word.Known(false)]]
+    given value: Bool = [false, true]
+    given done: List<Bool> = [[], [true], [false, false], [true, false]]
+    when sameBits(done, value)
+    induction words
+    using []
+    sameBits(lineBits(words, value, done), value) holds
+
+verify lineBits law reads
+    given words: List<Word> = [[], [Word.Known(false)], [Word.Known(true), Word.Known(false)]]
+    given value: Bool = [false, true]
+    given index: Int = [-1, 0, 1, 2]
+    when 0 <= index
+    when index < List.len(words)
+    because sameBits(lineBits(words, value, []), value)
+    because List.len(lineBits(words, value, [])) == List.len(words)
+    using [lineBits.uniform, lineBits.length, sameBits.indexed]
+    Vector.get(Vector.fromList(lineBits(words, value, [])), index) => Option.Some(value)
+
+verify lineBits law vectorLength
+    given lines: Vector<Word> = [Vector.fromList([]), Vector.fromList([Word.Known(false)]), Vector.fromList([Word.Known(true), Word.Known(false)])]
+    given value: Bool = [false, true]
+    using [lineBits.length, Vector.len.asList]
+    Vector.len(Vector.fromList(lineBits(List.fromVector(lines), value, []))) => Vector.len(lines)
+
+verify lineBits law vectorReads
+    given lines: Vector<Word> = [Vector.fromList([]), Vector.fromList([Word.Known(false)]), Vector.fromList([Word.Known(true), Word.Known(false)])]
+    given value: Bool = [false, true]
+    given index: Int = [-1, 0, 1, 2]
+    when 0 <= index
+    when index < Vector.len(lines)
+    using [lineBits.reads, Vector.len.asList]
+    Vector.get(Vector.fromList(lineBits(List.fromVector(lines), value, [])), index) => Option.Some(value)
+
+fn zeroes(entries: List<Int>) -> Bool
+    ? "Every entry is zero."
+    match entries
+        [] -> true
+        [first, ..rest] -> Bool.and(first == 0, zeroes(rest))
+
+fn numberLookup(entries: List<Int>, index: Int) -> Option<Int>
+    ? "The optional integer at a list position."
+    match entries
+        [] -> Option.None
+        [first, ..rest] -> match index == 0
+            true -> Option.Some(first)
+            false -> numberLookup(rest, index - 1)
+
+verify numberLookup law indexed
+    given entries: List<Int> = [[], [0], [1, 0], [0, 0]]
+    given index: Int = [-1, 0, 1, 2]
+    induction entries
+    using []
+    numberLookup(entries, index) => Vector.get(Vector.fromList(entries), index)
+
+verify numberLookup law zero
+    given entries: List<Int> = [[], [0], [1, 0], [0, 0]]
+    given index: Int = [-1, 0, 1, 2]
+    when zeroes(entries)
+    when 0 <= index
+    when index < List.len(entries)
+    induction entries
+    using []
+    numberLookup(entries, index) => Option.Some(0)
+
+verify zeroes law indexed
+    given entries: List<Int> = [[], [0], [1, 0], [0, 0]]
+    given index: Int = [-1, 0, 1, 2]
+    when zeroes(entries)
+    when 0 <= index
+    when index < List.len(entries)
+    using [numberLookup.indexed, numberLookup.zero]
+    Vector.get(Vector.fromList(entries), index) => Option.Some(0)
+
+verify emptyMade law length
+    given places: Int = [-1, 0, 1, 3]
+    given done: List<Int> = [[], [7], [0, 0]]
+    when 0 <= places
+    induction places
+    using []
+    List.len(emptyMade(places, done)) => places + List.len(done)
+
+verify emptyMade law zeroes
+    given places: Int = [-1, 0, 1, 3]
+    given done: List<Int> = [[], [7], [0, 0]]
+    when zeroes(done)
+    induction places
+    using []
+    zeroes(emptyMade(places, done)) holds
+
+verify emptyMade law vectorLength
+    given lines: Vector<Word> = [Vector.fromList([]), Vector.fromList([Word.Known(false)]), Vector.fromList([Word.Known(true), Word.Known(false)])]
+    using [emptyMade.length, Vector.len.asList]
+    Vector.len(Vector.fromList(emptyMade(Vector.len(lines), []))) => Vector.len(lines)
+
+verify emptyMade law vectorReads
+    given lines: Vector<Word> = [Vector.fromList([]), Vector.fromList([Word.Known(false)]), Vector.fromList([Word.Known(true), Word.Known(false)])]
+    given index: Int = [-1, 0, 1, 2]
+    when 0 <= index
+    when index < Vector.len(lines)
+    because zeroes(emptyMade(Vector.len(lines), []))
+    because List.len(emptyMade(Vector.len(lines), [])) == Vector.len(lines)
+    using [emptyMade.length, emptyMade.zeroes, zeroes.indexed]
+    Vector.get(Vector.fromList(emptyMade(Vector.len(lines), [])), index) => Option.Some(0)
+
+verify freshFor law newHead
+    given one: Int = [-1, 0, 1, 2]
+    given done: List<Int> = [[], [0], [1]]
+    given reached: Vector<Bool> = [Vector.fromList([]), Vector.fromList([false, true]), Vector.fromList([false, false])]
+    when freshFor(done, reached)
+    when Bool.or(Option.withDefault(Vector.get(reached, one), true), List.contains(done, one)) == false
+    using []
+    freshFor(List.prepend(one, done), reached) holds
