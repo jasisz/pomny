@@ -187,6 +187,110 @@ fn fastPair(first: Tuple<Bool, List<Int>>, store: List<Int>, either: Bool) -> Tu
 verify fastPair
     fastPair((true, [1, 0]), [], false) => (false, [])
 
+fn readLimit(code: List<Int>) -> Int
+    ? "The largest rest length: zero for empty input, otherwise one less than its length."
+    Int.max(List.len(code) - 1, 0)
+
+verify readLimit
+    readLimit([]) => 0
+    readLimit([99]) => 0
+    readLimit([1, 0, 99]) => 2
+
+verify readLimit law withinInput
+    given code: List<Int> = [[], [0], [1, 0, 99]]
+    readLimit(code) <= List.len(code) holds
+
+verify readLimit law nonnegative
+    given code: List<Int> = [[], [0], [1, 0, 99]]
+    readLimit(code) >= 0 holds
+
+verify readLimit law beforeNonempty
+    given code: List<Int> = [[], [0], [1, 0, 99]]
+    when List.len(code) > 0
+    readLimit(code) < List.len(code) holds
+
+fn unread(value: Tuple<Bool, List<Int>>) -> List<Int>
+    ? "The unconsumed suffix of a reader result."
+    match value
+        (_, rest) -> rest
+
+verify unread
+    unread((true, [1])) => [1]
+
+verify fastNot law keepsRest
+    given value: Tuple<Bool, List<Int>> = [(true, []), (false, [0]), (true, [1, 0, 99])]
+    unread(fastNot(value)) => unread(value)
+
+verify fastRead law restBound
+    given code: List<Int> = [[], [0], [1], [2], [3], [4], [99], [0, 0, 1, 99], [1, 1, 99], [3, 1, 1, 1, 0, 99], [4, 2, 1, 0, 1, 0, 99]]
+    given store: List<Int> = [[], [0], [1]]
+    List.len(unread(fastRead(code, store))) <= readLimit(code) holds
+
+verify fastPair law restBound
+    given first: Tuple<Bool, List<Int>> = [(false, []), (true, []), (true, [0]), (false, [99]), (true, [1, 0, 99]), (false, [3, 1, 1, 1, 0, 99])]
+    given store: List<Int> = [[], [0], [1]]
+    given either: Bool = [false, true]
+    List.len(unread(fastPair(first, store, either))) <= readLimit(unread(first)) holds
+
+verify fastRead law ends
+    given code: List<Int> = [[], [0], [1], [2], [3], [4], [99], [0, 0, 1, 99], [1, 1, 99], [3, 1, 1, 1, 0, 99], [4, 2, 1, 0, 1, 0, 99]]
+    given store: List<Int> = [[], [0], [1]]
+    using [fastRead.restBound, fastPair.restBound, readLimit.withinInput, readLimit.nonnegative, fastNot.keepsRest]
+    shrinks
+        2 * List.len(code) + 1
+        0
+
+verify fastPair law ends
+    given first: Tuple<Bool, List<Int>> = [(false, []), (true, []), (true, [0]), (false, [99]), (true, [1, 0, 99]), (false, [3, 1, 1, 1, 0, 99])]
+    given store: List<Int> = [[], [0], [1]]
+    given either: Bool = [false, true]
+    using [fastRead.restBound, fastPair.restBound, readLimit.withinInput, readLimit.nonnegative, fastNot.keepsRest]
+    shrinks
+        2 * List.len(unread(first)) + 2
+        0
+
+verify fastRead law emptyRest
+    given code: List<Int> = [[], [0], [1, 1]]
+    given store: List<Int> = [[], [0], [1]]
+    when code == []
+    fastRead(code, store) == (false, []) holds
+
+verify fastRead law neverLonger
+    given code: List<Int> = [[], [0], [1], [2], [3], [4], [99], [1, 1, 99], [3, 1, 1, 1, 0, 99]]
+    given store: List<Int> = [[], [0], [1]]
+    because List.len(unread(fastRead(code, store))) <= readLimit(code)
+    because readLimit(code) <= List.len(code)
+    using [fastRead.restBound, readLimit.withinInput]
+    List.len(unread(fastRead(code, store))) <= List.len(code) holds
+
+verify fastRead law restStrict
+    given code: List<Int> = [[], [0], [1], [2], [3], [4], [99], [1, 1, 99], [3, 1, 1, 1, 0, 99]]
+    given store: List<Int> = [[], [0], [1]]
+    when List.len(code) > 0
+    because List.len(unread(fastRead(code, store))) <= readLimit(code)
+    because readLimit(code) < List.len(code)
+    using [fastRead.restBound, readLimit.beforeNonempty]
+    List.len(unread(fastRead(code, store))) < List.len(code) holds
+
+verify fastPair law neverLonger
+    given first: Tuple<Bool, List<Int>> = [(false, []), (true, []), (true, [0]), (false, [99]), (true, [1, 0, 99]), (false, [3, 1, 1, 1, 0, 99])]
+    given store: List<Int> = [[], [0], [1]]
+    given either: Bool = [false, true]
+    because List.len(unread(fastPair(first, store, either))) <= readLimit(unread(first))
+    because readLimit(unread(first)) <= List.len(unread(first))
+    using [fastPair.restBound, readLimit.withinInput]
+    List.len(unread(fastPair(first, store, either))) <= List.len(unread(first)) holds
+
+verify fastPair law restStrict
+    given first: Tuple<Bool, List<Int>> = [(false, []), (true, []), (true, [0]), (false, [99]), (true, [1, 0, 99]), (false, [3, 1, 1, 1, 0, 99])]
+    given store: List<Int> = [[], [0], [1]]
+    given either: Bool = [false, true]
+    when List.len(unread(first)) > 0
+    because List.len(unread(fastPair(first, store, either))) <= readLimit(unread(first))
+    because readLimit(unread(first)) < List.len(unread(first))
+    using [fastPair.restBound, readLimit.beforeNonempty]
+    List.len(unread(fastPair(first, store, either))) < List.len(unread(first)) holds
+
 fn unlitAll(bits: List<Bool>) -> Int
     ? "How many entries are still false."
     match bits
@@ -771,6 +875,47 @@ verify rootsBelow law hasHead
     when rootsBelow(List.prepend(one, rest), table, ceiling)
     using []
     storedLevel(one, table) <= ceiling holds
+
+verify rootsBelow law consFromParts
+    given one: Int = [-1, 0, 1]
+    given rest: List<Int> = [[], [0], [1]]
+    given table: Vector<Int> = [Vector.fromList([]), Vector.fromList([2, 1])]
+    given ceiling: Int = [-1, 0, 1, 2]
+    when storedLevel(one, table) <= ceiling
+    when rootsBelow(rest, table, ceiling)
+    rootsBelow(List.prepend(one, rest), table, ceiling) holds
+
+verify topLevel law consMaximum
+    given one: Int = [-1, 0, 1]
+    given rest: List<Int> = [[], [0], [1]]
+    given table: Vector<Int> = [Vector.fromList([]), Vector.fromList([2, 1])]
+    topLevel(List.prepend(one, rest), table) => Int.max(storedLevel(one, table), topLevel(rest, table))
+
+verify topLevel law boundsCons
+    given one: Int = [-1, 0, 1]
+    given rest: List<Int> = [[], [0], [0, 1]]
+    given table: Vector<Int> = [Vector.fromList([]), Vector.fromList([2, 1])]
+    when rootsBelow(rest, table, topLevel(rest, table))
+    because topLevel(rest, table) >= 0
+    because storedLevel(one, table) >= 0
+    because rootsBelow(rest, table, Int.max(storedLevel(one, table), topLevel(rest, table)))
+    because storedLevel(one, table) <= topLevel(List.prepend(one, rest), table)
+    because rootsBelow(rest, table, topLevel(List.prepend(one, rest), table))
+    using [rootsBelow.maxRight, topLevel.nonnegative, storedLevel.nonnegative, rootsBelow.consFromParts, topLevel.consMaximum]
+    rootsBelow(List.prepend(one, rest), table, topLevel(List.prepend(one, rest), table)) holds
+
+verify topLevel law boundsRoots
+    given roots: List<Int> = [[], [0, 0, 1]]
+    given table: Vector<Int> = [Vector.fromList([2, 1])]
+    induction roots
+    using [topLevel.boundsCons]
+    rootsBelow(roots, table, topLevel(roots, table)) holds
+
+verify rootsBelow law restart
+    given all: List<Int> = [[], [0, 0, 1]]
+    given table: Vector<Int> = [Vector.fromList([2, 1])]
+    using [topLevel.boundsRoots]
+    rootsBelow(all, table, topLevel(all, table)) holds
 
 verify grow law ends
     when growState(todo, values, reached, all)
