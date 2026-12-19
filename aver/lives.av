@@ -726,6 +726,7 @@ fn ranked(lines: Vector<Word>) -> Bool
 verify ranked
     ranked(Vector.fromList([Word.Not(Word.Line(0))])) => false
     ranked(Vector.fromList([Word.Line(0)])) => true
+    ranked(Vector.fromList([Word.Line(99)])) => true
     ranked(Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)])) => true
 
 fn topLevel(roots: List<Int>, table: Vector<Int>) -> Int
@@ -2049,13 +2050,65 @@ verify settledSteps law maybeShiftedAgreement
     using [settledSteps.maybeAgreement]
     agreed(Word.Not(settle(word, two)), one, two) holds
 
+fn settledList(words: List<Word>, pasts: List<List<Int>>) -> List<Word>
+    ? "The structural list view of settling, used only to describe the accumulator's result."
+    match words
+        [] -> []
+        [first, ..rest] -> List.prepend(settle(first, pasts), settledList(rest, pasts))
+
+verify settledList
+    settledList([Word.Known(true), Word.Line(0)], []) => [Word.Known(true), Word.Line(0)]
+
+verify settledFrom law asList
+    given lines: List<Word> = [[], [Word.Known(true)]]
+    given pasts: List<List<Int>> = [[], [[0]]]
+    given done: List<Word> = [[], [Word.Known(false)]]
+    induction lines
+    using []
+    settledFrom(lines, pasts, done) => List.concat(List.reverse(done), settledList(lines, pasts))
+
+verify settleAll law asList
+    given lines: List<Word> = [[], [Word.Known(true)]]
+    given pasts: List<List<Int>> = [[], [[0]]]
+    using [settledFrom.asList]
+    settleAll(lines, pasts) => settledList(lines, pasts)
+
+verify settle law surelyPasts
+    given word: Word = [Word.Known(true)]
+    given one: List<List<Int>> = [[]]
+    given two: List<List<Int>> = [[]]
+    when Pasts.alike(one, two)
+    when settledSteps(Word.Surely(word), one, two)
+    when settle(word, one) == settle(word, two)
+    using [agreed.answers, settledSteps.surelyAgreement, settledSteps.surelyShiftedAgreement]
+    settle(Word.Surely(word), one) => settle(Word.Surely(word), two)
+
+verify settle law maybePasts
+    given word: Word = [Word.Known(true)]
+    given one: List<List<Int>> = [[]]
+    given two: List<List<Int>> = [[]]
+    when Pasts.alike(one, two)
+    when settledSteps(Word.Maybe(word), one, two)
+    when settle(word, one) == settle(word, two)
+    using [agreed.answers, settledSteps.maybeAgreement, settledSteps.maybeShiftedAgreement]
+    settle(Word.Maybe(word), one) => settle(Word.Maybe(word), two)
+
+verify settledSteps law fixParts
+    given root: Int = [0]
+    given lines: Vector<Word> = [Vector.fromList([])]
+    given asks: Bool = [false, true]
+    given one: List<List<Int>> = [[]]
+    given two: List<List<Int>> = [[]]
+    using []
+    settledSteps(Word.Fix(root, lines, asks), one, two) => stepsAll(List.fromVector(lines), one, two)
+
 verify settle law samePasts
     given word: Word = [Word.Is(0, 1), Word.Maybe(Word.Surely(Word.Is(0, 1)))]
     given one: List<List<Int>> = [[], [[1]], [[2], [1]]]
     given two: List<List<Int>> = [[[1], [2]], [[1]]]
     when Bool.and(Pasts.alike(one, two), settledSteps(word, one, two))
     induction word
-    using [settledSteps.notInside, settledSteps.andParts, settledSteps.orParts, settledSteps.surelyParts, settledSteps.maybeParts, agreed.answers]
+    using [settledSteps.notInside, settledSteps.andParts, settledSteps.orParts, settledSteps.surelyParts, settledSteps.maybeParts, agreed.answers, settledSteps.surelyChild, settledSteps.surelyAgreement, settledSteps.maybeChild, settledSteps.maybeAgreement, settledSteps.surelyShiftedAgreement, settledSteps.maybeShiftedAgreement, settledFrom.asList, settleAll.asList, settle.surelyPasts, settle.maybePasts, settledSteps.fixParts]
     settle(word, one) => settle(word, two)
 
 verify readings law mineOnTop
@@ -2315,10 +2368,8 @@ verify settledBy law theOther
     given one: List<List<Int>> = [[], [[1]], [[2], [1]]]
     given two: List<List<Int>> = [[[1], [2]], [[1]]]
     when Bool.and(Pasts.alike(one, two), settledSteps(word, one, two))
-    induction word
-    using []
+    using [settle.samePasts]
     settledBy(word, one, two) => settle(word, two)
-
 fn stepsAll(lines: List<Word>, one: List<List<Int>>, two: List<List<Int>>) -> Bool
     ? "The reason, in every line."
     match lines
@@ -2415,3 +2466,440 @@ verify run law showsLikeHistory
     when prepared(program)
     using [run.isReplay, answers.asTheHistory, allowed.asTheHistory]
     shows(program, run(program, attempts)) => tells(program, attempts)
+
+
+fn wordLookup(words: List<Word>, index: Int) -> Option<Word>
+    ? "The optional word at a list position, for reasoning about a vector's list view."
+    match words
+        [] -> Option.None
+        [first, ..rest] -> match index == 0
+            true -> Option.Some(first)
+            false -> wordLookup(rest, index - 1)
+
+verify wordLookup
+    wordLookup([Word.Line(0)], -1) => Option.None
+    wordLookup([Word.Line(0)], 0) => Option.Some(Word.Line(0))
+
+verify wordLookup law indexed
+    given words: List<Word> = [[], [Word.Line(0)]]
+    given index: Int = [-1, 0, 1]
+    induction words
+    using []
+    wordLookup(words, index) => Vector.get(Vector.fromList(words), index)
+
+verify allWithin law membershipStep
+    given head: Int = [0]
+    given tail: List<Int> = [[], [1]]
+    given one: Int = [0, 1]
+    using []
+    List.contains(List.prepend(head, tail), one) => Bool.or(head == one, List.contains(tail, one))
+
+verify rootsBelow law appended
+    given roots: List<Int> = [[], [0]]
+    given more: List<Int> = [[], [1]]
+    given table: Vector<Int> = [Vector.fromList([2, 1])]
+    given ceiling: Int = [0, 2]
+    induction roots
+    using []
+    rootsBelow(List.concat(roots, more), table, ceiling) => Bool.and(rootsBelow(roots, table, ceiling), rootsBelow(more, table, ceiling))
+
+verify rootsBelow law raised
+    given roots: List<Int> = [[], [0]]
+    given table: Vector<Int> = [Vector.fromList([2, 1])]
+    given low: Int = [0, 2]
+    given high: Int = [2, 3]
+    when rootsBelow(roots, table, low)
+    when low <= high
+    induction roots
+    using []
+    rootsBelow(roots, table, high) holds
+
+verify rootsBelow law maxLeft
+    given roots: List<Int> = [[], [0]]
+    given table: Vector<Int> = [Vector.fromList([2])]
+    given low: Int = [0, 2]
+    given high: Int = [1, 3]
+    when rootsBelow(roots, table, low)
+    because low <= Int.max(low, high)
+    using [rootsBelow.raised]
+    rootsBelow(roots, table, Int.max(low, high)) holds
+
+verify rootsBelow law maxRight
+    given roots: List<Int> = [[], [0]]
+    given table: Vector<Int> = [Vector.fromList([2])]
+    given low: Int = [0, 2]
+    given high: Int = [1, 3]
+    when rootsBelow(roots, table, low)
+    because low <= Int.max(high, low)
+    using [rootsBelow.raised]
+    rootsBelow(roots, table, Int.max(high, low)) holds
+
+verify topLevel law belowCeiling
+    given roots: List<Int> = [[], [0, 0, 1]]
+    given table: Vector<Int> = [Vector.fromList([2, 1])]
+    given ceiling: Int = [0, 2]
+    when rootsBelow(roots, table, ceiling)
+    when ceiling >= 0
+    induction roots
+    using [rootsBelow.hasHead, rootsBelow.takesTail, storedLevel.nonnegative, topLevel.nonnegative]
+    topLevel(roots, table) <= ceiling holds
+
+verify topLevel law appended
+    given roots: List<Int> = [[], [0]]
+    given more: List<Int> = [[], [1]]
+    given table: Vector<Int> = [Vector.fromList([2, 1])]
+    induction roots
+    using [topLevel.nonnegative]
+    topLevel(List.concat(roots, more), table) => Int.max(topLevel(roots, table), topLevel(more, table))
+
+verify newLines law belowCeiling
+    given looked: List<Int> = [[], [0, 0, 1]]
+    given reached: Vector<Bool> = [Vector.fromList([false, true])]
+    given done: List<Int> = [[], [0]]
+    given table: Vector<Int> = [Vector.fromList([2, 1])]
+    given ceiling: Int = [0, 2]
+    when rootsBelow(looked, table, ceiling)
+    when rootsBelow(done, table, ceiling)
+    induction looked
+    using []
+    rootsBelow(newLines(looked, reached, done), table, ceiling) holds
+
+verify topLevel law freshDoesNotRaise
+    given all: List<Int> = [[], [0]]
+    given fresh: List<Int> = [[], [1]]
+    given table: Vector<Int> = [Vector.fromList([2, 1])]
+    when rootsBelow(fresh, table, topLevel(all, table))
+    because topLevel(all, table) >= 0
+    because topLevel(fresh, table) <= topLevel(all, table)
+    using [topLevel.appended, topLevel.belowCeiling, topLevel.nonnegative]
+    topLevel(List.concat(all, fresh), table) => topLevel(all, table)
+
+verify rootsBelow law joinedFresh
+    given todo: List<Int> = [[], [0]]
+    given fresh: List<Int> = [[], [1]]
+    given all: List<Int> = [[], [0, 0]]
+    given table: Vector<Int> = [Vector.fromList([2, 1])]
+    when rootsBelow(todo, table, topLevel(all, table))
+    when rootsBelow(fresh, table, topLevel(all, table))
+    using [rootsBelow.appended, topLevel.freshDoesNotRaise]
+    rootsBelow(List.concat(todo, fresh), table, topLevel(List.concat(all, fresh), table)) holds
+
+verify closedLevel law coversOpen
+    given word: Word = [Word.Line(0), Word.Not(Word.Line(0))]
+    given table: Vector<Int> = [Vector.fromList([2])]
+    induction word
+    using []
+    openLevel(word, table) <= closedLevel(word, table) holds
+
+verify wordMass law nestedLines
+    given root: Int = [0]
+    given lines: Vector<Word> = [Vector.fromList([Word.Known(true)])]
+    given asks: Bool = [false, true]
+    using []
+    wordsMass(List.fromVector(lines)) + 1 < wordMass(Word.Fix(root, lines, asks)) holds
+
+verify openLevel law andLeft
+    given one: Word = [Word.Line(0)]
+    given two: Word = [Word.Known(true)]
+    given table: Vector<Int> = [Vector.fromList([2])]
+    using []
+    openLevel(one, table) <= openLevel(Word.And(one, two), table) holds
+
+verify openLevel law andRight
+    given one: Word = [Word.Line(0)]
+    given two: Word = [Word.Known(true)]
+    given table: Vector<Int> = [Vector.fromList([2])]
+    using []
+    openLevel(two, table) <= openLevel(Word.And(one, two), table) holds
+
+verify openLevel law orLeft
+    given one: Word = [Word.Line(0)]
+    given two: Word = [Word.Known(true)]
+    given table: Vector<Int> = [Vector.fromList([2])]
+    using []
+    openLevel(one, table) <= openLevel(Word.Or(one, two), table) holds
+
+verify openLevel law orRight
+    given one: Word = [Word.Line(0)]
+    given two: Word = [Word.Known(true)]
+    given table: Vector<Int> = [Vector.fromList([2])]
+    using []
+    openLevel(two, table) <= openLevel(Word.Or(one, two), table) holds
+
+verify closedLevel law andLeft
+    given one: Word = [Word.Line(0)]
+    given two: Word = [Word.Known(true)]
+    given table: Vector<Int> = [Vector.fromList([2])]
+    using []
+    closedLevel(one, table) <= closedLevel(Word.And(one, two), table) holds
+
+verify closedLevel law andRight
+    given one: Word = [Word.Line(0)]
+    given two: Word = [Word.Known(true)]
+    given table: Vector<Int> = [Vector.fromList([2])]
+    using []
+    closedLevel(two, table) <= closedLevel(Word.And(one, two), table) holds
+
+verify closedLevel law orLeft
+    given one: Word = [Word.Line(0)]
+    given two: Word = [Word.Known(true)]
+    given table: Vector<Int> = [Vector.fromList([2])]
+    using []
+    closedLevel(one, table) <= closedLevel(Word.Or(one, two), table) holds
+
+verify closedLevel law orRight
+    given one: Word = [Word.Line(0)]
+    given two: Word = [Word.Known(true)]
+    given table: Vector<Int> = [Vector.fromList([2])]
+    using []
+    closedLevel(two, table) <= closedLevel(Word.Or(one, two), table) holds
+
+verify openLevel law notSealed
+    given word: Word = [Word.Line(0)]
+    given table: Vector<Int> = [Vector.fromList([2])]
+    using []
+    openLevel(Word.Not(word), table) => closedLevel(word, table)
+
+verify wordMass law notChild
+    given word: Word = [Word.Line(0)]
+    using []
+    wordMass(word) < wordMass(Word.Not(word)) holds
+
+verify openLevel law surelySealed
+    given word: Word = [Word.Line(0)]
+    given table: Vector<Int> = [Vector.fromList([2])]
+    using []
+    openLevel(Word.Surely(word), table) => closedLevel(word, table)
+
+verify wordMass law surelyChild
+    given word: Word = [Word.Line(0)]
+    using []
+    wordMass(word) < wordMass(Word.Surely(word)) holds
+
+verify openLevel law maybeSealed
+    given word: Word = [Word.Line(0)]
+    given table: Vector<Int> = [Vector.fromList([2])]
+    using []
+    openLevel(Word.Maybe(word), table) => closedLevel(word, table)
+
+verify wordMass law maybeChild
+    given word: Word = [Word.Line(0)]
+    using []
+    wordMass(word) < wordMass(Word.Maybe(word)) holds
+
+verify wordMass law andLeft
+    given one: Word = [Word.Line(0)]
+    given two: Word = [Word.Known(true)]
+    using [wordMass.positive]
+    wordMass(one) < wordMass(Word.And(one, two)) holds
+
+verify wordMass law andRight
+    given one: Word = [Word.Line(0)]
+    given two: Word = [Word.Known(true)]
+    using [wordMass.positive]
+    wordMass(two) < wordMass(Word.And(one, two)) holds
+
+verify wordMass law orLeft
+    given one: Word = [Word.Line(0)]
+    given two: Word = [Word.Known(true)]
+    using [wordMass.positive]
+    wordMass(one) < wordMass(Word.Or(one, two)) holds
+
+verify wordMass law orRight
+    given one: Word = [Word.Line(0)]
+    given two: Word = [Word.Known(true)]
+    using [wordMass.positive]
+    wordMass(two) < wordMass(Word.Or(one, two)) holds
+
+verify closedLevel law lineDrops
+    given one: Int = [-1, 0, 3]
+    given table: Vector<Int> = [Vector.fromList([]), Vector.fromList([2])]
+    using []
+    storedLevel(one, table) < closedLevel(Word.Line(one), table) holds
+
+verify openLevel law lineKeeps
+    given one: Int = [-1, 0, 3]
+    given table: Vector<Int> = [Vector.fromList([]), Vector.fromList([2])]
+    using []
+    openLevel(Word.Line(one), table) => storedLevel(one, table)
+
+verify allWithin law appended
+    given items: List<Int> = [[], [0, 1]]
+    given more: List<Int> = [[], [0, 1]]
+    given size: Int = [0, 2]
+    induction items
+    using []
+    allWithin(List.concat(items, more), size) => Bool.and(allWithin(items, size), allWithin(more, size))
+
+verify allWithin law lineReference
+    given one: Int = [-1, 0, 2]
+    given size: Int = [0, 2]
+    when allWithin(lineRefs(Word.Line(one)), size)
+    using []
+    within(one, size) holds
+
+verify closedLevel law notChild
+    given word: Word = [Word.Line(0)]
+    given table: Vector<Int> = [Vector.fromList([2])]
+    using []
+    closedLevel(Word.Not(word), table) => closedLevel(word, table)
+
+verify allWithin law notReferences
+    given word: Word = [Word.Line(0)]
+    given size: Int = [0, 2]
+    using []
+    allWithin(lineRefs(Word.Not(word)), size) => allWithin(lineRefs(word), size)
+
+verify closedLevel law surelyChild
+    given word: Word = [Word.Line(0)]
+    given table: Vector<Int> = [Vector.fromList([2])]
+    using []
+    closedLevel(Word.Surely(word), table) => closedLevel(word, table)
+
+verify allWithin law surelyReferences
+    given word: Word = [Word.Line(0)]
+    given size: Int = [0, 2]
+    using []
+    allWithin(lineRefs(Word.Surely(word)), size) => allWithin(lineRefs(word), size)
+
+verify closedLevel law maybeChild
+    given word: Word = [Word.Line(0)]
+    given table: Vector<Int> = [Vector.fromList([2])]
+    using []
+    closedLevel(Word.Maybe(word), table) => closedLevel(word, table)
+
+verify allWithin law maybeReferences
+    given word: Word = [Word.Line(0)]
+    given size: Int = [0, 2]
+    using []
+    allWithin(lineRefs(Word.Maybe(word)), size) => allWithin(lineRefs(word), size)
+
+verify allWithin law andReferences
+    given one: Word = [Word.Line(0)]
+    given two: Word = [Word.Line(1)]
+    given size: Int = [0, 2]
+    using [allWithin.appended]
+    allWithin(lineRefs(Word.And(one, two)), size) => Bool.and(allWithin(lineRefs(one), size), allWithin(lineRefs(two), size))
+
+verify allWithin law orReferences
+    given one: Word = [Word.Line(0)]
+    given two: Word = [Word.Line(1)]
+    given size: Int = [0, 2]
+    using [allWithin.appended]
+    allWithin(lineRefs(Word.Or(one, two)), size) => Bool.and(allWithin(lineRefs(one), size), allWithin(lineRefs(two), size))
+
+verify foundedWords law appended
+    given words: List<Word> = [[], [Word.Line(0)]]
+    given more: List<Word> = [[], [Word.Known(true)]]
+    induction words
+    using []
+    foundedWords(List.concat(words, more)) => Bool.and(foundedWords(words), foundedWords(more))
+
+verify foundedWords law reversed
+    given words: List<Word> = [[], [Word.Line(0)]]
+    induction words
+    using [foundedWords.appended]
+    foundedWords(List.reverse(words)) => foundedWords(words)
+
+fn settlingFounded(words: List<Word>, pasts: List<List<Int>>) -> Bool
+    ? "The pointwise premise needed by the settling accumulator: every produced word is founded."
+    match words
+        [] -> true
+        [first, ..rest] -> Bool.and(foundedWord(settle(first, pasts)), settlingFounded(rest, pasts))
+
+verify settlingFounded
+    settlingFounded([], []) => true
+    settlingFounded([Word.Not(Word.Not(Word.Known(true))), Word.Fix(0, Vector.fromList([Word.Line(0)]), true)], [[0]]) => true
+    settlingFounded([Word.Not(Word.Fix(0, Vector.fromList([Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]), true))], [[0]]) => true
+
+verify settledFrom law foundedAccumulator
+    given lines: List<Word> = [[], [Word.Known(true)]]
+    given pasts: List<List<Int>> = [[], [[0]]]
+    given done: List<Word> = [[], [Word.Line(0)]]
+    when settlingFounded(lines, pasts)
+    when foundedWords(done)
+    induction lines
+    using [foundedWords.reversed]
+    foundedWords(settledFrom(lines, pasts, done)) holds
+
+verify settleAll law foundedFromPointwise
+    given lines: List<Word> = [[], [Word.Known(true)]]
+    given pasts: List<List<Int>> = [[], [[0]]]
+    when settlingFounded(lines, pasts)
+    because foundedWords([])
+    using [settledFrom.foundedAccumulator]
+    foundedWords(settleAll(lines, pasts)) holds
+
+verify fastValue law readAnswer
+    given code: List<Int> = [[1, 0], [1, 1]]
+    given store: List<Int> = [[]]
+    given answer: Bool = [false, true]
+    given rest: List<Int> = [[], [3]]
+    when fastRead(code, store) == (answer, rest)
+    using []
+    fastValue(code, store) => answer
+
+verify fastUnary law length
+    given tag: Int = [2]
+    given inner: List<Int> = [[], [1, 0]]
+    when inner != []
+    using []
+    List.len(fastUnary(tag, inner)) => List.len(inner) + 1
+
+verify fastBinary law length
+    given tag: Int = [3, 4]
+    given one: List<Int> = [[], [1, 0]]
+    given two: List<Int> = [[], [1, 1]]
+    when one != []
+    when two != []
+    using []
+    List.len(fastBinary(tag, one, two)) => List.len(one) + List.len(two) + 1
+
+verify fastWord law notCode
+    given word: Word = [Word.Known(true)]
+    when fastWord(word) != []
+    using []
+    fastWord(Word.Not(word)) => List.prepend(2, fastWord(word))
+
+verify fastWord law andCode
+    given one: Word = [Word.Known(true)]
+    given two: Word = [Word.Known(false)]
+    when fastWord(one) != []
+    when fastWord(two) != []
+    using []
+    fastWord(Word.And(one, two)) => List.prepend(3, List.concat(fastWord(one), fastWord(two)))
+
+verify fastWord law orCode
+    given one: Word = [Word.Known(true)]
+    given two: Word = [Word.Known(false)]
+    when fastWord(one) != []
+    when fastWord(two) != []
+    using []
+    fastWord(Word.Or(one, two)) => List.prepend(4, List.concat(fastWord(one), fastWord(two)))
+
+verify fastWord law surelyCode
+    given word: Word = [Word.Known(true)]
+    using []
+    fastWord(Word.Surely(word)) => fastWord(word)
+
+verify fastWord law maybeCode
+    given word: Word = [Word.Known(true)]
+    using []
+    fastWord(Word.Maybe(word)) => fastWord(word)
+
+verify allows law readAnswer
+    given program: Program = [Program.update(switch(), actCodes = Vector.fromList([[1, 1]]))]
+    given world: World = [World(common = [[0]], lives = [])]
+    given event: Int = [0]
+    given done: Act = [act(switch().acts, 0)]
+    given code: List<Int> = [[1, 1]]
+    given store: List<Int> = [[0]]
+    given answer: Bool = [true]
+    given rest: List<Int> = [[]]
+    when Vector.get(program.actCodes, event) == Option.Some(code)
+    when code != []
+    when world.common == [store]
+    when fastRead(code, store) == (answer, rest)
+    because fastValue(code, store) == answer
+    using [fastValue.readAnswer]
+    allows(program, world, event, done) => answer
