@@ -2,7 +2,7 @@ module Lives
     intent =
         "Runs a whole Pomny program of yes/no words and last values, together or apart."
         "Someone who was apart sees the shared past and their own events. A meeting keeps every order that was pasts."
-    exposes [founded, foundedWord, foundedActs, foundedQuestions, prepared, fits, plain, compiledTables, fastWord, questionCodes, actCodes, sharedFixLines, questionRoots, fix, Word, Who, Act, Question, Program, World, events, begin, step, stepAllowed, shows, may, run, tells, always, at, flat, every, settle, surely, empty, nobody, lifeOf, number, act, anew, put, lived, life, told, meet, ending, stories, readings, possible, happened, admitted, answered, permitted, numbers, showsMade, eventsMade]
+    exposes [founded, foundedWord, foundedActs, foundedQuestions, prepared, fits, plain, compiledTables, fastWord, questionCodes, actCodes, sharedFixLines, questionRoots, fix, Word, Who, Act, Question, Program, World, events, begin, step, stepAllowed, shows, may, run, tells, always, at, flat, every, settle, settleAll, settledList, surely, empty, nobody, lifeOf, number, act, anew, put, lived, life, told, meet, ending, stories, readings, possible, happened, admitted, answered, permitted, numbers, showsMade, eventsMade]
     depends [Forget, Apart, Empty, Pasts, Joins, Crowd]
     effects []
 
@@ -1500,7 +1500,7 @@ verify allows law plain
     given world: World = [begin(switch()), World(common = [[0], [1]], lives = []), World(common = [[1]], lives = [[]])]
     given event: Int = [-1, 0, 1, 2]
     when Bool.and(prepared(program), fits(program, world))
-    using [fastWord.oneTruth]
+    using [allows.asRow, rowChoice.correct, prepared.rowValue, view.rowView]
     allows(program, world, event, act(program.acts, event)) => surely(act(program.acts, event).needs, view(world, act(program.acts, event).who))
 
 fn may(program: Program, world: World, event: Int) -> Bool
@@ -1687,7 +1687,7 @@ verify indexedAllowed law plain
     given program: Program = [switch(), compiledTables(switch()), Program.update(switch(), questionCodes = Vector.fromList([[1, 0]]))]
     given world: World = [begin(switch()), World(common = [[0], [1]], lives = []), World(common = [[1]], lives = [[]])]
     when Bool.and(prepared(program), fits(program, world))
-    using [fastWord.oneTruth]
+    using [indexedAllowed.compiledWorld]
     indexedAllowed(program, world) => allowedMade(program.acts, world, [])
 
 fn compiledAllowed(acts: List<Act>, codes: Vector<List<Int>>, position: Int, store: List<Int>, world: World, done: List<Bool>) -> List<Bool>
@@ -2108,7 +2108,7 @@ verify settle law samePasts
     given two: List<List<Int>> = [[[1], [2]], [[1]]]
     when Bool.and(Pasts.alike(one, two), settledSteps(word, one, two))
     induction word
-    using [settledSteps.notInside, settledSteps.andParts, settledSteps.orParts, settledSteps.surelyParts, settledSteps.maybeParts, agreed.answers, settledSteps.surelyChild, settledSteps.surelyAgreement, settledSteps.maybeChild, settledSteps.maybeAgreement, settledSteps.surelyShiftedAgreement, settledSteps.maybeShiftedAgreement, settledFrom.asList, settleAll.asList, settle.surelyPasts, settle.maybePasts, settledSteps.fixParts]
+    using [settledSteps.notInside, settledSteps.andParts, settledSteps.orParts, settledSteps.surelyParts, settledSteps.maybeParts, agreed.answers, settledSteps.surelyChild, settledSteps.surelyAgreement, settledSteps.maybeChild, settledSteps.maybeAgreement, settledSteps.surelyShiftedAgreement, settledSteps.maybeShiftedAgreement, settledFrom.asList, settleAll.asList, settle.surelyPasts, settle.maybePasts, settledSteps.fixParts, stepsAll.asAnd, stepsAll.headStep, stepsAll.tailSteps]
     settle(word, one) => settle(word, two)
 
 verify readings law mineOnTop
@@ -3404,3 +3404,308 @@ verify settledList law pointwiseBool
     induction words
     using [settledList.pointwiseEqual]
     settledList(words, one) == settledList(words, two) holds
+
+verify fastValue law ofWord
+    given word: Word = [Word.Known(true), Word.Is(0, 1)]
+    given store: List<Int> = [[], [0], [1]]
+    when fastWord(word) != []
+    because fastRead(List.concat(fastWord(word), []), store) == (surely(word, [store]), [])
+    because fastRead(fastWord(word), store) == (surely(word, [store]), [])
+    using [fastWord.oneTruth, codeOnto.concatEmpty, fastValue.readAnswer]
+    fastValue(fastWord(word), store) => surely(word, [store])
+
+verify allows law asRow
+    given program: Program = [switch(), compiledTables(switch())]
+    given world: World = [begin(switch())]
+    given event: Int = [-1, 0, 1]
+    given done: Act = [Act(who = Who.Together, needs = Word.Known(true), writes = [])]
+    using [rowChoice.emptyCode, rowChoice.asDecision]
+    allows(program, world, event, done) => rowChoice(done.needs, Option.withDefault(Vector.get(program.actCodes, event), []), world.common, view(world, done.who))
+
+verify view law rowView
+    given program: Program = [switch(), compiledTables(switch())]
+    given world: World = [begin(switch())]
+    given event: Int = [-1, 0, 1]
+    given who: Who = [Who.Together, Who.Person(0)]
+    when prepared(program)
+    when fits(program, world)
+    because Bool.or(Option.withDefault(Vector.get(program.actCodes, event), []) == [], world.lives == [])
+    using [fits.rowLives, view.emptyLives]
+    Bool.or(Option.withDefault(Vector.get(program.actCodes, event), []) == [], view(world, who) == world.common) holds
+
+fn rowSources(acts: List<Act>, codes: Vector<List<Int>>, position: Int) -> Bool
+    ? "The remaining acts align with the full code vector at the advancing position; each row is empty or the source word's code."
+    match acts
+        [] -> true
+        [first, ..rest] -> Bool.and(Bool.or(Option.withDefault(Vector.get(codes, position), []) == [], Option.withDefault(Vector.get(codes, position), []) == fastWord(first.needs)), rowSources(rest, codes, position + 1))
+
+verify rowSources
+    rowSources(switch().acts, Vector.fromList([]), 0) => true
+    rowSources([Act(who = Who.Together, needs = Word.Known(true), writes = [])], Vector.fromList([[1, 1]]), 0) => true
+
+verify rowSources law emptyTable
+    given acts: List<Act> = [[], switch().acts]
+    given position: Int = [-1, 0, 1]
+    induction acts
+    using []
+    rowSources(acts, Vector.fromList([]), position) holds
+
+verify rowSources law afterHead
+    given acts: List<Act> = [[], switch().acts]
+    given first: List<Int> = [[], [1, 1]]
+    given rest: List<List<Int>> = [[], [[1, 1]]]
+    given position: Int = [1, 2]
+    when position > 0
+    induction acts
+    using []
+    rowSources(acts, Vector.fromList(List.prepend(first, rest)), position) => rowSources(acts, Vector.fromList(rest), position - 1)
+
+verify rowSources law encoded
+    given acts: List<Act> = [[], switch().acts]
+    induction acts
+    using [rowSources.afterHead]
+    rowSources(acts, Vector.fromList(actCodeList(acts)), 0) holds
+
+verify rowSources law compiled
+    given people: Int = [0, 1]
+    given acts: List<Act> = [[], switch().acts]
+    using [actCodes.sourceRows, rowSources.afterNonempty, rowSources.encoded, rowSources.emptyTable]
+    rowSources(acts, Vector.fromList(actCodes(people, acts)), 0) holds
+
+verify rowSources law preparedTable
+    given program: Program = [switch(), compiledTables(switch())]
+    when prepared(program)
+    when Vector.len(program.actCodes) > 0
+    using [prepared.actCodesSource, rowSources.compiled]
+    rowSources(program.acts, program.actCodes, 0) holds
+
+verify rowSources law headSource
+    given first: Act = [Act(who = Who.Together, needs = Word.Known(true), writes = [])]
+    given rest: List<Act> = [[]]
+    given codes: Vector<List<Int>> = [Vector.fromList([])]
+    given position: Int = [0, 1]
+    when rowSources(List.prepend(first, rest), codes, position)
+    using []
+    Bool.or(Option.withDefault(Vector.get(codes, position), []) == [], Option.withDefault(Vector.get(codes, position), []) == fastWord(first.needs)) holds
+
+verify rowSources law tailSources
+    given first: Act = [Act(who = Who.Together, needs = Word.Known(true), writes = [])]
+    given rest: List<Act> = [[]]
+    given codes: Vector<List<Int>> = [Vector.fromList([])]
+    given position: Int = [0, 1]
+    when rowSources(List.prepend(first, rest), codes, position)
+    using []
+    rowSources(rest, codes, position + 1) holds
+
+verify compiledAllowed law fromSources
+    given acts: List<Act> = [[], switch().acts]
+    given codes: Vector<List<Int>> = [Vector.fromList([])]
+    given position: Int = [0, 1]
+    given store: List<Int> = [[], [0], [1]]
+    given world: World = [World(common = [[]], lives = [])]
+    given done: List<Bool> = [[], [false, true]]
+    when rowSources(acts, codes, position)
+    when world.common == [store]
+    when world.lives == []
+    because rowAnswers(acts, codes, position, store, world)
+    using [rowAnswers.fromSources, compiledAllowed.fromAnswers]
+    compiledAllowed(acts, codes, position, store, world, done) => allowedMade(acts, world, done)
+
+verify indexedAllowed law preparedLives
+    given program: Program = [switch(), compiledTables(switch())]
+    given world: World = [begin(switch())]
+    when prepared(program)
+    when fits(program, world)
+    when Vector.len(program.actCodes) > 0
+    because program.people == 0
+    using [prepared.actCodesNobody, fits.noLives]
+    world.lives => []
+
+verify rowSources law afterNonempty
+    given acts: List<Act> = [[], switch().acts]
+    given rows: List<List<Int>> = [[], [[1, 1]]]
+    when rowSources(acts, Vector.fromList(rows), 0)
+    using [rowSources.emptyTable]
+    rowSources(acts, Vector.fromList(nonemptyRows(rows)), 0) holds
+
+verify actCodes law sourceRows
+    given people: Int = [0]
+    given acts: List<Act> = [[], switch().acts]
+    when people == 0
+    using [actCodeRows.asList]
+    actCodes(people, acts) => nonemptyRows(actCodeList(acts))
+
+fn rowChoice(word: Word, code: List<Int>, common: List<List<Int>>, mine: List<List<Int>>) -> Bool
+    ? "The row decision in code-first order, with the supplied fallback view."
+    match code
+        [] -> surely(word, mine)
+        _ -> match common
+            [store] -> fastValue(code, store)
+            _ -> surely(word, mine)
+
+verify rowChoice
+    rowChoice(Word.Known(true), [], [], []) => true
+    rowChoice(Word.Known(true), [1, 1], [[]], [[]]) => true
+
+verify rowChoice law emptyCode
+    given word: Word = [Word.Known(true)]
+    given common: List<List<Int>> = [[], [[0]], [[0], [1]]]
+    given mine: List<List<Int>> = [[], [[0]], [[0], [1]]]
+    using []
+    rowChoice(word, [], common, mine) => surely(word, mine)
+
+verify rowChoice law correct
+    given word: Word = [Word.Known(true), Word.Is(0, 1)]
+    given code: List<Int> = [[], [1, 1], [0, 0, 1]]
+    given common: List<List<Int>> = [[], [[0]], [[0], [1]]]
+    given mine: List<List<Int>> = [[], [[0]], [[0], [1]]]
+    when Bool.or(code == [], code == fastWord(word))
+    when Bool.or(code == [], mine == common)
+    induction common
+    using [rowChoice.singleSource, rowChoice.emptyCode]
+    rowChoice(word, code, common, mine) => surely(word, mine)
+
+fn rowAnswers(acts: List<Act>, codes: Vector<List<Int>>, position: Int, store: List<Int>, world: World) -> Bool
+    ? "Each remaining nonempty row answers like its act's fitted view, at the same advancing table position."
+    match acts
+        [] -> true
+        [first, ..rest] -> Bool.and(Bool.or(Option.withDefault(Vector.get(codes, position), []) == [], fastValue(Option.withDefault(Vector.get(codes, position), []), store) == surely(first.needs, view(world, first.who))), rowAnswers(rest, codes, position + 1, store, world))
+
+verify rowAnswers
+    rowAnswers(switch().acts, Vector.fromList([]), 0, [], begin(switch())) => true
+
+verify rowAnswers law headAnswer
+    given first: Act = [Act(who = Who.Together, needs = Word.Known(true), writes = [])]
+    given rest: List<Act> = [[]]
+    given codes: Vector<List<Int>> = [Vector.fromList([])]
+    given position: Int = [0, 1]
+    given store: List<Int> = [[]]
+    given world: World = [begin(switch())]
+    when rowAnswers(List.prepend(first, rest), codes, position, store, world)
+    using []
+    Bool.or(Option.withDefault(Vector.get(codes, position), []) == [], fastValue(Option.withDefault(Vector.get(codes, position), []), store) == surely(first.needs, view(world, first.who))) holds
+
+verify rowAnswers law tailAnswers
+    given first: Act = [Act(who = Who.Together, needs = Word.Known(true), writes = [])]
+    given rest: List<Act> = [[]]
+    given codes: Vector<List<Int>> = [Vector.fromList([])]
+    given position: Int = [0, 1]
+    given store: List<Int> = [[]]
+    given world: World = [begin(switch())]
+    when rowAnswers(List.prepend(first, rest), codes, position, store, world)
+    using []
+    rowAnswers(rest, codes, position + 1, store, world) holds
+
+verify compiledAllowed law fromAnswers
+    given acts: List<Act> = [[], switch().acts]
+    given codes: Vector<List<Int>> = [Vector.fromList([])]
+    given position: Int = [0, 1]
+    given store: List<Int> = [[]]
+    given world: World = [begin(switch())]
+    given done: List<Bool> = [[], [true, false]]
+    when rowAnswers(acts, codes, position, store, world)
+    induction acts
+    using [rowAnswers.headAnswer, rowAnswers.tailAnswers]
+    compiledAllowed(acts, codes, position, store, world, done) => allowedMade(acts, world, done)
+
+verify rowSources law headValue
+    given first: Act = [Act(who = Who.Together, needs = Word.Known(true), writes = [])]
+    given rest: List<Act> = [[]]
+    given codes: Vector<List<Int>> = [Vector.fromList([])]
+    given position: Int = [0, 1]
+    given store: List<Int> = [[]]
+    when rowSources(List.prepend(first, rest), codes, position)
+    when Bool.not(Option.withDefault(Vector.get(codes, position), []) == [])
+    because Option.withDefault(Vector.get(codes, position), []) == fastWord(first.needs)
+    because fastWord(first.needs) != []
+    because fastValue(fastWord(first.needs), store) == surely(first.needs, [store])
+    using [rowSources.headSource, fastValue.ofWord]
+    fastValue(Option.withDefault(Vector.get(codes, position), []), store) => surely(first.needs, [store])
+
+verify rowAnswers law fromSources
+    given acts: List<Act> = [[], switch().acts]
+    given codes: Vector<List<Int>> = [Vector.fromList([])]
+    given position: Int = [0, 1]
+    given store: List<Int> = [[]]
+    given world: World = [World(common = [[]], lives = [])]
+    when rowSources(acts, codes, position)
+    when world.common == [store]
+    when world.lives == []
+    induction acts
+    using [rowSources.headSource, rowSources.tailSources, fastValue.sourceRow, view.emptyLives]
+    rowAnswers(acts, codes, position, store, world) holds
+
+verify fastValue law sourceRow
+    given word: Word = [Word.Known(true), Word.Is(0, 1)]
+    given code: List<Int> = [[], [1, 1]]
+    given store: List<Int> = [[]]
+    when Bool.or(code == [], code == fastWord(word))
+    because rowDecodes(word, code, store)
+    using [rowDecodes.source]
+    Bool.or(code == [], fastValue(code, store) == surely(word, [store])) holds
+
+verify fastValue law sourceEquality
+    given word: Word = [Word.Known(true), Word.Is(0, 1)]
+    given code: List<Int> = [[1, 1]]
+    given store: List<Int> = [[]]
+    when Bool.not(code == [])
+    when code == fastWord(word)
+    because fastWord(word) != []
+    because fastValue(fastWord(word), store) == surely(word, [store])
+    using [fastValue.ofWord]
+    fastValue(code, store) == surely(word, [store]) holds
+
+verify rowChoice law asDecision
+    given word: Word = [Word.Known(true)]
+    given code: List<Int> = [[], [1, 1]]
+    given common: List<List<Int>> = [[], [[0]], [[0], [1]]]
+    given mine: List<List<Int>> = [[], [[0]], [[0], [1]]]
+    using []
+    rowChoice(word, code, common, mine) => match code
+        [] -> surely(word, mine)
+        _ -> match common
+            [store] -> fastValue(code, store)
+            _ -> surely(word, mine)
+
+fn rowDecodes(word: Word, code: List<Int>, store: List<Int>) -> Bool
+    ? "A nonempty row is the source word's code and agrees with its answer; an empty row uses the fallback."
+    match code == []
+        true -> true
+        false -> match code == fastWord(word)
+            false -> false
+            true -> fastValue(code, store) == surely(word, [store])
+
+verify rowDecodes
+    rowDecodes(Word.Known(true), [], []) => true
+    rowDecodes(Word.Known(true), [1, 1], []) => true
+
+verify rowDecodes law source
+    given word: Word = [Word.Known(true), Word.Is(0, 1)]
+    given code: List<Int> = [[], [1, 1]]
+    given store: List<Int> = [[]]
+    when Bool.or(code == [], code == fastWord(word))
+    using [fastValue.sourceEquality]
+    rowDecodes(word, code, store) holds
+
+verify rowChoice law singleSource
+    given word: Word = [Word.Known(true), Word.Is(0, 1)]
+    given code: List<Int> = [[], [1, 1]]
+    given store: List<Int> = [[]]
+    given mine: List<List<Int>> = [[], [[]]]
+    when Bool.or(code == [], code == fastWord(word))
+    when Bool.or(code == [], mine == [store])
+    because rowDecodes(word, code, store)
+    using [rowDecodes.source]
+    rowChoice(word, code, [store], mine) => surely(word, mine)
+
+verify indexedAllowed law compiledWorld
+    given program: Program = [compiledTables(switch())]
+    given world: World = [begin(switch())]
+    when prepared(program)
+    when fits(program, world)
+    when Vector.len(program.actCodes) > 0
+    because rowSources(program.acts, program.actCodes, 0)
+    because program.people == 0
+    because world.lives == []
+    using [rowSources.preparedTable, prepared.actCodesNobody, fits.noLives, compiledAllowed.fromSources]
+    indexedAllowed(program, world) => allowedMade(program.acts, world, [])
