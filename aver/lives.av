@@ -2,7 +2,7 @@ module Lives
     intent =
         "Runs a whole Pomny program of yes/no words and last values, together or apart."
         "Someone who was apart sees the shared past and their own events. A meeting keeps every order that was pasts."
-    exposes [founded, foundedWord, foundedActs, foundedQuestions, prepared, fits, plain, compiledTables, fastWord, questionCodes, actCodes, sharedFixLines, questionRoots, fix, Word, Who, Act, Question, Program, World, events, begin, step, stepAllowed, shows, may, run, tells, always, at, flat, every, settle, settleAll, settledList, surely, empty, nobody, lifeOf, number, act, anew, put, lived, life, told, meet, ending, stories, readings, possible, happened, admitted, answered, permitted, numbers, showsMade, eventsMade]
+    exposes [wordAtFrom, founded, foundedWord, foundedActs, foundedQuestions, prepared, fits, plain, compiledTables, fastWord, questionCodes, actCodes, sharedFixLines, questionRoots, fix, Word, Who, Act, Question, Program, World, events, begin, step, stepAllowed, shows, may, run, tells, always, at, flat, every, settle, settleAll, settledList, surely, empty, nobody, lifeOf, number, act, anew, put, lived, life, told, meet, ending, stories, readings, possible, happened, admitted, answered, permitted, numbers, showsMade, eventsMade]
     depends [Forget, Apart, Empty, Pasts, Joins, Crowd]
     effects []
 
@@ -1001,6 +1001,32 @@ fn foundedLines(todo: List<Word>, lines: Vector<Word>, one: Int) -> Bool
     ? "References in todo are in range and the computed levels cover every line of this graph. The start index is retained for suffix callers."
     Bool.and(referencesWithin(todo, Vector.len(lines)), ranked(lines))
 
+fn shape(word: Word) -> Word
+    ? "Settlement's shape without evaluating an answer. Fix follows the same asks flag as settle."
+    match word
+        Word.Not(inner) -> Word.Not(shape(inner))
+        Word.And(one, two) -> Word.And(shape(one), shape(two))
+        Word.Or(one, two) -> Word.Or(shape(one), shape(two))
+        Word.Surely(_) -> Word.Known(false)
+        Word.Maybe(_) -> Word.Known(false)
+        Word.Fix(root, lines, asks) -> match asks
+            true -> Word.Fix(root, Vector.fromList(shapedList(List.fromVector(lines))), false)
+            false -> Word.Fix(root, lines, false)
+        Word.Is(place, value) -> Word.Is(place, value)
+        Word.Known(answer) -> Word.Known(answer)
+        Word.Line(one) -> Word.Line(one)
+
+fn shapedList(words: List<Word>) -> List<Word>
+    ? "The shape of each line, in its original position."
+    match words
+        [] -> []
+        [first, ..rest] -> List.prepend(shape(first), shapedList(rest))
+
+verify shape
+    shape(Word.Surely(Word.Line(0))) => Word.Known(false)
+    shape(Word.Fix(0, Vector.fromList([Word.Maybe(Word.Is(0, 1))]), true)) => Word.Fix(0, Vector.fromList([Word.Known(false)]), false)
+    shape(Word.Fix(0, Vector.fromList([Word.Surely(Word.Line(0))]), false)) => Word.Fix(0, Vector.fromList([Word.Surely(Word.Line(0))]), false)
+
 fn foundedFix(one: Int, lines: Vector<Word>) -> Bool
     ? "An existing root, in-range references, and computed levels covering every line."
     Bool.and(within(one, Vector.len(lines)), foundedLines(List.fromVector(lines), lines, 0))
@@ -1019,14 +1045,14 @@ verify foundedFix
     foundedFix(0, Vector.fromList([])) => false
 
 fn foundedWord(word: Word) -> Bool
-    ? "Every nested Fix has an existing root, in-range references and computed levels covering every line. A bare Line is the engine's constant false."
+    ? "Every nested Fix has an existing root, in-range references and covering levels, both before and after shaping its lines. A bare Line is the engine's constant false."
     match word
         Word.Not(inner) -> foundedWord(inner)
         Word.And(one, two) -> Bool.and(foundedWord(one), foundedWord(two))
         Word.Or(one, two) -> Bool.and(foundedWord(one), foundedWord(two))
         Word.Surely(inner) -> foundedWord(inner)
         Word.Maybe(inner) -> foundedWord(inner)
-        Word.Fix(one, lines, _) -> Bool.and(foundedFix(one, lines), foundedWords(List.fromVector(lines)))
+        Word.Fix(one, lines, _) -> Bool.and(foundedFix(one, lines), Bool.and(foundedFix(one, Vector.fromList(shapedList(List.fromVector(lines)))), foundedWords(List.fromVector(lines))))
         _ -> true
 
 fn foundedWords(words: List<Word>) -> Bool
@@ -1692,7 +1718,9 @@ verify answersMade law onTop
     given questions: List<Question> = [[], switch().asked]
     given world: World = [begin(switch())]
     given done: List<Bool> = [[], [true, false]]
-    using []
+    when foundedQuestions(questions)
+    induction questions
+    using [bothMarks.forDone, foundedQuestions.headFounded, foundedQuestions.tailFounded]
     answersMade(questions, world, done) => List.concat(List.reverse(done), answers(questions, world))
 
 fn indexedAnswers(program: Program, world: World) -> List<Bool>
@@ -1743,6 +1771,8 @@ verify bothMarks
 verify bothMarks law oneAsTwo
     given word: Word = [Word.Is(0, 1), Word.Known(true), Word.Not(Word.Is(0, 1))]
     given past: List<Int> = [[0], [1]]
+    when foundedWord(word)
+    using [bothMarks.forDone]
     bothMarks(word, [past], []) => List.prepend(surely(Word.Maybe(word), [past]), List.prepend(surely(word, [past]), []))
 
 fn oneMark(answer: Bool, done: List<Bool>) -> List<Bool>
@@ -4526,7 +4556,7 @@ verify foundedWord law fixFields
     given lines: Vector<Word> = [Vector.fromList([]), Vector.fromList([Word.Line(0)])]
     given asks: Bool = [false, true]
     using []
-    foundedWord(Word.Fix(root, lines, asks)) => Bool.and(Bool.and(within(root, Vector.len(lines)), foundedLines(List.fromVector(lines), lines, 0)), foundedWords(List.fromVector(lines)))
+    foundedWord(Word.Fix(root, lines, asks)) => Bool.and(Bool.and(within(root, Vector.len(lines)), foundedLines(List.fromVector(lines), lines, 0)), Bool.and(foundedFix(root, Vector.fromList(shapedList(List.fromVector(lines)))), foundedWords(List.fromVector(lines))))
 
 verify allWithin law lineFields
     given one: Int = [-1, 0, 1]
@@ -5544,7 +5574,7 @@ verify chooseGraph law engineGraph
     when engineGraph(wordGraph(word))
     when engineGraph(fallback)
     induction word
-    using []
+    using [chooseGraph.eitherGraph]
     engineGraph(chooseGraph(word, fallback)) holds
 
 verify firstFixLines law headChoice
@@ -5843,3 +5873,377 @@ verify codeOnto law readsEveryRest
     because flatReady(settle(word, [store]))
     using [coded.settlesFounded, foundedWord.flatReady, flat.notAnswer, flat.andAnswer, flat.orAnswer, flat.isAnswer, flat.knownAnswer, every.onePast, surely.oneMaybeReady]
     fastRead(codeOnto(word, rest), store) => (surely(word, [store]), rest)
+
+verify shapedList law length
+    given words: List<Word> = [[], [Word.Surely(Word.Line(0)), Word.Known(true)]]
+    induction words
+    using []
+    List.len(shapedList(words)) => List.len(words)
+
+verify settledList law length
+    given words: List<Word> = [[], [Word.Surely(Word.Line(0)), Word.Known(true)]]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    induction words
+    using []
+    List.len(settledList(words, pasts)) => List.len(words)
+
+verify lineRefs law settledShape
+    given word: Word = [Word.Known(true), Word.Surely(Word.Line(0)), Word.Fix(0, Vector.fromList([Word.Maybe(Word.Is(0, 1))]), true)]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    induction word
+    using []
+    lineRefs(settle(word, pasts)) => lineRefs(shape(word))
+
+verify lineRefs law shapedSettledShape
+    given word: Word = [Word.Known(true), Word.Surely(Word.Line(0)), Word.Fix(0, Vector.fromList([Word.Maybe(Word.Is(0, 1))]), true)]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    induction word
+    using []
+    lineRefs(shape(settle(word, pasts))) => lineRefs(shape(word))
+
+verify lineRefs law shapedTwiceShape
+    given word: Word = [Word.Known(true), Word.Surely(Word.Line(0)), Word.Fix(0, Vector.fromList([Word.Maybe(Word.Is(0, 1))]), true)]
+    induction word
+    using []
+    lineRefs(shape(shape(word))) => lineRefs(shape(word))
+
+verify closedLevel law settledShape
+    given word: Word = [Word.Known(true), Word.Surely(Word.Line(0)), Word.Fix(0, Vector.fromList([Word.Maybe(Word.Is(0, 1))]), true)]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    given table: Vector<Int> = [Vector.fromList([]), Vector.fromList([1, 0])]
+    induction word
+    using []
+    closedLevel(settle(word, pasts), table) => closedLevel(shape(word), table)
+
+verify closedLevel law shapedSettledShape
+    given word: Word = [Word.Known(true), Word.Surely(Word.Line(0)), Word.Fix(0, Vector.fromList([Word.Maybe(Word.Is(0, 1))]), true)]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    given table: Vector<Int> = [Vector.fromList([]), Vector.fromList([1, 0])]
+    induction word
+    using []
+    closedLevel(shape(settle(word, pasts)), table) => closedLevel(shape(word), table)
+
+verify closedLevel law shapedTwiceShape
+    given word: Word = [Word.Known(true), Word.Surely(Word.Line(0)), Word.Fix(0, Vector.fromList([Word.Maybe(Word.Is(0, 1))]), true)]
+    given table: Vector<Int> = [Vector.fromList([]), Vector.fromList([1, 0])]
+    induction word
+    using []
+    closedLevel(shape(shape(word)), table) => closedLevel(shape(word), table)
+
+verify openLevel law settledShape
+    given word: Word = [Word.Known(true), Word.Surely(Word.Line(0)), Word.Fix(0, Vector.fromList([Word.Maybe(Word.Is(0, 1))]), true)]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    given table: Vector<Int> = [Vector.fromList([]), Vector.fromList([1, 0])]
+    induction word
+    using [closedLevel.settledShape]
+    openLevel(settle(word, pasts), table) => openLevel(shape(word), table)
+
+verify openLevel law shapedSettledShape
+    given word: Word = [Word.Known(true), Word.Surely(Word.Line(0)), Word.Fix(0, Vector.fromList([Word.Maybe(Word.Is(0, 1))]), true)]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    given table: Vector<Int> = [Vector.fromList([]), Vector.fromList([1, 0])]
+    induction word
+    using [closedLevel.shapedSettledShape]
+    openLevel(shape(settle(word, pasts)), table) => openLevel(shape(word), table)
+
+verify openLevel law shapedTwiceShape
+    given word: Word = [Word.Known(true), Word.Surely(Word.Line(0)), Word.Fix(0, Vector.fromList([Word.Maybe(Word.Is(0, 1))]), true)]
+    given table: Vector<Int> = [Vector.fromList([]), Vector.fromList([1, 0])]
+    induction word
+    using [closedLevel.shapedTwiceShape]
+    openLevel(shape(shape(word)), table) => openLevel(shape(word), table)
+
+verify referencesWithin law settledShape
+    given words: List<Word> = [[], [Word.Surely(Word.Line(0)), Word.Known(true)]]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    given size: Int = [0, 1, 2]
+    induction words
+    using [lineRefs.settledShape]
+    referencesWithin(settledList(words, pasts), size) => referencesWithin(shapedList(words), size)
+
+verify levelPass law settledShape
+    given words: List<Word> = [[], [Word.Surely(Word.Line(0)), Word.Known(true)]]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    given table: Vector<Int> = [Vector.fromList([]), Vector.fromList([1, 0])]
+    induction words
+    using [openLevel.settledShape]
+    levelPass(settledList(words, pasts), table) => levelPass(shapedList(words), table)
+
+verify levelsCover law settledShape
+    given words: List<Word> = [[], [Word.Surely(Word.Line(0)), Word.Known(true)]]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    given table: Vector<Int> = [Vector.fromList([]), Vector.fromList([1, 0])]
+    given start: Int = [-1, 0, 1]
+    induction words
+    using [openLevel.settledShape]
+    levelsCover(settledList(words, pasts), table, start) => levelsCover(shapedList(words), table, start)
+
+verify referencesWithin law shapedSettledShape
+    given words: List<Word> = [[], [Word.Surely(Word.Line(0)), Word.Known(true)]]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    given size: Int = [0, 1, 2]
+    induction words
+    using [lineRefs.shapedSettledShape]
+    referencesWithin(shapedList(settledList(words, pasts)), size) => referencesWithin(shapedList(words), size)
+
+verify levelPass law shapedSettledShape
+    given words: List<Word> = [[], [Word.Surely(Word.Line(0)), Word.Known(true)]]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    given table: Vector<Int> = [Vector.fromList([]), Vector.fromList([1, 0])]
+    induction words
+    using [openLevel.shapedSettledShape]
+    levelPass(shapedList(settledList(words, pasts)), table) => levelPass(shapedList(words), table)
+
+verify levelsCover law shapedSettledShape
+    given words: List<Word> = [[], [Word.Surely(Word.Line(0)), Word.Known(true)]]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    given table: Vector<Int> = [Vector.fromList([]), Vector.fromList([1, 0])]
+    given start: Int = [-1, 0, 1]
+    induction words
+    using [openLevel.shapedSettledShape]
+    levelsCover(shapedList(settledList(words, pasts)), table, start) => levelsCover(shapedList(words), table, start)
+
+verify referencesWithin law shapedTwiceShape
+    given words: List<Word> = [[], [Word.Surely(Word.Line(0)), Word.Known(true)]]
+    given size: Int = [0, 1, 2]
+    induction words
+    using [lineRefs.shapedTwiceShape]
+    referencesWithin(shapedList(shapedList(words)), size) => referencesWithin(shapedList(words), size)
+
+verify levelPass law shapedTwiceShape
+    given words: List<Word> = [[], [Word.Surely(Word.Line(0)), Word.Known(true)]]
+    given table: Vector<Int> = [Vector.fromList([]), Vector.fromList([1, 0])]
+    induction words
+    using [openLevel.shapedTwiceShape]
+    levelPass(shapedList(shapedList(words)), table) => levelPass(shapedList(words), table)
+
+verify levelsCover law shapedTwiceShape
+    given words: List<Word> = [[], [Word.Surely(Word.Line(0)), Word.Known(true)]]
+    given table: Vector<Int> = [Vector.fromList([]), Vector.fromList([1, 0])]
+    given start: Int = [-1, 0, 1]
+    induction words
+    using [openLevel.shapedTwiceShape]
+    levelsCover(shapedList(shapedList(words)), table, start) => levelsCover(shapedList(words), table, start)
+
+verify graphLevels law settledFuel
+    given fuel: List<Word> = [[], [Word.Known(true)], [Word.Line(0), Word.Line(1)]]
+    given lines: Vector<Word> = [Vector.fromList([]), Vector.fromList([Word.Line(0)])]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    induction fuel
+    using []
+    graphLevels(settledList(fuel, pasts), lines) => graphLevels(fuel, lines)
+
+verify graphLevels law shapedFuel
+    given fuel: List<Word> = [[], [Word.Known(true)], [Word.Line(0), Word.Line(1)]]
+    given lines: Vector<Word> = [Vector.fromList([]), Vector.fromList([Word.Line(0)])]
+    induction fuel
+    using []
+    graphLevels(shapedList(fuel), lines) => graphLevels(fuel, lines)
+
+verify graphLevels law settledShape
+    given fuel: List<Word> = [[], [Word.Known(true)], [Word.Line(0), Word.Line(1)]]
+    given words: List<Word> = [[], [Word.Surely(Word.Line(0)), Word.Known(true)]]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    induction fuel
+    using [levelPass.settledShape, settledList.length, shapedList.length]
+    graphLevels(fuel, Vector.fromList(settledList(words, pasts))) => graphLevels(fuel, Vector.fromList(shapedList(words)))
+
+verify levels law settledShape
+    given words: List<Word> = [[], [Word.Surely(Word.Line(0)), Word.Known(true)]]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    using [graphLevels.settledFuel, graphLevels.shapedFuel, graphLevels.settledShape]
+    levels(Vector.fromList(settledList(words, pasts))) => levels(Vector.fromList(shapedList(words)))
+
+verify ranked law settledShape
+    given words: List<Word> = [[], [Word.Surely(Word.Line(0)), Word.Known(true)]]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    using [levels.settledShape, levelsCover.settledShape]
+    ranked(Vector.fromList(settledList(words, pasts))) => ranked(Vector.fromList(shapedList(words)))
+
+verify graphLevels law shapedSettledShape
+    given fuel: List<Word> = [[], [Word.Known(true)], [Word.Line(0), Word.Line(1)]]
+    given words: List<Word> = [[], [Word.Surely(Word.Line(0)), Word.Known(true)]]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    induction fuel
+    using [levelPass.shapedSettledShape, settledList.length, shapedList.length]
+    graphLevels(fuel, Vector.fromList(shapedList(settledList(words, pasts)))) => graphLevels(fuel, Vector.fromList(shapedList(words)))
+
+verify levels law shapedSettledShape
+    given words: List<Word> = [[], [Word.Surely(Word.Line(0)), Word.Known(true)]]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    using [graphLevels.settledFuel, graphLevels.shapedFuel, graphLevels.shapedSettledShape]
+    levels(Vector.fromList(shapedList(settledList(words, pasts)))) => levels(Vector.fromList(shapedList(words)))
+
+verify ranked law shapedSettledShape
+    given words: List<Word> = [[], [Word.Surely(Word.Line(0)), Word.Known(true)]]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    using [levels.shapedSettledShape, levelsCover.shapedSettledShape]
+    ranked(Vector.fromList(shapedList(settledList(words, pasts)))) => ranked(Vector.fromList(shapedList(words)))
+
+verify graphLevels law shapedTwiceShape
+    given fuel: List<Word> = [[], [Word.Known(true)], [Word.Line(0), Word.Line(1)]]
+    given words: List<Word> = [[], [Word.Surely(Word.Line(0)), Word.Known(true)]]
+    induction fuel
+    using [levelPass.shapedTwiceShape, settledList.length, shapedList.length]
+    graphLevels(fuel, Vector.fromList(shapedList(shapedList(words)))) => graphLevels(fuel, Vector.fromList(shapedList(words)))
+
+verify levels law shapedTwiceShape
+    given words: List<Word> = [[], [Word.Surely(Word.Line(0)), Word.Known(true)]]
+    using [graphLevels.settledFuel, graphLevels.shapedFuel, graphLevels.shapedTwiceShape]
+    levels(Vector.fromList(shapedList(shapedList(words)))) => levels(Vector.fromList(shapedList(words)))
+
+verify ranked law shapedTwiceShape
+    given words: List<Word> = [[], [Word.Surely(Word.Line(0)), Word.Known(true)]]
+    using [levels.shapedTwiceShape, levelsCover.shapedTwiceShape]
+    ranked(Vector.fromList(shapedList(shapedList(words)))) => ranked(Vector.fromList(shapedList(words)))
+
+verify foundedLines law settledShape
+    given words: List<Word> = [[], [Word.Surely(Word.Line(0)), Word.Known(true)]]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    given start: Int = [-1, 0, 1]
+    when referencesWithin(shapedList(words), List.len(words))
+    when ranked(Vector.fromList(shapedList(words)))
+    using [foundedLines.listFields, ranked.settledShape, ranked.shapedSettledShape, referencesWithin.settledShape, referencesWithin.shapedSettledShape, settledList.length]
+    foundedLines(settledList(words, pasts), Vector.fromList(settledList(words, pasts)), start) holds
+
+verify settle law founded
+    given word: Word = [Word.Known(true), Word.Surely(Word.Line(0)), Word.Fix(0, Vector.fromList([Word.Maybe(Word.Is(0, 1))]), true)]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    when foundedWord(word)
+    induction word
+    using [foundedWord.settledGraph, foundedWords.asAnd, settleAll.asList]
+    foundedWord(settle(word, pasts)) holds
+
+verify settle law ready
+    given word: Word = [Word.Known(true), Word.Surely(Word.Line(0)), Word.Fix(0, Vector.fromList([Word.Maybe(Word.Is(0, 1))]), true)]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    when foundedWord(word)
+    using [settle.founded, foundedWord.flatReady]
+    flatReady(settle(word, pasts)) holds
+
+verify foundedLines law listFields
+    given words: List<Word> = [[], [Word.Surely(Word.Line(0)), Word.Known(true)]]
+    given start: Int = [-1, 0, 1]
+    using [Vector.len.asList]
+    foundedLines(words, Vector.fromList(words), start) => Bool.and(referencesWithin(words, List.len(words)), ranked(Vector.fromList(words)))
+
+verify foundedWords law asAnd
+    given first: Word = [Word.Known(true)]
+    given rest: List<Word> = [[], [Word.Known(false)]]
+    using []
+    foundedWords(List.prepend(first, rest)) => Bool.and(foundedWord(first), foundedWords(rest))
+
+verify settledList law vectorLength
+    given words: List<Word> = [[], [Word.Known(true)]]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    using [settledList.length, Vector.len.asList]
+    Vector.len(Vector.fromList(settledList(words, pasts))) => List.len(words)
+
+verify bothMarks law forDone
+    given word: Word = [Word.Known(true), Word.Is(0, 1)]
+    given pasts: List<List<Int>> = [[], [[0]], [[0], [1]]]
+    given done: List<Bool> = [[], [true, false]]
+    when foundedWord(word)
+    using [surely.oneMaybeReady, settle.founded]
+    bothMarks(word, pasts, done) => List.prepend(surely(Word.Maybe(word), pasts), List.prepend(surely(word, pasts), done))
+
+verify settle law foundedNot
+    given one: Word = [Word.Known(true)]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    when foundedWord(settle(one, pasts))
+    using []
+    foundedWord(settle(Word.Not(one), pasts)) holds
+
+verify settle law foundedAnd
+    given one: Word = [Word.Known(true)]
+    given two: Word = [Word.Known(true)]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    when foundedWord(settle(one, pasts))
+    when foundedWord(settle(two, pasts))
+    using []
+    foundedWord(settle(Word.And(one, two), pasts)) holds
+
+verify settle law foundedOr
+    given one: Word = [Word.Known(true)]
+    given two: Word = [Word.Known(true)]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    when foundedWord(settle(one, pasts))
+    when foundedWord(settle(two, pasts))
+    using []
+    foundedWord(settle(Word.Or(one, two), pasts)) holds
+
+verify settle law foundedSurely
+    given one: Word = [Word.Known(true)]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    using []
+    foundedWord(settle(Word.Surely(one), pasts)) holds
+
+verify settle law foundedMaybe
+    given one: Word = [Word.Known(true)]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    using []
+    foundedWord(settle(Word.Maybe(one), pasts)) holds
+
+verify settledList law asFounded
+    given words: List<Word> = [[], [Word.Known(true)]]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    induction words
+    using []
+    foundedWords(settledList(words, pasts)) => settlingFounded(words, pasts)
+
+verify foundedWord law fixNested
+    given root: Int = [0]
+    given lines: Vector<Word> = [Vector.fromList([Word.Known(true)])]
+    given asks: Bool = [false, true]
+    when foundedWord(Word.Fix(root, lines, asks))
+    using [foundedWord.fixFields]
+    foundedWords(List.fromVector(lines)) holds
+
+verify chooseGraph law eitherGraph
+    given word: Word = [Word.Known(true), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    given fallback: Vector<Word> = [Vector.fromList([]), Vector.fromList([Word.Known(true)])]
+    induction word
+    using []
+    Bool.or(chooseGraph(word, fallback) == wordGraph(word), chooseGraph(word, fallback) == fallback) holds
+
+verify foundedFix law listFields
+    given root: Int = [-1, 0, 1]
+    given words: List<Word> = [[], [Word.Known(true)]]
+    using [foundedLines.listFields, Vector.len.asList]
+    foundedFix(root, Vector.fromList(words)) => Bool.and(within(root, List.len(words)), Bool.and(referencesWithin(words, List.len(words)), ranked(Vector.fromList(words))))
+
+verify foundedFix law settledShape
+    given root: Int = [0]
+    given words: List<Word> = [[Word.Surely(Word.Is(0, 1))], [Word.Line(0)]]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    when foundedFix(root, Vector.fromList(shapedList(words)))
+    using [foundedFix.listFields, shapedList.length, settledList.length, referencesWithin.settledShape, ranked.settledShape]
+    foundedFix(root, Vector.fromList(settledList(words, pasts))) holds
+
+verify foundedFix law shapedSettledShape
+    given root: Int = [0]
+    given words: List<Word> = [[Word.Surely(Word.Is(0, 1))], [Word.Line(0)]]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    when foundedFix(root, Vector.fromList(shapedList(words)))
+    using [foundedFix.listFields, shapedList.length, settledList.length, referencesWithin.shapedSettledShape, ranked.shapedSettledShape]
+    foundedFix(root, Vector.fromList(shapedList(settledList(words, pasts)))) holds
+
+verify foundedWord law listFields
+    given root: Int = [-1, 0, 1]
+    given words: List<Word> = [[], [Word.Known(true)]]
+    given asks: Bool = [false, true]
+    using []
+    foundedWord(Word.Fix(root, Vector.fromList(words), asks)) => Bool.and(foundedFix(root, Vector.fromList(words)), Bool.and(foundedFix(root, Vector.fromList(shapedList(words))), foundedWords(words)))
+
+verify foundedWord law settledGraph
+    given root: Int = [0]
+    given lines: Vector<Word> = [Vector.fromList([Word.Known(true)])]
+    given asks: Bool = [false, true]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    when foundedWord(Word.Fix(root, lines, asks))
+    when foundedWords(settledList(List.fromVector(lines), pasts))
+    because foundedFix(root, Vector.fromList(shapedList(List.fromVector(lines))))
+    because foundedFix(root, Vector.fromList(settledList(List.fromVector(lines), pasts)))
+    because foundedFix(root, Vector.fromList(shapedList(settledList(List.fromVector(lines), pasts))))
+    using [foundedWord.fixFields, foundedWord.listFields, foundedFix.settledShape, foundedFix.shapedSettledShape]
+    foundedWord(Word.Fix(root, Vector.fromList(settledList(List.fromVector(lines), pasts)), false)) holds
