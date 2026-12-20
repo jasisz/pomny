@@ -2,7 +2,7 @@ module Lives
     intent =
         "Runs a whole Pomny program of yes/no words and last values, together or apart."
         "Someone who was apart sees the shared past and their own events. A meeting keeps every order that was pasts."
-    exposes [wordAtFrom, founded, foundedWord, foundedActs, foundedQuestions, prepared, fits, plain, compiledTables, fastWord, questionCodes, actCodes, sharedFixLines, questionRoots, fix, Word, Who, Act, Question, Program, World, events, begin, step, stepAllowed, shows, may, run, tells, always, at, flat, every, settle, settleAll, settledList, surely, empty, nobody, lifeOf, number, act, anew, put, lived, life, told, meet, ending, stories, readings, possible, happened, admitted, answered, permitted, numbers, showsMade, eventsMade]
+    exposes [foundedQuick, preparedQuick, wordAtFrom, founded, foundedWord, foundedActs, foundedQuestions, prepared, fits, plain, compiledTables, fastWord, questionCodes, actCodes, sharedFixLines, questionRoots, fix, Word, Who, Act, Question, Program, World, events, begin, step, stepAllowed, shows, may, run, tells, always, at, flat, every, settle, settleAll, settledList, surely, empty, nobody, lifeOf, number, act, anew, put, lived, life, told, meet, ending, stories, readings, possible, happened, admitted, answered, permitted, numbers, showsMade, eventsMade]
     depends [Forget, Apart, Empty, Pasts, Joins, Crowd]
     effects []
 
@@ -6110,8 +6110,6 @@ verify settle law founded
     given word: Word = [Word.Known(true), Word.Surely(Word.Line(0)), Word.Fix(0, Vector.fromList([Word.Maybe(Word.Is(0, 1))]), true)]
     given pasts: List<List<Int>> = [[], [[0], [1]]]
     when foundedWord(word)
-    induction word
-    using [foundedWord.settledGraph, foundedWords.asAnd, settleAll.asList]
     foundedWord(settle(word, pasts)) holds
 
 verify settle law ready
@@ -6247,3 +6245,421 @@ verify foundedWord law settledGraph
     because foundedFix(root, Vector.fromList(shapedList(settledList(List.fromVector(lines), pasts))))
     using [foundedWord.fixFields, foundedWord.listFields, foundedFix.settledShape, foundedFix.shapedSettledShape]
     foundedWord(Word.Fix(root, Vector.fromList(settledList(List.fromVector(lines), pasts)), false)) holds
+
+fn quickLevels(fuel: List<Word>, lines: Vector<Word>) -> Tuple<Vector<Int>, Bool>
+    ? "The bounded relaxation, remembering a stable pass so no later relaxation pass is run."
+    match fuel
+        [] -> (Vector.fromList(emptyMade(Vector.len(lines), [])), false)
+        [_, ..rest] -> quickLevelStep(lines, quickLevels(rest, lines))
+
+fn quickLevelStep(lines: Vector<Word>, previous: Tuple<Vector<Int>, Bool>) -> Tuple<Vector<Int>, Bool>
+    ? "Once stable, return the same table without traversing the graph again."
+    match previous
+        (table, stopped) -> match stopped
+            true -> (table, true)
+            false -> quickLevelPair(table, Vector.fromList(levelPass(List.fromVector(lines), table)))
+
+fn quickLevelPair(previous: Vector<Int>, next: Vector<Int>) -> Tuple<Vector<Int>, Bool>
+    ? "Remember whether this relaxation changed anything."
+    match previous == next
+        true -> (previous, true)
+        false -> (next, false)
+
+fn levelTable(result: Tuple<Vector<Int>, Bool>) -> Vector<Int>
+    ? "The computed levels."
+    match result
+        (table, _) -> table
+
+fn levelStable(lines: Vector<Word>, result: Tuple<Vector<Int>, Bool>) -> Bool
+    ? "Proof-only invariant: the stop flag certifies a fixed point of one pass."
+    match result
+        (table, stopped) -> Bool.or(Bool.not(stopped), table == Vector.fromList(levelPass(List.fromVector(lines), table)))
+
+verify quickLevelStep law stable
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)])]
+    given previous: Tuple<Vector<Int>, Bool> = [(Vector.fromList([0]), false), (Vector.fromList([0]), true)]
+    when levelStable(lines, previous)
+    using [quickLevelStep.stablePair]
+    levelStable(lines, quickLevelStep(lines, previous)) holds
+
+verify quickLevels law stable
+    given fuel: List<Word> = [[], [Word.Known(false)]]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)])]
+    induction fuel
+    using [quickLevelStep.stable]
+    levelStable(lines, quickLevels(fuel, lines)) holds
+
+verify quickLevelStep law onePass
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)])]
+    given previous: Tuple<Vector<Int>, Bool> = [(Vector.fromList([0]), false), (Vector.fromList([0]), true)]
+    when levelStable(lines, previous)
+    using [quickLevelStep.passPair]
+    levelTable(quickLevelStep(lines, previous)) => Vector.fromList(levelPass(List.fromVector(lines), levelTable(previous)))
+
+verify quickLevels law allPasses
+    given fuel: List<Word> = [[], [Word.Known(false)]]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)])]
+    induction fuel
+    using [quickLevels.stable, quickLevelStep.onePass]
+    levelTable(quickLevels(fuel, lines)) => graphLevels(fuel, lines)
+
+fn rankedQuick(lines: Vector<Word>) -> Bool
+    ? "Check the same covering levels after skipping stable relaxation passes."
+    levelsCover(List.fromVector(lines), levelTable(quickLevels(List.fromVector(lines), lines)), 0)
+
+verify rankedQuick law same
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(0))])]
+    using [quickLevels.allPasses]
+    rankedQuick(lines) => ranked(lines)
+
+fn checkedGraph(lines: Vector<Word>) -> Bool
+    ? "The root-independent checks for a graph; nested graphs are checked by the ordinary definition."
+    Bool.and(referencesWithin(List.fromVector(lines), Vector.len(lines)), Bool.and(rankedQuick(lines), Bool.and(referencesWithin(shapedList(List.fromVector(lines)), Vector.len(lines)), Bool.and(rankedQuick(Vector.fromList(shapedList(List.fromVector(lines)))), foundedWords(List.fromVector(lines))))))
+
+fn goodGraphs(checkedGraphs: List<Vector<Word>>) -> Bool
+    ? "Proof-only invariant: all remembered graphs passed their root-independent checks."
+    match checkedGraphs
+        [] -> true
+        [first, ..rest] -> Bool.and(checkedGraph(first), goodGraphs(rest))
+
+verify hasGraph law good
+    given checkedGraphs: List<Vector<Word>> = [[], [Vector.fromList([Word.Line(0)])]]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)])]
+    when goodGraphs(checkedGraphs)
+    induction checkedGraphs
+    using [hasGraph.goodCons]
+    Bool.or(Bool.not(hasGraph(lines, checkedGraphs)), checkedGraph(lines)) holds
+
+verify checkedGraph law word
+    given root: Int = [-1, 0, 1]
+    given lines: Vector<Word> = [Vector.fromList([]), Vector.fromList([Word.Line(0)])]
+    given asks: Bool = [false, true]
+    using [rankedQuick.same, shapedList.length, Vector.len.asList]
+    foundedWord(Word.Fix(root, lines, asks)) => Bool.and(within(root, Vector.len(lines)), checkedGraph(lines))
+
+fn cachedWord(word: Word, checkedGraphs: List<Vector<Word>>) -> Bool
+    ? "Validate every root and reuse successful checks of equal line vectors."
+    match word
+        Word.Not(inner) -> cachedWord(inner, checkedGraphs)
+        Word.And(one, two) -> Bool.and(cachedWord(one, checkedGraphs), cachedWord(two, checkedGraphs))
+        Word.Or(one, two) -> Bool.and(cachedWord(one, checkedGraphs), cachedWord(two, checkedGraphs))
+        Word.Surely(inner) -> cachedWord(inner, checkedGraphs)
+        Word.Maybe(inner) -> cachedWord(inner, checkedGraphs)
+        Word.Fix(root, lines, _) -> match within(root, Vector.len(lines))
+            false -> false
+            true -> match hasGraph(lines, checkedGraphs)
+                true -> true
+                false -> checkedGraph(lines)
+        Word.Is(_, _) -> true
+        Word.Known(_) -> true
+        Word.Line(_) -> true
+
+verify cachedWord law same
+    given word: Word = [Word.Known(true), fix(0, [Word.Line(0)]), fix(-1, [Word.Line(0)])]
+    given checkedGraphs: List<Vector<Word>> = [[], [Vector.fromList([Word.Line(0)])]]
+    when goodGraphs(checkedGraphs)
+    induction word
+    using [checkedGraph.word, hasGraph.good]
+    cachedWord(word, checkedGraphs) => foundedWord(word)
+
+fn rememberGraphs(word: Word, checkedGraphs: List<Vector<Word>>) -> List<Vector<Word>>
+    ? "After a word passes, remember its outer graphs. Their nested checks are included in each cached result."
+    match word
+        Word.Not(inner) -> rememberGraphs(inner, checkedGraphs)
+        Word.And(one, two) -> rememberGraphs(one, rememberGraphs(two, checkedGraphs))
+        Word.Or(one, two) -> rememberGraphs(one, rememberGraphs(two, checkedGraphs))
+        Word.Surely(inner) -> rememberGraphs(inner, checkedGraphs)
+        Word.Maybe(inner) -> rememberGraphs(inner, checkedGraphs)
+        Word.Fix(_, lines, _) -> List.prepend(lines, checkedGraphs)
+        Word.Is(_, _) -> checkedGraphs
+        Word.Known(_) -> checkedGraphs
+        Word.Line(_) -> checkedGraphs
+
+verify rememberGraphs law good
+    given word: Word = [Word.Known(true), fix(0, [Word.Line(0)])]
+    given checkedGraphs: List<Vector<Word>> = [[], [Vector.fromList([Word.Line(0)])]]
+    when goodGraphs(checkedGraphs)
+    when foundedWord(word)
+    using [rememberGraphs.fields, wordGraphsGood.founded]
+    goodGraphs(rememberGraphs(word, checkedGraphs)) holds
+
+fn cachedWords(words: List<Word>, checkedGraphs: List<Vector<Word>>) -> Bool
+    ? "Check words in order, carrying only successful graph checks to the next word."
+    match words
+        [] -> true
+        [first, ..rest] -> match cachedWord(first, checkedGraphs)
+            false -> false
+            true -> cachedWords(rest, rememberGraphs(first, checkedGraphs))
+
+verify cachedWords law same
+    given words: List<Word> = [[], [fix(0, [Word.Line(0)]), fix(0, [Word.Line(0)])]]
+    given checkedGraphs: List<Vector<Word>> = [[], [Vector.fromList([Word.Line(0)])]]
+    when goodGraphs(checkedGraphs)
+    induction words
+    using [cachedWord.same, rememberGraphs.good]
+    cachedWords(words, checkedGraphs) => foundedWords(words)
+
+fn needWords(acts: List<Act>) -> List<Word>
+    ? "Event conditions in source order."
+    match acts
+        [] -> []
+        [first, ..rest] -> List.prepend(first.needs, needWords(rest))
+
+fn askedWords(questions: List<Question>) -> List<Word>
+    ? "Question words in source order."
+    match questions
+        [] -> []
+        [first, ..rest] -> List.prepend(first.word, askedWords(rest))
+
+verify needWords law founded
+    given acts: List<Act> = [[], switch().acts]
+    induction acts
+    using []
+    foundedWords(needWords(acts)) => foundedActs(acts)
+
+verify askedWords law founded
+    given questions: List<Question> = [[], switch().asked]
+    induction questions
+    using []
+    foundedWords(askedWords(questions)) => foundedQuestions(questions)
+
+fn foundedQuick(program: Program) -> Bool
+    ? "Runtime foundedness check: share successful graph checks across all conditions and questions."
+    cachedWords(List.concat(needWords(program.acts), askedWords(program.asked)), [])
+
+verify foundedQuick law same
+    given program: Program = [switch(), compiledTables(switch()), plain(0, 0, [], [Question(who = Who.Together, word = fix(0, [Word.Not(Word.Line(0))]))])]
+    using [cachedWords.same, foundedWords.appended, needWords.founded, askedWords.founded]
+    foundedQuick(program) => founded(program)
+
+fn preparedQuick(program: Program) -> Bool
+    ? "Runtime table check: an empty optional cache needs no recomputation."
+    acts = preparedActs(program)
+    graphs = preparedGraphs(program)
+    roots = preparedRoots(program)
+    questions = preparedQuestions(program)
+    codes = preparedCodes(program)
+    Bool.and(acts, Bool.and(graphs, Bool.and(roots, Bool.and(questions, codes))))
+
+verify preparedQuick law same
+    given program: Program = [switch(), compiledTables(switch()), Program.update(switch(), questionCodes = Vector.fromList([[1, 0]]))]
+    using [preparedActs.same, preparedGraphs.same, preparedRoots.same, preparedQuestions.same, preparedCodes.same]
+    preparedQuick(program) => prepared(program)
+
+verify quickLevelStep law stablePair
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)])]
+    given table: Vector<Int> = [Vector.fromList([0])]
+    given stopped: Bool = [false, true]
+    when levelStable(lines, (table, stopped))
+    using [quickLevelStep.stopped, quickLevelStep.running]
+    levelStable(lines, quickLevelStep(lines, (table, stopped))) holds
+
+verify quickLevelStep law passPair
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)])]
+    given table: Vector<Int> = [Vector.fromList([0])]
+    given stopped: Bool = [false, true]
+    when levelStable(lines, (table, stopped))
+    using [quickLevelStep.stopped, quickLevelStep.running]
+    levelTable(quickLevelStep(lines, (table, stopped))) => Vector.fromList(levelPass(List.fromVector(lines), table))
+
+verify goodGraphs law fields
+    given first: Vector<Word> = [Vector.fromList([Word.Line(0)])]
+    given rest: List<Vector<Word>> = [[]]
+    using []
+    goodGraphs(List.prepend(first, rest)) => Bool.and(checkedGraph(first), goodGraphs(rest))
+
+verify goodGraphs law consHead
+    given first: Vector<Word> = [Vector.fromList([Word.Line(0)])]
+    given rest: List<Vector<Word>> = [[]]
+    when goodGraphs(List.prepend(first, rest))
+    using [goodGraphs.fields]
+    checkedGraph(first) holds
+
+verify goodGraphs law consTail
+    given first: Vector<Word> = [Vector.fromList([Word.Line(0)])]
+    given rest: List<Vector<Word>> = [[]]
+    when goodGraphs(List.prepend(first, rest))
+    using [goodGraphs.fields]
+    goodGraphs(rest) holds
+
+fn preparedActs(program: Program) -> Bool
+    ? "Check the optional acts cache only when present."
+    match Vector.len(program.actIndex) == 0
+        true -> true
+        false -> program.actIndex == Vector.fromList(program.acts)
+
+verify preparedActs law same
+    given program: Program = [switch(), compiledTables(switch())]
+    using []
+    preparedActs(program) => sameOr(Vector.len(program.actIndex), program.actIndex == Vector.fromList(program.acts))
+
+fn preparedGraphs(program: Program) -> Bool
+    ? "Check the optional graphs cache only when present."
+    match Vector.len(program.fixLines) == 0
+        true -> true
+        false -> program.fixLines == sharedFixLines(program.people, program.asked)
+
+verify preparedGraphs law same
+    given program: Program = [switch(), compiledTables(switch())]
+    using []
+    preparedGraphs(program) => sameOr(Vector.len(program.fixLines), program.fixLines == sharedFixLines(program.people, program.asked))
+
+fn preparedRoots(program: Program) -> Bool
+    ? "Check the optional roots cache only when present."
+    match Vector.len(program.questionFixRoots) == 0
+        true -> true
+        false -> program.questionFixRoots == questionRoots(program.fixLines, program.asked, [])
+
+verify preparedRoots law same
+    given program: Program = [switch(), compiledTables(switch())]
+    using []
+    preparedRoots(program) => sameOr(Vector.len(program.questionFixRoots), program.questionFixRoots == questionRoots(program.fixLines, program.asked, []))
+
+fn preparedQuestions(program: Program) -> Bool
+    ? "Check the optional questions cache only when present."
+    match Vector.len(program.questionCodes) == 0
+        true -> true
+        false -> program.questionCodes == Vector.fromList(questionCodes(program.people, program.asked))
+
+verify preparedQuestions law same
+    given program: Program = [switch(), compiledTables(switch())]
+    using []
+    preparedQuestions(program) => sameOr(Vector.len(program.questionCodes), program.questionCodes == Vector.fromList(questionCodes(program.people, program.asked)))
+
+fn preparedCodes(program: Program) -> Bool
+    ? "Check the optional codes cache only when present."
+    match Vector.len(program.actCodes) == 0
+        true -> true
+        false -> program.actCodes == Vector.fromList(actCodes(program.people, program.acts))
+
+verify preparedCodes law same
+    given program: Program = [switch(), compiledTables(switch())]
+    using []
+    preparedCodes(program) => sameOr(Vector.len(program.actCodes), program.actCodes == Vector.fromList(actCodes(program.people, program.acts)))
+
+fn hasGraph(lines: Vector<Word>, checkedGraphs: List<Vector<Word>>) -> Bool
+    ? "Equality of the complete line vectors is the cache key."
+    match checkedGraphs
+        [] -> false
+        [first, ..rest] -> match first == lines
+            true -> true
+            false -> hasGraph(lines, rest)
+
+verify quickLevelStep law stopped
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)])]
+    given table: Vector<Int> = [Vector.fromList([0])]
+    using []
+    quickLevelStep(lines, (table, true)) => (table, true)
+
+verify quickLevelStep law running
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)])]
+    given table: Vector<Int> = [Vector.fromList([0])]
+    using []
+    quickLevelStep(lines, (table, false)) => (Vector.fromList(levelPass(List.fromVector(lines), table)), table == Vector.fromList(levelPass(List.fromVector(lines), table)))
+
+fn wordGraphsGood(word: Word) -> Bool
+    ? "Proof-only root-independent portion of a word's foundedness check."
+    match word
+        Word.Not(inner) -> wordGraphsGood(inner)
+        Word.And(one, two) -> Bool.and(wordGraphsGood(one), wordGraphsGood(two))
+        Word.Or(one, two) -> Bool.and(wordGraphsGood(one), wordGraphsGood(two))
+        Word.Surely(inner) -> wordGraphsGood(inner)
+        Word.Maybe(inner) -> wordGraphsGood(inner)
+        Word.Fix(_, lines, _) -> checkedGraph(lines)
+        Word.Is(_, _) -> true
+        Word.Known(_) -> true
+        Word.Line(_) -> true
+
+verify rememberGraphs law fields
+    given word: Word = [Word.Known(true), fix(0, [Word.Line(0)])]
+    given checkedGraphs: List<Vector<Word>> = [[], [Vector.fromList([Word.Line(0)])]]
+    induction word
+    using [goodGraphs.fields]
+    goodGraphs(rememberGraphs(word, checkedGraphs)) => Bool.and(wordGraphsGood(word), goodGraphs(checkedGraphs))
+
+verify wordGraphsGood law founded
+    given word: Word = [Word.Known(true), fix(0, [Word.Line(0)])]
+    when foundedWord(word)
+    induction word
+    using [checkedGraph.word, foundedWord.notPart, foundedWord.andParts, foundedWord.orParts]
+    wordGraphsGood(word) holds
+
+verify hasGraph law fields
+    given first: Vector<Word> = [Vector.fromList([Word.Line(0)])]
+    given rest: List<Vector<Word>> = [[]]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)])]
+    using []
+    hasGraph(lines, List.prepend(first, rest)) => Bool.or(first == lines, hasGraph(lines, rest))
+
+verify hasGraph law goodCons
+    given first: Vector<Word> = [Vector.fromList([Word.Line(0)])]
+    given rest: List<Vector<Word>> = [[]]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)])]
+    when goodGraphs(List.prepend(first, rest))
+    when Bool.or(Bool.not(hasGraph(lines, rest)), checkedGraph(lines))
+    because checkedGraph(first)
+    because Bool.or(Bool.not(first == lines), checkedGraph(lines))
+    using [goodGraphs.consHead, hasGraph.fields, checkedGraph.equalGood]
+    Bool.or(Bool.not(hasGraph(lines, List.prepend(first, rest))), checkedGraph(lines)) holds
+
+verify checkedGraph law equalGood
+    given first: Vector<Word> = [Vector.fromList([Word.Line(0)])]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)])]
+    when checkedGraph(first)
+    using []
+    match first == lines
+        true -> checkedGraph(lines)
+        false -> true
+    => true
+
+verify foundedWord law settledAllGraph
+    given root: Int = [0]
+    given lines: Vector<Word> = [Vector.fromList([Word.Known(true)])]
+    given asks: Bool = [false, true]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    when foundedWord(Word.Fix(root, lines, asks))
+    when foundedWords(settleAll(List.fromVector(lines), pasts))
+    using [settleAll.asList, foundedWord.settledGraph]
+    foundedWord(Word.Fix(root, Vector.fromList(settleAll(List.fromVector(lines), pasts)), false)) holds
+
+verify settledFrom law founded
+    given lines: List<Word> = [[], [Word.Known(true)]]
+    given pasts: List<List<Int>> = [[], [[0]]]
+    given done: List<Word> = [[], [Word.Line(0)]]
+    when foundedWords(lines)
+    when foundedWords(done)
+    foundedWords(settledFrom(lines, pasts, done)) holds
+
+verify settleAll law founded
+    given lines: List<Word> = [[], [Word.Known(true)]]
+    given pasts: List<List<Int>> = [[], [[0]]]
+    when foundedWords(lines)
+    foundedWords(settleAll(lines, pasts)) holds
+
+verify settle law ends
+    given word: Word = [Word.Known(true), fix(0, [Word.Line(0)])]
+    given pasts: List<List<Int>> = [[], [[0]]]
+    when foundedWord(word)
+    using [wordMass.positive, wordsMass.nonnegative, wordMass.notChild, wordMass.andLeft, wordMass.andRight, wordMass.orLeft, wordMass.orRight, wordMass.surelyChild, wordMass.maybeChild, wordMass.nestedLines, wordsMass.containsHead, foundedWord.notPart, foundedWord.andParts, foundedWord.orParts, foundedWord.fixNested, foundedWords.asAnd, foundedWords.reversed, settle.founded, settledFrom.founded, settleAll.founded, foundedWord.settledAllGraph]
+    shrinks
+        wordMass(word)
+        0
+
+verify settledFrom law ends
+    given lines: List<Word> = [[], [Word.Known(true)]]
+    given pasts: List<List<Int>> = [[], [[0]]]
+    given done: List<Word> = [[], [Word.Line(0)]]
+    when Bool.and(foundedWords(lines), foundedWords(done))
+    using [wordMass.positive, wordsMass.nonnegative, wordMass.notChild, wordMass.andLeft, wordMass.andRight, wordMass.orLeft, wordMass.orRight, wordMass.surelyChild, wordMass.maybeChild, wordMass.nestedLines, wordsMass.containsHead, foundedWord.notPart, foundedWord.andParts, foundedWord.orParts, foundedWord.fixNested, foundedWords.asAnd, foundedWords.reversed, settle.founded, settledFrom.founded, settleAll.founded, foundedWord.settledAllGraph]
+    shrinks
+        wordsMass(lines) + 1
+        0
+
+verify settleAll law ends
+    given lines: List<Word> = [[], [Word.Known(true)]]
+    given pasts: List<List<Int>> = [[], [[0]]]
+    when foundedWords(lines)
+    using [wordMass.positive, wordsMass.nonnegative, wordMass.notChild, wordMass.andLeft, wordMass.andRight, wordMass.orLeft, wordMass.orRight, wordMass.surelyChild, wordMass.maybeChild, wordMass.nestedLines, wordsMass.containsHead, foundedWord.notPart, foundedWord.andParts, foundedWord.orParts, foundedWord.fixNested, foundedWords.asAnd, foundedWords.reversed, settle.founded, settledFrom.founded, settleAll.founded, foundedWord.settledAllGraph]
+    shrinks
+        wordsMass(lines) + 1
+        1
