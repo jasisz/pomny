@@ -2,7 +2,7 @@ module Lives
     intent =
         "Runs a whole Pomny program of yes/no words and last values, together or apart."
         "Someone who was apart sees the shared past and their own events. A meeting keeps every order that was pasts."
-    exposes [foundedWords, wordsMass, wordMass, foundedQuick, preparedQuick, wordAtFrom, founded, foundedWord, foundedActs, foundedQuestions, prepared, fits, plain, compiledTables, fastWord, questionCodes, actCodes, sharedFixLines, questionRoots, fix, Word, Who, Act, Question, Program, World, events, begin, step, stepAllowed, shows, may, run, tells, always, at, flat, every, settle, settleAll, settledList, surely, empty, nobody, lifeOf, number, act, anew, put, lived, life, told, meet, ending, stories, readings, possible, happened, admitted, answered, permitted, numbers, showsMade, eventsMade]
+    exposes [sameReads, sameReadsAll, foundedWords, wordsMass, wordMass, foundedQuick, preparedQuick, wordAtFrom, founded, foundedWord, foundedActs, foundedQuestions, prepared, fits, plain, compiledTables, fastWord, questionCodes, actCodes, sharedFixLines, questionRoots, fix, Word, Who, Act, Question, Program, World, events, begin, step, stepAllowed, shows, may, run, tells, always, at, flat, every, settle, settleAll, settledList, surely, empty, nobody, lifeOf, number, act, anew, put, lived, life, told, meet, ending, stories, readings, possible, happened, admitted, answered, permitted, numbers, showsMade, eventsMade]
     depends [Forget, Apart, Empty, Pasts, Joins, Crowd]
     effects []
 
@@ -63,6 +63,105 @@ fn at(store: List<Int>, place: Int) -> Int
 verify at
     at([4, 5], 1) => 5
     at([4, 5], 2) => 0
+
+fn sameReads(word: Word, store: List<Int>, other: List<Int>) -> Bool
+    ? "The two stores agree at every place read by the word, including its nested graphs."
+    match word
+        Word.Is(place, _) -> at(store, place) == at(other, place)
+        Word.Not(inner) -> sameReads(inner, store, other)
+        Word.And(one, two) -> Bool.and(sameReads(one, store, other), sameReads(two, store, other))
+        Word.Or(one, two) -> Bool.and(sameReads(one, store, other), sameReads(two, store, other))
+        Word.Surely(inner) -> sameReads(inner, store, other)
+        Word.Maybe(inner) -> sameReads(inner, store, other)
+        Word.Known(_) -> true
+        Word.Fix(_, lines, _) -> sameReadsAll(List.fromVector(lines), store, other)
+        Word.Line(_) -> true
+
+fn sameReadsAll(words: List<Word>, store: List<Int>, other: List<Int>) -> Bool
+    ? "Agreement at every read in every line of a graph."
+    match words
+        [] -> true
+        [first, ..rest] -> Bool.and(sameReads(first, store, other), sameReadsAll(rest, store, other))
+
+verify sameReads law isPlace
+    given place: Int = [-1, 0, 1]
+    given value: Int = [0, 1]
+    given store: List<Int> = [[], [0], [1]]
+    given other: List<Int> = [[], [0], [1]]
+    using []
+    sameReads(Word.Is(place, value), store, other) => (at(store, place) == at(other, place))
+
+verify sameReads law notPart
+    given inner: Word = [Word.Known(false), Word.Is(0, 1)]
+    given store: List<Int> = [[], [0], [1]]
+    given other: List<Int> = [[], [0], [1]]
+    using []
+    sameReads(Word.Not(inner), store, other) => sameReads(inner, store, other)
+
+verify sameReads law andParts
+    given one: Word = [Word.Known(false), Word.Is(0, 1)]
+    given two: Word = [Word.Known(false), Word.Is(0, 1)]
+    given store: List<Int> = [[], [0], [1]]
+    given other: List<Int> = [[], [0], [1]]
+    using []
+    sameReads(Word.And(one, two), store, other) => Bool.and(sameReads(one, store, other), sameReads(two, store, other))
+
+verify sameReads law orParts
+    given one: Word = [Word.Known(false), Word.Is(0, 1)]
+    given two: Word = [Word.Known(false), Word.Is(0, 1)]
+    given store: List<Int> = [[], [0], [1]]
+    given other: List<Int> = [[], [0], [1]]
+    using []
+    sameReads(Word.Or(one, two), store, other) => Bool.and(sameReads(one, store, other), sameReads(two, store, other))
+
+verify sameReads law fixLines
+    given root: Int = [0, 1]
+    given lines: Vector<Word> = [Vector.fromList([]), Vector.fromList([Word.Is(0, 1)])]
+    given asks: Bool = [false, true]
+    given store: List<Int> = [[], [0], [1]]
+    given other: List<Int> = [[], [0], [1]]
+    using []
+    sameReads(Word.Fix(root, lines, asks), store, other) => sameReadsAll(List.fromVector(lines), store, other)
+
+verify sameReads law ends
+    given word: Word = [Word.Known(false), Word.Is(0, 1), Word.Fix(0, Vector.fromList([Word.Is(0, 1)]), false)]
+    given store: List<Int> = [[], [0], [1]]
+    given other: List<Int> = [[], [0], [1]]
+    using [wordMass.positive, wordsMass.nonnegative]
+    shrinks
+        wordMass(word)
+        0
+        0
+
+verify sameReadsAll law ends
+    given words: List<Word> = [[], [Word.Is(0, 1)]]
+    given store: List<Int> = [[], [0], [1]]
+    given other: List<Int> = [[], [0], [1]]
+    using [wordMass.positive, wordsMass.nonnegative]
+    shrinks
+        wordsMass(words) + 1
+        List.len(words)
+        0
+
+verify sameReadsAll law indexedWord
+    given words: List<Word> = [[], [Word.Is(0, 1), Word.Line(0)]]
+    given index: Int = [-1, 0, 1, 2]
+    given start: Int = [-1, 0, 1]
+    given store: List<Int> = [[], [0], [1]]
+    given other: List<Int> = [[], [0], [1]]
+    when sameReadsAll(words, store, other)
+    induction words
+    using []
+    sameReads(wordAtFrom(words, index, start), store, other) holds
+
+verify sameReadsAll law vectorWord
+    given lines: Vector<Word> = [Vector.fromList([]), Vector.fromList([Word.Is(0, 1), Word.Line(0)])]
+    given index: Int = [-1, 0, 1, 2]
+    given store: List<Int> = [[], [0], [1]]
+    given other: List<Int> = [[], [0], [1]]
+    when sameReadsAll(List.fromVector(lines), store, other)
+    using [sameReadsAll.indexedWord, wordAtFrom.vectorDefault]
+    sameReads(Option.withDefault(Vector.get(lines, index), Word.Known(false)), store, other) holds
 
 fn flat(word: Word, store: List<Int>) -> Bool
     ? "The answer in one possible past, once every surely and maybe is settled."
@@ -7230,3 +7329,161 @@ verify foundedFix law groundedShape
     given store: List<Int> = [[], [1]]
     using [referencesWithin.groundedShape, ranked.groundedShape, groundedList.length, shapedList.length, Vector.len.asList]
     foundedFix(root, Vector.fromList(shapedList(groundedList(words, store)))) => foundedFix(root, Vector.fromList(shapedList(words)))
+
+
+verify wordMass law leftBound
+    given one: Word = [Word.Known(false), Word.Is(0, 1)]
+    given two: Word = [Word.Known(false), Word.Is(0, 1)]
+    given bound: Int = [0, 3]
+    when 1 + wordMass(one) + wordMass(two) == bound
+    using [wordMass.positive]
+    wordMass(one) < bound holds
+
+verify wordMass law rightBound
+    given one: Word = [Word.Known(false), Word.Is(0, 1)]
+    given two: Word = [Word.Known(false), Word.Is(0, 1)]
+    given bound: Int = [0, 3]
+    when 1 + wordMass(one) + wordMass(two) == bound
+    using [wordMass.positive]
+    wordMass(two) < bound holds
+
+verify flat law sameStores
+    given word: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    given store: List<Int> = [[]]
+    given other: List<Int> = [[], [0], [1]]
+    when flatReady(word)
+    when sameReads(word, store, other)
+    using [fixed.sameStores, sameReads.isPlace, sameReads.notPart, sameReads.andParts, sameReads.orParts, sameReads.fixLines, foundedWord.flatReady, flatReady.notChild, flatReady.andOne, flatReady.andTwo, flatReady.orOne, flatReady.orTwo, flatReady.fixed, wordMass.positive, wordsMass.nonnegative, wordMass.notChild, wordMass.andLeft, wordMass.andRight, wordMass.orLeft, wordMass.orRight, wordMass.nestedLines, wordMass.leftBound, wordMass.rightBound, storedLevel.nonnegative, foundedWord.fixedReady]
+    flat(word, store) => flat(word, other)
+
+verify fixed law sameStores
+    given root: Int = [-1, 0, 1]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given store: List<Int> = [[]]
+    given other: List<Int> = [[], [0], [1]]
+    when fixedReady(root, lines)
+    when sameReadsAll(List.fromVector(lines), store, other)
+    using [grow.sameStores, fixedReady.grow, lineBits.initialCeiling, lineBits.initialBudget, lineBits.initialListLength, lineBits.vectorLength, topLevel.singleton, wordMass.positive, wordsMass.nonnegative, storedLevel.nonnegative, topLevel.nonnegative, openLevel.nonnegative, closedLevel.nonnegative, pending.nonnegative, unlit.togetherNonnegative]
+    fixed(root, lines, store) => fixed(root, lines, other)
+
+verify growReady law readResult
+    given lines: Vector<Word> = [Vector.fromList([Word.Is(0, 1)]), Vector.fromList([Word.Line(0)])]
+    given store: List<Int> = [[], [0], [1]]
+    given one: Int = [0, 1]
+    given rest: List<Int> = [[], [0]]
+    given values: Vector<Bool> = [Vector.fromList([false])]
+    given reached: Vector<Bool> = [Vector.fromList([true])]
+    given all: List<Int> = [[0]]
+    when growReady(lines, List.prepend(one, rest), values, reached, all)
+    because graphRead(Option.withDefault(Vector.get(lines, one), Word.Known(false)), lines)
+    because topLevel(readRefs(lineValue(Option.withDefault(Vector.get(lines, one), Word.Known(false)), lines, store, values, [])), levels(lines)) <= Int.max(openLevel(Option.withDefault(Vector.get(lines, one), Word.Known(false)), levels(lines)), topLevel([], levels(lines)))
+    using [growReady.read, lineValue.lookedBelow, growReady.grown]
+    grownReady(lines, rest, one, lineValue(Option.withDefault(Vector.get(lines, one), Word.Known(false)), lines, store, values, []), values, reached, all) holds
+
+verify growReady law readAtBound
+    given lines: Vector<Word> = [Vector.fromList([Word.Is(0, 1)]), Vector.fromList([Word.Line(0)])]
+    given one: Int = [0, 1]
+    given rest: List<Int> = [[], [0]]
+    given values: Vector<Bool> = [Vector.fromList([false])]
+    given reached: Vector<Bool> = [Vector.fromList([true])]
+    given all: List<Int> = [[0]]
+    given bound: Int = [0, 1]
+    when growReady(lines, List.prepend(one, rest), values, reached, all)
+    when topLevel(all, levels(lines)) == bound
+    because openLevel(Option.withDefault(Vector.get(lines, one), Word.Known(false)), levels(lines)) <= topLevel(all, levels(lines))
+    using [growReady.readLevel]
+    openLevel(Option.withDefault(Vector.get(lines, one), Word.Known(false)), levels(lines)) <= bound holds
+
+verify growReady law tailAtBound
+    given rest: List<Int> = [[], [0]]
+    given bound: Int = [0, 1, 2]
+    when List.len(rest) + 1 == bound
+    using []
+    List.len(rest) < bound holds
+
+verify grow law sameStores
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given store: List<Int> = [[]]
+    given other: List<Int> = [[], [0], [1]]
+    given todo: List<Int> = [[], [0], [1, 0]]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given reached: Vector<Bool> = [Vector.fromList([true, false])]
+    given changed: Bool = [false, true]
+    given all: List<Int> = [[0, 1]]
+    when growReady(lines, todo, values, reached, all)
+    when sameReadsAll(List.fromVector(lines), store, other)
+    using [grow.sameStores, grown.sameStores, lineValue.sameStores, sameReadsAll.vectorWord, growReady.budget, growReady.restart, growReady.read, growReady.readLevel, growReady.readResult, growReady.readAtBound, growReady.tailAtBound, growReady.restartSmaller, growReady.readSmaller, growReady.grownSmaller, growState.queueSuccessorNonnegative, wordMass.positive, wordsMass.nonnegative, storedLevel.nonnegative, topLevel.nonnegative, openLevel.nonnegative, closedLevel.nonnegative, pending.nonnegative, unlit.togetherNonnegative]
+    grow(lines, store, todo, values, reached, changed, all) => grow(lines, other, todo, values, reached, changed, all)
+
+verify grown law sameStores
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given store: List<Int> = [[]]
+    given other: List<Int> = [[], [0], [1]]
+    given todo: List<Int> = [[], [0], [1, 0]]
+    given one: Int = [0, 1]
+    given got: Tuple<Bool, List<Int>> = [(false, []), (true, [0]), (false, [1])]
+    given otherGot: Tuple<Bool, List<Int>> = [(false, []), (true, [0]), (false, [1])]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given reached: Vector<Bool> = [Vector.fromList([true, false])]
+    given changed: Bool = [false, true]
+    given all: List<Int> = [[0, 1]]
+    when grownReady(lines, todo, one, got, values, reached, all)
+    when sameReadsAll(List.fromVector(lines), store, other)
+    when got == otherGot
+    using [joined.sameStores, grownReady.joined, grownReady.joinedSmaller, marked.jointProgress, marked.rankFalls, wordMass.positive, wordsMass.nonnegative, storedLevel.nonnegative, topLevel.nonnegative, openLevel.nonnegative, closedLevel.nonnegative, pending.nonnegative, unlit.togetherNonnegative]
+    grown(lines, store, todo, one, got, values, reached, changed, all) => grown(lines, other, todo, one, otherGot, values, reached, changed, all)
+
+verify joined law sameStores
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given store: List<Int> = [[]]
+    given other: List<Int> = [[], [0], [1]]
+    given todo: List<Int> = [[], [0], [1, 0]]
+    given fresh: List<Int> = [[], [0], [1]]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given changed: Bool = [false, true]
+    given reached: Vector<Bool> = [Vector.fromList([true, false])]
+    given all: List<Int> = [[0, 1]]
+    when joinedReady(lines, todo, fresh, values, reached, all)
+    when sameReadsAll(List.fromVector(lines), store, other)
+    using [grow.sameStores, joinedReady.empty, joinedReady.fresh, topLevel.freshDoesNotRaise, markAll.usesFresh, markAll.freshHeadRemovesUnlit, markAll.doesNotAddUnlit, freshFor.consParts, unlit.nonnegative, wordMass.positive, wordsMass.nonnegative, storedLevel.nonnegative, topLevel.nonnegative, openLevel.nonnegative, closedLevel.nonnegative, pending.nonnegative, unlit.togetherNonnegative]
+    joined(lines, store, todo, fresh, values, changed, reached, all) => joined(lines, other, todo, fresh, values, changed, reached, all)
+
+verify lineValue law sameStores
+    given word: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given store: List<Int> = [[]]
+    given other: List<Int> = [[], [0], [1]]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given looked: List<Int> = [[], [0], [1]]
+    when graphRead(word, lines)
+    when sameReads(word, store, other)
+    when sameReadsAll(List.fromVector(lines), store, other)
+    using [bothSides.sameStores, sealed.sameStores, sameReads.andParts, sameReads.orParts, graphRead.andParts, graphRead.orParts, graphRead.andOne, graphRead.andTwo, graphRead.orOne, graphRead.orTwo, graphRead.lineValueAndLeftSmaller, graphRead.lineValueAndRightSmaller, graphRead.lineValueOrLeftSmaller, graphRead.lineValueOrRightSmaller, openLevel.notSealed, openLevel.surelySealed, openLevel.maybeSealed, closedLevel.coversOpen, wordMass.andLeft, wordMass.andRight, wordMass.orLeft, wordMass.orRight, wordMass.positive, wordsMass.nonnegative, storedLevel.nonnegative, topLevel.nonnegative, openLevel.nonnegative, closedLevel.nonnegative, pending.nonnegative, unlit.togetherNonnegative, wordMass.leftBound, wordMass.rightBound]
+    lineValue(word, lines, store, values, looked) => lineValue(word, lines, other, values, looked)
+
+verify sealed law sameStores
+    given word: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given store: List<Int> = [[]]
+    given other: List<Int> = [[], [0], [1]]
+    when graphRead(word, lines)
+    when sameReads(word, store, other)
+    when sameReadsAll(List.fromVector(lines), store, other)
+    using [flat.sameStores, fixed.sameStores, sameReads.notPart, sameReads.andParts, sameReads.orParts, graphRead.notInner, graphRead.andOne, graphRead.andTwo, graphRead.orOne, graphRead.orTwo, graphRead.flatReady, graphRead.fixedReady, graphRead.sealedAndLeftSmaller, graphRead.sealedAndRightSmaller, graphRead.sealedOrLeftSmaller, graphRead.sealedOrRightSmaller, graphRead.sealedNotSmaller, graphRead.sealedLineSmaller, graphRead.sealedFlatSmaller, graphRead.mass, wordMass.containerStep, closedLevel.lineDrops, wordMass.notChild, wordMass.andLeft, wordMass.andRight, wordMass.orLeft, wordMass.orRight, wordMass.positive, wordsMass.nonnegative, storedLevel.nonnegative, topLevel.nonnegative, openLevel.nonnegative, closedLevel.nonnegative, pending.nonnegative, unlit.togetherNonnegative, wordMass.leftBound, wordMass.rightBound]
+    sealed(word, lines, store) => sealed(word, lines, other)
+
+verify bothSides law sameStores
+    given first: Tuple<Bool, List<Int>> = [(false, []), (true, [0]), (false, [1])]
+    given otherFirst: Tuple<Bool, List<Int>> = [(false, []), (true, [0]), (false, [1])]
+    given two: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1))]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given store: List<Int> = [[]]
+    given other: List<Int> = [[], [0], [1]]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given enough: Bool = [false, true]
+    when graphRead(two, lines)
+    when sameReads(two, store, other)
+    when sameReadsAll(List.fromVector(lines), store, other)
+    when first == otherFirst
+    using [lineValue.sameStores, wordMass.positive, wordsMass.nonnegative, storedLevel.nonnegative, topLevel.nonnegative, openLevel.nonnegative, closedLevel.nonnegative, pending.nonnegative, unlit.togetherNonnegative]
+    bothSides(first, two, lines, store, values, enough) => bothSides(otherFirst, two, lines, other, values, enough)
