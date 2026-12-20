@@ -6498,6 +6498,16 @@ fn quickLevels(fuel: List<Word>, lines: Vector<Word>) -> Tuple<Vector<Int>, Bool
         [] -> (Vector.fromList(emptyMade(Vector.len(lines), [])), false)
         [_, ..rest] -> quickLevelStep(lines, quickLevels(rest, lines))
 
+fn levelsFrom(fuel: List<Word>, lines: Vector<Word>, table: Tuple<Vector<Int>, Bool>) -> Tuple<Vector<Int>, Bool>
+    ? "The same relaxation from a table already there, without going one call deeper for every line."
+    match fuel
+        [] -> table
+        [_, ..rest] -> levelsFrom(rest, lines, quickLevelStep(lines, table))
+
+fn noLevels(lines: Vector<Word>) -> Tuple<Vector<Int>, Bool>
+    ? "Before any pass every level is zero."
+    (Vector.fromList(emptyMade(Vector.len(lines), [])), false)
+
 fn quickLevelStep(lines: Vector<Word>, previous: Tuple<Vector<Int>, Bool>) -> Tuple<Vector<Int>, Bool>
     ? "Once stable, return the same table without traversing the graph again."
     match previous
@@ -6549,13 +6559,31 @@ verify quickLevels law allPasses
     using [quickLevels.stable, quickLevelStep.onePass]
     levelTable(quickLevels(fuel, lines)) => graphLevels(fuel, lines)
 
+verify levelsFrom law oneMore
+    given fuel: List<Word> = [[], [Word.Known(false)]]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)])]
+    given table: Tuple<Vector<Int>, Bool> = [(Vector.fromList([0]), false)]
+    induction fuel
+    using []
+    levelsFrom(fuel, lines, quickLevelStep(lines, table)) => quickLevelStep(lines, levelsFrom(fuel, lines, table))
+
+verify levelsFrom law asQuick
+    given fuel: List<Word> = [[], [Word.Known(false)]]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)])]
+    induction fuel
+    using [levelsFrom.oneMore]
+    levelsFrom(fuel, lines, noLevels(lines)) => quickLevels(fuel, lines)
+
+verify noLevels
+    noLevels(Vector.fromList([Word.Line(0)])) => (Vector.fromList([0]), false)
+
 fn rankedQuick(lines: Vector<Word>) -> Bool
     ? "Check the same covering levels after skipping stable relaxation passes."
-    levelsCover(List.fromVector(lines), levelTable(quickLevels(List.fromVector(lines), lines)), 0)
+    levelsCover(List.fromVector(lines), levelTable(levelsFrom(List.fromVector(lines), lines, noLevels(lines))), 0)
 
 verify rankedQuick law same
     given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(0))])]
-    using [quickLevels.allPasses]
+    using [levelsFrom.asQuick, quickLevels.allPasses]
     rankedQuick(lines) => ranked(lines)
 
 fn checkedGraph(lines: Vector<Word>) -> Bool
@@ -6645,37 +6673,40 @@ verify cachedWords law same
     using [cachedWord.same, rememberGraphs.good]
     cachedWords(words, checkedGraphs) => foundedWords(words)
 
-fn needWords(acts: List<Act>) -> List<Word>
-    ? "Event conditions in source order."
+fn needWords(acts: List<Act>, done: List<Word>) -> List<Word>
+    ? "Event conditions put on top of the words already there, without going one call deeper for every event."
     match acts
-        [] -> []
-        [first, ..rest] -> List.prepend(first.needs, needWords(rest))
+        [] -> done
+        [first, ..rest] -> needWords(rest, List.prepend(first.needs, done))
 
-fn askedWords(questions: List<Question>) -> List<Word>
-    ? "Question words in source order."
+fn askedWords(questions: List<Question>, done: List<Word>) -> List<Word>
+    ? "Question words put on top of the words already there, without going one call deeper for every question."
     match questions
-        [] -> []
-        [first, ..rest] -> List.prepend(first.word, askedWords(rest))
+        [] -> done
+        [first, ..rest] -> askedWords(rest, List.prepend(first.word, done))
 
 verify needWords law founded
     given acts: List<Act> = [[], switch().acts]
+    given done: List<Word> = [[], [Word.Is(0, 1)]]
     induction acts
     using []
-    foundedWords(needWords(acts)) => foundedActs(acts)
+    foundedWords(needWords(acts, done)) => Bool.and(foundedActs(acts), foundedWords(done))
 
 verify askedWords law founded
     given questions: List<Question> = [[], switch().asked]
+    given done: List<Word> = [[], [Word.Is(0, 1)]]
     induction questions
     using []
-    foundedWords(askedWords(questions)) => foundedQuestions(questions)
+    foundedWords(askedWords(questions, done)) => Bool.and(foundedQuestions(questions), foundedWords(done))
 
 fn foundedQuick(program: Program) -> Bool
     ? "Runtime foundedness check: share successful graph checks across all conditions and questions."
-    cachedWords(List.concat(needWords(program.acts), askedWords(program.asked)), [])
+    cachedWords(needWords(program.acts, askedWords(program.asked, [])), [])
 
 verify foundedQuick law same
     given program: Program = [switch(), compiledTables(switch()), plain(0, 0, [], [Question(who = Who.Together, word = fix(0, [Word.Not(Word.Line(0))]))])]
-    using [cachedWords.same, foundedWords.appended, needWords.founded, askedWords.founded]
+    because goodGraphs([])
+    using [cachedWords.same, needWords.founded, askedWords.founded]
     foundedQuick(program) => founded(program)
 
 fn preparedQuick(program: Program) -> Bool
