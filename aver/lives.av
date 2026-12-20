@@ -2,7 +2,7 @@ module Lives
     intent =
         "Runs a whole Pomny program of yes/no words and last values, together or apart."
         "Someone who was apart sees the shared past and their own events. A meeting keeps every order that was pasts."
-    exposes [foundedQuick, preparedQuick, wordAtFrom, founded, foundedWord, foundedActs, foundedQuestions, prepared, fits, plain, compiledTables, fastWord, questionCodes, actCodes, sharedFixLines, questionRoots, fix, Word, Who, Act, Question, Program, World, events, begin, step, stepAllowed, shows, may, run, tells, always, at, flat, every, settle, settleAll, settledList, surely, empty, nobody, lifeOf, number, act, anew, put, lived, life, told, meet, ending, stories, readings, possible, happened, admitted, answered, permitted, numbers, showsMade, eventsMade]
+    exposes [foundedWords, wordsMass, wordMass, foundedQuick, preparedQuick, wordAtFrom, founded, foundedWord, foundedActs, foundedQuestions, prepared, fits, plain, compiledTables, fastWord, questionCodes, actCodes, sharedFixLines, questionRoots, fix, Word, Who, Act, Question, Program, World, events, begin, step, stepAllowed, shows, may, run, tells, always, at, flat, every, settle, settleAll, settledList, surely, empty, nobody, lifeOf, number, act, anew, put, lived, life, told, meet, ending, stories, readings, possible, happened, admitted, answered, permitted, numbers, showsMade, eventsMade]
     depends [Forget, Apart, Empty, Pasts, Joins, Crowd]
     effects []
 
@@ -1714,13 +1714,34 @@ fn answersMade(questions: List<Question>, world: World, done: List<Bool>) -> Lis
 verify answersMade
     answersMade([Question(who = Who.Together, word = Word.Is(0, 1))], World(common = [[0], [1]], lives = []), []) => [false, true]
 
+verify answersMade law oneMore
+    given first: Question = [Question(who = Who.Together, word = Word.Is(0, 1))]
+    given rest: List<Question> = [[], switch().asked]
+    given world: World = [begin(switch())]
+    given done: List<Bool> = [[], [true, false]]
+    when foundedWord(first.word)
+    using [bothMarks.forDone]
+    answersMade(List.prepend(first, rest), world, done) => answersMade(rest, world, List.prepend(surely(Word.Maybe(first.word), view(world, first.who)), List.prepend(surely(first.word, view(world, first.who)), done)))
+
+fn marksOnTop(one: Bool, two: Bool, done: List<Bool>, more: List<Bool>) -> Bool
+    ? "Two marks taken off the stack come before the rest."
+    List.concat(List.reverse(List.prepend(two, List.prepend(one, done))), more) == List.concat(List.reverse(done), List.prepend(one, List.prepend(two, more)))
+
+verify marksOnTop law always
+    given one: Bool = [true, false]
+    given two: Bool = [true]
+    given done: List<Bool> = [[], [true]]
+    given more: List<Bool> = [[], [false]]
+    using []
+    marksOnTop(one, two, done, more) holds
+
 verify answersMade law onTop
     given questions: List<Question> = [[], switch().asked]
     given world: World = [begin(switch())]
     given done: List<Bool> = [[], [true, false]]
     when foundedQuestions(questions)
     induction questions
-    using [bothMarks.forDone, foundedQuestions.headFounded, foundedQuestions.tailFounded]
+    using [answersMade.oneMore, foundedQuestions.headFounded, foundedQuestions.tailFounded]
     answersMade(questions, world, done) => List.concat(List.reverse(done), answers(questions, world))
 
 fn indexedAnswers(program: Program, world: World) -> List<Bool>
@@ -2185,6 +2206,34 @@ fn settledList(words: List<Word>, pasts: List<List<Int>>) -> List<Word>
 
 verify settledList
     settledList([Word.Known(true), Word.Line(0)], []) => [Word.Known(true), Word.Line(0)]
+
+verify settle law ends
+    given word: Word = [Word.Known(true)]
+    given pasts: List<List<Int>> = [[]]
+    using [wordMass.positive, wordsMass.nonnegative]
+    shrinks
+        wordMass(word)
+        0
+        0
+
+verify settleAll law ends
+    given lines: List<Word> = [[], [Word.Known(true)]]
+    given pasts: List<List<Int>> = [[]]
+    using [wordMass.positive, wordsMass.nonnegative]
+    shrinks
+        wordsMass(lines) + 1
+        List.len(lines)
+        2
+
+verify settledFrom law ends
+    given lines: List<Word> = [[], [Word.Known(true)]]
+    given pasts: List<List<Int>> = [[]]
+    given done: List<Word> = [[]]
+    using [wordMass.positive, wordsMass.nonnegative]
+    shrinks
+        wordsMass(lines) + 1
+        List.len(lines)
+        1
 
 verify settledFrom law asList
     given lines: List<Word> = [[], [Word.Known(true)]]
@@ -6106,13 +6155,56 @@ verify foundedLines law settledShape
     using [foundedLines.listFields, ranked.settledShape, ranked.shapedSettledShape, referencesWithin.settledShape, referencesWithin.shapedSettledShape, settledList.length]
     foundedLines(settledList(words, pasts), Vector.fromList(settledList(words, pasts)), start) holds
 
+verify settledList law ends
+    given words: List<Word> = [[], [Word.Known(true)]]
+    given pasts: List<List<Int>> = [[], [[0]]]
+    using [wordMass.positive, wordsMass.nonnegative]
+    shrinks
+        wordsMass(words) + 1
+        List.len(words)
+        0
+
+verify settle law foundedAsked
+    given root: Int = [0]
+    given lines: Vector<Word> = [Vector.fromList([Word.Known(true)])]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    when foundedWord(Word.Fix(root, lines, true))
+    when foundedWords(settledList(List.fromVector(lines), pasts))
+    because foundedWord(Word.Fix(root, Vector.fromList(settledList(List.fromVector(lines), pasts)), false))
+    using [settle.vectorList, foundedWord.settledGraph]
+    foundedWord(settle(Word.Fix(root, lines, true), pasts)) holds
+
+verify settle law foundedAnswered
+    given root: Int = [0]
+    given lines: Vector<Word> = [Vector.fromList([Word.Known(true)])]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    when foundedWord(Word.Fix(root, lines, false))
+    using []
+    foundedWord(settle(Word.Fix(root, lines, false), pasts)) holds
+
+verify settle law foundedFix
+    given root: Int = [0]
+    given lines: Vector<Word> = [Vector.fromList([Word.Known(true)])]
+    given asks: Bool = [false, true]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    when foundedWord(Word.Fix(root, lines, asks))
+    when foundedWords(settledList(List.fromVector(lines), pasts))
+    using [settle.foundedAsked, settle.foundedAnswered]
+    foundedWord(settle(Word.Fix(root, lines, asks), pasts)) holds
+
 verify settle law founded
     given word: Word = [Word.Known(true), Word.Surely(Word.Line(0)), Word.Fix(0, Vector.fromList([Word.Maybe(Word.Is(0, 1))]), true)]
     given pasts: List<List<Int>> = [[], [[0], [1]]]
     when foundedWord(word)
-    induction word
-    using [foundedWord.settledGraph, foundedWords.asAnd, settleAll.asList]
+    using [settle.foundedFix, foundedWord.listFields, settledList.founded, wordMass.positive, wordsMass.nonnegative]
     foundedWord(settle(word, pasts)) holds
+
+verify settledList law founded
+    given words: List<Word> = [[], [Word.Known(true)]]
+    given pasts: List<List<Int>> = [[], [[0]]]
+    when foundedWords(words)
+    using [foundedWords.asAnd, settle.founded, wordMass.positive, wordsMass.nonnegative]
+    foundedWords(settledList(words, pasts)) holds
 
 verify settle law ready
     given word: Word = [Word.Known(true), Word.Surely(Word.Line(0)), Word.Fix(0, Vector.fromList([Word.Maybe(Word.Is(0, 1))]), true)]
