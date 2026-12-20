@@ -1914,7 +1914,7 @@ verify indexedAnswers law plain
     given world: World = [begin(switch()), World(common = [[0], [1]], lives = []), World(common = [[1]], lives = []), World(common = [[1]], lives = [[]])]
     when Bool.and(prepared(program), fits(program, world))
     when founded(program)
-    using [fastWord.oneTruth]
+    using [indexedAnswers.compiledWorld]
     indexedAnswers(program, world) => answersMade(program.asked, world, [])
 
 fn fixedAnswers(questions: List<Question>, codes: Vector<List<Int>>, roots: Vector<Int>, position: Int, values: Vector<Bool>, store: List<Int>, world: World, done: List<Bool>) -> List<Bool>
@@ -7487,3 +7487,837 @@ verify bothSides law sameStores
     when first == otherFirst
     using [lineValue.sameStores, wordMass.positive, wordsMass.nonnegative, storedLevel.nonnegative, topLevel.nonnegative, openLevel.nonnegative, closedLevel.nonnegative, pending.nonnegative, unlit.togetherNonnegative]
     bothSides(first, two, lines, store, values, enough) => bothSides(otherFirst, two, lines, other, values, enough)
+
+fn askedRow(first: Question, code: List<Int>, root: Int, lines: Vector<Word>) -> Bool
+    ? "A question is read off the shared lines only when it is one of them, and off a code only when the code is its own."
+    match root == -1
+        true -> Bool.or(code == [], code == fastWord(first.word))
+        false -> first.word == Word.Fix(root, lines, false)
+
+fn askedSources(questions: List<Question>, codes: Vector<List<Int>>, roots: Vector<Int>, position: Int, lines: Vector<Word>) -> Bool
+    ? "The same for every question, from this position on."
+    match questions
+        [] -> true
+        [first, ..rest] -> Bool.and(askedRow(first, Option.withDefault(Vector.get(codes, position), []), Option.withDefault(Vector.get(roots, position), -1), lines), askedSources(rest, codes, roots, position + 1, lines))
+
+verify askedSources
+    askedSources([], Vector.fromList([]), Vector.fromList([]), 0, Vector.fromList([])) => true
+
+fn askedAnswer(first: Question, code: List<Int>, root: Int, values: Vector<Bool>, store: List<Int>) -> Bool
+    ? "What is read for this question is its answer."
+    match root == -1
+        true -> Bool.or(code == [], fastValue(code, store) == surely(first.word, [store]))
+        false -> Option.withDefault(Vector.get(values, root), false) == surely(first.word, [store])
+
+verify surely law onePast
+    given word: Word = [Word.Is(0, 1)]
+    given store: List<Int> = [[], [1]]
+    using []
+    surely(word, [store]) => flat(settle(word, [store]), store)
+
+verify settle law fixStays
+    given root: Int = [0, 1]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)])]
+    given pasts: List<List<Int>> = [[], [[0]]]
+    using []
+    settle(Word.Fix(root, lines, false), pasts) => Word.Fix(root, lines, false)
+
+verify flat law ofFix
+    given root: Int = [0, 1]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)])]
+    given asks: Bool = [false, true]
+    given store: List<Int> = [[], [0]]
+    when foundedWord(Word.Fix(root, lines, asks))
+    because flatReady(Word.Fix(root, lines, asks))
+    because fixedReady(root, lines)
+    using [foundedWord.flatReady, foundedWord.fixedReady]
+    flat(Word.Fix(root, lines, asks), store) => fixed(root, lines, store)
+
+verify fixed law isSurely
+    given root: Int = [0, 1]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Is(0, 1), Word.Line(0)])]
+    given store: List<Int> = [[], [0], [1]]
+    when foundedWord(Word.Fix(root, lines, false))
+    using [surely.onePast, settle.fixStays, flat.ofFix]
+    surely(Word.Fix(root, lines, false), [store]) => fixed(root, lines, store)
+
+verify fixedAll law asEach
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given root: Int = [0, 1]
+    given store: List<Int> = [[], [0], [1]]
+    when fixedReady(root, lines)
+    using []
+    Option.withDefault(Vector.get(fixedAll(lines, store), root), false) => fixed(root, lines, store)
+
+verify askedRow law byCode
+    given first: Question = [Question(who = Who.Together, word = Word.Is(0, 1)), Question(who = Who.Together, word = Word.Fix(0, Vector.fromList([Word.Is(0, 1)]), false))]
+    given code: List<Int> = [[], [0, 0, 1]]
+    given root: Int = [-1, 0]
+    given lines: Vector<Word> = [Vector.fromList([]), Vector.fromList([Word.Is(0, 1)])]
+    when root == -1
+    when askedRow(first, code, root, lines)
+    using []
+    Bool.or(code == [], code == fastWord(first.word)) holds
+
+verify askedRow law byLine
+    given first: Question = [Question(who = Who.Together, word = Word.Is(0, 1)), Question(who = Who.Together, word = Word.Fix(0, Vector.fromList([Word.Is(0, 1)]), false))]
+    given code: List<Int> = [[], [0, 0, 1]]
+    given root: Int = [-1, 0]
+    given lines: Vector<Word> = [Vector.fromList([]), Vector.fromList([Word.Is(0, 1)])]
+    when root != -1
+    when askedRow(first, code, root, lines)
+    using []
+    first.word == Word.Fix(root, lines, false) holds
+
+verify askedAnswer law byCode
+    given first: Question = [Question(who = Who.Together, word = Word.Is(0, 1)), Question(who = Who.Together, word = Word.Fix(0, Vector.fromList([Word.Is(0, 1)]), false))]
+    given code: List<Int> = [[], [0, 0, 1]]
+    given root: Int = [-1, 0]
+    given lines: Vector<Word> = [Vector.fromList([]), Vector.fromList([Word.Is(0, 1)])]
+    given values: Vector<Bool> = [Vector.fromList([])]
+    given store: List<Int> = [[], [0], [1]]
+    when root == -1
+    when askedRow(first, code, root, lines)
+    because Bool.or(code == [], code == fastWord(first.word))
+    because Bool.or(code == [], fastValue(code, store) == surely(first.word, [store]))
+    using [askedRow.byCode, fastValue.sourceRow]
+    askedAnswer(first, code, root, values, store) holds
+
+verify fixedAll law isSurely
+    given word: Word = [Word.Fix(0, Vector.fromList([Word.Is(0, 1)]), false)]
+    given root: Int = [0]
+    given lines: Vector<Word> = [Vector.fromList([Word.Is(0, 1)])]
+    given store: List<Int> = [[], [0], [1]]
+    when word == Word.Fix(root, lines, false)
+    when foundedWord(word)
+    because foundedWord(Word.Fix(root, lines, false))
+    because engineGraph(lines)
+    because within(root, Vector.len(lines))
+    because fixedReady(root, lines)
+    because surely(word, [store]) == surely(Word.Fix(root, lines, false), [store])
+    using [foundedWord.nestedGraph, foundedWord.nestedRoot, fixed.isSurely, fixedAll.asEach]
+    Option.withDefault(Vector.get(fixedAll(lines, store), root), false) => surely(word, [store])
+
+verify askedAnswer law fromSource
+    given first: Question = [Question(who = Who.Together, word = Word.Is(0, 1)), Question(who = Who.Together, word = Word.Fix(0, Vector.fromList([Word.Is(0, 1)]), false))]
+    given code: List<Int> = [[], [0, 0, 1]]
+    given root: Int = [-1, 0]
+    given lines: Vector<Word> = [Vector.fromList([]), Vector.fromList([Word.Is(0, 1)])]
+    given store: List<Int> = [[], [0], [1]]
+    when root != -1
+    when askedRow(first, code, root, lines)
+    when foundedWord(first.word)
+    because first.word == Word.Fix(root, lines, false)
+    because foundedWord(Word.Fix(root, lines, false))
+    because fixedReady(root, lines)
+    because Option.withDefault(Vector.get(fixedAll(lines, store), root), false) == fixed(root, lines, store)
+    because surely(Word.Fix(root, lines, false), [store]) == fixed(root, lines, store)
+    using [askedRow.byLine, fixedAll.asEach, fixed.isSurely, foundedWord.fixedReady]
+    askedAnswer(first, code, root, fixedAll(lines, store), store) holds
+
+verify foundedWord law hasLines
+    given word: Word = [Word.Fix(0, Vector.fromList([Word.Is(0, 1)]), false)]
+    given root: Int = [0]
+    given lines: Vector<Word> = [Vector.fromList([Word.Is(0, 1)])]
+    when word == Word.Fix(root, lines, false)
+    when foundedWord(word)
+    because foundedWord(Word.Fix(root, lines, false))
+    because within(root, Vector.len(lines))
+    using [foundedWord.nestedRoot]
+    Vector.len(lines) > 0 holds
+
+verify askedAnswer law withoutLines
+    given first: Question = [Question(who = Who.Together, word = Word.Is(0, 1)), Question(who = Who.Together, word = Word.Fix(0, Vector.fromList([Word.Is(0, 1)]), false))]
+    given code: List<Int> = [[], [0, 0, 1]]
+    given root: Int = [-1, 0]
+    given lines: Vector<Word> = [Vector.fromList([]), Vector.fromList([Word.Is(0, 1)])]
+    given values: Vector<Bool> = [Vector.fromList([])]
+    given store: List<Int> = [[], [0], [1]]
+    when root != -1
+    when askedRow(first, code, root, lines)
+    when foundedWord(first.word)
+    because first.word == Word.Fix(root, lines, false)
+    because Vector.len(lines) > 0
+    using [askedRow.byLine, foundedWord.hasLines]
+    Bool.or(Vector.len(lines) > 0, askedAnswer(first, code, root, values, store)) holds
+
+fn rightValues(lines: Vector<Word>, values: Vector<Bool>, store: List<Int>) -> Bool
+    ? "The shared answers, or no shared lines at all."
+    Bool.or(Vector.len(lines) <= 0, values == fixedAll(lines, store))
+
+verify rightValues law spelledOut
+    given lines: Vector<Word> = [Vector.fromList([])]
+    given values: Vector<Bool> = [Vector.fromList([])]
+    given store: List<Int> = [[], [0]]
+    using []
+    rightValues(lines, values, store) => Bool.or(Vector.len(lines) <= 0, values == fixedAll(lines, store))
+
+fn rowRight(first: Question, code: List<Int>, root: Int, lines: Vector<Word>, values: Vector<Bool>, store: List<Int>) -> Bool
+    ? "What is read for this question is its answer, whatever the shared lines are."
+    askedAnswer(first, code, root, values, store)
+
+verify askedAnswer law withLines
+    given first: Question = [Question(who = Who.Together, word = Word.Is(0, 1)), Question(who = Who.Together, word = Word.Fix(0, Vector.fromList([Word.Is(0, 1)]), false))]
+    given code: List<Int> = [[], [0, 0, 1]]
+    given root: Int = [-1, 0]
+    given lines: Vector<Word> = [Vector.fromList([]), Vector.fromList([Word.Is(0, 1)])]
+    given values: Vector<Bool> = [Vector.fromList([])]
+    given store: List<Int> = [[], [0], [1]]
+    when root != -1
+    when askedRow(first, code, root, lines)
+    when foundedWord(first.word)
+    when Bool.or(Vector.len(lines) <= 0, values == fixedAll(lines, store))
+    because askedAnswer(first, code, root, fixedAll(lines, store), store)
+    because Bool.or(Vector.len(lines) <= 0, askedAnswer(first, code, root, values, store) == askedAnswer(first, code, root, fixedAll(lines, store), store))
+    using [askedAnswer.fromSource]
+    Bool.or(Vector.len(lines) <= 0, askedAnswer(first, code, root, values, store)) holds
+
+verify askedAnswer law byLine
+    given first: Question = [Question(who = Who.Together, word = Word.Is(0, 1)), Question(who = Who.Together, word = Word.Fix(0, Vector.fromList([Word.Is(0, 1)]), false))]
+    given code: List<Int> = [[], [0, 0, 1]]
+    given root: Int = [-1, 0]
+    given lines: Vector<Word> = [Vector.fromList([]), Vector.fromList([Word.Is(0, 1)])]
+    given values: Vector<Bool> = [Vector.fromList([])]
+    given store: List<Int> = [[], [0], [1]]
+    when root != -1
+    when askedRow(first, code, root, lines)
+    when foundedWord(first.word)
+    when Bool.or(Vector.len(lines) <= 0, values == fixedAll(lines, store))
+    because Bool.or(Vector.len(lines) > 0, askedAnswer(first, code, root, values, store))
+    because Bool.or(Vector.len(lines) <= 0, askedAnswer(first, code, root, values, store))
+    using [askedAnswer.withoutLines, askedAnswer.withLines]
+    askedAnswer(first, code, root, values, store) holds
+
+fn codeRight(first: Question, code: List<Int>, root: Int, lines: Vector<Word>, values: Vector<Bool>, store: List<Int>) -> Bool
+    ? "Read off a code, it is right."
+    Bool.or(root != -1, askedAnswer(first, code, root, values, store))
+
+verify codeRight law always
+    given first: Question = [Question(who = Who.Together, word = Word.Is(0, 1)), Question(who = Who.Together, word = Word.Fix(0, Vector.fromList([Word.Is(0, 1)]), false))]
+    given code: List<Int> = [[], [0, 0, 1]]
+    given root: Int = [-1, 0]
+    given lines: Vector<Word> = [Vector.fromList([]), Vector.fromList([Word.Is(0, 1)])]
+    given values: Vector<Bool> = [Vector.fromList([])]
+    given store: List<Int> = [[], [0], [1]]
+    when askedRow(first, code, root, lines)
+    because Bool.or(root != -1, askedAnswer(first, code, root, values, store))
+    using [askedAnswer.byCode]
+    codeRight(first, code, root, lines, values, store) holds
+
+fn lineRight(first: Question, code: List<Int>, root: Int, lines: Vector<Word>, values: Vector<Bool>, store: List<Int>) -> Bool
+    ? "Read off a shared line, it is right."
+    Bool.or(root == -1, askedAnswer(first, code, root, values, store))
+
+verify lineRight law always
+    given first: Question = [Question(who = Who.Together, word = Word.Is(0, 1)), Question(who = Who.Together, word = Word.Fix(0, Vector.fromList([Word.Is(0, 1)]), false))]
+    given code: List<Int> = [[], [0, 0, 1]]
+    given root: Int = [-1, 0]
+    given lines: Vector<Word> = [Vector.fromList([]), Vector.fromList([Word.Is(0, 1)])]
+    given values: Vector<Bool> = [Vector.fromList([])]
+    given store: List<Int> = [[], [0], [1]]
+    when askedRow(first, code, root, lines)
+    when foundedWord(first.word)
+    when Bool.or(Vector.len(lines) <= 0, values == fixedAll(lines, store))
+    because Bool.or(root == -1, askedAnswer(first, code, root, values, store))
+    using [askedAnswer.byLine]
+    lineRight(first, code, root, lines, values, store) holds
+
+verify rowRight law always
+    given first: Question = [Question(who = Who.Together, word = Word.Is(0, 1)), Question(who = Who.Together, word = Word.Fix(0, Vector.fromList([Word.Is(0, 1)]), false))]
+    given code: List<Int> = [[], [0, 0, 1]]
+    given root: Int = [-1, 0]
+    given lines: Vector<Word> = [Vector.fromList([]), Vector.fromList([Word.Is(0, 1)])]
+    given values: Vector<Bool> = [Vector.fromList([])]
+    given store: List<Int> = [[], [0], [1]]
+    when askedRow(first, code, root, lines)
+    when foundedWord(first.word)
+    when rightValues(lines, values, store)
+    because Bool.or(Vector.len(lines) <= 0, values == fixedAll(lines, store))
+    because codeRight(first, code, root, lines, values, store)
+    because lineRight(first, code, root, lines, values, store)
+    because askedAnswer(first, code, root, values, store)
+    using [rightValues.spelledOut, codeRight.always, lineRight.always]
+    rowRight(first, code, root, lines, values, store) holds
+
+verify rowRight law same
+    given first: Question = [Question(who = Who.Together, word = Word.Is(0, 1)), Question(who = Who.Together, word = Word.Fix(0, Vector.fromList([Word.Is(0, 1)]), false))]
+    given code: List<Int> = [[], [0, 0, 1]]
+    given root: Int = [-1, 0]
+    given lines: Vector<Word> = [Vector.fromList([]), Vector.fromList([Word.Is(0, 1)])]
+    given values: Vector<Bool> = [Vector.fromList([])]
+    given store: List<Int> = [[], [0], [1]]
+    using []
+    rowRight(first, code, root, lines, values, store) => askedAnswer(first, code, root, values, store)
+
+verify bothMarks law onePast
+    given word: Word = [Word.Is(0, 1)]
+    given store: List<Int> = [[], [1]]
+    given done: List<Bool> = [[], [true]]
+    using []
+    bothMarks(word, [store], done) => oneMark(surely(word, [store]), done)
+
+verify fixedAnswers law byCode
+    given first: Question = [Question(who = Who.Together, word = Word.Is(0, 1))]
+    given rest: List<Question> = [[], switch().asked]
+    given codes: Vector<List<Int>> = [Vector.fromList([]), Vector.fromList([[0, 0, 1]])]
+    given roots: Vector<Int> = [Vector.fromList([]), Vector.fromList([-1])]
+    given position: Int = [0, 1]
+    given values: Vector<Bool> = [Vector.fromList([])]
+    given store: List<Int> = [[0], [1]]
+    given world: World = [World(common = [[0]], lives = []), World(common = [[1]], lives = [])]
+    given done: List<Bool> = [[], [true, false]]
+    when Option.withDefault(Vector.get(roots, position), -1) == -1
+    when view(world, first.who) == [store]
+    when Bool.or(Option.withDefault(Vector.get(codes, position), []) == [], fastValue(Option.withDefault(Vector.get(codes, position), []), store) == surely(first.word, [store]))
+    using [bothMarks.onePast]
+    fixedAnswers(List.prepend(first, rest), codes, roots, position, values, store, world, done) => fixedAnswers(rest, codes, roots, position + 1, values, store, world, oneMark(surely(first.word, [store]), done))
+
+verify fixedAnswers law byLine
+    given first: Question = [Question(who = Who.Together, word = Word.Is(0, 1))]
+    given rest: List<Question> = [[], switch().asked]
+    given codes: Vector<List<Int>> = [Vector.fromList([]), Vector.fromList([[0, 0, 1]])]
+    given roots: Vector<Int> = [Vector.fromList([]), Vector.fromList([-1])]
+    given position: Int = [0, 1]
+    given values: Vector<Bool> = [Vector.fromList([])]
+    given store: List<Int> = [[0], [1]]
+    given world: World = [World(common = [[0]], lives = []), World(common = [[1]], lives = [])]
+    given done: List<Bool> = [[], [true, false]]
+    when Option.withDefault(Vector.get(roots, position), -1) != -1
+    using []
+    fixedAnswers(List.prepend(first, rest), codes, roots, position, values, store, world, done) => fixedAnswers(rest, codes, roots, position + 1, values, store, world, oneMark(Option.withDefault(Vector.get(values, Option.withDefault(Vector.get(roots, position), -1)), false), done))
+
+verify fixedAnswers law oneMore
+    given first: Question = [Question(who = Who.Together, word = Word.Is(0, 1))]
+    given rest: List<Question> = [[], switch().asked]
+    given codes: Vector<List<Int>> = [Vector.fromList([]), Vector.fromList([[0, 0, 1]])]
+    given roots: Vector<Int> = [Vector.fromList([]), Vector.fromList([-1])]
+    given position: Int = [0, 1]
+    given values: Vector<Bool> = [Vector.fromList([])]
+    given store: List<Int> = [[0], [1]]
+    given world: World = [World(common = [[0]], lives = []), World(common = [[1]], lives = [])]
+    given done: List<Bool> = [[], [true, false]]
+    when view(world, first.who) == [store]
+    when askedAnswer(first, Option.withDefault(Vector.get(codes, position), []), Option.withDefault(Vector.get(roots, position), -1), values, store)
+    using [fixedAnswers.byCode, fixedAnswers.byLine]
+    fixedAnswers(List.prepend(first, rest), codes, roots, position, values, store, world, done) => fixedAnswers(rest, codes, roots, position + 1, values, store, world, oneMark(surely(first.word, [store]), done))
+
+verify answersMade law onePast
+    given first: Question = [Question(who = Who.Together, word = Word.Is(0, 1))]
+    given rest: List<Question> = [[], switch().asked]
+    given store: List<Int> = [[0], [1]]
+    given world: World = [World(common = [[0]], lives = []), World(common = [[1]], lives = [])]
+    given done: List<Bool> = [[], [true, false]]
+    when view(world, first.who) == [store]
+    using [bothMarks.onePast]
+    answersMade(List.prepend(first, rest), world, done) => answersMade(rest, world, oneMark(surely(first.word, [store]), done))
+
+verify askedSources law headRow
+    given first: Question = [Question(who = Who.Together, word = Word.Is(0, 1))]
+    given rest: List<Question> = [[], switch().asked]
+    given codes: Vector<List<Int>> = [Vector.fromList([])]
+    given roots: Vector<Int> = [Vector.fromList([])]
+    given position: Int = [0, 1]
+    given lines: Vector<Word> = [Vector.fromList([])]
+    using []
+    askedSources(List.prepend(first, rest), codes, roots, position, lines) => Bool.and(askedRow(first, Option.withDefault(Vector.get(codes, position), []), Option.withDefault(Vector.get(roots, position), -1), lines), askedSources(rest, codes, roots, position + 1, lines))
+
+verify view law onePast
+    given world: World = [World(common = [[0]], lives = [])]
+    given who: Who = [Who.Together, Who.Person(0)]
+    given store: List<Int> = [[0]]
+    when world.common == [store]
+    when world.lives == []
+    using [view.emptyLives]
+    view(world, who) == [store] holds
+
+fn askedAnswers(questions: List<Question>, codes: Vector<List<Int>>, roots: Vector<Int>, position: Int, values: Vector<Bool>, store: List<Int>, world: World) -> Bool
+    ? "Every question gets its answer, and sees one past."
+    match questions
+        [] -> true
+        [first, ..rest] -> Bool.and(view(world, first.who) == [store], Bool.and(askedAnswer(first, Option.withDefault(Vector.get(codes, position), []), Option.withDefault(Vector.get(roots, position), -1), values, store), askedAnswers(rest, codes, roots, position + 1, values, store, world)))
+
+fn askedRows(questions: List<Question>, codes: Vector<List<Int>>, roots: Vector<Int>, position: Int, lines: Vector<Word>, values: Vector<Bool>, store: List<Int>, world: World) -> Bool
+    ? "The same, read beside the shared lines."
+    match questions
+        [] -> true
+        [first, ..rest] -> Bool.and(view(world, first.who) == [store], Bool.and(rowRight(first, Option.withDefault(Vector.get(codes, position), []), Option.withDefault(Vector.get(roots, position), -1), lines, values, store), askedRows(rest, codes, roots, position + 1, lines, values, store, world)))
+
+verify askedRows law same
+    given questions: List<Question> = [[], switch().asked]
+    given codes: Vector<List<Int>> = [Vector.fromList([])]
+    given roots: Vector<Int> = [Vector.fromList([])]
+    given position: Int = [0, 1]
+    given lines: Vector<Word> = [Vector.fromList([])]
+    given values: Vector<Bool> = [Vector.fromList([])]
+    given store: List<Int> = [[0], [1]]
+    given world: World = [World(common = [[0]], lives = []), World(common = [[1]], lives = [])]
+    induction questions
+    using [rowRight.same]
+    askedRows(questions, codes, roots, position, lines, values, store, world) => askedAnswers(questions, codes, roots, position, values, store, world)
+
+verify askedRows law fromSources
+    given questions: List<Question> = [[], switch().asked]
+    given codes: Vector<List<Int>> = [Vector.fromList([])]
+    given roots: Vector<Int> = [Vector.fromList([])]
+    given position: Int = [0, 1]
+    given lines: Vector<Word> = [Vector.fromList([])]
+    given values: Vector<Bool> = [Vector.fromList([])]
+    given store: List<Int> = [[0], [1]]
+    given world: World = [World(common = [[0]], lives = []), World(common = [[1]], lives = [])]
+    when askedSources(questions, codes, roots, position, lines)
+    when foundedQuestions(questions)
+    when rightValues(lines, values, store)
+    when world.common == [store]
+    when world.lives == []
+    induction questions
+    using [rowRight.always, view.onePast]
+    askedRows(questions, codes, roots, position, lines, values, store, world) holds
+
+verify fixedAnswers law fromAnswers
+    given questions: List<Question> = [[], switch().asked]
+    given codes: Vector<List<Int>> = [Vector.fromList([])]
+    given roots: Vector<Int> = [Vector.fromList([])]
+    given position: Int = [0, 1]
+    given values: Vector<Bool> = [Vector.fromList([])]
+    given store: List<Int> = [[0], [1]]
+    given world: World = [World(common = [[0]], lives = []), World(common = [[1]], lives = [])]
+    given done: List<Bool> = [[], [true, false]]
+    when askedAnswers(questions, codes, roots, position, values, store, world)
+    induction questions
+    using [fixedAnswers.oneMore, answersMade.onePast]
+    fixedAnswers(questions, codes, roots, position, values, store, world, done) => answersMade(questions, world, done)
+
+fn answersRight(questions: List<Question>, codes: Vector<List<Int>>, roots: Vector<Int>, position: Int, lines: Vector<Word>, values: Vector<Bool>, store: List<Int>, world: World, done: List<Bool>) -> Bool
+    ? "The answers read off codes and shared lines are the plain ones."
+    fixedAnswers(questions, codes, roots, position, values, store, world, done) == answersMade(questions, world, done)
+
+verify answersRight law always
+    given questions: List<Question> = [[], switch().asked]
+    given codes: Vector<List<Int>> = [Vector.fromList([])]
+    given roots: Vector<Int> = [Vector.fromList([])]
+    given position: Int = [0, 1]
+    given lines: Vector<Word> = [Vector.fromList([])]
+    given values: Vector<Bool> = [Vector.fromList([])]
+    given store: List<Int> = [[0], [1]]
+    given world: World = [World(common = [[0]], lives = []), World(common = [[1]], lives = [])]
+    given done: List<Bool> = [[], [true, false]]
+    when askedSources(questions, codes, roots, position, lines)
+    when foundedQuestions(questions)
+    when rightValues(lines, values, store)
+    when world.common == [store]
+    when world.lives == []
+    because askedRows(questions, codes, roots, position, lines, values, store, world)
+    because askedAnswers(questions, codes, roots, position, values, store, world)
+    because fixedAnswers(questions, codes, roots, position, values, store, world, done) == answersMade(questions, world, done)
+    using [askedRows.fromSources, askedRows.same, fixedAnswers.fromAnswers]
+    answersRight(questions, codes, roots, position, lines, values, store, world, done) holds
+
+verify answersRight law asEqual
+    given questions: List<Question> = [[], switch().asked]
+    given codes: Vector<List<Int>> = [Vector.fromList([])]
+    given roots: Vector<Int> = [Vector.fromList([])]
+    given position: Int = [0, 1]
+    given lines: Vector<Word> = [Vector.fromList([])]
+    given values: Vector<Bool> = [Vector.fromList([])]
+    given store: List<Int> = [[0], [1]]
+    given world: World = [World(common = [[0]], lives = []), World(common = [[1]], lives = [])]
+    given done: List<Bool> = [[], [true, false]]
+    when answersRight(questions, codes, roots, position, lines, values, store, world, done)
+    using []
+    fixedAnswers(questions, codes, roots, position, values, store, world, done) == answersMade(questions, world, done) holds
+
+fn questionCodeList(questions: List<Question>) -> List<List<Int>>
+    ? "One code for every question."
+    match questions
+        [] -> []
+        [first, ..rest] -> List.prepend(boundedFastWord(first.word), questionCodeList(rest))
+
+fn questionRootList(lines: Vector<Word>, questions: List<Question>) -> List<Int>
+    ? "One line for every question."
+    match questions
+        [] -> []
+        [first, ..rest] -> List.prepend(questionRoot(lines, first), questionRootList(lines, rest))
+
+verify questionCodeRows law asList
+    given questions: List<Question> = [[], switch().asked]
+    given done: List<List<Int>> = [[], [[0, 0, 1]]]
+    induction questions
+    using []
+    questionCodeRows(questions, done) => List.concat(List.reverse(done), questionCodeList(questions))
+
+verify questionRoots law asList
+    given lines: Vector<Word> = [Vector.fromList([Word.Is(0, 1)])]
+    given questions: List<Question> = [[], switch().asked]
+    given done: List<Int> = [[], [3]]
+    when Vector.len(lines) > 0
+    induction questions
+    using []
+    questionRoots(lines, questions, done) => Vector.fromList(List.concat(List.reverse(done), questionRootList(lines, questions)))
+
+fn codeSources(questions: List<Question>, codes: Vector<List<Int>>, position: Int) -> Bool
+    ? "Every code is empty or the question's own."
+    match questions
+        [] -> true
+        [first, ..rest] -> Bool.and(Bool.or(Option.withDefault(Vector.get(codes, position), []) == [], Option.withDefault(Vector.get(codes, position), []) == fastWord(first.word)), codeSources(rest, codes, position + 1))
+
+fn rootSources(questions: List<Question>, roots: Vector<Int>, position: Int, lines: Vector<Word>) -> Bool
+    ? "Every root is -1 or the question's own line."
+    match questions
+        [] -> true
+        [first, ..rest] -> Bool.and(Bool.or(Option.withDefault(Vector.get(roots, position), -1) == -1, Option.withDefault(Vector.get(roots, position), -1) == questionRoot(lines, first)), rootSources(rest, roots, position + 1, lines))
+
+verify askedRow law fromBoth
+    given first: Question = [Question(who = Who.Together, word = Word.Is(0, 1)), Question(who = Who.Together, word = Word.Fix(0, Vector.fromList([Word.Is(0, 1)]), false))]
+    given code: List<Int> = [[], [0, 0, 1]]
+    given root: Int = [-1, 0]
+    given lines: Vector<Word> = [Vector.fromList([Word.Is(0, 1)])]
+    when Bool.or(code == [], code == fastWord(first.word))
+    when Bool.or(root == -1, root == questionRoot(lines, first))
+    using []
+    askedRow(first, code, root, lines) holds
+
+verify askedSources law fromBoth
+    given questions: List<Question> = [[], switch().asked]
+    given codes: Vector<List<Int>> = [Vector.fromList([])]
+    given roots: Vector<Int> = [Vector.fromList([])]
+    given position: Int = [0, 1]
+    given lines: Vector<Word> = [Vector.fromList([])]
+    when codeSources(questions, codes, position)
+    when rootSources(questions, roots, position, lines)
+    induction questions
+    using [askedRow.fromBoth, askedSources.headRow]
+    askedSources(questions, codes, roots, position, lines) holds
+
+verify codeSources law emptyTable
+    given questions: List<Question> = [[], switch().asked]
+    given position: Int = [-1, 0, 1]
+    induction questions
+    using []
+    codeSources(questions, Vector.fromList([]), position) holds
+
+verify codeSources law afterHead
+    given questions: List<Question> = [[], switch().asked]
+    given first: List<Int> = [[], [1, 1]]
+    given rest: List<List<Int>> = [[], [[1, 1]]]
+    given position: Int = [1, 2]
+    when position > 0
+    induction questions
+    using []
+    codeSources(questions, Vector.fromList(List.prepend(first, rest)), position) => codeSources(questions, Vector.fromList(rest), position - 1)
+
+verify codeSources law encoded
+    given questions: List<Question> = [[], switch().asked]
+    induction questions
+    using [codeSources.afterHead]
+    codeSources(questions, Vector.fromList(questionCodeList(questions)), 0) holds
+
+verify codeSources law afterNonempty
+    given questions: List<Question> = [[], switch().asked]
+    given rows: List<List<Int>> = [[], [[1, 1]]]
+    when codeSources(questions, Vector.fromList(rows), 0)
+    using [codeSources.emptyTable]
+    codeSources(questions, Vector.fromList(nonemptyRows(rows)), 0) holds
+
+verify questionCodes law sourceRows
+    given people: Int = [0]
+    given questions: List<Question> = [[], switch().asked]
+    when people == 0
+    using [questionCodeRows.asList]
+    questionCodes(people, questions) => nonemptyRows(questionCodeList(questions))
+
+verify codeSources law compiled
+    given people: Int = [0, 1]
+    given questions: List<Question> = [[], switch().asked]
+    using [questionCodes.sourceRows, codeSources.afterNonempty, codeSources.encoded, codeSources.emptyTable]
+    codeSources(questions, Vector.fromList(questionCodes(people, questions)), 0) holds
+
+verify rootSources law emptyTable
+    given questions: List<Question> = [[], switch().asked]
+    given position: Int = [-1, 0, 1]
+    given lines: Vector<Word> = [Vector.fromList([])]
+    induction questions
+    using []
+    rootSources(questions, Vector.fromList([]), position, lines) holds
+
+verify rootSources law afterHead
+    given questions: List<Question> = [[], switch().asked]
+    given first: Int = [-1, 0]
+    given rest: List<Int> = [[], [0]]
+    given position: Int = [1, 2]
+    given lines: Vector<Word> = [Vector.fromList([])]
+    when position > 0
+    induction questions
+    using []
+    rootSources(questions, Vector.fromList(List.prepend(first, rest)), position, lines) => rootSources(questions, Vector.fromList(rest), position - 1, lines)
+
+verify rootSources law encoded
+    given questions: List<Question> = [[], switch().asked]
+    given lines: Vector<Word> = [Vector.fromList([])]
+    induction questions
+    using [rootSources.afterHead]
+    rootSources(questions, Vector.fromList(questionRootList(lines, questions)), 0, lines) holds
+
+verify rootSources law compiled
+    given questions: List<Question> = [[], switch().asked]
+    given lines: Vector<Word> = [Vector.fromList([]), Vector.fromList([Word.Is(0, 1)])]
+    using [questionRoots.asList, rootSources.encoded, rootSources.emptyTable]
+    rootSources(questions, questionRoots(lines, questions, []), 0, lines) holds
+
+verify prepared law questionCodesSource
+    given program: Program = [switch(), compiledTables(switch())]
+    when prepared(program)
+    when Vector.len(program.questionCodes) > 0
+    using []
+    program.questionCodes => Vector.fromList(questionCodes(program.people, program.asked))
+
+verify codeSources law preparedTable
+    given program: Program = [switch(), compiledTables(switch())]
+    when prepared(program)
+    when Vector.len(program.questionCodes) > 0
+    using [prepared.questionCodesSource, codeSources.compiled]
+    codeSources(program.asked, program.questionCodes, 0) holds
+
+verify prepared law questionRootsSource
+    given program: Program = [switch(), compiledTables(switch())]
+    when prepared(program)
+    when Vector.len(program.questionFixRoots) > 0
+    using []
+    program.questionFixRoots => questionRoots(program.fixLines, program.asked, [])
+
+verify rootSources law preparedTable
+    given program: Program = [switch(), compiledTables(switch())]
+    when prepared(program)
+    using [prepared.questionRootsSource, rootSources.compiled, rootSources.noTable]
+    rootSources(program.asked, program.questionFixRoots, 0, program.fixLines) holds
+
+verify rootSources law belowZero
+    given roots: Vector<Int> = [Vector.fromList([])]
+    given position: Int = [-2, -1]
+    when position < 0
+    using []
+    Option.withDefault(Vector.get(roots, position), -1) => -1
+
+verify rootSources law pastTheEnd
+    given roots: Vector<Int> = [Vector.fromList([])]
+    given position: Int = [0, 1]
+    when position >= 0
+    when Vector.len(roots) <= 0
+    using []
+    Option.withDefault(Vector.get(roots, position), -1) => -1
+
+verify rootSources law noRoot
+    given roots: Vector<Int> = [Vector.fromList([])]
+    given position: Int = [-1, 0, 1]
+    when Vector.len(roots) <= 0
+    using [rootSources.belowZero, rootSources.pastTheEnd]
+    Option.withDefault(Vector.get(roots, position), -1) => -1
+
+verify rootSources law noTable
+    given questions: List<Question> = [[], switch().asked]
+    given roots: Vector<Int> = [Vector.fromList([])]
+    given position: Int = [0, 1]
+    given lines: Vector<Word> = [Vector.fromList([])]
+    when Vector.len(roots) <= 0
+    induction questions
+    using [rootSources.noRoot]
+    rootSources(questions, roots, position, lines) holds
+
+verify questionCodes law hasNobody
+    given people: Int = [-1, 0, 1]
+    given questions: List<Question> = [[], switch().asked]
+    when List.len(questionCodes(people, questions)) > 0
+    using []
+    people == 0 holds
+
+verify prepared law questionCodesLength
+    given program: Program = [switch(), compiledTables(switch())]
+    when prepared(program)
+    when Vector.len(program.questionCodes) > 0
+    using [prepared.questionCodesSource]
+    Vector.len(program.questionCodes) => List.len(questionCodes(program.people, program.asked))
+
+verify prepared law questionCodesNobody
+    given program: Program = [switch(), compiledTables(switch())]
+    when prepared(program)
+    when Vector.len(program.questionCodes) > 0
+    because Vector.len(program.questionCodes) == List.len(questionCodes(program.people, program.asked))
+    because List.len(questionCodes(program.people, program.asked)) > 0
+    using [prepared.questionCodesLength, prepared.questionCodesSource, questionCodes.hasNobody]
+    program.people == 0 holds
+
+verify indexedAnswers law asFixed
+    given program: Program = [compiledTables(switch())]
+    given world: World = [begin(switch())]
+    given store: List<Int> = [[0]]
+    when Vector.len(program.questionCodes) > 0
+    when Vector.len(program.fixLines) > 0
+    when world.common == [store]
+    using []
+    indexedAnswers(program, world) => fixedAnswers(program.asked, program.questionCodes, program.questionFixRoots, 0, fixedAll(program.fixLines, store), store, world, [])
+
+verify indexedAnswers law asCoded
+    given program: Program = [compiledTables(switch())]
+    given world: World = [begin(switch())]
+    given store: List<Int> = [[0]]
+    when Vector.len(program.questionCodes) > 0
+    when Vector.len(program.fixLines) <= 0
+    when world.common == [store]
+    using []
+    indexedAnswers(program, world) => fixedAnswers(program.asked, program.questionCodes, program.questionFixRoots, 0, Vector.fromList([]), store, world, [])
+
+verify askedSources law ofProgram
+    given program: Program = [compiledTables(switch())]
+    when prepared(program)
+    when Vector.len(program.questionCodes) > 0
+    because codeSources(program.asked, program.questionCodes, 0)
+    because rootSources(program.asked, program.questionFixRoots, 0, program.fixLines)
+    using [codeSources.preparedTable, rootSources.preparedTable, askedSources.fromBoth]
+    askedSources(program.asked, program.questionCodes, program.questionFixRoots, 0, program.fixLines) holds
+
+verify indexedAnswers law withLines
+    given program: Program = [compiledTables(switch())]
+    given world: World = [begin(switch())]
+    given store: List<Int> = [[0]]
+    when prepared(program)
+    when founded(program)
+    when Vector.len(program.questionCodes) > 0
+    when world.common == [store]
+    when world.lives == []
+    when Vector.len(program.fixLines) > 0
+    because askedSources(program.asked, program.questionCodes, program.questionFixRoots, 0, program.fixLines)
+    because foundedQuestions(program.asked)
+    because rightValues(program.fixLines, fixedAll(program.fixLines, store), store)
+    because answersRight(program.asked, program.questionCodes, program.questionFixRoots, 0, program.fixLines, fixedAll(program.fixLines, store), store, world, [])
+    because fixedAnswers(program.asked, program.questionCodes, program.questionFixRoots, 0, fixedAll(program.fixLines, store), store, world, []) == answersMade(program.asked, world, [])
+    because indexedAnswers(program, world) == fixedAnswers(program.asked, program.questionCodes, program.questionFixRoots, 0, fixedAll(program.fixLines, store), store, world, [])
+    using [askedSources.ofProgram, rightValues.spelledOut, answersRight.always, answersRight.asEqual, indexedAnswers.asFixed]
+    indexedAnswers(program, world) == answersMade(program.asked, world, []) holds
+
+verify indexedAnswers law withoutLines
+    given program: Program = [compiledTables(switch())]
+    given world: World = [begin(switch())]
+    given store: List<Int> = [[0]]
+    when prepared(program)
+    when founded(program)
+    when Vector.len(program.questionCodes) > 0
+    when world.common == [store]
+    when world.lives == []
+    when Vector.len(program.fixLines) <= 0
+    because askedSources(program.asked, program.questionCodes, program.questionFixRoots, 0, program.fixLines)
+    because foundedQuestions(program.asked)
+    because rightValues(program.fixLines, Vector.fromList([]), store)
+    because answersRight(program.asked, program.questionCodes, program.questionFixRoots, 0, program.fixLines, Vector.fromList([]), store, world, [])
+    because fixedAnswers(program.asked, program.questionCodes, program.questionFixRoots, 0, Vector.fromList([]), store, world, []) == answersMade(program.asked, world, [])
+    because indexedAnswers(program, world) == fixedAnswers(program.asked, program.questionCodes, program.questionFixRoots, 0, Vector.fromList([]), store, world, [])
+    using [askedSources.ofProgram, rightValues.spelledOut, answersRight.always, answersRight.asEqual, indexedAnswers.asCoded]
+    indexedAnswers(program, world) == answersMade(program.asked, world, []) holds
+
+fn rightAnswers(program: Program, world: World, store: List<Int>) -> Bool
+    ? "The fast answers are the plain ones, with shared lines or without."
+    match Vector.len(program.fixLines) > 0
+        true -> indexedAnswers(program, world) == answersMade(program.asked, world, [])
+        false -> indexedAnswers(program, world) == answersMade(program.asked, world, [])
+
+verify rightAnswers law onePast
+    given program: Program = [compiledTables(switch())]
+    given world: World = [begin(switch())]
+    given store: List<Int> = [[0]]
+    when prepared(program)
+    when founded(program)
+    when Vector.len(program.questionCodes) > 0
+    when world.common == [store]
+    when world.lives == []
+    using [indexedAnswers.withLines, indexedAnswers.withoutLines]
+    rightAnswers(program, world, store) holds
+
+verify rightAnswers law same
+    given program: Program = [compiledTables(switch())]
+    given world: World = [begin(switch())]
+    given store: List<Int> = [[0], [1]]
+    when rightAnswers(program, world, store)
+    using []
+    indexedAnswers(program, world) == answersMade(program.asked, world, []) holds
+
+fn oneRight(program: Program, world: World, store: List<Int>) -> Bool
+    ? "The fast answers are the plain ones for this one past."
+    indexedAnswers(program, world) == answersMade(program.asked, world, [])
+
+verify oneRight law always
+    given program: Program = [compiledTables(switch())]
+    given world: World = [begin(switch())]
+    given store: List<Int> = [[0]]
+    when prepared(program)
+    when founded(program)
+    when Vector.len(program.questionCodes) > 0
+    when world.common == [store]
+    when world.lives == []
+    because rightAnswers(program, world, store)
+    because indexedAnswers(program, world) == answersMade(program.asked, world, [])
+    using [rightAnswers.onePast, rightAnswers.same]
+    oneRight(program, world, store) holds
+
+fn firstPast(world: World) -> List<Int>
+    ? "The first of the shared pasts, if there is one."
+    match world.common
+        [] -> []
+        [store, .._] -> store
+
+verify firstPast
+    firstPast(World(common = [[1]], lives = [])) => [1]
+
+fn onlyPast(program: Program, world: World, store: List<Int>) -> Bool
+    ? "Were this the only past, the fast answers would be the plain ones."
+    Bool.or(Bool.not(world.common == [store]), oneRight(program, world, store))
+
+verify onlyPast law always
+    given program: Program = [compiledTables(switch())]
+    given world: World = [begin(switch())]
+    given store: List<Int> = [[0]]
+    when prepared(program)
+    when founded(program)
+    when Vector.len(program.questionCodes) > 0
+    when world.lives == []
+    because Bool.or(Bool.not(world.common == [store]), oneRight(program, world, store))
+    using [oneRight.always]
+    onlyPast(program, world, store) holds
+
+verify oneRight law eitherWay
+    given program: Program = [compiledTables(switch())]
+    given world: World = [begin(switch())]
+    given store: List<Int> = [[0]]
+    given one: Bool = [false, true]
+    when Bool.or(Bool.not(one), oneRight(program, world, store))
+    when Bool.or(one, oneRight(program, world, store))
+    using []
+    oneRight(program, world, store) holds
+
+verify oneRight law asEqual
+    given program: Program = [compiledTables(switch())]
+    given world: World = [begin(switch())]
+    given store: List<Int> = [[0]]
+    when oneRight(program, world, store)
+    using []
+    indexedAnswers(program, world) == answersMade(program.asked, world, []) holds
+
+verify firstPast law orPlain
+    given program: Program = [compiledTables(switch())]
+    given world: World = [begin(switch())]
+    using []
+    Bool.or(world.common == [firstPast(world)], oneRight(program, world, firstPast(world))) holds
+
+verify indexedAnswers law compiledWorld
+    given program: Program = [compiledTables(switch())]
+    given world: World = [begin(switch())]
+    when prepared(program)
+    when fits(program, world)
+    when founded(program)
+    when Vector.len(program.questionCodes) > 0
+    because program.people == 0
+    because world.lives == []
+    because onlyPast(program, world, firstPast(world))
+    because Bool.or(Bool.not(world.common == [firstPast(world)]), oneRight(program, world, firstPast(world)))
+    because Bool.or(world.common == [firstPast(world)], oneRight(program, world, firstPast(world)))
+    because oneRight(program, world, firstPast(world))
+    because indexedAnswers(program, world) == answersMade(program.asked, world, [])
+    using [prepared.questionCodesNobody, fits.noLives, onlyPast.always, oneRight.eitherWay, oneRight.asEqual, firstPast.orPlain]
+    indexedAnswers(program, world) == answersMade(program.asked, world, []) holds
