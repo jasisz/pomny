@@ -1330,10 +1330,9 @@ verify fastWord law oneTruth
     given store: List<Int> = [[0], [1], [1, 1]]
     given rest: List<Int> = [[], [3, 4]]
     when fastWord(word) != []
-    induction word
-    because foundedWord(settle(word, [store]))
-    because flatReady(settle(word, [store]))
-    using [foundedWord.settledFastCode, fastWord.notHasCode, fastWord.andCodes, fastWord.orCodes, fastWord.notCode, fastWord.andCode, fastWord.orCode, fastWord.surelyCode, fastWord.maybeCode, fastUnary.appended, fastBinary.appended, codeOnto.concatAssociative]
+    because coded(word)
+    because codeOnto(word, rest) == List.concat(fastWord(word), rest)
+    using [coded.hasCode, codeOnto.appendEmptyOrCorrect, codeOnto.readsEveryRest]
     fastRead(List.concat(fastWord(word), rest), store) => (surely(word, [store]), rest)
 
 fn fastUnary(tag: Int, inner: List<Int>) -> List<Int>
@@ -1713,6 +1712,7 @@ verify indexedAnswers law plain
     given program: Program = [switch(), compiledTables(switch()), Program.update(switch(), questionCodes = Vector.fromList([[1, 0]])), compiledTables(Program.update(switch(), asked = [Question(who = Who.Together, word = fix(0, [Word.Surely(Word.Is(0, 1))])), Question(who = Who.Together, word = Word.Is(0, 1))]))]
     given world: World = [begin(switch()), World(common = [[0], [1]], lives = []), World(common = [[1]], lives = []), World(common = [[1]], lives = [[]])]
     when Bool.and(prepared(program), fits(program, world))
+    when founded(program)
     using [fastWord.oneTruth]
     indexedAnswers(program, world) => answersMade(program.asked, world, [])
 
@@ -1805,6 +1805,7 @@ verify showsMade law theSame
     given program: Program = [switch(), compiledTables(switch()), compiledTables(Program.update(switch(), asked = [Question(who = Who.Together, word = fix(0, [Word.Surely(Word.Is(0, 1))])), Question(who = Who.Together, word = Word.Is(0, 1))])), Program.update(switch(), questionCodes = Vector.fromList([[1, 0]]))]
     given world: World = [begin(switch()), World(common = [[1]], lives = []), World(common = [[0], [1]], lives = []), World(common = [[1]], lives = [[]])]
     when Bool.and(prepared(program), fits(program, world))
+    when founded(program)
     using [answersMade.onTop, allowedMade.onTop, indexedAnswers.plain, indexedAllowed.plain]
     showsMade(program, world) => shows(program, world)
 
@@ -3785,8 +3786,7 @@ verify rowDecodes law source
     given code: List<Int> = [[], [1, 1]]
     given store: List<Int> = [[]]
     when Bool.or(code == [], code == fastWord(word))
-    induction code
-    using [fastValue.sourceEquality]
+    using [fastValue.sourceEquality, fastNot.falseIsNot]
     rowDecodes(word, code, store) holds
 
 verify rowChoice law singleSource
@@ -5770,3 +5770,76 @@ verify surely law eitherTruth
     given answer: Bool = [false, true]
     using []
     Bool.or(answer, Bool.not(answer)) holds
+
+verify flat law andAnswer
+    given one: Word = [Word.Known(true)]
+    given two: Word = [Word.Known(false)]
+    given store: List<Int> = [[]]
+    when foundedWord(one)
+    when foundedWord(two)
+    because flatReady(Word.And(one, two))
+    using [foundedWord.flatReady]
+    flat(Word.And(one, two), store) => Bool.and(flat(one, store), flat(two, store))
+
+verify flat law orAnswer
+    given one: Word = [Word.Known(true)]
+    given two: Word = [Word.Known(false)]
+    given store: List<Int> = [[]]
+    when foundedWord(one)
+    when foundedWord(two)
+    because flatReady(Word.Or(one, two))
+    using [foundedWord.flatReady]
+    flat(Word.Or(one, two), store) => Bool.or(flat(one, store), flat(two, store))
+
+verify fastNot law falseIsNot
+    given answer: Bool = [false, true]
+    when answer == false
+    using []
+    Bool.not(answer) holds
+
+verify surely law oneMaybeReady
+    given word: Word = [Word.Known(true), Word.Is(0, 1)]
+    given store: List<Int> = [[], [0], [1]]
+    when foundedWord(settle(word, [store]))
+    because flatReady(settle(word, [store]))
+    because flatReady(Word.Not(settle(word, [store])))
+    using [every.onePast, flat.notAnswer, flat.knownAnswer, foundedWord.flatReady]
+    surely(Word.Maybe(word), [store]) => surely(word, [store])
+
+fn coded(word: Word) -> Bool
+    ? "The constructors supported by the prefix reader."
+    match word
+        Word.Is(_, _) -> true
+        Word.Known(_) -> true
+        Word.Not(inner) -> coded(inner)
+        Word.And(one, two) -> Bool.and(coded(one), coded(two))
+        Word.Or(one, two) -> Bool.and(coded(one), coded(two))
+        Word.Surely(inner) -> coded(inner)
+        Word.Maybe(inner) -> coded(inner)
+        Word.Fix(_, _, _) -> false
+        Word.Line(_) -> false
+
+verify coded law hasCode
+    given word: Word = [Word.Known(true), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    induction word
+    using [fastUnary.emptyExactly, fastBinary.emptyExactly]
+    coded(word) => Bool.not(fastWord(word) == [])
+
+verify coded law settlesFounded
+    given word: Word = [Word.Known(true)]
+    given pasts: List<List<Int>> = [[], [[0]]]
+    when coded(word)
+    induction word
+    using []
+    foundedWord(settle(word, pasts)) holds
+
+verify codeOnto law readsEveryRest
+    given word: Word = [Word.Known(true), Word.And(Word.Is(0, 1), Word.Known(false)), Word.Maybe(Word.Is(0, 1))]
+    given rest: List<Int> = [[], [3, 4]]
+    given store: List<Int> = [[], [0], [1]]
+    when coded(word)
+    induction word
+    because foundedWord(settle(word, [store]))
+    because flatReady(settle(word, [store]))
+    using [coded.settlesFounded, foundedWord.flatReady, flat.notAnswer, flat.andAnswer, flat.orAnswer, flat.isAnswer, flat.knownAnswer, every.onePast, surely.oneMaybeReady]
+    fastRead(codeOnto(word, rest), store) => (surely(word, [store]), rest)

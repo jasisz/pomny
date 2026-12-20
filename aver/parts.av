@@ -1,6 +1,6 @@
 module Parts
     intent =
-        "Turns a program into its situations, and hands them out only after the proved check says yes."
+        "Turns a program into its situations, and hands them out only after the check says yes."
         "Many programs are a few small ones side by side: milk has nothing to do with bread. Those are split first."
         "How to split is only a guess. The check would notice a bad one."
     exposes [Small, derive, deriveAll]
@@ -13,6 +13,7 @@ record Small
 
 fn derive(program: Lives.Program, most: Int) -> Result<Small, String>
     ? "The situations of a program."
+    ready(program)?
     table = look([], program, most)?
     match Whole.checked(program, Lives.eventsMade(program), table.found, table.rows, table.ids, table.seen)
         true -> Result.Ok(Small(rows = table.rows, start = 0))
@@ -21,6 +22,8 @@ fn derive(program: Lives.Program, most: Int) -> Result<Small, String>
 verify derive
     size(derive(lamps(), 100)) => 4
     size(derive(lamps(), 3)) => -1
+    derive(unfounded(), 100) => Result.Err("the program has invalid word dependencies")
+    derive(unprepared(), 100) => Result.Err("the program has inconsistent tables")
 
 fn look(places: List<Int>, program: Lives.Program, most: Int) -> Result<Beside.Table, String>
     ? "Nothing is checked here."
@@ -33,6 +36,7 @@ verify look
 
 fn deriveAll(program: Lives.Program, cut: List<List<Int>>, most: Int) -> Result<List<Small>, String>
     ? "Each side has its own situations, and nobody multiplies them. The check looks at all of them at once."
+    ready(program)?
     tables = lookAll(program, cut, most, [])?
     match Beside.checked(program, tables)
         true -> Result.Ok(smalls(tables, []))
@@ -41,6 +45,36 @@ fn deriveAll(program: Lives.Program, cut: List<List<Int>>, most: Int) -> Result<
 verify deriveAll
     sizes(deriveAll(lamps(), [[0], [1]], 100)) => [2, 2]
     deriveAll(lamps(), [[0]], 100) => Result.Err("the situations do not pass the check")
+    deriveAll(unfounded(), [], 100) => Result.Err("the program has invalid word dependencies")
+    deriveAll(unprepared(), [], 100) => Result.Err("the program has inconsistent tables")
+
+fn ready(program: Lives.Program) -> Result<Unit, String>
+    ? "Check the words and cached tables before searching for situations."
+    match Lives.founded(program)
+        false -> Result.Err("the program has invalid word dependencies")
+        true -> match Lives.prepared(program)
+            false -> Result.Err("the program has inconsistent tables")
+            true -> Result.Ok(Unit)
+
+verify ready
+    ready(lamps()) => Result.Ok(Unit)
+    ready(unfounded()) => Result.Err("the program has invalid word dependencies")
+    ready(unprepared()) => Result.Err("the program has inconsistent tables")
+
+fn unfounded() -> Lives.Program
+    ? "For the refusal samples: a line depends on its own negation."
+    Lives.plain(0, 0, [], [Lives.Question(who = Lives.Who.Together, word = Lives.fix(0, [Lives.Word.Not(Lives.Word.Line(0))]))])
+
+verify unfounded
+    Lives.founded(unfounded()) => false
+
+fn unprepared() -> Lives.Program
+    ? "For the refusal samples: valid source words with an invalid cached graph."
+    Lives.Program.update(lamps(), fixLines = Vector.fromList([Lives.Word.Not(Lives.Word.Line(0))]), questionCodes = Vector.fromList([[1, 1]]))
+
+verify unprepared
+    Lives.founded(unprepared()) => true
+    Lives.prepared(unprepared()) => false
 
 fn lookAll(program: Lives.Program, cut: List<List<Int>>, most: Int, done: List<Beside.Table>) -> Result<List<Beside.Table>, String>
     ? "Side by side."
