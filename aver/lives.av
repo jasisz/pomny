@@ -686,7 +686,8 @@ verify growState law joinedFresh
     using [markAll.keepsLength, freshFor.allWithin, allWithin.joined]
     growState(List.concat(todo, fresh), values, markAll(fresh, reached), List.concat(all, fresh)) holds
 
-// Candidate complete-cycle measures. Their graph-coverage bridge remains a separate obligation.
+// Measures for the engine. Foundedness gives graph coverage in a separate proof.
+
 fn wordMass(word: Word) -> Int
     ? "A finite syntax size, reserving two units around a nested fixed-point vector."
     match word
@@ -941,33 +942,6 @@ verify rootsBelow law restart
     given table: Vector<Int> = [Vector.fromList([2, 1])]
     using [topLevel.boundsRoots]
     rootsBelow(all, table, topLevel(all, table)) holds
-
-verify grow law ends
-    when growState(todo, values, reached, all)
-    when 0 <= unlit(values) + unlit(reached)
-    shrinks
-        unlit(values) + unlit(reached)
-        pending(changed)
-        List.len(todo)
-        0
-
-verify grown law ends
-    when Bool.and(growState(todo, values, reached, all), within(one, Vector.len(values)))
-    using [marked.rankFalls, marked.keepsLength, newLines.emptyAreFresh, growState.afterMarked, unlit.nonnegative, unlitAll.nonnegative]
-    shrinks
-        unlit(values) + unlit(reached)
-        pending(changed)
-        List.len(todo)
-        2
-
-verify joined law ends
-    when Bool.and(growState(todo, values, reached, all), freshFor(fresh, reached))
-    using [markAll.usesFresh, markAll.keepsLength, freshFor.allWithin, allWithin.joined, growState.joinedFresh, unlit.nonnegative, unlitAll.nonnegative]
-    shrinks
-        unlit(values) + unlit(reached)
-        pending(changed)
-        List.len(todo)
-        1
 
 fn lineValue(word: Word, lines: Vector<Word>, store: List<Int>, values: Vector<Bool>, looked: List<Int>) -> Tuple<Bool, List<Int>>
     ? "One line with what is known so far, and which lines it looked at. What can't change the answer is not looked at."
@@ -2540,6 +2514,7 @@ verify settledBy law theOther
     when Bool.and(Pasts.alike(one, two), settledSteps(word, one, two))
     using [settle.samePasts]
     settledBy(word, one, two) => settle(word, two)
+
 fn stepsAll(lines: List<Word>, one: List<List<Int>>, two: List<List<Int>>) -> Bool
     ? "The reason, in every line."
     match lines
@@ -2636,7 +2611,6 @@ verify run law showsLikeHistory
     when prepared(program)
     using [run.isReplay, answers.asTheHistory, allowed.asTheHistory]
     shows(program, run(program, attempts)) => tells(program, attempts)
-
 
 fn wordLookup(words: List<Word>, index: Int) -> Option<Word>
     ? "The optional word at a list position, for reasoning about a vector's list view."
@@ -3081,7 +3055,6 @@ verify allows law readAnswer
     because fastValue(code, store) == answer
     using [fastValue.readAnswer]
     allows(program, world, event, done) => answer
-
 
 verify sameOr law sameIsEnough
     given table: Int = [-1, 0, 1]
@@ -3540,8 +3513,6 @@ verify surely law noPasts
     using []
     surely(word, []) => true
 
-
-
 fn codeFounded(word: Word) -> Bool
     ? "The foundedness predicate with one explicit branch for each prefix-code constructor."
     match word
@@ -3890,6 +3861,7 @@ verify indexedAllowed law compiledWorld
 
 
 // Total list-backed engine initialization and its length/read invariants.
+
 fn lineBits(words: List<Word>, value: Bool, done: List<Bool>) -> List<Bool>
     ? "Prepend one copy of value for each line."
     match words
@@ -4089,3 +4061,1533 @@ verify freshFor law newHead
     when Bool.or(Option.withDefault(Vector.get(reached, one), true), List.contains(done, one)) == false
     using []
     freshFor(List.prepend(one, done), reached) holds
+
+fn engineGraph(lines: Vector<Word>) -> Bool
+    ? "Every line and nested graph is founded, and its levels cover the references it reads."
+    Bool.and(foundedLines(List.fromVector(lines), lines, 0), Bool.and(foundedWords(List.fromVector(lines)), Bool.and(rankedWords(List.fromVector(lines)), ranked(lines))))
+
+fn rankedWord(word: Word) -> Bool
+    ? "The explicit table guard for every nested fixed-point container."
+    match word
+        Word.Not(inner) -> rankedWord(inner)
+        Word.And(one, two) -> Bool.and(rankedWord(one), rankedWord(two))
+        Word.Or(one, two) -> Bool.and(rankedWord(one), rankedWord(two))
+        Word.Surely(inner) -> rankedWord(inner)
+        Word.Maybe(inner) -> rankedWord(inner)
+        Word.Fix(_, lines, _) -> Bool.and(ranked(lines), rankedWords(List.fromVector(lines)))
+        _ -> true
+
+fn rankedWords(words: List<Word>) -> Bool
+    ? "Check every nested container in a finite list of words."
+    match words
+        [] -> true
+        [first, ..rest] -> Bool.and(rankedWord(first), rankedWords(rest))
+
+fn graphRead(word: Word, lines: Vector<Word>) -> Bool
+    ? "A word read within the current container, with valid references and nested graphs."
+    Bool.and(engineGraph(lines), Bool.and(rankedWord(word), Bool.and(foundedWord(word), Bool.and(allWithin(lineRefs(word), Vector.len(lines)), wordMass(word) <= wordsMass(List.fromVector(lines))))))
+
+verify unlitAll law atMostLength
+    given bits: List<Bool> = [[], [true], [false], [false, true, false]]
+    induction bits
+    using []
+    unlitAll(bits) <= List.len(bits) holds
+
+verify unlit law atMostLength
+    given values: Vector<Bool> = [Vector.fromList([]), Vector.fromList([false, true, false])]
+    using [unlitAll.atMostLength, Vector.len.asList]
+    unlit(values) <= Vector.len(values) holds
+
+verify unlit law initialCeiling
+    given values: Vector<Bool> = [Vector.fromList([]), Vector.fromList([false, true, false])]
+    given root: Int = [-1, 0, 1, 3]
+    because unlit(values) <= Vector.len(values)
+    because unlit(Option.withDefault(Vector.set(values, root, true), values)) <= Vector.len(Option.withDefault(Vector.set(values, root, true), values))
+    because Vector.len(Option.withDefault(Vector.set(values, root, true), values)) == Vector.len(values)
+    using [unlit.atMostLength]
+    unlit(values) + unlit(Option.withDefault(Vector.set(values, root, true), values)) < 2 * Vector.len(values) + 1 holds
+
+verify growState law initial
+    given values: Vector<Bool> = [Vector.fromList([]), Vector.fromList([false, true, false])]
+    given root: Int = [-1, 0, 1, 3]
+    when within(root, Vector.len(values))
+    using []
+    growState([root], values, Option.withDefault(Vector.set(values, root, true), values), [root]) holds
+
+verify topLevel law singleton
+    given root: Int = [-1, 0, 1, 3]
+    given table: Vector<Int> = [Vector.fromList([]), Vector.fromList([2, 0, 1])]
+    using [storedLevel.nonnegative]
+    topLevel([root], table) => storedLevel(root, table)
+
+verify lineBits law initialState
+    given lines: Vector<Word> = [Vector.fromList([]), Vector.fromList([Word.Known(false), Word.Line(0)])]
+    given root: Int = [-1, 0, 1, 2]
+    when within(root, Vector.len(lines))
+    because Vector.len(Vector.fromList(lineBits(List.fromVector(lines), false, []))) == Vector.len(lines)
+    because within(root, Vector.len(Vector.fromList(lineBits(List.fromVector(lines), false, []))))
+    using [lineBits.vectorLength, growState.initial]
+    growState([root], Vector.fromList(lineBits(List.fromVector(lines), false, [])), Option.withDefault(Vector.set(Vector.fromList(lineBits(List.fromVector(lines), false, [])), root, true), Vector.fromList(lineBits(List.fromVector(lines), false, []))), [root]) holds
+
+verify lineBits law initialCeiling
+    given lines: Vector<Word> = [Vector.fromList([]), Vector.fromList([Word.Known(false), Word.Line(0)])]
+    given root: Int = [-1, 0, 1, 2]
+    because Vector.len(Vector.fromList(lineBits(List.fromVector(lines), false, []))) == Vector.len(lines)
+    because unlit(Vector.fromList(lineBits(List.fromVector(lines), false, []))) + unlit(Option.withDefault(Vector.set(Vector.fromList(lineBits(List.fromVector(lines), false, [])), root, true), Vector.fromList(lineBits(List.fromVector(lines), false, [])))) < 2 * Vector.len(Vector.fromList(lineBits(List.fromVector(lines), false, []))) + 1
+    using [lineBits.vectorLength, unlit.initialCeiling]
+    unlit(Vector.fromList(lineBits(List.fromVector(lines), false, []))) + unlit(Option.withDefault(Vector.set(Vector.fromList(lineBits(List.fromVector(lines), false, [])), root, true), Vector.fromList(lineBits(List.fromVector(lines), false, [])))) < 2 * Vector.len(lines) + 1 holds
+
+verify unlit law togetherNonnegative
+    given values: Vector<Bool> = [Vector.fromList([]), Vector.fromList([false, true])]
+    given reached: Vector<Bool> = [Vector.fromList([]), Vector.fromList([false, true])]
+    because unlit(values) >= 0
+    because unlit(reached) >= 0
+    using [unlit.nonnegative]
+    unlit(values) + unlit(reached) >= 0 holds
+
+verify rootsBelow law readTuple
+    given answer: Bool = [false, true]
+    given refs: List<Int> = [[], [0], [1, 0]]
+    given table: Vector<Int> = [Vector.fromList([]), Vector.fromList([0, 2])]
+    given ceiling: Int = [-1, 0, 2]
+    using []
+    rootsBelow(readRefs((answer, refs)), table, ceiling) => rootsBelow(refs, table, ceiling)
+
+verify newLines law emptyBelow
+    given looked: List<Int> = [[], [0], [1, 0]]
+    given reached: Vector<Bool> = [Vector.fromList([]), Vector.fromList([false, true])]
+    given table: Vector<Int> = [Vector.fromList([]), Vector.fromList([0, 2])]
+    given ceiling: Int = [-1, 0, 2]
+    when rootsBelow(looked, table, ceiling)
+    because rootsBelow([], table, ceiling)
+    using [newLines.belowCeiling]
+    rootsBelow(newLines(looked, reached, []), table, ceiling) holds
+
+verify graphRead law notInner
+    given inner: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1))]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)])]
+    when graphRead(Word.Not(inner), lines)
+    using [wordMass.positive, wordsMass.nonnegative, allWithin.andReferences, allWithin.orReferences, allWithin.notReferences]
+    graphRead(inner, lines) holds
+
+verify graphRead law andOne
+    given one: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1))]
+    given two: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1))]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)])]
+    when graphRead(Word.And(one, two), lines)
+    using [wordMass.positive, wordsMass.nonnegative, allWithin.andReferences, allWithin.orReferences, allWithin.notReferences]
+    graphRead(one, lines) holds
+
+verify graphRead law andTwo
+    given one: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1))]
+    given two: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1))]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)])]
+    when graphRead(Word.And(one, two), lines)
+    using [wordMass.positive, wordsMass.nonnegative, allWithin.andReferences, allWithin.orReferences, allWithin.notReferences]
+    graphRead(two, lines) holds
+
+verify graphRead law orOne
+    given one: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1))]
+    given two: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1))]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)])]
+    when graphRead(Word.Or(one, two), lines)
+    using [wordMass.positive, wordsMass.nonnegative, allWithin.andReferences, allWithin.orReferences, allWithin.notReferences]
+    graphRead(one, lines) holds
+
+verify graphRead law orTwo
+    given one: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1))]
+    given two: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1))]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)])]
+    when graphRead(Word.Or(one, two), lines)
+    using [wordMass.positive, wordsMass.nonnegative, allWithin.andReferences, allWithin.orReferences, allWithin.notReferences]
+    graphRead(two, lines) holds
+
+verify graphRead law founded
+    given word: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1))]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)])]
+    when graphRead(word, lines)
+    using []
+    foundedWord(word) holds
+
+verify graphRead law ranked
+    given word: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1))]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)])]
+    when graphRead(word, lines)
+    using []
+    rankedWord(word) holds
+
+verify graphRead law graph
+    given word: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1))]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)])]
+    when graphRead(word, lines)
+    using []
+    engineGraph(lines) holds
+
+verify graphRead law references
+    given word: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1))]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)])]
+    when graphRead(word, lines)
+    using []
+    allWithin(lineRefs(word), Vector.len(lines)) holds
+
+verify graphRead law mass
+    given word: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1))]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)])]
+    when graphRead(word, lines)
+    using []
+    wordMass(word) <= wordsMass(List.fromVector(lines)) holds
+
+verify rankedWord law nestedGraph
+    given root: Int = [-1, 0, 1]
+    given lines: Vector<Word> = [Vector.fromList([]), Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)])]
+    given asks: Bool = [false, true]
+    when foundedWord(Word.Fix(root, lines, asks))
+    when rankedWord(Word.Fix(root, lines, asks))
+    using []
+    engineGraph(lines) holds
+
+verify foundedWord law nestedRoot
+    given root: Int = [-1, 0, 1]
+    given lines: Vector<Word> = [Vector.fromList([]), Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)])]
+    given asks: Bool = [false, true]
+    when foundedWord(Word.Fix(root, lines, asks))
+    using []
+    within(root, Vector.len(lines)) holds
+
+fn wordAtFrom(words: List<Word>, index: Int, start: Int) -> Word
+    ? "Select an absolute position in the suffix beginning at start, defaulting to false outside it."
+    match words
+        [] -> Word.Known(false)
+        [first, ..rest] -> match index <= start
+            true -> match index == start
+                true -> first
+                false -> Word.Known(false)
+            false -> wordAtFrom(rest, index, start + 1)
+
+verify wordAtFrom
+    wordAtFrom([Word.Line(0), Word.Known(true)], 4, 3) => Word.Known(true)
+    wordAtFrom([Word.Line(0)], 2, 3) => Word.Known(false)
+    wordAtFrom([Word.Line(0)], 4, 3) => Word.Known(false)
+
+verify wordLookup law negative
+    given words: List<Word> = [[], [Word.Line(0)], [Word.Line(0), Word.Known(true)]]
+    given index: Int = [-3, -1, 0, 1]
+    when index < 0
+    induction words
+    using []
+    wordLookup(words, index) => Option.None
+
+verify wordAtFrom law lookupDefault
+    given words: List<Word> = [[], [Word.Line(0)], [Word.Line(0), Word.Known(true)]]
+    given index: Int = [-1, 0, 1, 2, 3]
+    given start: Int = [-1, 0, 1]
+    induction words
+    using [wordLookup.negative]
+    wordAtFrom(words, index, start) => Option.withDefault(wordLookup(words, index - start), Word.Known(false))
+
+verify levelsCover law head
+    given first: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1))]
+    given rest: List<Word> = [[], [Word.Known(true)]]
+    given table: Vector<Int> = [Vector.fromList([]), Vector.fromList([1, 0])]
+    given start: Int = [-1, 0, 1]
+    when levelsCover(List.prepend(first, rest), table, start)
+    using []
+    openLevel(first, table) <= storedLevel(start, table) holds
+
+verify levelsCover law tail
+    given first: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1))]
+    given rest: List<Word> = [[], [Word.Known(true)]]
+    given table: Vector<Int> = [Vector.fromList([]), Vector.fromList([1, 0])]
+    given start: Int = [-1, 0, 1]
+    when levelsCover(List.prepend(first, rest), table, start)
+    using []
+    levelsCover(rest, table, start + 1) holds
+
+verify foundedLines law tail
+    given first: Word = [Word.Known(false), Word.Line(0)]
+    given rest: List<Word> = [[], [Word.Known(true)]]
+    given lines: Vector<Word> = [Vector.fromList([]), Vector.fromList([Word.Line(0)])]
+    given start: Int = [-1, 0, 1]
+    when foundedLines(List.prepend(first, rest), lines, start)
+    using []
+    foundedLines(rest, lines, start + 1) holds
+
+verify foundedLines law headReferences
+    given first: Word = [Word.Known(false), Word.Line(0)]
+    given rest: List<Word> = [[], [Word.Known(true)]]
+    given lines: Vector<Word> = [Vector.fromList([]), Vector.fromList([Word.Line(0)])]
+    given start: Int = [-1, 0, 1]
+    when foundedLines(List.prepend(first, rest), lines, start)
+    using []
+    allWithin(lineRefs(first), Vector.len(lines)) holds
+
+verify wordAtFrom law mass
+    given words: List<Word> = [[], [Word.Not(Word.Line(0))], [Word.Line(0), Word.Known(true)]]
+    given index: Int = [-1, 0, 1, 2, 3]
+    given start: Int = [-1, 0, 1]
+    when start <= index
+    when index < start + List.len(words)
+    induction words
+    using [wordsMass.nonnegative, wordMass.positive]
+    wordMass(wordAtFrom(words, index, start)) <= wordsMass(words) holds
+
+verify wordAtFrom law level
+    given words: List<Word> = [[], [Word.Not(Word.Line(1)), Word.Known(true)]]
+    given table: Vector<Int> = [Vector.fromList([1, 0]), Vector.fromList([0, 1, 0])]
+    given index: Int = [-1, 0, 1, 2, 3]
+    given start: Int = [-1, 0, 1]
+    when levelsCover(words, table, start)
+    when start <= index
+    when index < start + List.len(words)
+    using [wordAtFrom.below]
+    openLevel(wordAtFrom(words, index, start), table) <= storedLevel(index, table) holds
+
+verify wordAtFrom law references
+    given words: List<Word> = [[], [Word.Line(0)], [Word.Line(0), Word.Known(true)]]
+    given lines: Vector<Word> = [Vector.fromList([]), Vector.fromList([Word.Line(0)])]
+    given index: Int = [-1, 0, 1, 2, 3]
+    given start: Int = [-1, 0, 1]
+    when foundedLines(words, lines, start)
+    induction words
+    using [foundedLines.tail, foundedLines.headReferences]
+    allWithin(lineRefs(wordAtFrom(words, index, start)), Vector.len(lines)) holds
+
+verify wordAtFrom law founded
+    given words: List<Word> = [[], [Word.Line(0)], [Word.Line(0), Word.Known(true)]]
+    given index: Int = [-1, 0, 1, 2]
+    given start: Int = [-1, 0, 1]
+    when foundedWords(words)
+    induction words
+    using []
+    foundedWord(wordAtFrom(words, index, start)) holds
+
+verify wordAtFrom law ranked
+    given words: List<Word> = [[], [Word.Line(0)], [Word.Line(0), Word.Known(true)]]
+    given index: Int = [-1, 0, 1, 2]
+    given start: Int = [-1, 0, 1]
+    when rankedWords(words)
+    induction words
+    using []
+    rankedWord(wordAtFrom(words, index, start)) holds
+
+verify wordAtFrom law headLevel
+    given first: Word = [Word.Known(false), Word.Not(Word.Line(1))]
+    given rest: List<Word> = [[], [Word.Known(true)]]
+    given table: Vector<Int> = [Vector.fromList([]), Vector.fromList([1, 0])]
+    given index: Int = [-1, 0, 1]
+    given start: Int = [-1, 0, 1]
+    when index == start
+    using []
+    openLevel(wordAtFrom(List.prepend(first, rest), index, start), table) => openLevel(first, table)
+
+verify wordAtFrom law tailLevel
+    given first: Word = [Word.Known(false), Word.Not(Word.Line(1))]
+    given rest: List<Word> = [[], [Word.Known(true)]]
+    given table: Vector<Int> = [Vector.fromList([]), Vector.fromList([1, 0])]
+    given index: Int = [-1, 0, 1, 2]
+    given start: Int = [-1, 0, 1]
+    when start < index
+    using []
+    openLevel(wordAtFrom(List.prepend(first, rest), index, start), table) => openLevel(wordAtFrom(rest, index, start + 1), table)
+
+verify levelsCover law selectedHead
+    given first: Word = [Word.Known(false), Word.Not(Word.Line(1))]
+    given rest: List<Word> = [[], [Word.Known(true)]]
+    given table: Vector<Int> = [Vector.fromList([]), Vector.fromList([1, 0])]
+    given index: Int = [-1, 0, 1]
+    given start: Int = [-1, 0, 1]
+    when levelsCover(List.prepend(first, rest), table, start)
+    when start <= index
+    when index <= start
+    because index == start
+    because openLevel(first, table) <= storedLevel(start, table)
+    using [levelsCover.head]
+    openLevel(first, table) <= storedLevel(index, table) holds
+
+verify wordAtFrom law vectorDefault
+    given lines: Vector<Word> = [Vector.fromList([]), Vector.fromList([Word.Line(0), Word.Known(true)])]
+    given index: Int = [-1, 0, 1, 2]
+    using [wordAtFrom.lookupDefault, wordLookup.indexed]
+    Option.withDefault(Vector.get(lines, index), Word.Known(false)) => wordAtFrom(List.fromVector(lines), index, 0)
+
+verify topLevel law maxMonotone
+    given lo: Int = [-1, 0, 2]
+    given hi: Int = [-1, 0, 2]
+    given other: Int = [-1, 0, 2]
+    when lo <= hi
+    using []
+    Int.max(other, lo) <= Int.max(other, hi) holds
+
+verify topLevel law maxJoin
+    given first: Int = [-1, 0, 2]
+    given second: Int = [-1, 0, 2]
+    given previous: Int = [-1, 0, 2]
+    using []
+    Int.max(second, Int.max(first, previous)) == Int.max(Int.max(first, second), previous) holds
+
+verify topLevel law combineBound
+    given first: Int = [-1, 0, 2]
+    given second: Int = [-1, 0, 2]
+    given previous: Int = [-1, 0, 2]
+    given returned: Int = [-1, 0, 2]
+    when returned <= Int.max(first, previous)
+    because Int.max(second, returned) <= Int.max(second, Int.max(first, previous))
+    because Int.max(second, Int.max(first, previous)) == Int.max(Int.max(first, second), previous)
+    using [topLevel.maxMonotone, topLevel.maxJoin]
+    Int.max(second, returned) <= Int.max(Int.max(first, second), previous) holds
+
+verify rootsBelow law fromTop
+    given roots: List<Int> = [[], [0], [1, 0]]
+    given table: Vector<Int> = [Vector.fromList([]), Vector.fromList([0, 2])]
+    given ceiling: Int = [-1, 0, 2]
+    when topLevel(roots, table) <= ceiling
+    because rootsBelow(roots, table, topLevel(roots, table))
+    using [topLevel.boundsRoots, rootsBelow.raised]
+    rootsBelow(roots, table, ceiling) holds
+
+verify wordAtFrom law below
+    given words: List<Word> = [[], [Word.Not(Word.Line(1)), Word.Known(true)]]
+    given table: Vector<Int> = [Vector.fromList([1, 0]), Vector.fromList([0, 1, 0])]
+    given index: Int = [-1, 0, 1, 2, 3]
+    given start: Int = [-1, 0, 1]
+    given ceiling: Int = [-1, 0, 1, 2]
+    when levelsCover(words, table, start)
+    when start <= index
+    when index < start + List.len(words)
+    when storedLevel(index, table) <= ceiling
+    induction words
+    using [wordAtFrom.headBelow, wordAtFrom.tailBelow, levelsCover.tail, levelsCover.consParts]
+    openLevel(wordAtFrom(words, index, start), table) <= ceiling holds
+
+verify graphRead law lookup
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)])]
+    given index: Int = [-1, 0, 1, 2]
+    when engineGraph(lines)
+    when within(index, Vector.len(lines))
+    because foundedWords(List.fromVector(lines))
+    because rankedWords(List.fromVector(lines))
+    because foundedLines(List.fromVector(lines), lines, 0)
+    because 0 <= index
+    because index < List.len(List.fromVector(lines))
+    because wordMass(Option.withDefault(Vector.get(lines, index), Word.Known(false))) <= wordsMass(List.fromVector(lines))
+    because foundedWord(Option.withDefault(Vector.get(lines, index), Word.Known(false)))
+    because rankedWord(Option.withDefault(Vector.get(lines, index), Word.Known(false)))
+    because allWithin(lineRefs(Option.withDefault(Vector.get(lines, index), Word.Known(false))), Vector.len(lines))
+    using [wordAtFrom.vectorDefault, wordAtFrom.mass, wordAtFrom.founded, wordAtFrom.ranked, wordAtFrom.references, Vector.len.asList]
+    graphRead(Option.withDefault(Vector.get(lines, index), Word.Known(false)), lines) holds
+
+verify levelsCover law headBelow
+    given first: Word = [Word.Known(false), Word.Not(Word.Line(1))]
+    given rest: List<Word> = [[], [Word.Known(true)]]
+    given table: Vector<Int> = [Vector.fromList([]), Vector.fromList([1, 0])]
+    given index: Int = [-1, 0, 1]
+    given start: Int = [-1, 0, 1]
+    given ceiling: Int = [-1, 0, 1, 2]
+    when levelsCover(List.prepend(first, rest), table, start)
+    when start <= index
+    when index <= start
+    when storedLevel(index, table) <= ceiling
+    because index == start
+    because openLevel(first, table) <= storedLevel(index, table)
+    using [levelsCover.selectedHead]
+    openLevel(first, table) <= ceiling holds
+
+verify wordAtFrom law headBelow
+    given first: Word = [Word.Known(false), Word.Not(Word.Line(1))]
+    given rest: List<Word> = [[], [Word.Known(true)]]
+    given table: Vector<Int> = [Vector.fromList([]), Vector.fromList([1, 0])]
+    given index: Int = [-1, 0, 1]
+    given start: Int = [-1, 0, 1]
+    given ceiling: Int = [-1, 0, 1, 2]
+    when levelsCover(List.prepend(first, rest), table, start)
+    when start <= index
+    when index <= start
+    when storedLevel(index, table) <= ceiling
+    because index == start
+    because openLevel(first, table) <= storedLevel(start, table)
+    because openLevel(first, table) <= storedLevel(index, table)
+    because openLevel(first, table) <= ceiling
+    using [levelsCover.head, levelsCover.selectedHead, levelsCover.headBelow, wordAtFrom.headLevel]
+    openLevel(wordAtFrom(List.prepend(first, rest), index, start), table) <= ceiling holds
+
+verify wordAtFrom law tailBelow
+    given first: Word = [Word.Known(false), Word.Not(Word.Line(1))]
+    given rest: List<Word> = [[], [Word.Known(true)]]
+    given table: Vector<Int> = [Vector.fromList([]), Vector.fromList([1, 0])]
+    given index: Int = [-1, 0, 1, 2]
+    given start: Int = [-1, 0, 1]
+    given ceiling: Int = [-1, 0, 1, 2]
+    when start < index
+    when openLevel(wordAtFrom(rest, index, start + 1), table) <= ceiling
+    using [wordAtFrom.tailLevel]
+    openLevel(wordAtFrom(List.prepend(first, rest), index, start), table) <= ceiling holds
+
+verify ranked law lookupLevel
+    given lines: Vector<Word> = [Vector.fromList([]), Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)])]
+    given index: Int = [-1, 0, 1, 2]
+    when ranked(lines)
+    when within(index, Vector.len(lines))
+    because levelsCover(List.fromVector(lines), levels(lines), 0)
+    because 0 <= index
+    because index < List.len(List.fromVector(lines))
+    because openLevel(wordAtFrom(List.fromVector(lines), index, 0), levels(lines)) <= storedLevel(index, levels(lines))
+    using [wordAtFrom.level, wordAtFrom.vectorDefault, Vector.len.asList]
+    openLevel(Option.withDefault(Vector.get(lines, index), Word.Known(false)), levels(lines)) <= storedLevel(index, levels(lines)) holds
+
+verify rootsBelow law lookupHead
+    given one: Int = [-1, 0, 1, 2]
+    given rest: List<Int> = [[], [0], [1]]
+    given lines: Vector<Word> = [Vector.fromList([]), Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)])]
+    given ceiling: Int = [-1, 0, 1, 2]
+    when engineGraph(lines)
+    when within(one, Vector.len(lines))
+    when rootsBelow(List.prepend(one, rest), levels(lines), ceiling)
+    because ranked(lines)
+    because storedLevel(one, levels(lines)) <= ceiling
+    because openLevel(Option.withDefault(Vector.get(lines, one), Word.Known(false)), levels(lines)) <= storedLevel(one, levels(lines))
+    using [ranked.lookupLevel, rootsBelow.hasHead]
+    openLevel(Option.withDefault(Vector.get(lines, one), Word.Known(false)), levels(lines)) <= ceiling holds
+
+verify foundedWord law andParts
+    given one: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1))]
+    given two: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1))]
+    using []
+    foundedWord(Word.And(one, two)) => Bool.and(foundedWord(one), foundedWord(two))
+
+verify foundedWord law orParts
+    given one: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1))]
+    given two: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1))]
+    using []
+    foundedWord(Word.Or(one, two)) => Bool.and(foundedWord(one), foundedWord(two))
+
+verify rankedWord law andParts
+    given one: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1))]
+    given two: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1))]
+    using []
+    rankedWord(Word.And(one, two)) => Bool.and(rankedWord(one), rankedWord(two))
+
+verify rankedWord law orParts
+    given one: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1))]
+    given two: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1))]
+    using []
+    rankedWord(Word.Or(one, two)) => Bool.and(rankedWord(one), rankedWord(two))
+
+verify levelsCover law consParts
+    given first: Word = [Word.Known(false), Word.Not(Word.Line(1))]
+    given rest: List<Word> = [[], [Word.Known(true)]]
+    given table: Vector<Int> = [Vector.fromList([]), Vector.fromList([1, 0])]
+    given start: Int = [-1, 0, 1]
+    using []
+    levelsCover(List.prepend(first, rest), table, start) => Bool.and(openLevel(first, table) <= storedLevel(start, table), levelsCover(rest, table, start + 1))
+
+verify rootsBelow law consParts
+    given one: Int = [-1, 0, 1]
+    given rest: List<Int> = [[], [0], [1]]
+    given table: Vector<Int> = [Vector.fromList([]), Vector.fromList([0, 2])]
+    given ceiling: Int = [-1, 0, 2]
+    using []
+    rootsBelow(List.prepend(one, rest), table, ceiling) => Bool.and(storedLevel(one, table) <= ceiling, rootsBelow(rest, table, ceiling))
+
+verify allWithin law consParts
+    given one: Int = [-1, 0, 1]
+    given rest: List<Int> = [[], [0], [1]]
+    given size: Int = [0, 1, 2]
+    using []
+    allWithin(List.prepend(one, rest), size) => Bool.and(within(one, size), allWithin(rest, size))
+
+verify foundedWord law notPart
+    given inner: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1))]
+    using []
+    foundedWord(Word.Not(inner)) => foundedWord(inner)
+
+verify rankedWord law notPart
+    given inner: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1))]
+    using []
+    rankedWord(Word.Not(inner)) => rankedWord(inner)
+
+verify freshFor law consParts
+    given one: Int = [-1, 0, 1]
+    given rest: List<Int> = [[], [0], [1]]
+    given reached: Vector<Bool> = [Vector.fromList([]), Vector.fromList([false, true])]
+    using []
+    freshFor(List.prepend(one, rest), reached) => Bool.and(Bool.not(Option.withDefault(Vector.get(reached, one), true)), freshFor(rest, reached))
+
+verify growState law parts
+    given todo: List<Int> = [[], [0], [1, 0]]
+    given values: Vector<Bool> = [Vector.fromList([]), Vector.fromList([false, true])]
+    given reached: Vector<Bool> = [Vector.fromList([]), Vector.fromList([true, true])]
+    given all: List<Int> = [[], [0], [1, 0]]
+    using []
+    growState(todo, values, reached, all) => Bool.and(Vector.len(values) <= Vector.len(reached), Bool.and(Vector.len(reached) <= Vector.len(values), Bool.and(allWithin(todo, Vector.len(values)), allWithin(all, Vector.len(values)))))
+
+verify growState law consParts
+    given one: Int = [-1, 0, 1]
+    given rest: List<Int> = [[], [0], [1, 0]]
+    given values: Vector<Bool> = [Vector.fromList([]), Vector.fromList([false, true])]
+    given reached: Vector<Bool> = [Vector.fromList([]), Vector.fromList([true, true])]
+    given all: List<Int> = [[], [0], [1, 0]]
+    using [allWithin.consParts]
+    growState(List.prepend(one, rest), values, reached, all) => Bool.and(0 <= one, Bool.and(one < Vector.len(values), growState(rest, values, reached, all)))
+
+verify foundedWord law fixFields
+    given root: Int = [-1, 0, 1]
+    given lines: Vector<Word> = [Vector.fromList([]), Vector.fromList([Word.Line(0)])]
+    given asks: Bool = [false, true]
+    using []
+    foundedWord(Word.Fix(root, lines, asks)) => Bool.and(Bool.and(within(root, Vector.len(lines)), foundedLines(List.fromVector(lines), lines, 0)), foundedWords(List.fromVector(lines)))
+
+verify allWithin law lineFields
+    given one: Int = [-1, 0, 1]
+    given size: Int = [0, 1, 2]
+    using []
+    allWithin(lineRefs(Word.Line(one)), size) => Bool.and(within(one, size), true)
+
+verify unlit law pairNonnegative
+    given values: Vector<Bool> = [Vector.fromList([]), Vector.fromList([false, true])]
+    given reached: Vector<Bool> = [Vector.fromList([]), Vector.fromList([false, true])]
+    using [unlit.togetherNonnegative]
+    0 <= unlit(values) + unlit(reached) holds
+
+verify storedLevel law weakOrder
+    given lower: Int = [-1, 0, 1, 3]
+    given upper: Int = [-1, 0, 2, 3]
+    when lower <= upper
+    using []
+    Bool.or(lower < upper, lower == upper) holds
+
+verify rankedWord law fixFields
+    given root: Int = [-1, 0, 1]
+    given lines: Vector<Word> = [Vector.fromList([]), Vector.fromList([Word.Line(0)])]
+    given asks: Bool = [false, true]
+    using []
+    rankedWord(Word.Fix(root, lines, asks)) => Bool.and(levelsCover(List.fromVector(lines), graphLevels(List.fromVector(lines), lines), 0), rankedWords(List.fromVector(lines)))
+
+verify lineBits law initialBudget
+    given lines: Vector<Word> = [Vector.fromList([]), Vector.fromList([Word.Line(0)])]
+    using [Vector.len.asList]
+    0 <= 2 * Vector.len(lines) + 1 holds
+
+verify wordMass law binaryBounds
+    given one: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1))]
+    given two: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1))]
+    given ceiling: Int = [-1, 0, 1, 3, 5]
+    because wordMass(one) > 0
+    because wordMass(two) > 0
+    using [wordMass.positive]
+    1 + wordMass(one) + wordMass(two) <= ceiling => Bool.and(wordMass(one) <= ceiling, Bool.and(wordMass(two) <= ceiling, wordMass(one) + wordMass(two) < ceiling))
+
+verify closedLevel law zeroBelow
+    given word: Word = [Word.Known(false), Word.Not(Word.Line(0))]
+    given table: Vector<Int> = [Vector.fromList([]), Vector.fromList([2])]
+    using [closedLevel.nonnegative]
+    0 <= closedLevel(word, table) holds
+
+verify closedLevel law maximumNonnegative
+    given one: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1))]
+    given two: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1))]
+    given table: Vector<Int> = [Vector.fromList([]), Vector.fromList([2])]
+    because closedLevel(one, table) >= 0
+    because closedLevel(two, table) >= 0
+    using [closedLevel.nonnegative]
+    0 <= Int.max(closedLevel(one, table), closedLevel(two, table)) holds
+
+verify rootsBelow law readTupleFields
+    given answer: Bool = [false, true]
+    given looked: List<Int> = [[], [0], [1, 0]]
+    given table: Vector<Int> = [Vector.fromList([]), Vector.fromList([0, 2])]
+    given ceiling: Int = [-1, 0, 2]
+    using [rootsBelow.readTuple]
+    rootsBelow(readRefs((answer, looked)), table, ceiling) => Bool.and(rootsBelow(looked, table, ceiling), true)
+
+verify marked law falseBudget
+    given one: Int = [-1, 0, 1]
+    given values: Vector<Bool> = [Vector.fromList([]), Vector.fromList([false, true])]
+    given reached: Vector<Bool> = [Vector.fromList([]), Vector.fromList([true, false])]
+    using []
+    unlit(marked(one, false, values)) + unlit(reached) < unlit(values) + unlit(reached) => false
+
+verify marked law falseListBudget
+    given one: Int = [-1, 0, 1]
+    given values: Vector<Bool> = [Vector.fromList([]), Vector.fromList([false, true])]
+    given reached: Vector<Bool> = [Vector.fromList([]), Vector.fromList([true, false])]
+    using []
+    unlitAll(List.fromVector(marked(one, false, values))) + unlitAll(List.fromVector(reached)) < unlitAll(List.fromVector(values)) + unlitAll(List.fromVector(reached)) => false
+
+verify newLines law lineRange
+    given looked: List<Int> = [[], [0], [-1, 1, 3]]
+    given reached: Vector<Bool> = [Vector.fromList([]), Vector.fromList([false, true])]
+    given lines: Vector<Word> = [Vector.fromList([]), Vector.fromList([Word.Known(false), Word.Line(0)])]
+    when Vector.len(reached) == Vector.len(lines)
+    because freshFor(newLines(looked, reached, []), reached)
+    because allWithin(newLines(looked, reached, []), Vector.len(reached))
+    using [newLines.emptyAreFresh, freshFor.allWithin]
+    allWithin(newLines(looked, reached, []), Vector.len(lines)) holds
+
+verify lineBits law initialListLength
+    given lines: Vector<Word> = [Vector.fromList([]), Vector.fromList([Word.Line(0)])]
+    given value: Bool = [false, true]
+    using [lineBits.length, Vector.len.asList]
+    List.len(lineBits(List.fromVector(lines), value, [])) => Vector.len(lines)
+
+verify wordMass law zeroBelow
+    given word: Word = [Word.Known(false), Word.Not(Word.Line(0))]
+    using [wordMass.positive]
+    0 <= wordMass(word) holds
+
+verify wordsMass law zeroWithSuccessor
+    given words: List<Word> = [[], [Word.Known(false)], [Word.Not(Word.Line(0))]]
+    using [wordsMass.nonnegative]
+    0 <= wordsMass(words) + 1 holds
+
+verify storedLevel law zeroBelow
+    given one: Int = [-1, 0, 1]
+    given table: Vector<Int> = [Vector.fromList([]), Vector.fromList([0, 2])]
+    using [storedLevel.nonnegative]
+    0 <= storedLevel(one, table) holds
+
+verify openLevel law maximumNonnegative
+    given one: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1))]
+    given two: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1))]
+    given table: Vector<Int> = [Vector.fromList([]), Vector.fromList([2])]
+    because openLevel(one, table) >= 0
+    because openLevel(two, table) >= 0
+    using [openLevel.nonnegative]
+    0 <= Int.max(openLevel(one, table), openLevel(two, table)) holds
+
+verify ranked law lookupBelow
+    given lines: Vector<Word> = [Vector.fromList([]), Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)])]
+    given one: Int = [-1, 0, 1, 2]
+    given ceiling: Int = [-1, 0, 1, 2]
+    when engineGraph(lines)
+    when within(one, Vector.len(lines))
+    when storedLevel(one, levels(lines)) <= ceiling
+    because ranked(lines)
+    because openLevel(Option.withDefault(Vector.get(lines, one), Word.Known(false)), levels(lines)) <= storedLevel(one, levels(lines))
+    using [ranked.lookupLevel]
+    openLevel(Option.withDefault(Vector.get(lines, one), Word.Known(false)), levels(lines)) <= ceiling holds
+
+verify marked law trueListBudget
+    given one: Int = [-1, 0, 1, 2]
+    given values: Vector<Bool> = [Vector.fromList([]), Vector.fromList([false]), Vector.fromList([true, false])]
+    given reached: Vector<Bool> = [Vector.fromList([]), Vector.fromList([false, true])]
+    because unlitAll(List.fromVector(Option.withDefault(Vector.set(values, one, true), values))) <= unlitAll(List.fromVector(values))
+    because unlitAll(List.fromVector(Option.withDefault(Vector.set(values, one, true), values))) + unlitAll(List.fromVector(reached)) <= unlitAll(List.fromVector(values)) + unlitAll(List.fromVector(reached))
+    using [unlitAll.vectorSetTrueNeverAdds, storedLevel.weakOrder]
+    Bool.or(unlitAll(List.fromVector(Option.withDefault(Vector.set(values, one, true), values))) + unlitAll(List.fromVector(reached)) < unlitAll(List.fromVector(values)) + unlitAll(List.fromVector(reached)), unlitAll(List.fromVector(Option.withDefault(Vector.set(values, one, true), values))) + unlitAll(List.fromVector(reached)) == unlitAll(List.fromVector(values)) + unlitAll(List.fromVector(reached))) holds
+
+verify topLevel law maxLeftBound
+    given one: Int = [-1, 0, 2]
+    given two: Int = [-1, 0, 2]
+    given previous: Int = [-1, 0, 2]
+    given returned: Int = [-1, 0, 2]
+    when returned <= one
+    returned <= Int.max(Int.max(one, two), previous) holds
+
+verify topLevel law maxRightBound
+    given one: Int = [-1, 0, 2]
+    given two: Int = [-1, 0, 2]
+    given previous: Int = [-1, 0, 2]
+    given returned: Int = [-1, 0, 2]
+    when returned <= two
+    returned <= Int.max(Int.max(one, two), previous) holds
+
+verify topLevel law maxPreviousBound
+    given one: Int = [-1, 0, 2]
+    given two: Int = [-1, 0, 2]
+    given previous: Int = [-1, 0, 2]
+    given returned: Int = [-1, 0, 2]
+    when returned <= previous
+    returned <= Int.max(Int.max(one, two), previous) holds
+
+verify topLevel law emptyReadMaximum
+    given word: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1))]
+    given table: Vector<Int> = [Vector.fromList([]), Vector.fromList([0, 2])]
+    because openLevel(word, table) >= 0
+    using [openLevel.nonnegative]
+    Int.max(openLevel(word, table), topLevel([], table)) => openLevel(word, table)
+
+verify rootsBelow law returnedFromLookup
+    given looked: List<Int> = [[], [0], [1, 0]]
+    given one: Int = [-1, 0, 1, 2]
+    given lines: Vector<Word> = [Vector.fromList([]), Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)])]
+    given ceiling: Int = [-1, 0, 1, 2]
+    when engineGraph(lines)
+    when within(one, Vector.len(lines))
+    when storedLevel(one, levels(lines)) <= ceiling
+    when topLevel(looked, levels(lines)) <= openLevel(Option.withDefault(Vector.get(lines, one), Word.Known(false)), levels(lines))
+    because openLevel(Option.withDefault(Vector.get(lines, one), Word.Known(false)), levels(lines)) <= ceiling
+    because topLevel(looked, levels(lines)) <= ceiling
+    using [ranked.lookupBelow, rootsBelow.fromTop]
+    rootsBelow(looked, levels(lines), ceiling) holds
+
+verify newLines law fromRead
+    given looked: List<Int> = [[], [0], [1, 0]]
+    given answer: Bool = [false, true]
+    given reached: Vector<Bool> = [Vector.fromList([]), Vector.fromList([false, true])]
+    given table: Vector<Int> = [Vector.fromList([]), Vector.fromList([0, 2])]
+    given ceiling: Int = [-1, 0, 2]
+    when rootsBelow(readRefs((answer, looked)), table, ceiling)
+    because rootsBelow(looked, table, ceiling)
+    using [rootsBelow.readTuple, newLines.emptyBelow]
+    rootsBelow(newLines(looked, reached, []), table, ceiling) holds
+
+verify pending law unchangedFalse
+    given changed: Bool = [false, true]
+    given was: Bool = [false, true]
+    pending(Bool.or(changed, Bool.and(false, Bool.not(was)))) => pending(changed)
+
+verify wordMass law containerStep
+    given word: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1))]
+    given lines: Vector<Word> = [Vector.fromList([]), Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)])]
+    when wordMass(word) <= wordsMass(List.fromVector(lines))
+    wordMass(word) < wordsMass(List.fromVector(lines)) + 1 holds
+
+verify closedLevel law leftProgress
+    given one: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1))]
+    given two: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1))]
+    given table: Vector<Int> = [Vector.fromList([]), Vector.fromList([0, 2])]
+    because wordMass(one) > 0
+    because wordMass(two) > 0
+    using [wordMass.positive]
+    Bool.or(closedLevel(one, table) < Int.max(closedLevel(one, table), closedLevel(two, table)), Bool.and(closedLevel(one, table) == Int.max(closedLevel(one, table), closedLevel(two, table)), wordMass(one) < 1 + wordMass(one) + wordMass(two))) holds
+
+verify closedLevel law rightProgress
+    given one: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1))]
+    given two: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1))]
+    given table: Vector<Int> = [Vector.fromList([]), Vector.fromList([0, 2])]
+    because wordMass(one) > 0
+    because wordMass(two) > 0
+    using [wordMass.positive]
+    Bool.or(closedLevel(two, table) < Int.max(closedLevel(one, table), closedLevel(two, table)), Bool.and(closedLevel(two, table) == Int.max(closedLevel(one, table), closedLevel(two, table)), wordMass(two) < 1 + wordMass(one) + wordMass(two))) holds
+
+verify topLevel law maximumLeftOrder
+    given one: Int = [-1, 0, 2]
+    given two: Int = [-1, 0, 2]
+    Bool.or(one < Int.max(one, two), one == Int.max(one, two)) holds
+
+verify topLevel law maximumRightOrder
+    given one: Int = [-1, 0, 2]
+    given two: Int = [-1, 0, 2]
+    Bool.or(two < Int.max(one, two), two == Int.max(one, two)) holds
+
+verify wordMass law leftSumStrict
+    given one: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1))]
+    given two: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1))]
+    because wordMass(one) > 0
+    because wordMass(two) > 0
+    using [wordMass.positive]
+    wordMass(one) < 1 + wordMass(one) + wordMass(two) holds
+
+verify wordMass law rightSumStrict
+    given one: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1))]
+    given two: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1))]
+    because wordMass(one) > 0
+    because wordMass(two) > 0
+    using [wordMass.positive]
+    wordMass(two) < 1 + wordMass(one) + wordMass(two) holds
+
+fn flatReady(word: Word) -> Bool
+    ? "A founded word whose nested graphs have covering level tables."
+    Bool.and(foundedWord(word), rankedWord(word))
+
+fn fixedReady(root: Int, lines: Vector<Word>) -> Bool
+    ? "An existing root in a founded graph with covering levels."
+    Bool.and(engineGraph(lines), within(root, Vector.len(lines)))
+
+fn growReady(lines: Vector<Word>, todo: List<Int>, values: Vector<Bool>, reached: Vector<Bool>, all: List<Int>) -> Bool
+    ? "The graph, queue, bits and reached roots agree and stay within the current level bound."
+    Bool.and(0 <= unlit(values) + unlit(reached), Bool.and(engineGraph(lines), Bool.and(growState(todo, values, reached, all), Bool.and(Vector.len(values) == Vector.len(lines), Bool.and(rootsBelow(todo, levels(lines), topLevel(all, levels(lines))), Bool.and(Vector.len(reached) == Vector.len(lines), Bool.and(allWithin(todo, Vector.len(lines)), allWithin(all, Vector.len(lines)))))))))
+
+fn grownReady(lines: Vector<Word>, todo: List<Int>, one: Int, got: Tuple<Bool, List<Int>>, values: Vector<Bool>, reached: Vector<Bool>, all: List<Int>) -> Bool
+    ? "A read line and its returned references stay within the current graph and level bound."
+    Bool.and(engineGraph(lines), Bool.and(growState(todo, values, reached, all), Bool.and(Vector.len(values) == Vector.len(lines), Bool.and(within(one, Vector.len(values)), Bool.and(rootsBelow(todo, levels(lines), topLevel(all, levels(lines))), Bool.and(storedLevel(one, levels(lines)) <= topLevel(all, levels(lines)), Bool.and(rootsBelow(readRefs(got), levels(lines), topLevel(all, levels(lines))), Bool.and(Vector.len(reached) == Vector.len(lines), Bool.and(allWithin(todo, Vector.len(lines)), allWithin(all, Vector.len(lines)))))))))))
+
+fn joinedReady(lines: Vector<Word>, todo: List<Int>, fresh: List<Int>, values: Vector<Bool>, reached: Vector<Bool>, all: List<Int>) -> Bool
+    ? "Fresh references fit the graph, are still unmarked, and stay within the current level bound."
+    Bool.and(engineGraph(lines), Bool.and(growState(todo, values, reached, all), Bool.and(Vector.len(values) == Vector.len(lines), Bool.and(freshFor(fresh, reached), Bool.and(rootsBelow(todo, levels(lines), topLevel(all, levels(lines))), Bool.and(rootsBelow(fresh, levels(lines), topLevel(all, levels(lines))), Bool.and(Vector.len(reached) == Vector.len(lines), Bool.and(allWithin(todo, Vector.len(lines)), Bool.and(allWithin(fresh, Vector.len(lines)), allWithin(all, Vector.len(lines)))))))))))
+
+verify growReady law budget
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given todo: List<Int> = [[], [0], [1, 0]]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given reached: Vector<Bool> = [Vector.fromList([true, false])]
+    given all: List<Int> = [[0, 1]]
+    when growReady(lines, todo, values, reached, all)
+    using []
+    0 <= unlit(values) + unlit(reached) holds
+
+verify growReady law restart
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given reached: Vector<Bool> = [Vector.fromList([true, false])]
+    given all: List<Int> = [[0, 1]]
+    when growReady(lines, [], values, reached, all)
+    using [growState.restartsAll, rootsBelow.restart]
+    growReady(lines, all, values, reached, all) holds
+
+verify growReady law tail
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given one: Int = [-1, 0, 1, 2]
+    given rest: List<Int> = [[], [0], [1, 0]]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given reached: Vector<Bool> = [Vector.fromList([true, false])]
+    given all: List<Int> = [[0, 1]]
+    when growReady(lines, List.prepend(one, rest), values, reached, all)
+    using [growState.takesTail, rootsBelow.takesTail, allWithin.hasTail]
+    growReady(lines, rest, values, reached, all) holds
+
+verify growReady law headWithin
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given one: Int = [-1, 0, 1, 2]
+    given rest: List<Int> = [[], [0], [1, 0]]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given reached: Vector<Bool> = [Vector.fromList([true, false])]
+    given all: List<Int> = [[0, 1]]
+    when growReady(lines, List.prepend(one, rest), values, reached, all)
+    using [allWithin.hasHead]
+    within(one, Vector.len(lines)) holds
+
+verify growReady law headLevel
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given one: Int = [-1, 0, 1, 2]
+    given rest: List<Int> = [[], [0], [1, 0]]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given reached: Vector<Bool> = [Vector.fromList([true, false])]
+    given all: List<Int> = [[0, 1]]
+    when growReady(lines, List.prepend(one, rest), values, reached, all)
+    using [rootsBelow.hasHead]
+    storedLevel(one, levels(lines)) <= topLevel(all, levels(lines)) holds
+
+verify growReady law read
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given one: Int = [-1, 0, 1, 2]
+    given rest: List<Int> = [[], [0], [1, 0]]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given reached: Vector<Bool> = [Vector.fromList([true, false])]
+    given all: List<Int> = [[0, 1]]
+    when growReady(lines, List.prepend(one, rest), values, reached, all)
+    because engineGraph(lines)
+    because within(one, Vector.len(lines))
+    using [growReady.headWithin, graphRead.lookup]
+    graphRead(Option.withDefault(Vector.get(lines, one), Word.Known(false)), lines) holds
+
+verify growReady law readLevel
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given one: Int = [-1, 0, 1, 2]
+    given rest: List<Int> = [[], [0], [1, 0]]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given reached: Vector<Bool> = [Vector.fromList([true, false])]
+    given all: List<Int> = [[0, 1]]
+    when growReady(lines, List.prepend(one, rest), values, reached, all)
+    because engineGraph(lines)
+    because within(one, Vector.len(lines))
+    because storedLevel(one, levels(lines)) <= topLevel(all, levels(lines))
+    using [growReady.headWithin, growReady.headLevel, ranked.lookupBelow]
+    openLevel(Option.withDefault(Vector.get(lines, one), Word.Known(false)), levels(lines)) <= topLevel(all, levels(lines)) holds
+
+verify growReady law grown
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given one: Int = [-1, 0, 1, 2]
+    given rest: List<Int> = [[], [0], [1, 0]]
+    given got: Tuple<Bool, List<Int>> = [(false, []), (true, [0]), (false, [1])]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given reached: Vector<Bool> = [Vector.fromList([true, false])]
+    given all: List<Int> = [[0, 1]]
+    when growReady(lines, List.prepend(one, rest), values, reached, all)
+    when topLevel(readRefs(got), levels(lines)) <= Int.max(openLevel(Option.withDefault(Vector.get(lines, one), Word.Known(false)), levels(lines)), topLevel([], levels(lines)))
+    because growReady(lines, rest, values, reached, all)
+    because within(one, Vector.len(lines))
+    because storedLevel(one, levels(lines)) <= topLevel(all, levels(lines))
+    because openLevel(Option.withDefault(Vector.get(lines, one), Word.Known(false)), levels(lines)) >= 0
+    because openLevel(Option.withDefault(Vector.get(lines, one), Word.Known(false)), levels(lines)) <= topLevel(all, levels(lines))
+    because Int.max(openLevel(Option.withDefault(Vector.get(lines, one), Word.Known(false)), levels(lines)), topLevel([], levels(lines))) == openLevel(Option.withDefault(Vector.get(lines, one), Word.Known(false)), levels(lines))
+    because topLevel(readRefs(got), levels(lines)) <= openLevel(Option.withDefault(Vector.get(lines, one), Word.Known(false)), levels(lines))
+    because topLevel(readRefs(got), levels(lines)) <= topLevel(all, levels(lines))
+    because rootsBelow(readRefs(got), levels(lines), topLevel(all, levels(lines)))
+    using [growReady.tail, growReady.headWithin, growReady.headLevel, growReady.readLevel, openLevel.nonnegative, topLevel.emptyReadMaximum, rootsBelow.fromTop]
+    grownReady(lines, rest, one, got, values, reached, all) holds
+
+verify grownReady law joined
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given todo: List<Int> = [[], [0], [1, 0]]
+    given one: Int = [-1, 0, 1, 2]
+    given answer: Bool = [false, true]
+    given looked: List<Int> = [[], [0], [1]]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given reached: Vector<Bool> = [Vector.fromList([true, false])]
+    given all: List<Int> = [[0, 1]]
+    when grownReady(lines, todo, one, (answer, looked), values, reached, all)
+    because rootsBelow(newLines(looked, reached, []), levels(lines), topLevel(all, levels(lines)))
+    because freshFor(newLines(looked, reached, []), reached)
+    because allWithin(newLines(looked, reached, []), Vector.len(lines))
+    because growState(todo, marked(one, answer, values), reached, all)
+    because Vector.len(marked(one, answer, values)) == Vector.len(values)
+    using [newLines.emptyAreFresh, newLines.fromRead, newLines.lineRange, growState.afterMarked, marked.keepsLength]
+    joinedReady(lines, todo, newLines(looked, reached, []), marked(one, answer, values), reached, all) holds
+
+verify joinedReady law empty
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given todo: List<Int> = [[], [0], [1, 0]]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given reached: Vector<Bool> = [Vector.fromList([true, false])]
+    given all: List<Int> = [[0, 1]]
+    when joinedReady(lines, todo, [], values, reached, all)
+    using [unlit.togetherNonnegative]
+    growReady(lines, todo, values, reached, all) holds
+
+verify joinedReady law fresh
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given todo: List<Int> = [[], [0], [1, 0]]
+    given fresh: List<Int> = [[], [0], [1]]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given reached: Vector<Bool> = [Vector.fromList([true, false])]
+    given all: List<Int> = [[0, 1]]
+    when joinedReady(lines, todo, fresh, values, reached, all)
+    using [unlit.togetherNonnegative, growState.joinedFresh, markAll.keepsLength, allWithin.joined, rootsBelow.joinedFresh]
+    growReady(lines, List.concat(todo, fresh), values, markAll(fresh, reached), List.concat(all, fresh)) holds
+
+verify topLevel law twoResults
+    given a: Int = [-1, 0, 1, 2]
+    given b: Int = [-1, 0, 1, 2]
+    given c: Int = [-1, 0, 1, 2]
+    given d: Int = [-1, 0, 1, 2]
+    given e: Int = [-1, 0, 1, 2]
+    when d <= Int.max(a, c)
+    when e <= Int.max(b, d)
+    because Int.max(b, d) <= Int.max(Int.max(a, b), c)
+    using [topLevel.combineBound]
+    e <= Int.max(Int.max(a, b), c) holds
+
+verify flatReady law notChild
+    given inner: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    when flatReady(Word.Not(inner))
+    using []
+    flatReady(inner) holds
+
+verify flatReady law andOne
+    given firstWord: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    given secondWord: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    when flatReady(Word.And(firstWord, secondWord))
+    using [foundedWord.andParts, rankedWord.andParts]
+    flatReady(firstWord) holds
+
+verify flatReady law andTwo
+    given firstWord: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    given secondWord: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    when flatReady(Word.And(firstWord, secondWord))
+    using [foundedWord.andParts, rankedWord.andParts]
+    flatReady(secondWord) holds
+
+verify flatReady law orOne
+    given firstWord: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    given secondWord: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    when flatReady(Word.Or(firstWord, secondWord))
+    using [foundedWord.orParts, rankedWord.orParts]
+    flatReady(firstWord) holds
+
+verify flatReady law orTwo
+    given firstWord: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    given secondWord: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    when flatReady(Word.Or(firstWord, secondWord))
+    using [foundedWord.orParts, rankedWord.orParts]
+    flatReady(secondWord) holds
+
+verify flatReady law fixed
+    given root: Int = [-1, 0, 1]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given asks: Bool = [false, true]
+    when flatReady(Word.Fix(root, lines, asks))
+    using [rankedWord.nestedGraph, foundedWord.nestedRoot]
+    fixedReady(root, lines) holds
+
+verify graphRead law flatReady
+    given word: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    when graphRead(word, lines)
+    using []
+    flatReady(word) holds
+
+verify graphRead law fixedReady
+    given one: Int = [-1, 0, 1, 2]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    when graphRead(Word.Line(one), lines)
+    using [allWithin.lineReference]
+    fixedReady(one, lines) holds
+
+verify fixedReady law grow
+    given root: Int = [-1, 0, 1]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    when fixedReady(root, lines)
+    because 0 <= unlit(Vector.fromList(lineBits(List.fromVector(lines), false, []))) + unlit(Option.withDefault(Vector.set(Vector.fromList(lineBits(List.fromVector(lines), false, [])), root, true), Vector.fromList(lineBits(List.fromVector(lines), false, []))))
+    because Vector.len(Vector.fromList(lineBits(List.fromVector(lines), false, []))) == Vector.len(lines)
+    because growState([root], Vector.fromList(lineBits(List.fromVector(lines), false, [])), Option.withDefault(Vector.set(Vector.fromList(lineBits(List.fromVector(lines), false, [])), root, true), Vector.fromList(lineBits(List.fromVector(lines), false, []))), [root])
+    using [lineBits.initialState, lineBits.initialBudget, lineBits.vectorLength, lineBits.initialListLength, allWithin.afterVectorSet, rootsBelow.restart, unlit.togetherNonnegative, unlit.pairNonnegative]
+    growReady(lines, [root], Vector.fromList(lineBits(List.fromVector(lines), false, [])), Option.withDefault(Vector.set(Vector.fromList(lineBits(List.fromVector(lines), false, [])), root, true), Vector.fromList(lineBits(List.fromVector(lines), false, []))), [root]) holds
+
+verify growReady law grownFromResult
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given one: Int = [-1, 0, 1, 2]
+    given rest: List<Int> = [[], [0], [1, 0]]
+    given got: Tuple<Bool, List<Int>> = [(false, []), (true, [0]), (false, [1])]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given reached: Vector<Bool> = [Vector.fromList([true, false])]
+    given all: List<Int> = [[0, 1]]
+    when growReady(lines, List.prepend(one, rest), values, reached, all)
+    when match graphRead(Option.withDefault(Vector.get(lines, one), Word.Known(false)), lines)
+        true -> topLevel(readRefs(got), levels(lines)) <= Int.max(openLevel(Option.withDefault(Vector.get(lines, one), Word.Known(false)), levels(lines)), topLevel([], levels(lines)))
+        _ -> true
+    because graphRead(Option.withDefault(Vector.get(lines, one), Word.Known(false)), lines)
+    because topLevel(readRefs(got), levels(lines)) <= Int.max(openLevel(Option.withDefault(Vector.get(lines, one), Word.Known(false)), levels(lines)), topLevel([], levels(lines)))
+    using [growReady.read, growReady.grown]
+    grownReady(lines, rest, one, got, values, reached, all) holds
+
+verify graphRead law andReturned
+    given firstWord: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    given secondWord: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given looked: List<Int> = [[], [0], [1]]
+    given firstGot: Tuple<Bool, List<Int>> = [(false, []), (true, [0]), (false, [1])]
+    given secondGot: Tuple<Bool, List<Int>> = [(false, []), (true, [0]), (false, [1])]
+    when graphRead(Word.And(firstWord, secondWord), lines)
+    when match graphRead(firstWord, lines)
+        true -> topLevel(readRefs(firstGot), levels(lines)) <= Int.max(openLevel(firstWord, levels(lines)), topLevel(looked, levels(lines)))
+        _ -> true
+    when match graphRead(secondWord, lines)
+        true -> topLevel(readRefs(secondGot), levels(lines)) <= Int.max(openLevel(secondWord, levels(lines)), topLevel(readRefs(firstGot), levels(lines)))
+        _ -> true
+    because graphRead(firstWord, lines)
+    because graphRead(secondWord, lines)
+    because topLevel(readRefs(firstGot), levels(lines)) <= Int.max(openLevel(firstWord, levels(lines)), topLevel(looked, levels(lines)))
+    because topLevel(readRefs(secondGot), levels(lines)) <= Int.max(openLevel(secondWord, levels(lines)), topLevel(readRefs(firstGot), levels(lines)))
+    using [graphRead.andOne, graphRead.andTwo, topLevel.twoResults]
+    topLevel(readRefs(secondGot), levels(lines)) <= Int.max(openLevel(Word.And(firstWord, secondWord), levels(lines)), topLevel(looked, levels(lines))) holds
+
+verify graphRead law orReturned
+    given firstWord: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    given secondWord: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given looked: List<Int> = [[], [0], [1]]
+    given firstGot: Tuple<Bool, List<Int>> = [(false, []), (true, [0]), (false, [1])]
+    given secondGot: Tuple<Bool, List<Int>> = [(false, []), (true, [0]), (false, [1])]
+    when graphRead(Word.Or(firstWord, secondWord), lines)
+    when match graphRead(firstWord, lines)
+        true -> topLevel(readRefs(firstGot), levels(lines)) <= Int.max(openLevel(firstWord, levels(lines)), topLevel(looked, levels(lines)))
+        _ -> true
+    when match graphRead(secondWord, lines)
+        true -> topLevel(readRefs(secondGot), levels(lines)) <= Int.max(openLevel(secondWord, levels(lines)), topLevel(readRefs(firstGot), levels(lines)))
+        _ -> true
+    because graphRead(firstWord, lines)
+    because graphRead(secondWord, lines)
+    because topLevel(readRefs(firstGot), levels(lines)) <= Int.max(openLevel(firstWord, levels(lines)), topLevel(looked, levels(lines)))
+    because topLevel(readRefs(secondGot), levels(lines)) <= Int.max(openLevel(secondWord, levels(lines)), topLevel(readRefs(firstGot), levels(lines)))
+    using [graphRead.orOne, graphRead.orTwo, topLevel.twoResults]
+    topLevel(readRefs(secondGot), levels(lines)) <= Int.max(openLevel(Word.Or(firstWord, secondWord), levels(lines)), topLevel(looked, levels(lines))) holds
+
+verify growReady law restartSmaller
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given reached: Vector<Bool> = [Vector.fromList([true, false])]
+    given all: List<Int> = [[0, 1]]
+    when growReady(lines, [], values, reached, all)
+    using []
+    Bool.or((wordsMass(List.fromVector(lines)) + 1) < (wordsMass(List.fromVector(lines)) + 1), Bool.and((wordsMass(List.fromVector(lines)) + 1) == (wordsMass(List.fromVector(lines)) + 1), Bool.or((topLevel(all, levels(lines))) < (topLevel(all, levels(lines))), Bool.and((topLevel(all, levels(lines))) == (topLevel(all, levels(lines))), Bool.or((2) < (2), Bool.and((2) == (2), Bool.or((unlit(values) + unlit(reached)) < (unlit(values) + unlit(reached)), Bool.and((unlit(values) + unlit(reached)) == (unlit(values) + unlit(reached)), Bool.or((pending((false))) < (pending((true))), Bool.and((pending((false))) == (pending((true))), Bool.or((List.len((all))) < (List.len(([]))), Bool.and((List.len((all))) == (List.len(([]))), Bool.or((0) < (0), Bool.and((0) == (0), Bool.or((0) < (0), Bool.and((0) == (0), false)))))))))))))))) holds
+
+verify growReady law readSmaller
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given one: Int = [-1, 0, 1, 2]
+    given rest: List<Int> = [[], [0], [1, 0]]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given reached: Vector<Bool> = [Vector.fromList([true, false])]
+    given changed: Bool = [false, true]
+    given all: List<Int> = [[0, 1]]
+    when growReady(lines, List.prepend(one, rest), values, reached, all)
+    because openLevel(Option.withDefault(Vector.get(lines, one), Word.Known(false)), levels(lines)) <= topLevel(all, levels(lines))
+    using [growReady.readLevel]
+    Bool.or((wordsMass(List.fromVector(lines)) + 1) < (wordsMass(List.fromVector(lines)) + 1), Bool.and((wordsMass(List.fromVector(lines)) + 1) == (wordsMass(List.fromVector(lines)) + 1), Bool.or((openLevel((Option.withDefault(Vector.get(lines, one), Word.Known(false))), levels(lines))) < (topLevel(all, levels(lines))), Bool.and((openLevel((Option.withDefault(Vector.get(lines, one), Word.Known(false))), levels(lines))) == (topLevel(all, levels(lines))), Bool.or((1) < (2), Bool.and((1) == (2), Bool.or((0) < (unlit(values) + unlit(reached)), Bool.and((0) == (unlit(values) + unlit(reached)), Bool.or((0) < (pending(changed)), Bool.and((0) == (pending(changed)), Bool.or((0) < (List.len((List.prepend(one, rest)))), Bool.and((0) == (List.len((List.prepend(one, rest)))), Bool.or((wordMass((Option.withDefault(Vector.get(lines, one), Word.Known(false))))) < (0), Bool.and((wordMass((Option.withDefault(Vector.get(lines, one), Word.Known(false))))) == (0), Bool.or((2) < (0), Bool.and((2) == (0), false)))))))))))))))) holds
+
+verify growReady law grownSmaller
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given one: Int = [-1, 0, 1, 2]
+    given rest: List<Int> = [[], [0], [1, 0]]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given reached: Vector<Bool> = [Vector.fromList([true, false])]
+    given changed: Bool = [false, true]
+    given all: List<Int> = [[0, 1]]
+    when growReady(lines, List.prepend(one, rest), values, reached, all)
+    using []
+    Bool.or((wordsMass(List.fromVector(lines)) + 1) < (wordsMass(List.fromVector(lines)) + 1), Bool.and((wordsMass(List.fromVector(lines)) + 1) == (wordsMass(List.fromVector(lines)) + 1), Bool.or((topLevel(all, levels(lines))) < (topLevel(all, levels(lines))), Bool.and((topLevel(all, levels(lines))) == (topLevel(all, levels(lines))), Bool.or((2) < (2), Bool.and((2) == (2), Bool.or((unlit(values) + unlit(reached)) < (unlit(values) + unlit(reached)), Bool.and((unlit(values) + unlit(reached)) == (unlit(values) + unlit(reached)), Bool.or((pending(changed)) < (pending(changed)), Bool.and((pending(changed)) == (pending(changed)), Bool.or((List.len((rest))) < (List.len((List.prepend(one, rest)))), Bool.and((List.len((rest))) == (List.len((List.prepend(one, rest)))), Bool.or((0) < (0), Bool.and((0) == (0), Bool.or((2) < (0), Bool.and((2) == (0), false)))))))))))))))) holds
+
+verify grownReady law joinedSmaller
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given todo: List<Int> = [[], [0], [1, 0]]
+    given one: Int = [-1, 0, 1, 2]
+    given answer: Bool = [false, true]
+    given looked: List<Int> = [[], [0], [1]]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given reached: Vector<Bool> = [Vector.fromList([true, false])]
+    given changed: Bool = [false, true]
+    given all: List<Int> = [[0, 1]]
+    when grownReady(lines, todo, one, (answer, looked), values, reached, all)
+    because within(one, Vector.len(values))
+    using [marked.rankFalls]
+    Bool.or((wordsMass(List.fromVector(lines)) + 1) < (wordsMass(List.fromVector(lines)) + 1), Bool.and((wordsMass(List.fromVector(lines)) + 1) == (wordsMass(List.fromVector(lines)) + 1), Bool.or((topLevel(all, levels(lines))) < (topLevel(all, levels(lines))), Bool.and((topLevel(all, levels(lines))) == (topLevel(all, levels(lines))), Bool.or((2) < (2), Bool.and((2) == (2), Bool.or((unlit((marked(one, answer, values))) + unlit(reached)) < (unlit(values) + unlit(reached)), Bool.and((unlit((marked(one, answer, values))) + unlit(reached)) == (unlit(values) + unlit(reached)), Bool.or((pending((Bool.or(changed, Bool.and(answer, Bool.not(Option.withDefault(Vector.get(values, one), false))))))) < (pending(changed)), Bool.and((pending((Bool.or(changed, Bool.and(answer, Bool.not(Option.withDefault(Vector.get(values, one), false))))))) == (pending(changed)), Bool.or((List.len(todo)) < (List.len(todo)), Bool.and((List.len(todo)) == (List.len(todo)), Bool.or((0) < (0), Bool.and((0) == (0), Bool.or((1) < (2), Bool.and((1) == (2), false)))))))))))))))) holds
+
+verify marked law jointProgress
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given todo: List<Int> = [[], [0], [1, 0]]
+    given one: Int = [-1, 0, 1, 2]
+    given answer: Bool = [false, true]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given reached: Vector<Bool> = [Vector.fromList([true, false])]
+    given changed: Bool = [false, true]
+    given all: List<Int> = [[0, 1]]
+    when within(one, Vector.len(values))
+    because within(one, Vector.len(values))
+    using [marked.rankFalls]
+    Bool.or((wordsMass(List.fromVector(lines)) + 1) < (wordsMass(List.fromVector(lines)) + 1), Bool.and((wordsMass(List.fromVector(lines)) + 1) == (wordsMass(List.fromVector(lines)) + 1), Bool.or((topLevel(all, levels(lines))) < (topLevel(all, levels(lines))), Bool.and((topLevel(all, levels(lines))) == (topLevel(all, levels(lines))), Bool.or((2) < (2), Bool.and((2) == (2), Bool.or((unlit((marked(one, answer, values))) + unlit(reached)) < (unlit(values) + unlit(reached)), Bool.and((unlit((marked(one, answer, values))) + unlit(reached)) == (unlit(values) + unlit(reached)), Bool.or((pending((Bool.or(changed, Bool.and(answer, Bool.not(Option.withDefault(Vector.get(values, one), false))))))) < (pending(changed)), Bool.and((pending((Bool.or(changed, Bool.and(answer, Bool.not(Option.withDefault(Vector.get(values, one), false))))))) == (pending(changed)), Bool.or((List.len(todo)) < (List.len(todo)), Bool.and((List.len(todo)) == (List.len(todo)), Bool.or((0) < (0), Bool.and((0) == (0), Bool.or((1) < (2), Bool.and((1) == (2), false)))))))))))))))) holds
+
+verify graphRead law lineValueAndLeftSmaller
+    given firstWord: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    given secondWord: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    when graphRead(Word.And(firstWord, secondWord), lines)
+    because wordMass(firstWord) > 0
+    because wordMass(secondWord) > 0
+    using [wordMass.positive, openLevel.andLeft, wordMass.andLeft]
+    Bool.or((wordsMass(List.fromVector(lines)) + 1) < (wordsMass(List.fromVector(lines)) + 1), Bool.and((wordsMass(List.fromVector(lines)) + 1) == (wordsMass(List.fromVector(lines)) + 1), Bool.or((openLevel((firstWord), levels(lines))) < (openLevel((Word.And(firstWord, secondWord)), levels(lines))), Bool.and((openLevel((firstWord), levels(lines))) == (openLevel((Word.And(firstWord, secondWord)), levels(lines))), Bool.or((1) < (1), Bool.and((1) == (1), Bool.or((0) < (0), Bool.and((0) == (0), Bool.or((0) < (0), Bool.and((0) == (0), Bool.or((0) < (0), Bool.and((0) == (0), Bool.or((wordMass((firstWord))) < (wordMass((Word.And(firstWord, secondWord)))), Bool.and((wordMass((firstWord))) == (wordMass((Word.And(firstWord, secondWord)))), Bool.or((2) < (2), Bool.and((2) == (2), false)))))))))))))))) holds
+
+verify graphRead law sealedAndLeftSmaller
+    given firstWord: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    given secondWord: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    when graphRead(Word.And(firstWord, secondWord), lines)
+    because wordMass(firstWord) > 0
+    because wordMass(secondWord) > 0
+    using [wordMass.positive, closedLevel.andLeft, wordMass.andLeft]
+    Bool.or((wordsMass(List.fromVector(lines)) + 1) < (wordsMass(List.fromVector(lines)) + 1), Bool.and((wordsMass(List.fromVector(lines)) + 1) == (wordsMass(List.fromVector(lines)) + 1), Bool.or((closedLevel((firstWord), levels(lines))) < (closedLevel((Word.And(firstWord, secondWord)), levels(lines))), Bool.and((closedLevel((firstWord), levels(lines))) == (closedLevel((Word.And(firstWord, secondWord)), levels(lines))), Bool.or((1) < (1), Bool.and((1) == (1), Bool.or((0) < (0), Bool.and((0) == (0), Bool.or((0) < (0), Bool.and((0) == (0), Bool.or((0) < (0), Bool.and((0) == (0), Bool.or((wordMass((firstWord))) < (wordMass((Word.And(firstWord, secondWord)))), Bool.and((wordMass((firstWord))) == (wordMass((Word.And(firstWord, secondWord)))), Bool.or((0) < (0), Bool.and((0) == (0), false)))))))))))))))) holds
+
+verify graphRead law lineValueAndRightSmaller
+    given firstWord: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    given secondWord: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    when graphRead(Word.And(firstWord, secondWord), lines)
+    because wordMass(firstWord) > 0
+    because wordMass(secondWord) > 0
+    using [wordMass.positive, openLevel.andRight, wordMass.andRight]
+    Bool.or((wordsMass(List.fromVector(lines)) + 1) < (wordsMass(List.fromVector(lines)) + 1), Bool.and((wordsMass(List.fromVector(lines)) + 1) == (wordsMass(List.fromVector(lines)) + 1), Bool.or((openLevel((secondWord), levels(lines))) < (openLevel((Word.And(firstWord, secondWord)), levels(lines))), Bool.and((openLevel((secondWord), levels(lines))) == (openLevel((Word.And(firstWord, secondWord)), levels(lines))), Bool.or((1) < (1), Bool.and((1) == (1), Bool.or((0) < (0), Bool.and((0) == (0), Bool.or((0) < (0), Bool.and((0) == (0), Bool.or((0) < (0), Bool.and((0) == (0), Bool.or((wordMass((secondWord))) < (wordMass((Word.And(firstWord, secondWord)))), Bool.and((wordMass((secondWord))) == (wordMass((Word.And(firstWord, secondWord)))), Bool.or((3) < (2), Bool.and((3) == (2), false)))))))))))))))) holds
+
+verify graphRead law sealedAndRightSmaller
+    given firstWord: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    given secondWord: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    when graphRead(Word.And(firstWord, secondWord), lines)
+    because wordMass(firstWord) > 0
+    because wordMass(secondWord) > 0
+    using [wordMass.positive, closedLevel.andRight, wordMass.andRight]
+    Bool.or((wordsMass(List.fromVector(lines)) + 1) < (wordsMass(List.fromVector(lines)) + 1), Bool.and((wordsMass(List.fromVector(lines)) + 1) == (wordsMass(List.fromVector(lines)) + 1), Bool.or((closedLevel((secondWord), levels(lines))) < (closedLevel((Word.And(firstWord, secondWord)), levels(lines))), Bool.and((closedLevel((secondWord), levels(lines))) == (closedLevel((Word.And(firstWord, secondWord)), levels(lines))), Bool.or((1) < (1), Bool.and((1) == (1), Bool.or((0) < (0), Bool.and((0) == (0), Bool.or((0) < (0), Bool.and((0) == (0), Bool.or((0) < (0), Bool.and((0) == (0), Bool.or((wordMass((secondWord))) < (wordMass((Word.And(firstWord, secondWord)))), Bool.and((wordMass((secondWord))) == (wordMass((Word.And(firstWord, secondWord)))), Bool.or((0) < (0), Bool.and((0) == (0), false)))))))))))))))) holds
+
+verify graphRead law lineValueOrLeftSmaller
+    given firstWord: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    given secondWord: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    when graphRead(Word.Or(firstWord, secondWord), lines)
+    because wordMass(firstWord) > 0
+    because wordMass(secondWord) > 0
+    using [wordMass.positive, openLevel.orLeft, wordMass.orLeft]
+    Bool.or((wordsMass(List.fromVector(lines)) + 1) < (wordsMass(List.fromVector(lines)) + 1), Bool.and((wordsMass(List.fromVector(lines)) + 1) == (wordsMass(List.fromVector(lines)) + 1), Bool.or((openLevel((firstWord), levels(lines))) < (openLevel((Word.Or(firstWord, secondWord)), levels(lines))), Bool.and((openLevel((firstWord), levels(lines))) == (openLevel((Word.Or(firstWord, secondWord)), levels(lines))), Bool.or((1) < (1), Bool.and((1) == (1), Bool.or((0) < (0), Bool.and((0) == (0), Bool.or((0) < (0), Bool.and((0) == (0), Bool.or((0) < (0), Bool.and((0) == (0), Bool.or((wordMass((firstWord))) < (wordMass((Word.Or(firstWord, secondWord)))), Bool.and((wordMass((firstWord))) == (wordMass((Word.Or(firstWord, secondWord)))), Bool.or((2) < (2), Bool.and((2) == (2), false)))))))))))))))) holds
+
+verify graphRead law sealedOrLeftSmaller
+    given firstWord: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    given secondWord: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    when graphRead(Word.Or(firstWord, secondWord), lines)
+    because wordMass(firstWord) > 0
+    because wordMass(secondWord) > 0
+    using [wordMass.positive, closedLevel.orLeft, wordMass.orLeft]
+    Bool.or((wordsMass(List.fromVector(lines)) + 1) < (wordsMass(List.fromVector(lines)) + 1), Bool.and((wordsMass(List.fromVector(lines)) + 1) == (wordsMass(List.fromVector(lines)) + 1), Bool.or((closedLevel((firstWord), levels(lines))) < (closedLevel((Word.Or(firstWord, secondWord)), levels(lines))), Bool.and((closedLevel((firstWord), levels(lines))) == (closedLevel((Word.Or(firstWord, secondWord)), levels(lines))), Bool.or((1) < (1), Bool.and((1) == (1), Bool.or((0) < (0), Bool.and((0) == (0), Bool.or((0) < (0), Bool.and((0) == (0), Bool.or((0) < (0), Bool.and((0) == (0), Bool.or((wordMass((firstWord))) < (wordMass((Word.Or(firstWord, secondWord)))), Bool.and((wordMass((firstWord))) == (wordMass((Word.Or(firstWord, secondWord)))), Bool.or((0) < (0), Bool.and((0) == (0), false)))))))))))))))) holds
+
+verify graphRead law lineValueOrRightSmaller
+    given firstWord: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    given secondWord: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    when graphRead(Word.Or(firstWord, secondWord), lines)
+    because wordMass(firstWord) > 0
+    because wordMass(secondWord) > 0
+    using [wordMass.positive, openLevel.orRight, wordMass.orRight]
+    Bool.or((wordsMass(List.fromVector(lines)) + 1) < (wordsMass(List.fromVector(lines)) + 1), Bool.and((wordsMass(List.fromVector(lines)) + 1) == (wordsMass(List.fromVector(lines)) + 1), Bool.or((openLevel((secondWord), levels(lines))) < (openLevel((Word.Or(firstWord, secondWord)), levels(lines))), Bool.and((openLevel((secondWord), levels(lines))) == (openLevel((Word.Or(firstWord, secondWord)), levels(lines))), Bool.or((1) < (1), Bool.and((1) == (1), Bool.or((0) < (0), Bool.and((0) == (0), Bool.or((0) < (0), Bool.and((0) == (0), Bool.or((0) < (0), Bool.and((0) == (0), Bool.or((wordMass((secondWord))) < (wordMass((Word.Or(firstWord, secondWord)))), Bool.and((wordMass((secondWord))) == (wordMass((Word.Or(firstWord, secondWord)))), Bool.or((3) < (2), Bool.and((3) == (2), false)))))))))))))))) holds
+
+verify graphRead law sealedOrRightSmaller
+    given firstWord: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    given secondWord: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    when graphRead(Word.Or(firstWord, secondWord), lines)
+    because wordMass(firstWord) > 0
+    because wordMass(secondWord) > 0
+    using [wordMass.positive, closedLevel.orRight, wordMass.orRight]
+    Bool.or((wordsMass(List.fromVector(lines)) + 1) < (wordsMass(List.fromVector(lines)) + 1), Bool.and((wordsMass(List.fromVector(lines)) + 1) == (wordsMass(List.fromVector(lines)) + 1), Bool.or((closedLevel((secondWord), levels(lines))) < (closedLevel((Word.Or(firstWord, secondWord)), levels(lines))), Bool.and((closedLevel((secondWord), levels(lines))) == (closedLevel((Word.Or(firstWord, secondWord)), levels(lines))), Bool.or((1) < (1), Bool.and((1) == (1), Bool.or((0) < (0), Bool.and((0) == (0), Bool.or((0) < (0), Bool.and((0) == (0), Bool.or((0) < (0), Bool.and((0) == (0), Bool.or((wordMass((secondWord))) < (wordMass((Word.Or(firstWord, secondWord)))), Bool.and((wordMass((secondWord))) == (wordMass((Word.Or(firstWord, secondWord)))), Bool.or((0) < (0), Bool.and((0) == (0), false)))))))))))))))) holds
+
+verify graphRead law sealedNotSmaller
+    given inner: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    when graphRead(Word.Not(inner), lines)
+    using [wordMass.positive]
+    Bool.or((wordsMass(List.fromVector(lines)) + 1) < (wordsMass(List.fromVector(lines)) + 1), Bool.and((wordsMass(List.fromVector(lines)) + 1) == (wordsMass(List.fromVector(lines)) + 1), Bool.or((closedLevel((inner), levels(lines))) < (closedLevel((Word.Not(inner)), levels(lines))), Bool.and((closedLevel((inner), levels(lines))) == (closedLevel((Word.Not(inner)), levels(lines))), Bool.or((1) < (1), Bool.and((1) == (1), Bool.or((0) < (0), Bool.and((0) == (0), Bool.or((0) < (0), Bool.and((0) == (0), Bool.or((0) < (0), Bool.and((0) == (0), Bool.or((wordMass((inner))) < (wordMass((Word.Not(inner)))), Bool.and((wordMass((inner))) == (wordMass((Word.Not(inner)))), Bool.or((0) < (0), Bool.and((0) == (0), false)))))))))))))))) holds
+
+verify graphRead law sealedLineSmaller
+    given one: Int = [-1, 0, 1, 2]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    when graphRead(Word.Line(one), lines)
+    using []
+    Bool.or((wordsMass(List.fromVector(lines)) + 1) < (wordsMass(List.fromVector(lines)) + 1), Bool.and((wordsMass(List.fromVector(lines)) + 1) == (wordsMass(List.fromVector(lines)) + 1), Bool.or((storedLevel((one), levels(lines))) < (closedLevel((Word.Line(one)), levels(lines))), Bool.and((storedLevel((one), levels(lines))) == (closedLevel((Word.Line(one)), levels(lines))), Bool.or((2) < (1), Bool.and((2) == (1), Bool.or((2 * Vector.len(lines) + 1) < (0), Bool.and((2 * Vector.len(lines) + 1) == (0), Bool.or((0) < (0), Bool.and((0) == (0), Bool.or((0) < (0), Bool.and((0) == (0), Bool.or((0) < (wordMass((Word.Line(one)))), Bool.and((0) == (wordMass((Word.Line(one)))), Bool.or((3) < (0), Bool.and((3) == (0), false)))))))))))))))) holds
+
+verify graphRead law sealedFlatSmaller
+    given word: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    when graphRead(word, lines)
+    because wordMass(word) <= wordsMass(List.fromVector(lines))
+    using [graphRead.mass]
+    Bool.or((wordMass(word)) < (wordsMass(List.fromVector(lines)) + 1), Bool.and((wordMass(word)) == (wordsMass(List.fromVector(lines)) + 1), Bool.or((0) < (closedLevel(word, levels(lines))), Bool.and((0) == (closedLevel(word, levels(lines))), Bool.or((0) < (1), Bool.and((0) == (1), Bool.or((0) < (0), Bool.and((0) == (0), Bool.or((0) < (0), Bool.and((0) == (0), Bool.or((0) < (0), Bool.and((0) == (0), Bool.or((0) < (wordMass(word)), Bool.and((0) == (wordMass(word)), Bool.or((0) < (0), Bool.and((0) == (0), false)))))))))))))))) holds
+
+verify pending law nonnegative
+    given changed: Bool = [false, true]
+    using []
+    0 <= pending(changed) holds
+
+verify growState law queueSuccessorNonnegative
+    given todo: List<Int> = [[], [0], [1, 0]]
+    using []
+    0 <= List.len(todo) + 1 holds
+
+verify graphRead law andForward
+    given firstWord: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    given secondWord: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    when graphRead(Word.And(firstWord, secondWord), lines)
+    because graphRead(firstWord, lines)
+    because graphRead(secondWord, lines)
+    using [graphRead.andOne, graphRead.andTwo]
+    Bool.and(graphRead(firstWord, lines), Bool.and(graphRead(secondWord, lines), wordMass(Word.And(firstWord, secondWord)) <= wordsMass(List.fromVector(lines)))) holds
+
+verify graphRead law andBackward
+    given firstWord: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    given secondWord: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    when graphRead(firstWord, lines)
+    when graphRead(secondWord, lines)
+    when wordMass(Word.And(firstWord, secondWord)) <= wordsMass(List.fromVector(lines))
+    using [allWithin.andReferences, foundedWord.andParts, rankedWord.andParts]
+    graphRead(Word.And(firstWord, secondWord), lines) holds
+
+verify graphRead law andParts
+    given firstWord: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    given secondWord: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    because match graphRead(Word.And(firstWord, secondWord), lines)
+        true -> Bool.and(graphRead(firstWord, lines), Bool.and(graphRead(secondWord, lines), wordMass(Word.And(firstWord, secondWord)) <= wordsMass(List.fromVector(lines))))
+        _ -> true
+    because match Bool.and(graphRead(firstWord, lines), Bool.and(graphRead(secondWord, lines), wordMass(Word.And(firstWord, secondWord)) <= wordsMass(List.fromVector(lines))))
+        true -> graphRead(Word.And(firstWord, secondWord), lines)
+        _ -> true
+    using [graphRead.andForward, graphRead.andBackward]
+    graphRead(Word.And(firstWord, secondWord), lines) => Bool.and(graphRead(firstWord, lines), Bool.and(graphRead(secondWord, lines), wordMass(Word.And(firstWord, secondWord)) <= wordsMass(List.fromVector(lines))))
+
+verify graphRead law orForward
+    given firstWord: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    given secondWord: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    when graphRead(Word.Or(firstWord, secondWord), lines)
+    because graphRead(firstWord, lines)
+    because graphRead(secondWord, lines)
+    using [graphRead.orOne, graphRead.orTwo]
+    Bool.and(graphRead(firstWord, lines), Bool.and(graphRead(secondWord, lines), wordMass(Word.Or(firstWord, secondWord)) <= wordsMass(List.fromVector(lines)))) holds
+
+verify graphRead law orBackward
+    given firstWord: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    given secondWord: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    when graphRead(firstWord, lines)
+    when graphRead(secondWord, lines)
+    when wordMass(Word.Or(firstWord, secondWord)) <= wordsMass(List.fromVector(lines))
+    using [allWithin.orReferences, foundedWord.orParts, rankedWord.orParts]
+    graphRead(Word.Or(firstWord, secondWord), lines) holds
+
+verify graphRead law orParts
+    given firstWord: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    given secondWord: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    because match graphRead(Word.Or(firstWord, secondWord), lines)
+        true -> Bool.and(graphRead(firstWord, lines), Bool.and(graphRead(secondWord, lines), wordMass(Word.Or(firstWord, secondWord)) <= wordsMass(List.fromVector(lines))))
+        _ -> true
+    because match Bool.and(graphRead(firstWord, lines), Bool.and(graphRead(secondWord, lines), wordMass(Word.Or(firstWord, secondWord)) <= wordsMass(List.fromVector(lines))))
+        true -> graphRead(Word.Or(firstWord, secondWord), lines)
+        _ -> true
+    using [graphRead.orForward, graphRead.orBackward]
+    graphRead(Word.Or(firstWord, secondWord), lines) => Bool.and(graphRead(firstWord, lines), Bool.and(graphRead(secondWord, lines), wordMass(Word.Or(firstWord, secondWord)) <= wordsMass(List.fromVector(lines))))
+
+verify lineValue law lookedBelow
+    given word: Word = [Word.Line(0), Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given store: List<Int> = [[]]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given looked: List<Int> = [[], [0], [99]]
+    when graphRead(word, lines)
+    using []
+    topLevel(readRefs(lineValue(word, lines, store, values, looked)), levels(lines)) <= Int.max(openLevel(word, levels(lines)), topLevel(looked, levels(lines))) holds
+
+verify bothSides law lookedBelow
+    given first: Tuple<Bool, List<Int>> = [(false, []), (true, [0]), (false, [99])]
+    given two: Word = [Word.Line(0), Word.Known(true), Word.Or(Word.Line(0), Word.Known(false))]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given store: List<Int> = [[]]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given enough: Bool = [false, true]
+    when graphRead(two, lines)
+    using []
+    topLevel(readRefs(bothSides(first, two, lines, store, values, enough)), levels(lines)) <= Int.max(openLevel(two, levels(lines)), topLevel(readRefs(first), levels(lines))) holds
+
+verify flat law ends
+    given word: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    given store: List<Int> = [[]]
+    when flatReady(word)
+    using [graphRead.andParts, graphRead.orParts, growState.queueSuccessorNonnegative, reachesAny.ends, reachesLine.ends, growReady.budget, growReady.restart, growReady.tail, growReady.headWithin, growReady.headLevel, growReady.read, growReady.readLevel, growReady.grown, grownReady.joined, joinedReady.empty, joinedReady.fresh, topLevel.twoResults, flatReady.notChild, flatReady.andOne, flatReady.andTwo, flatReady.orOne, flatReady.orTwo, flatReady.fixed, graphRead.flatReady, graphRead.fixedReady, fixedReady.grow, growReady.grownFromResult, graphRead.andReturned, graphRead.orReturned, growReady.restartSmaller, growReady.readSmaller, growReady.grownSmaller, grownReady.joinedSmaller, marked.jointProgress, graphRead.lineValueAndLeftSmaller, graphRead.sealedAndLeftSmaller, graphRead.lineValueAndRightSmaller, graphRead.sealedAndRightSmaller, graphRead.lineValueOrLeftSmaller, graphRead.sealedOrLeftSmaller, graphRead.lineValueOrRightSmaller, graphRead.sealedOrRightSmaller, graphRead.sealedNotSmaller, graphRead.sealedLineSmaller, graphRead.sealedFlatSmaller, pending.nonnegative, lineValue.lookedBelow, bothSides.lookedBelow, graphRead.andOne, graphRead.andTwo, graphRead.orOne, graphRead.orTwo, graphRead.notInner, wordMass.positive, wordsMass.nonnegative, storedLevel.nonnegative, topLevel.nonnegative, openLevel.nonnegative, closedLevel.nonnegative, unlit.togetherNonnegative, lineBits.initialCeiling, lineBits.initialListLength, topLevel.singleton, topLevel.freshDoesNotRaise, markAll.usesFresh, markAll.freshHeadRemovesUnlit, markAll.doesNotAddUnlit, wordMass.notChild, wordMass.andLeft, wordMass.andRight, wordMass.orLeft, wordMass.orRight, wordMass.nestedLines, wordMass.containerStep, topLevel.readTuple, topLevel.consMaximum, topLevel.underMaximum, topLevel.combineBound, topLevel.maxLeftBound, topLevel.maxRightBound, topLevel.maxPreviousBound, topLevel.maximumLeftOrder, topLevel.maximumRightOrder, openLevel.lineKeeps, openLevel.notSealed, openLevel.surelySealed, openLevel.maybeSealed, openLevel.andLeft, openLevel.andRight, openLevel.orLeft, openLevel.orRight, closedLevel.coversOpen, closedLevel.lineDrops, closedLevel.notChild, closedLevel.leftProgress, closedLevel.rightProgress, allWithin.afterVectorSet, allWithin.andReferences, allWithin.consParts, allWithin.joined, allWithin.lineFields, allWithin.maybeReferences, allWithin.notReferences, allWithin.orReferences, allWithin.surelyReferences, closedLevel.andLeft, closedLevel.andRight, closedLevel.maximumNonnegative, closedLevel.maybeChild, closedLevel.orLeft, closedLevel.orRight, closedLevel.surelyChild, closedLevel.zeroBelow, foundedWord.andParts, foundedWord.fixFields, foundedWord.notPart, foundedWord.orParts, freshFor.consParts, graphRead.lookup, growState.afterMarked, growState.consParts, growState.joinedFresh, growState.parts, lineBits.initialBudget, lineBits.initialState, lineBits.vectorLength, markAll.keepsLength, marked.falseBudget, marked.falseListBudget, marked.keepsLength, marked.rankFalls, marked.trueListBudget, newLines.emptyAreFresh, newLines.emptyBelow, newLines.fromRead, newLines.lineRange, openLevel.maximumNonnegative, pending.orderedProgress, pending.unchangedFalse, ranked.lookupBelow, ranked.lookupLevel, rankedWord.andParts, rankedWord.fixFields, rankedWord.notPart, rankedWord.orParts, rootsBelow.appended, rootsBelow.consParts, rootsBelow.fromTop, rootsBelow.joinedFresh, rootsBelow.lookupHead, rootsBelow.maxLeft, rootsBelow.maxRight, rootsBelow.raised, rootsBelow.readTuple, rootsBelow.readTupleFields, rootsBelow.restart, rootsBelow.returnedFromLookup, storedLevel.weakOrder, storedLevel.zeroBelow, topLevel.boundsRoots, topLevel.emptyReadMaximum, unlit.nonnegative, unlit.pairNonnegative, unlit.setFreshStrictlyRemovesOne, unlit.setTrueDoesNotAdd, wordMass.binaryBounds, wordMass.leftSumStrict, wordMass.maybeChild, wordMass.rightSumStrict, wordMass.surelyChild, wordMass.zeroBelow, wordsMass.zeroWithSuccessor, graphRead.founded, graphRead.ranked, graphRead.graph, graphRead.references, graphRead.mass]
+    shrinks
+        wordMass(word)
+        0
+        0
+        0
+        0
+        0
+        0
+        0
+
+verify fixed law ends
+    given root: Int = [-1, 0, 1]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given store: List<Int> = [[]]
+    when fixedReady(root, lines)
+    using [graphRead.andParts, graphRead.orParts, growState.queueSuccessorNonnegative, reachesAny.ends, reachesLine.ends, growReady.budget, growReady.restart, growReady.tail, growReady.headWithin, growReady.headLevel, growReady.read, growReady.readLevel, growReady.grown, grownReady.joined, joinedReady.empty, joinedReady.fresh, topLevel.twoResults, flatReady.notChild, flatReady.andOne, flatReady.andTwo, flatReady.orOne, flatReady.orTwo, flatReady.fixed, graphRead.flatReady, graphRead.fixedReady, fixedReady.grow, growReady.grownFromResult, graphRead.andReturned, graphRead.orReturned, growReady.restartSmaller, growReady.readSmaller, growReady.grownSmaller, grownReady.joinedSmaller, marked.jointProgress, graphRead.lineValueAndLeftSmaller, graphRead.sealedAndLeftSmaller, graphRead.lineValueAndRightSmaller, graphRead.sealedAndRightSmaller, graphRead.lineValueOrLeftSmaller, graphRead.sealedOrLeftSmaller, graphRead.lineValueOrRightSmaller, graphRead.sealedOrRightSmaller, graphRead.sealedNotSmaller, graphRead.sealedLineSmaller, graphRead.sealedFlatSmaller, pending.nonnegative, lineValue.lookedBelow, bothSides.lookedBelow, graphRead.andOne, graphRead.andTwo, graphRead.orOne, graphRead.orTwo, graphRead.notInner, wordMass.positive, wordsMass.nonnegative, storedLevel.nonnegative, topLevel.nonnegative, openLevel.nonnegative, closedLevel.nonnegative, unlit.togetherNonnegative, lineBits.initialCeiling, lineBits.initialListLength, topLevel.singleton, topLevel.freshDoesNotRaise, markAll.usesFresh, markAll.freshHeadRemovesUnlit, markAll.doesNotAddUnlit, wordMass.notChild, wordMass.andLeft, wordMass.andRight, wordMass.orLeft, wordMass.orRight, wordMass.nestedLines, wordMass.containerStep, topLevel.readTuple, topLevel.consMaximum, topLevel.underMaximum, topLevel.combineBound, topLevel.maxLeftBound, topLevel.maxRightBound, topLevel.maxPreviousBound, topLevel.maximumLeftOrder, topLevel.maximumRightOrder, openLevel.lineKeeps, openLevel.notSealed, openLevel.surelySealed, openLevel.maybeSealed, openLevel.andLeft, openLevel.andRight, openLevel.orLeft, openLevel.orRight, closedLevel.coversOpen, closedLevel.lineDrops, closedLevel.notChild, closedLevel.leftProgress, closedLevel.rightProgress, allWithin.afterVectorSet, allWithin.andReferences, allWithin.consParts, allWithin.joined, allWithin.lineFields, allWithin.maybeReferences, allWithin.notReferences, allWithin.orReferences, allWithin.surelyReferences, closedLevel.andLeft, closedLevel.andRight, closedLevel.maximumNonnegative, closedLevel.maybeChild, closedLevel.orLeft, closedLevel.orRight, closedLevel.surelyChild, closedLevel.zeroBelow, foundedWord.andParts, foundedWord.fixFields, foundedWord.notPart, foundedWord.orParts, freshFor.consParts, graphRead.lookup, growState.afterMarked, growState.consParts, growState.joinedFresh, growState.parts, lineBits.initialBudget, lineBits.initialState, lineBits.vectorLength, markAll.keepsLength, marked.falseBudget, marked.falseListBudget, marked.keepsLength, marked.rankFalls, marked.trueListBudget, newLines.emptyAreFresh, newLines.emptyBelow, newLines.fromRead, newLines.lineRange, openLevel.maximumNonnegative, pending.orderedProgress, pending.unchangedFalse, ranked.lookupBelow, ranked.lookupLevel, rankedWord.andParts, rankedWord.fixFields, rankedWord.notPart, rankedWord.orParts, rootsBelow.appended, rootsBelow.consParts, rootsBelow.fromTop, rootsBelow.joinedFresh, rootsBelow.lookupHead, rootsBelow.maxLeft, rootsBelow.maxRight, rootsBelow.raised, rootsBelow.readTuple, rootsBelow.readTupleFields, rootsBelow.restart, rootsBelow.returnedFromLookup, storedLevel.weakOrder, storedLevel.zeroBelow, topLevel.boundsRoots, topLevel.emptyReadMaximum, unlit.nonnegative, unlit.pairNonnegative, unlit.setFreshStrictlyRemovesOne, unlit.setTrueDoesNotAdd, wordMass.binaryBounds, wordMass.leftSumStrict, wordMass.maybeChild, wordMass.rightSumStrict, wordMass.surelyChild, wordMass.zeroBelow, wordsMass.zeroWithSuccessor, graphRead.founded, graphRead.ranked, graphRead.graph, graphRead.references, graphRead.mass]
+    shrinks
+        wordsMass(List.fromVector(lines)) + 1
+        storedLevel(root, levels(lines))
+        2
+        2 * Vector.len(lines) + 1
+        0
+        0
+        0
+        3
+
+verify grow law ends
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given store: List<Int> = [[]]
+    given todo: List<Int> = [[], [0], [1, 0]]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given reached: Vector<Bool> = [Vector.fromList([true, false])]
+    given changed: Bool = [false, true]
+    given all: List<Int> = [[0, 1]]
+    when growReady(lines, todo, values, reached, all)
+    using [graphRead.andParts, graphRead.orParts, growState.queueSuccessorNonnegative, reachesAny.ends, reachesLine.ends, growReady.budget, growReady.restart, growReady.tail, growReady.headWithin, growReady.headLevel, growReady.read, growReady.readLevel, growReady.grown, grownReady.joined, joinedReady.empty, joinedReady.fresh, topLevel.twoResults, flatReady.notChild, flatReady.andOne, flatReady.andTwo, flatReady.orOne, flatReady.orTwo, flatReady.fixed, graphRead.flatReady, graphRead.fixedReady, fixedReady.grow, growReady.grownFromResult, graphRead.andReturned, graphRead.orReturned, growReady.restartSmaller, growReady.readSmaller, growReady.grownSmaller, grownReady.joinedSmaller, marked.jointProgress, graphRead.lineValueAndLeftSmaller, graphRead.sealedAndLeftSmaller, graphRead.lineValueAndRightSmaller, graphRead.sealedAndRightSmaller, graphRead.lineValueOrLeftSmaller, graphRead.sealedOrLeftSmaller, graphRead.lineValueOrRightSmaller, graphRead.sealedOrRightSmaller, graphRead.sealedNotSmaller, graphRead.sealedLineSmaller, graphRead.sealedFlatSmaller, pending.nonnegative, lineValue.lookedBelow, bothSides.lookedBelow, graphRead.andOne, graphRead.andTwo, graphRead.orOne, graphRead.orTwo, graphRead.notInner, wordMass.positive, wordsMass.nonnegative, storedLevel.nonnegative, topLevel.nonnegative, openLevel.nonnegative, closedLevel.nonnegative, unlit.togetherNonnegative, lineBits.initialCeiling, lineBits.initialListLength, topLevel.singleton, topLevel.freshDoesNotRaise, markAll.usesFresh, markAll.freshHeadRemovesUnlit, markAll.doesNotAddUnlit, wordMass.notChild, wordMass.andLeft, wordMass.andRight, wordMass.orLeft, wordMass.orRight, wordMass.nestedLines, wordMass.containerStep, topLevel.readTuple, topLevel.consMaximum, topLevel.underMaximum, topLevel.combineBound, topLevel.maxLeftBound, topLevel.maxRightBound, topLevel.maxPreviousBound, topLevel.maximumLeftOrder, topLevel.maximumRightOrder, openLevel.lineKeeps, openLevel.notSealed, openLevel.surelySealed, openLevel.maybeSealed, openLevel.andLeft, openLevel.andRight, openLevel.orLeft, openLevel.orRight, closedLevel.coversOpen, closedLevel.lineDrops, closedLevel.notChild, closedLevel.leftProgress, closedLevel.rightProgress, allWithin.afterVectorSet, allWithin.andReferences, allWithin.consParts, allWithin.joined, allWithin.lineFields, allWithin.maybeReferences, allWithin.notReferences, allWithin.orReferences, allWithin.surelyReferences, closedLevel.andLeft, closedLevel.andRight, closedLevel.maximumNonnegative, closedLevel.maybeChild, closedLevel.orLeft, closedLevel.orRight, closedLevel.surelyChild, closedLevel.zeroBelow, foundedWord.andParts, foundedWord.fixFields, foundedWord.notPart, foundedWord.orParts, freshFor.consParts, graphRead.lookup, growState.afterMarked, growState.consParts, growState.joinedFresh, growState.parts, lineBits.initialBudget, lineBits.initialState, lineBits.vectorLength, markAll.keepsLength, marked.falseBudget, marked.falseListBudget, marked.keepsLength, marked.rankFalls, marked.trueListBudget, newLines.emptyAreFresh, newLines.emptyBelow, newLines.fromRead, newLines.lineRange, openLevel.maximumNonnegative, pending.orderedProgress, pending.unchangedFalse, ranked.lookupBelow, ranked.lookupLevel, rankedWord.andParts, rankedWord.fixFields, rankedWord.notPart, rankedWord.orParts, rootsBelow.appended, rootsBelow.consParts, rootsBelow.fromTop, rootsBelow.joinedFresh, rootsBelow.lookupHead, rootsBelow.maxLeft, rootsBelow.maxRight, rootsBelow.raised, rootsBelow.readTuple, rootsBelow.readTupleFields, rootsBelow.restart, rootsBelow.returnedFromLookup, storedLevel.weakOrder, storedLevel.zeroBelow, topLevel.boundsRoots, topLevel.emptyReadMaximum, unlit.nonnegative, unlit.pairNonnegative, unlit.setFreshStrictlyRemovesOne, unlit.setTrueDoesNotAdd, wordMass.binaryBounds, wordMass.leftSumStrict, wordMass.maybeChild, wordMass.rightSumStrict, wordMass.surelyChild, wordMass.zeroBelow, wordsMass.zeroWithSuccessor, graphRead.founded, graphRead.ranked, graphRead.graph, graphRead.references, graphRead.mass]
+    shrinks
+        wordsMass(List.fromVector(lines)) + 1
+        topLevel(all, levels(lines))
+        2
+        unlit(values) + unlit(reached)
+        pending(changed)
+        List.len(todo)
+        0
+        0
+
+verify grown law ends
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given store: List<Int> = [[]]
+    given todo: List<Int> = [[], [0], [1, 0]]
+    given one: Int = [0, 1]
+    given got: Tuple<Bool, List<Int>> = [(false, []), (true, [0]), (false, [1])]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given reached: Vector<Bool> = [Vector.fromList([true, false])]
+    given changed: Bool = [false, true]
+    given all: List<Int> = [[0, 1]]
+    when grownReady(lines, todo, one, got, values, reached, all)
+    using [graphRead.andParts, graphRead.orParts, growState.queueSuccessorNonnegative, reachesAny.ends, reachesLine.ends, growReady.budget, growReady.restart, growReady.tail, growReady.headWithin, growReady.headLevel, growReady.read, growReady.readLevel, growReady.grown, grownReady.joined, joinedReady.empty, joinedReady.fresh, topLevel.twoResults, flatReady.notChild, flatReady.andOne, flatReady.andTwo, flatReady.orOne, flatReady.orTwo, flatReady.fixed, graphRead.flatReady, graphRead.fixedReady, fixedReady.grow, growReady.grownFromResult, graphRead.andReturned, graphRead.orReturned, growReady.restartSmaller, growReady.readSmaller, growReady.grownSmaller, grownReady.joinedSmaller, marked.jointProgress, graphRead.lineValueAndLeftSmaller, graphRead.sealedAndLeftSmaller, graphRead.lineValueAndRightSmaller, graphRead.sealedAndRightSmaller, graphRead.lineValueOrLeftSmaller, graphRead.sealedOrLeftSmaller, graphRead.lineValueOrRightSmaller, graphRead.sealedOrRightSmaller, graphRead.sealedNotSmaller, graphRead.sealedLineSmaller, graphRead.sealedFlatSmaller, pending.nonnegative, lineValue.lookedBelow, bothSides.lookedBelow, graphRead.andOne, graphRead.andTwo, graphRead.orOne, graphRead.orTwo, graphRead.notInner, wordMass.positive, wordsMass.nonnegative, storedLevel.nonnegative, topLevel.nonnegative, openLevel.nonnegative, closedLevel.nonnegative, unlit.togetherNonnegative, lineBits.initialCeiling, lineBits.initialListLength, topLevel.singleton, topLevel.freshDoesNotRaise, markAll.usesFresh, markAll.freshHeadRemovesUnlit, markAll.doesNotAddUnlit, wordMass.notChild, wordMass.andLeft, wordMass.andRight, wordMass.orLeft, wordMass.orRight, wordMass.nestedLines, wordMass.containerStep, topLevel.readTuple, topLevel.consMaximum, topLevel.underMaximum, topLevel.combineBound, topLevel.maxLeftBound, topLevel.maxRightBound, topLevel.maxPreviousBound, topLevel.maximumLeftOrder, topLevel.maximumRightOrder, openLevel.lineKeeps, openLevel.notSealed, openLevel.surelySealed, openLevel.maybeSealed, openLevel.andLeft, openLevel.andRight, openLevel.orLeft, openLevel.orRight, closedLevel.coversOpen, closedLevel.lineDrops, closedLevel.notChild, closedLevel.leftProgress, closedLevel.rightProgress, allWithin.afterVectorSet, allWithin.andReferences, allWithin.consParts, allWithin.joined, allWithin.lineFields, allWithin.maybeReferences, allWithin.notReferences, allWithin.orReferences, allWithin.surelyReferences, closedLevel.andLeft, closedLevel.andRight, closedLevel.maximumNonnegative, closedLevel.maybeChild, closedLevel.orLeft, closedLevel.orRight, closedLevel.surelyChild, closedLevel.zeroBelow, foundedWord.andParts, foundedWord.fixFields, foundedWord.notPart, foundedWord.orParts, freshFor.consParts, graphRead.lookup, growState.afterMarked, growState.consParts, growState.joinedFresh, growState.parts, lineBits.initialBudget, lineBits.initialState, lineBits.vectorLength, markAll.keepsLength, marked.falseBudget, marked.falseListBudget, marked.keepsLength, marked.rankFalls, marked.trueListBudget, newLines.emptyAreFresh, newLines.emptyBelow, newLines.fromRead, newLines.lineRange, openLevel.maximumNonnegative, pending.orderedProgress, pending.unchangedFalse, ranked.lookupBelow, ranked.lookupLevel, rankedWord.andParts, rankedWord.fixFields, rankedWord.notPart, rankedWord.orParts, rootsBelow.appended, rootsBelow.consParts, rootsBelow.fromTop, rootsBelow.joinedFresh, rootsBelow.lookupHead, rootsBelow.maxLeft, rootsBelow.maxRight, rootsBelow.raised, rootsBelow.readTuple, rootsBelow.readTupleFields, rootsBelow.restart, rootsBelow.returnedFromLookup, storedLevel.weakOrder, storedLevel.zeroBelow, topLevel.boundsRoots, topLevel.emptyReadMaximum, unlit.nonnegative, unlit.pairNonnegative, unlit.setFreshStrictlyRemovesOne, unlit.setTrueDoesNotAdd, wordMass.binaryBounds, wordMass.leftSumStrict, wordMass.maybeChild, wordMass.rightSumStrict, wordMass.surelyChild, wordMass.zeroBelow, wordsMass.zeroWithSuccessor, graphRead.founded, graphRead.ranked, graphRead.graph, graphRead.references, graphRead.mass]
+    shrinks
+        wordsMass(List.fromVector(lines)) + 1
+        topLevel(all, levels(lines))
+        2
+        unlit(values) + unlit(reached)
+        pending(changed)
+        List.len(todo)
+        0
+        2
+
+verify joined law ends
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given store: List<Int> = [[]]
+    given todo: List<Int> = [[], [0], [1, 0]]
+    given fresh: List<Int> = [[], [0], [1]]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given changed: Bool = [false, true]
+    given reached: Vector<Bool> = [Vector.fromList([true, false])]
+    given all: List<Int> = [[0, 1]]
+    when joinedReady(lines, todo, fresh, values, reached, all)
+    using [graphRead.andParts, graphRead.orParts, growState.queueSuccessorNonnegative, reachesAny.ends, reachesLine.ends, growReady.budget, growReady.restart, growReady.tail, growReady.headWithin, growReady.headLevel, growReady.read, growReady.readLevel, growReady.grown, grownReady.joined, joinedReady.empty, joinedReady.fresh, topLevel.twoResults, flatReady.notChild, flatReady.andOne, flatReady.andTwo, flatReady.orOne, flatReady.orTwo, flatReady.fixed, graphRead.flatReady, graphRead.fixedReady, fixedReady.grow, growReady.grownFromResult, graphRead.andReturned, graphRead.orReturned, growReady.restartSmaller, growReady.readSmaller, growReady.grownSmaller, grownReady.joinedSmaller, marked.jointProgress, graphRead.lineValueAndLeftSmaller, graphRead.sealedAndLeftSmaller, graphRead.lineValueAndRightSmaller, graphRead.sealedAndRightSmaller, graphRead.lineValueOrLeftSmaller, graphRead.sealedOrLeftSmaller, graphRead.lineValueOrRightSmaller, graphRead.sealedOrRightSmaller, graphRead.sealedNotSmaller, graphRead.sealedLineSmaller, graphRead.sealedFlatSmaller, pending.nonnegative, lineValue.lookedBelow, bothSides.lookedBelow, graphRead.andOne, graphRead.andTwo, graphRead.orOne, graphRead.orTwo, graphRead.notInner, wordMass.positive, wordsMass.nonnegative, storedLevel.nonnegative, topLevel.nonnegative, openLevel.nonnegative, closedLevel.nonnegative, unlit.togetherNonnegative, lineBits.initialCeiling, lineBits.initialListLength, topLevel.singleton, topLevel.freshDoesNotRaise, markAll.usesFresh, markAll.freshHeadRemovesUnlit, markAll.doesNotAddUnlit, wordMass.notChild, wordMass.andLeft, wordMass.andRight, wordMass.orLeft, wordMass.orRight, wordMass.nestedLines, wordMass.containerStep, topLevel.readTuple, topLevel.consMaximum, topLevel.underMaximum, topLevel.combineBound, topLevel.maxLeftBound, topLevel.maxRightBound, topLevel.maxPreviousBound, topLevel.maximumLeftOrder, topLevel.maximumRightOrder, openLevel.lineKeeps, openLevel.notSealed, openLevel.surelySealed, openLevel.maybeSealed, openLevel.andLeft, openLevel.andRight, openLevel.orLeft, openLevel.orRight, closedLevel.coversOpen, closedLevel.lineDrops, closedLevel.notChild, closedLevel.leftProgress, closedLevel.rightProgress, allWithin.afterVectorSet, allWithin.andReferences, allWithin.consParts, allWithin.joined, allWithin.lineFields, allWithin.maybeReferences, allWithin.notReferences, allWithin.orReferences, allWithin.surelyReferences, closedLevel.andLeft, closedLevel.andRight, closedLevel.maximumNonnegative, closedLevel.maybeChild, closedLevel.orLeft, closedLevel.orRight, closedLevel.surelyChild, closedLevel.zeroBelow, foundedWord.andParts, foundedWord.fixFields, foundedWord.notPart, foundedWord.orParts, freshFor.consParts, graphRead.lookup, growState.afterMarked, growState.consParts, growState.joinedFresh, growState.parts, lineBits.initialBudget, lineBits.initialState, lineBits.vectorLength, markAll.keepsLength, marked.falseBudget, marked.falseListBudget, marked.keepsLength, marked.rankFalls, marked.trueListBudget, newLines.emptyAreFresh, newLines.emptyBelow, newLines.fromRead, newLines.lineRange, openLevel.maximumNonnegative, pending.orderedProgress, pending.unchangedFalse, ranked.lookupBelow, ranked.lookupLevel, rankedWord.andParts, rankedWord.fixFields, rankedWord.notPart, rankedWord.orParts, rootsBelow.appended, rootsBelow.consParts, rootsBelow.fromTop, rootsBelow.joinedFresh, rootsBelow.lookupHead, rootsBelow.maxLeft, rootsBelow.maxRight, rootsBelow.raised, rootsBelow.readTuple, rootsBelow.readTupleFields, rootsBelow.restart, rootsBelow.returnedFromLookup, storedLevel.weakOrder, storedLevel.zeroBelow, topLevel.boundsRoots, topLevel.emptyReadMaximum, unlit.nonnegative, unlit.pairNonnegative, unlit.setFreshStrictlyRemovesOne, unlit.setTrueDoesNotAdd, wordMass.binaryBounds, wordMass.leftSumStrict, wordMass.maybeChild, wordMass.rightSumStrict, wordMass.surelyChild, wordMass.zeroBelow, wordsMass.zeroWithSuccessor, graphRead.founded, graphRead.ranked, graphRead.graph, graphRead.references, graphRead.mass]
+    shrinks
+        wordsMass(List.fromVector(lines)) + 1
+        topLevel(all, levels(lines))
+        2
+        unlit(values) + unlit(reached)
+        pending(changed)
+        List.len(todo)
+        0
+        1
+
+verify lineValue law ends
+    given word: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given store: List<Int> = [[]]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given looked: List<Int> = [[], [0], [1]]
+    when graphRead(word, lines)
+    using [graphRead.andParts, graphRead.orParts, growState.queueSuccessorNonnegative, reachesAny.ends, reachesLine.ends, growReady.budget, growReady.restart, growReady.tail, growReady.headWithin, growReady.headLevel, growReady.read, growReady.readLevel, growReady.grown, grownReady.joined, joinedReady.empty, joinedReady.fresh, topLevel.twoResults, flatReady.notChild, flatReady.andOne, flatReady.andTwo, flatReady.orOne, flatReady.orTwo, flatReady.fixed, graphRead.flatReady, graphRead.fixedReady, fixedReady.grow, growReady.grownFromResult, graphRead.andReturned, graphRead.orReturned, growReady.restartSmaller, growReady.readSmaller, growReady.grownSmaller, grownReady.joinedSmaller, marked.jointProgress, graphRead.lineValueAndLeftSmaller, graphRead.sealedAndLeftSmaller, graphRead.lineValueAndRightSmaller, graphRead.sealedAndRightSmaller, graphRead.lineValueOrLeftSmaller, graphRead.sealedOrLeftSmaller, graphRead.lineValueOrRightSmaller, graphRead.sealedOrRightSmaller, graphRead.sealedNotSmaller, graphRead.sealedLineSmaller, graphRead.sealedFlatSmaller, pending.nonnegative, lineValue.lookedBelow, bothSides.lookedBelow, graphRead.andOne, graphRead.andTwo, graphRead.orOne, graphRead.orTwo, graphRead.notInner, wordMass.positive, wordsMass.nonnegative, storedLevel.nonnegative, topLevel.nonnegative, openLevel.nonnegative, closedLevel.nonnegative, unlit.togetherNonnegative, lineBits.initialCeiling, lineBits.initialListLength, topLevel.singleton, topLevel.freshDoesNotRaise, markAll.usesFresh, markAll.freshHeadRemovesUnlit, markAll.doesNotAddUnlit, wordMass.notChild, wordMass.andLeft, wordMass.andRight, wordMass.orLeft, wordMass.orRight, wordMass.nestedLines, wordMass.containerStep, topLevel.readTuple, topLevel.consMaximum, topLevel.underMaximum, topLevel.combineBound, topLevel.maxLeftBound, topLevel.maxRightBound, topLevel.maxPreviousBound, topLevel.maximumLeftOrder, topLevel.maximumRightOrder, openLevel.lineKeeps, openLevel.notSealed, openLevel.surelySealed, openLevel.maybeSealed, openLevel.andLeft, openLevel.andRight, openLevel.orLeft, openLevel.orRight, closedLevel.coversOpen, closedLevel.lineDrops, closedLevel.notChild, closedLevel.leftProgress, closedLevel.rightProgress, allWithin.afterVectorSet, allWithin.andReferences, allWithin.consParts, allWithin.joined, allWithin.lineFields, allWithin.maybeReferences, allWithin.notReferences, allWithin.orReferences, allWithin.surelyReferences, closedLevel.andLeft, closedLevel.andRight, closedLevel.maximumNonnegative, closedLevel.maybeChild, closedLevel.orLeft, closedLevel.orRight, closedLevel.surelyChild, closedLevel.zeroBelow, foundedWord.andParts, foundedWord.fixFields, foundedWord.notPart, foundedWord.orParts, freshFor.consParts, graphRead.lookup, growState.afterMarked, growState.consParts, growState.joinedFresh, growState.parts, lineBits.initialBudget, lineBits.initialState, lineBits.vectorLength, markAll.keepsLength, marked.falseBudget, marked.falseListBudget, marked.keepsLength, marked.rankFalls, marked.trueListBudget, newLines.emptyAreFresh, newLines.emptyBelow, newLines.fromRead, newLines.lineRange, openLevel.maximumNonnegative, pending.orderedProgress, pending.unchangedFalse, ranked.lookupBelow, ranked.lookupLevel, rankedWord.andParts, rankedWord.fixFields, rankedWord.notPart, rankedWord.orParts, rootsBelow.appended, rootsBelow.consParts, rootsBelow.fromTop, rootsBelow.joinedFresh, rootsBelow.lookupHead, rootsBelow.maxLeft, rootsBelow.maxRight, rootsBelow.raised, rootsBelow.readTuple, rootsBelow.readTupleFields, rootsBelow.restart, rootsBelow.returnedFromLookup, storedLevel.weakOrder, storedLevel.zeroBelow, topLevel.boundsRoots, topLevel.emptyReadMaximum, unlit.nonnegative, unlit.pairNonnegative, unlit.setFreshStrictlyRemovesOne, unlit.setTrueDoesNotAdd, wordMass.binaryBounds, wordMass.leftSumStrict, wordMass.maybeChild, wordMass.rightSumStrict, wordMass.surelyChild, wordMass.zeroBelow, wordsMass.zeroWithSuccessor, graphRead.founded, graphRead.ranked, graphRead.graph, graphRead.references, graphRead.mass]
+    shrinks
+        wordsMass(List.fromVector(lines)) + 1
+        openLevel(word, levels(lines))
+        1
+        0
+        0
+        0
+        wordMass(word)
+        2
+
+verify sealed law ends
+    given word: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1)), Word.Or(Word.Line(0), Word.Known(false)), Word.Fix(0, Vector.fromList([Word.Line(0)]), false)]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given store: List<Int> = [[]]
+    when graphRead(word, lines)
+    using [graphRead.andParts, graphRead.orParts, growState.queueSuccessorNonnegative, reachesAny.ends, reachesLine.ends, growReady.budget, growReady.restart, growReady.tail, growReady.headWithin, growReady.headLevel, growReady.read, growReady.readLevel, growReady.grown, grownReady.joined, joinedReady.empty, joinedReady.fresh, topLevel.twoResults, flatReady.notChild, flatReady.andOne, flatReady.andTwo, flatReady.orOne, flatReady.orTwo, flatReady.fixed, graphRead.flatReady, graphRead.fixedReady, fixedReady.grow, growReady.grownFromResult, graphRead.andReturned, graphRead.orReturned, growReady.restartSmaller, growReady.readSmaller, growReady.grownSmaller, grownReady.joinedSmaller, marked.jointProgress, graphRead.lineValueAndLeftSmaller, graphRead.sealedAndLeftSmaller, graphRead.lineValueAndRightSmaller, graphRead.sealedAndRightSmaller, graphRead.lineValueOrLeftSmaller, graphRead.sealedOrLeftSmaller, graphRead.lineValueOrRightSmaller, graphRead.sealedOrRightSmaller, graphRead.sealedNotSmaller, graphRead.sealedLineSmaller, graphRead.sealedFlatSmaller, pending.nonnegative, lineValue.lookedBelow, bothSides.lookedBelow, graphRead.andOne, graphRead.andTwo, graphRead.orOne, graphRead.orTwo, graphRead.notInner, wordMass.positive, wordsMass.nonnegative, storedLevel.nonnegative, topLevel.nonnegative, openLevel.nonnegative, closedLevel.nonnegative, unlit.togetherNonnegative, lineBits.initialCeiling, lineBits.initialListLength, topLevel.singleton, topLevel.freshDoesNotRaise, markAll.usesFresh, markAll.freshHeadRemovesUnlit, markAll.doesNotAddUnlit, wordMass.notChild, wordMass.andLeft, wordMass.andRight, wordMass.orLeft, wordMass.orRight, wordMass.nestedLines, wordMass.containerStep, topLevel.readTuple, topLevel.consMaximum, topLevel.underMaximum, topLevel.combineBound, topLevel.maxLeftBound, topLevel.maxRightBound, topLevel.maxPreviousBound, topLevel.maximumLeftOrder, topLevel.maximumRightOrder, openLevel.lineKeeps, openLevel.notSealed, openLevel.surelySealed, openLevel.maybeSealed, openLevel.andLeft, openLevel.andRight, openLevel.orLeft, openLevel.orRight, closedLevel.coversOpen, closedLevel.lineDrops, closedLevel.notChild, closedLevel.leftProgress, closedLevel.rightProgress, allWithin.afterVectorSet, allWithin.andReferences, allWithin.consParts, allWithin.joined, allWithin.lineFields, allWithin.maybeReferences, allWithin.notReferences, allWithin.orReferences, allWithin.surelyReferences, closedLevel.andLeft, closedLevel.andRight, closedLevel.maximumNonnegative, closedLevel.maybeChild, closedLevel.orLeft, closedLevel.orRight, closedLevel.surelyChild, closedLevel.zeroBelow, foundedWord.andParts, foundedWord.fixFields, foundedWord.notPart, foundedWord.orParts, freshFor.consParts, graphRead.lookup, growState.afterMarked, growState.consParts, growState.joinedFresh, growState.parts, lineBits.initialBudget, lineBits.initialState, lineBits.vectorLength, markAll.keepsLength, marked.falseBudget, marked.falseListBudget, marked.keepsLength, marked.rankFalls, marked.trueListBudget, newLines.emptyAreFresh, newLines.emptyBelow, newLines.fromRead, newLines.lineRange, openLevel.maximumNonnegative, pending.orderedProgress, pending.unchangedFalse, ranked.lookupBelow, ranked.lookupLevel, rankedWord.andParts, rankedWord.fixFields, rankedWord.notPart, rankedWord.orParts, rootsBelow.appended, rootsBelow.consParts, rootsBelow.fromTop, rootsBelow.joinedFresh, rootsBelow.lookupHead, rootsBelow.maxLeft, rootsBelow.maxRight, rootsBelow.raised, rootsBelow.readTuple, rootsBelow.readTupleFields, rootsBelow.restart, rootsBelow.returnedFromLookup, storedLevel.weakOrder, storedLevel.zeroBelow, topLevel.boundsRoots, topLevel.emptyReadMaximum, unlit.nonnegative, unlit.pairNonnegative, unlit.setFreshStrictlyRemovesOne, unlit.setTrueDoesNotAdd, wordMass.binaryBounds, wordMass.leftSumStrict, wordMass.maybeChild, wordMass.rightSumStrict, wordMass.surelyChild, wordMass.zeroBelow, wordsMass.zeroWithSuccessor, graphRead.founded, graphRead.ranked, graphRead.graph, graphRead.references, graphRead.mass]
+    shrinks
+        wordsMass(List.fromVector(lines)) + 1
+        closedLevel(word, levels(lines))
+        1
+        0
+        0
+        0
+        wordMass(word)
+        0
+
+verify bothSides law ends
+    given first: Tuple<Bool, List<Int>> = [(false, []), (true, [0]), (false, [1])]
+    given two: Word = [Word.Known(false), Word.Line(0), Word.Not(Word.Line(1))]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given store: List<Int> = [[]]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given enough: Bool = [false, true]
+    when graphRead(two, lines)
+    using [graphRead.andParts, graphRead.orParts, growState.queueSuccessorNonnegative, reachesAny.ends, reachesLine.ends, growReady.budget, growReady.restart, growReady.tail, growReady.headWithin, growReady.headLevel, growReady.read, growReady.readLevel, growReady.grown, grownReady.joined, joinedReady.empty, joinedReady.fresh, topLevel.twoResults, flatReady.notChild, flatReady.andOne, flatReady.andTwo, flatReady.orOne, flatReady.orTwo, flatReady.fixed, graphRead.flatReady, graphRead.fixedReady, fixedReady.grow, growReady.grownFromResult, graphRead.andReturned, graphRead.orReturned, growReady.restartSmaller, growReady.readSmaller, growReady.grownSmaller, grownReady.joinedSmaller, marked.jointProgress, graphRead.lineValueAndLeftSmaller, graphRead.sealedAndLeftSmaller, graphRead.lineValueAndRightSmaller, graphRead.sealedAndRightSmaller, graphRead.lineValueOrLeftSmaller, graphRead.sealedOrLeftSmaller, graphRead.lineValueOrRightSmaller, graphRead.sealedOrRightSmaller, graphRead.sealedNotSmaller, graphRead.sealedLineSmaller, graphRead.sealedFlatSmaller, pending.nonnegative, lineValue.lookedBelow, bothSides.lookedBelow, graphRead.andOne, graphRead.andTwo, graphRead.orOne, graphRead.orTwo, graphRead.notInner, wordMass.positive, wordsMass.nonnegative, storedLevel.nonnegative, topLevel.nonnegative, openLevel.nonnegative, closedLevel.nonnegative, unlit.togetherNonnegative, lineBits.initialCeiling, lineBits.initialListLength, topLevel.singleton, topLevel.freshDoesNotRaise, markAll.usesFresh, markAll.freshHeadRemovesUnlit, markAll.doesNotAddUnlit, wordMass.notChild, wordMass.andLeft, wordMass.andRight, wordMass.orLeft, wordMass.orRight, wordMass.nestedLines, wordMass.containerStep, topLevel.readTuple, topLevel.consMaximum, topLevel.underMaximum, topLevel.combineBound, topLevel.maxLeftBound, topLevel.maxRightBound, topLevel.maxPreviousBound, topLevel.maximumLeftOrder, topLevel.maximumRightOrder, openLevel.lineKeeps, openLevel.notSealed, openLevel.surelySealed, openLevel.maybeSealed, openLevel.andLeft, openLevel.andRight, openLevel.orLeft, openLevel.orRight, closedLevel.coversOpen, closedLevel.lineDrops, closedLevel.notChild, closedLevel.leftProgress, closedLevel.rightProgress, allWithin.afterVectorSet, allWithin.andReferences, allWithin.consParts, allWithin.joined, allWithin.lineFields, allWithin.maybeReferences, allWithin.notReferences, allWithin.orReferences, allWithin.surelyReferences, closedLevel.andLeft, closedLevel.andRight, closedLevel.maximumNonnegative, closedLevel.maybeChild, closedLevel.orLeft, closedLevel.orRight, closedLevel.surelyChild, closedLevel.zeroBelow, foundedWord.andParts, foundedWord.fixFields, foundedWord.notPart, foundedWord.orParts, freshFor.consParts, graphRead.lookup, growState.afterMarked, growState.consParts, growState.joinedFresh, growState.parts, lineBits.initialBudget, lineBits.initialState, lineBits.vectorLength, markAll.keepsLength, marked.falseBudget, marked.falseListBudget, marked.keepsLength, marked.rankFalls, marked.trueListBudget, newLines.emptyAreFresh, newLines.emptyBelow, newLines.fromRead, newLines.lineRange, openLevel.maximumNonnegative, pending.orderedProgress, pending.unchangedFalse, ranked.lookupBelow, ranked.lookupLevel, rankedWord.andParts, rankedWord.fixFields, rankedWord.notPart, rankedWord.orParts, rootsBelow.appended, rootsBelow.consParts, rootsBelow.fromTop, rootsBelow.joinedFresh, rootsBelow.lookupHead, rootsBelow.maxLeft, rootsBelow.maxRight, rootsBelow.raised, rootsBelow.readTuple, rootsBelow.readTupleFields, rootsBelow.restart, rootsBelow.returnedFromLookup, storedLevel.weakOrder, storedLevel.zeroBelow, topLevel.boundsRoots, topLevel.emptyReadMaximum, unlit.nonnegative, unlit.pairNonnegative, unlit.setFreshStrictlyRemovesOne, unlit.setTrueDoesNotAdd, wordMass.binaryBounds, wordMass.leftSumStrict, wordMass.maybeChild, wordMass.rightSumStrict, wordMass.surelyChild, wordMass.zeroBelow, wordsMass.zeroWithSuccessor, graphRead.founded, graphRead.ranked, graphRead.graph, graphRead.references, graphRead.mass]
+    shrinks
+        wordsMass(List.fromVector(lines)) + 1
+        openLevel(two, levels(lines))
+        1
+        0
+        0
+        0
+        wordMass(two)
+        3
