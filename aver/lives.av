@@ -8321,3 +8321,751 @@ verify indexedAnswers law compiledWorld
     because indexedAnswers(program, world) == answersMade(program.asked, world, [])
     using [prepared.questionCodesNobody, fits.noLives, onlyPast.always, oneRight.eitherWay, oneRight.asEqual, firstPast.orPlain]
     indexedAnswers(program, world) == answersMade(program.asked, world, []) holds
+
+fn readAnswer(got: Tuple<Bool, List<Int>>) -> Bool
+    ? "The answer part of a line read."
+    match got
+        (answer, _) -> answer
+
+fn bitBelow(one: Int, values: Vector<Bool>, bound: Vector<Bool>) -> Bool
+    ? "A yes at this position is also yes in the bound."
+    Bool.or(Bool.not(Option.withDefault(Vector.get(values, one), false)), Option.withDefault(Vector.get(bound, one), false))
+
+fn readsBelow(looked: List<Int>, values: Vector<Bool>, bound: Vector<Bool>) -> Bool
+    ? "Every reference actually read respects the bound."
+    match looked
+        [] -> true
+        [one, ..rest] -> Bool.and(bitBelow(one, values, bound), readsBelow(rest, values, bound))
+
+verify readsBelow law consParts
+    given one: Int = [-1, 0, 1]
+    given rest: List<Int> = [[], [0], [1, 0]]
+    given values: Vector<Bool> = [Vector.fromList([]), Vector.fromList([false, true]), Vector.fromList([true, false])]
+    given bound: Vector<Bool> = [Vector.fromList([]), Vector.fromList([false, true]), Vector.fromList([true, true])]
+    using []
+    readsBelow(List.prepend(one, rest), values, bound) => Bool.and(bitBelow(one, values, bound), readsBelow(rest, values, bound))
+
+fn answerBelow(first: Tuple<Bool, List<Int>>, second: Tuple<Bool, List<Int>>) -> Bool
+    ? "The first answer can be yes only if the second answer is yes."
+    Bool.or(Bool.not(readAnswer(first)), readAnswer(second))
+
+verify answerBelow law sameAnswer
+    given answer: Bool = [false, true]
+    given looked: List<Int> = [[], [0], [1, 0]]
+    given otherLooked: List<Int> = [[], [1], [0, 1]]
+    using []
+    answerBelow((answer, looked), (answer, otherLooked)) holds
+
+verify answerBelow law falseFirst
+    given answer: Bool = [false, true]
+    given looked: List<Int> = [[], [0], [1, 0]]
+    given otherLooked: List<Int> = [[], [1], [0, 1]]
+    using []
+    answerBelow((false, looked), (answer, otherLooked)) holds
+
+verify answerBelow law trueSecond
+    given answer: Bool = [false, true]
+    given looked: List<Int> = [[], [0], [1, 0]]
+    given otherLooked: List<Int> = [[], [1], [0, 1]]
+    using []
+    answerBelow((answer, looked), (true, otherLooked)) holds
+
+fn readsIn(looked: List<Int>, scope: List<Int>) -> Bool
+    ? "Every read belongs to the selected set of line positions."
+    match looked
+        [] -> true
+        [one, ..rest] -> Bool.and(List.contains(scope, one), readsIn(rest, scope))
+
+fn closedAt(one: Int, bound: Vector<Bool>, scope: List<Int>, lines: Vector<Word>, store: List<Int>) -> Bool
+    ? "This line cannot raise the bound, and every reference it looks at stays in scope."
+    word = Option.withDefault(Vector.get(lines, one), Word.Known(false))
+    Bool.and(Bool.or(Bool.not(lineAnswer(word, lines, store, bound)), Option.withDefault(Vector.get(bound, one), false)), readsIn(lineReads(word, lines, store, bound), scope))
+
+fn closedOn(todo: List<Int>, bound: Vector<Bool>, scope: List<Int>, lines: Vector<Word>, store: List<Int>) -> Bool
+    ? "Every selected line is closed under the bound on this scope."
+    match todo
+        [] -> true
+        [one, ..rest] -> Bool.and(closedAt(one, bound, scope, lines, store), closedOn(rest, bound, scope, lines, store))
+
+fn truthBelow(answer: Bool, bound: Bool) -> Bool
+    ? "Boolean implication."
+    Bool.or(Bool.not(answer), bound)
+
+verify truthBelow law reflexive
+    given answer: Bool = [false, true]
+    using []
+    Bool.or(Bool.not(answer), answer) holds
+
+verify lineValue law keepsReference
+    given word: Word = [Word.Known(false), Word.Line(0), Word.And(Word.Line(0), Word.Line(1)), Word.Or(Word.Line(0), Word.Line(1))]
+    given lines: Vector<Word> = [Vector.fromList([Word.And(Word.Line(0), Word.Line(1)), Word.Or(Word.Line(0), Word.Line(1))])]
+    given store: List<Int> = [[]]
+    given values: Vector<Bool> = [Vector.fromList([false, true]), Vector.fromList([true, false])]
+    given looked: List<Int> = [[], [0], [1]]
+    given reference: Int = [0, 1]
+    when graphRead(word, lines)
+    when List.contains(looked, reference)
+    using [bothSides.keepsReference, allWithin.membershipStep, readRefs.tupleProjection, graphRead.andParts, graphRead.orParts, graphRead.andOne, graphRead.andTwo, graphRead.orOne, graphRead.orTwo, graphRead.lineValueAndLeftSmaller, graphRead.lineValueAndRightSmaller, graphRead.lineValueOrLeftSmaller, graphRead.lineValueOrRightSmaller, wordMass.andLeft, wordMass.andRight, wordMass.orLeft, wordMass.orRight, wordMass.positive, wordsMass.nonnegative, storedLevel.nonnegative, topLevel.nonnegative, openLevel.nonnegative, closedLevel.nonnegative, pending.nonnegative, unlit.togetherNonnegative, wordMass.leftBound, wordMass.rightBound]
+    List.contains(readRefs(lineValue(word, lines, store, values, looked)), reference) holds
+
+verify bothSides law keepsReference
+    given first: Tuple<Bool, List<Int>> = [(false, []), (true, [0]), (false, [1])]
+    given two: Word = [Word.Known(false), Word.Line(0), Word.And(Word.Line(0), Word.Line(1)), Word.Or(Word.Line(0), Word.Line(1))]
+    given lines: Vector<Word> = [Vector.fromList([Word.And(Word.Line(0), Word.Line(1)), Word.Or(Word.Line(0), Word.Line(1))])]
+    given store: List<Int> = [[]]
+    given values: Vector<Bool> = [Vector.fromList([false, true]), Vector.fromList([true, false])]
+    given enough: Bool = [false, true]
+    given reference: Int = [0, 1]
+    when graphRead(two, lines)
+    when List.contains(readRefs(first), reference)
+    using [lineValue.keepsReference, readRefs.tupleProjection, wordMass.positive, wordsMass.nonnegative, storedLevel.nonnegative, topLevel.nonnegative, openLevel.nonnegative, closedLevel.nonnegative, pending.nonnegative, unlit.togetherNonnegative]
+    List.contains(readRefs(bothSides(first, two, lines, store, values, enough)), reference) holds
+
+verify readRefs law tupleProjection
+    given got: Tuple<Bool, List<Int>> = [(false, []), (true, [0]), (false, [1])]
+    given answer: Bool = [false, true]
+    given looked: List<Int> = [[], [0], [1]]
+    when got == (answer, looked)
+    using []
+    readRefs(got) => looked
+
+verify truthBelow law andRight
+    given first: Bool = [false, true]
+    given second: Bool = [false, true]
+    using []
+    Bool.or(Bool.not(Bool.and(first, second)), second) holds
+
+verify fixedAll law asEach
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Known(true), Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Is(0, 1), Word.Line(1)), Word.And(Word.Is(1, 1), Word.Line(0))]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given root: Int = [0, 1]
+    given store: List<Int> = [[], [0, 1], [1, 1]]
+    when fixedReady(root, lines)
+    using []
+    Option.withDefault(Vector.get(fixedAll(lines, store), root), false) => fixed(root, lines, store)
+
+fn scopedAnswer(one: Int, answer: Bool, bound: Vector<Bool>, scope: List<Int>) -> Bool
+    ? "An answer can raise a scoped position only when its bound is already yes."
+    match List.contains(scope, one)
+        true -> truthBelow(answer, Option.withDefault(Vector.get(bound, one), false))
+        false -> true
+
+verify closedAt law raisesNothing
+    given one: Int = [0, 1]
+    given bound: Vector<Bool> = [Vector.fromList([false, true]), Vector.fromList([true, true])]
+    given scope: List<Int> = [[], [0], [1, 0]]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0), Word.Known(true)]), Vector.fromList([Word.And(Word.Line(0), Word.Line(1)), Word.Or(Word.Line(0), Word.Line(1))])]
+    given store: List<Int> = [[]]
+    given values: Vector<Bool> = [Vector.fromList([false, false]), Vector.fromList([false, true]), Vector.fromList([true, true])]
+    when closedAt(one, bound, scope, lines, store)
+    when readsBelow(scope, values, bound)
+    when graphRead(Option.withDefault(Vector.get(lines, one), Word.Known(false)), lines)
+    because readsIn(lineReads(Option.withDefault(Vector.get(lines, one), Word.Known(false)), lines, store, bound), scope)
+    because readsBelow(lineReads(Option.withDefault(Vector.get(lines, one), Word.Known(false)), lines, store, bound), values, bound)
+    because Bool.or(Bool.not(readsBelow(lineReads(Option.withDefault(Vector.get(lines, one), Word.Known(false)), lines, store, bound), values, bound)), Bool.or(Bool.not(lineAnswer(Option.withDefault(Vector.get(lines, one), Word.Known(false)), lines, store, values)), lineAnswer(Option.withDefault(Vector.get(lines, one), Word.Known(false)), lines, store, bound)))
+    because readAnswer(lineValue(Option.withDefault(Vector.get(lines, one), Word.Known(false)), lines, store, values, [])) == lineAnswer(Option.withDefault(Vector.get(lines, one), Word.Known(false)), lines, store, values)
+    using [readsIn.below, lineAnswer.belowPlain, lineValue.answerPlain]
+    scopedAnswer(one, readAnswer(lineValue(Option.withDefault(Vector.get(lines, one), Word.Known(false)), lines, store, values, [])), bound, scope) holds
+
+verify closedOn law scopedRead
+    given one: Int = [0, 1]
+    given bound: Vector<Bool> = [Vector.fromList([false, true]), Vector.fromList([true, true])]
+    given scope: List<Int> = [[], [0], [1, 0]]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0), Word.Known(true)])]
+    given store: List<Int> = [[]]
+    given values: Vector<Bool> = [Vector.fromList([false, false]), Vector.fromList([false, true]), Vector.fromList([true, true])]
+    when closedOn(scope, bound, scope, lines, store)
+    when readsBelow(scope, values, bound)
+    when graphRead(Option.withDefault(Vector.get(lines, one), Word.Known(false)), lines)
+    using [closedOn.member, closedAt.raisesNothing]
+    scopedAnswer(one, readAnswer(lineValue(Option.withDefault(Vector.get(lines, one), Word.Known(false)), lines, store, values, [])), bound, scope) holds
+
+verify scopedAnswer law consParts
+    given one: Int = [0, 1]
+    given first: Int = [0, 1]
+    given rest: List<Int> = [[], [0], [1, 0]]
+    given answer: Bool = [false, true]
+    given bound: Vector<Bool> = [Vector.fromList([false, true]), Vector.fromList([true, true])]
+    using [allWithin.membershipStep, truthBelow.andSelf]
+    scopedAnswer(one, answer, bound, List.prepend(first, rest)) => Bool.and(Bool.or(one != first, truthBelow(answer, Option.withDefault(Vector.get(bound, one), false))), scopedAnswer(one, answer, bound, rest))
+
+verify marked law bitBelow
+    given one: Int = [0, 1]
+    given at: Int = [-1, 0, 1, 2]
+    given answer: Bool = [false, true]
+    given values: Vector<Bool> = [Vector.fromList([false, false]), Vector.fromList([true, false])]
+    given bound: Vector<Bool> = [Vector.fromList([false, true]), Vector.fromList([true, true])]
+    when within(one, Vector.len(values))
+    when bitBelow(at, values, bound)
+    when Bool.or(one != at, truthBelow(answer, Option.withDefault(Vector.get(bound, one), false)))
+    using [Vector.get.afterSet, Vector.get.afterSetOther]
+    bitBelow(at, marked(one, answer, values), bound) holds
+
+verify marked law keepsBelow
+    given one: Int = [0, 1]
+    given answer: Bool = [false, true]
+    given values: Vector<Bool> = [Vector.fromList([false, false]), Vector.fromList([true, false])]
+    given bound: Vector<Bool> = [Vector.fromList([false, true]), Vector.fromList([true, true])]
+    given scope: List<Int> = [[], [0], [1, 0]]
+    when Bool.and(within(one, Vector.len(values)), Bool.and(readsBelow(scope, values, bound), scopedAnswer(one, answer, bound, scope)))
+    because markingAllowed(scope, one, answer, bound)
+    using [markingAllowed.asScoped, marked.allowedBelow]
+    readsBelow(scope, marked(one, answer, values), bound) holds
+
+verify grow law staysBelow
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given store: List<Int> = [[]]
+    given todo: List<Int> = [[], [0], [1, 0]]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given reached: Vector<Bool> = [Vector.fromList([true, false])]
+    given changed: Bool = [false, true]
+    given all: List<Int> = [[0, 1]]
+    given bound: Vector<Bool> = [Vector.fromList([false, true]), Vector.fromList([true, true])]
+    given scope: List<Int> = [[], [0], [1, 0]]
+    when growBelowReady(lines, store, todo, values, reached, all, bound, scope)
+    using [readsBelow.consParts, readAnswer.tupleFields, truthBelow.reflexive, truthBelow.andSelf, grow.stoppedValue, grow.restartedValue, grow.readValue, growBelowReady.restart, grow.staysBelow, grown.staysBelow, grownBelowReady.fromRead, growReady.budget, growReady.restart, growReady.read, growReady.readLevel, growReady.readResult, growReady.readAtBound, growReady.tailAtBound, growReady.restartSmaller, growReady.readSmaller, growReady.grownSmaller, growState.queueSuccessorNonnegative, wordMass.positive, wordsMass.nonnegative, storedLevel.nonnegative, topLevel.nonnegative, openLevel.nonnegative, closedLevel.nonnegative, pending.nonnegative, unlit.togetherNonnegative]
+    readsBelow(scope, grow(lines, store, todo, values, reached, changed, all), bound) holds
+
+verify grown law staysBelow
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given store: List<Int> = [[]]
+    given todo: List<Int> = [[], [0], [1, 0]]
+    given one: Int = [0, 1]
+    given got: Tuple<Bool, List<Int>> = [(false, []), (true, [0]), (false, [1])]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given reached: Vector<Bool> = [Vector.fromList([true, false])]
+    given changed: Bool = [false, true]
+    given all: List<Int> = [[0, 1]]
+    given bound: Vector<Bool> = [Vector.fromList([false, true]), Vector.fromList([true, true])]
+    given scope: List<Int> = [[], [0], [1, 0]]
+    when grownBelowReady(lines, store, todo, one, got, values, reached, all, bound, scope)
+    using [grown.joinedValue, readsBelow.consParts, readAnswer.tupleFields, truthBelow.reflexive, truthBelow.andSelf, grownBelowReady.tupleFields, grownBelowReady.joined, joined.staysBelow, grownReady.joined, grownReady.joinedSmaller, marked.jointProgress, marked.rankFalls, wordMass.positive, wordsMass.nonnegative, storedLevel.nonnegative, topLevel.nonnegative, openLevel.nonnegative, closedLevel.nonnegative, pending.nonnegative, unlit.togetherNonnegative]
+    readsBelow(scope, grown(lines, store, todo, one, got, values, reached, changed, all), bound) holds
+
+verify joined law staysBelow
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given store: List<Int> = [[]]
+    given todo: List<Int> = [[], [0], [1, 0]]
+    given fresh: List<Int> = [[], [0], [1]]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given changed: Bool = [false, true]
+    given reached: Vector<Bool> = [Vector.fromList([true, false])]
+    given all: List<Int> = [[0, 1]]
+    given bound: Vector<Bool> = [Vector.fromList([false, true]), Vector.fromList([true, true])]
+    given scope: List<Int> = [[], [0], [1, 0]]
+    when joinedBelowReady(lines, store, todo, fresh, values, reached, all, bound, scope)
+    using [joined.emptyValue, joined.freshValue, readsBelow.consParts, readAnswer.tupleFields, truthBelow.reflexive, truthBelow.andSelf, joinedBelowReady.empty, joinedBelowReady.fresh, grow.staysBelow, joinedReady.empty, joinedReady.fresh, topLevel.freshDoesNotRaise, markAll.usesFresh, markAll.freshHeadRemovesUnlit, markAll.doesNotAddUnlit, freshFor.consParts, unlit.nonnegative, wordMass.positive, wordsMass.nonnegative, storedLevel.nonnegative, topLevel.nonnegative, openLevel.nonnegative, closedLevel.nonnegative, pending.nonnegative, unlit.togetherNonnegative]
+    readsBelow(scope, joined(lines, store, todo, fresh, values, changed, reached, all), bound) holds
+
+verify truthBelow law andSelf
+    given answer: Bool = [false, true]
+    using []
+    Bool.and(answer, answer) => answer
+
+fn markingAllowed(scope: List<Int>, one: Int, answer: Bool, bound: Vector<Bool>) -> Bool
+    ? "The marked answer respects the bound at every scoped position."
+    match scope
+        [] -> true
+        [position, ..rest] -> Bool.and(Bool.or(one != position, truthBelow(answer, Option.withDefault(Vector.get(bound, one), false))), markingAllowed(rest, one, answer, bound))
+
+verify markingAllowed law asScoped
+    given scope: List<Int> = [[], [0], [1, 0]]
+    given one: Int = [0, 1]
+    given answer: Bool = [false, true]
+    given bound: Vector<Bool> = [Vector.fromList([false, true]), Vector.fromList([true, true])]
+    using [scopedAnswer.consParts]
+    induction scope
+    markingAllowed(scope, one, answer, bound) => scopedAnswer(one, answer, bound, scope)
+
+verify marked law allowedBelow
+    given one: Int = [0, 1]
+    given answer: Bool = [false, true]
+    given values: Vector<Bool> = [Vector.fromList([false, false]), Vector.fromList([true, false])]
+    given bound: Vector<Bool> = [Vector.fromList([false, true]), Vector.fromList([true, true])]
+    given scope: List<Int> = [[], [0], [1, 0]]
+    when Bool.and(within(one, Vector.len(values)), Bool.and(readsBelow(scope, values, bound), markingAllowed(scope, one, answer, bound)))
+    using [marked.bitBelow]
+    induction scope
+    readsBelow(scope, marked(one, answer, values), bound) holds
+
+verify closedOn law markedRead
+    given one: Int = [0, 1]
+    given bound: Vector<Bool> = [Vector.fromList([false, true]), Vector.fromList([true, true])]
+    given scope: List<Int> = [[], [0], [1, 0]]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0), Word.Known(true)])]
+    given store: List<Int> = [[]]
+    given values: Vector<Bool> = [Vector.fromList([false, false]), Vector.fromList([false, true]), Vector.fromList([true, true])]
+    when closedOn(scope, bound, scope, lines, store)
+    when readsBelow(scope, values, bound)
+    when graphRead(Option.withDefault(Vector.get(lines, one), Word.Known(false)), lines)
+    when within(one, Vector.len(values))
+    because scopedAnswer(one, readAnswer(lineValue(Option.withDefault(Vector.get(lines, one), Word.Known(false)), lines, store, values, [])), bound, scope)
+    using [closedOn.scopedRead, marked.keepsBelow]
+    readsBelow(scope, marked(one, readAnswer(lineValue(Option.withDefault(Vector.get(lines, one), Word.Known(false)), lines, store, values, [])), values), bound) holds
+
+fn grownBelowReady(lines: Vector<Word>, store: List<Int>, todo: List<Int>, one: Int, got: Tuple<Bool, List<Int>>, values: Vector<Bool>, reached: Vector<Bool>, all: List<Int>, bound: Vector<Bool>, scope: List<Int>) -> Bool
+    ? "The read line is ready, its bound is closed, and marking its answer preserves that bound."
+    Bool.and(grownReady(lines, todo, one, got, values, reached, all), Bool.and(closedOn(scope, bound, scope, lines, store), readsBelow(scope, marked(one, readAnswer(got), values), bound)))
+
+verify grownBelowReady law fromRead
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given store: List<Int> = [[]]
+    given one: Int = [0, 1]
+    given rest: List<Int> = [[], [0], [1, 0]]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given reached: Vector<Bool> = [Vector.fromList([true, false])]
+    given all: List<Int> = [[0, 1]]
+    given bound: Vector<Bool> = [Vector.fromList([false, true]), Vector.fromList([true, true])]
+    given scope: List<Int> = [[], [0], [1, 0]]
+    when growBelowReady(lines, store, List.prepend(one, rest), values, reached, all, bound, scope)
+    because grownReady(lines, rest, one, lineValue(Option.withDefault(Vector.get(lines, one), Word.Known(false)), lines, store, values, []), values, reached, all)
+    because graphRead(Option.withDefault(Vector.get(lines, one), Word.Known(false)), lines)
+    because within(one, Vector.len(values))
+    because readsBelow(scope, marked(one, readAnswer(lineValue(Option.withDefault(Vector.get(lines, one), Word.Known(false)), lines, store, values, [])), values), bound)
+    using [growReady.readResult, growReady.read, growReady.headWithin, closedOn.markedRead]
+    grownBelowReady(lines, store, rest, one, lineValue(Option.withDefault(Vector.get(lines, one), Word.Known(false)), lines, store, values, []), values, reached, all, bound, scope) holds
+
+fn growBelowReady(lines: Vector<Word>, store: List<Int>, todo: List<Int>, values: Vector<Bool>, reached: Vector<Bool>, all: List<Int>, bound: Vector<Bool>, scope: List<Int>) -> Bool
+    ? "The growth state is ready and its current values lie below a closed bound."
+    Bool.and(growReady(lines, todo, values, reached, all), Bool.and(closedOn(scope, bound, scope, lines, store), readsBelow(scope, values, bound)))
+
+fn joinedBelowReady(lines: Vector<Word>, store: List<Int>, todo: List<Int>, fresh: List<Int>, values: Vector<Bool>, reached: Vector<Bool>, all: List<Int>, bound: Vector<Bool>, scope: List<Int>) -> Bool
+    ? "The fresh references are ready to join without changing the bounded values."
+    Bool.and(joinedReady(lines, todo, fresh, values, reached, all), Bool.and(closedOn(scope, bound, scope, lines, store), readsBelow(scope, values, bound)))
+
+verify growBelowReady law restart
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)])]
+    given store: List<Int> = [[]]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given reached: Vector<Bool> = [Vector.fromList([true, false])]
+    given all: List<Int> = [[0, 1]]
+    given bound: Vector<Bool> = [Vector.fromList([false, true]), Vector.fromList([true, true])]
+    given scope: List<Int> = [[], [0], [1, 0]]
+    when growBelowReady(lines, store, [], values, reached, all, bound, scope)
+    because growReady(lines, all, values, reached, all)
+    using [growReady.restart]
+    growBelowReady(lines, store, all, values, reached, all, bound, scope) holds
+
+verify grownBelowReady law joined
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)])]
+    given store: List<Int> = [[]]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given reached: Vector<Bool> = [Vector.fromList([true, false])]
+    given all: List<Int> = [[0, 1]]
+    given bound: Vector<Bool> = [Vector.fromList([false, true]), Vector.fromList([true, true])]
+    given scope: List<Int> = [[], [0], [1, 0]]
+    given todo: List<Int> = [[], [0], [1, 0]]
+    given one: Int = [0, 1]
+    given answer: Bool = [false, true]
+    given looked: List<Int> = [[], [0], [1]]
+    when grownBelowReady(lines, store, todo, one, (answer, looked), values, reached, all, bound, scope)
+    because readAnswer((answer, looked)) == answer
+    because readsBelow(scope, marked(one, answer, values), bound)
+    because joinedReady(lines, todo, newLines(looked, reached, []), marked(one, answer, values), reached, all)
+    using [grownBelowReady.tupleFields, readAnswer.tupleFields, grownReady.joined]
+    joinedBelowReady(lines, store, todo, newLines(looked, reached, []), marked(one, answer, values), reached, all, bound, scope) holds
+
+verify joinedBelowReady law empty
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)])]
+    given store: List<Int> = [[]]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given reached: Vector<Bool> = [Vector.fromList([true, false])]
+    given all: List<Int> = [[0, 1]]
+    given bound: Vector<Bool> = [Vector.fromList([false, true]), Vector.fromList([true, true])]
+    given scope: List<Int> = [[], [0], [1, 0]]
+    given todo: List<Int> = [[], [0], [1, 0]]
+    when joinedBelowReady(lines, store, todo, [], values, reached, all, bound, scope)
+    because growReady(lines, todo, values, reached, all)
+    using [joinedReady.empty]
+    growBelowReady(lines, store, todo, values, reached, all, bound, scope) holds
+
+verify joinedBelowReady law fresh
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)])]
+    given store: List<Int> = [[]]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given reached: Vector<Bool> = [Vector.fromList([true, false])]
+    given all: List<Int> = [[0, 1]]
+    given bound: Vector<Bool> = [Vector.fromList([false, true]), Vector.fromList([true, true])]
+    given scope: List<Int> = [[], [0], [1, 0]]
+    given todo: List<Int> = [[], [0], [1, 0]]
+    given fresh: List<Int> = [[], [0], [1]]
+    when joinedBelowReady(lines, store, todo, fresh, values, reached, all, bound, scope)
+    because growReady(lines, List.concat(todo, fresh), values, markAll(fresh, reached), List.concat(all, fresh))
+    using [joinedReady.fresh]
+    growBelowReady(lines, store, List.concat(todo, fresh), values, markAll(fresh, reached), List.concat(all, fresh), bound, scope) holds
+
+verify grow law stoppedBelow
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given store: List<Int> = [[]]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given reached: Vector<Bool> = [Vector.fromList([true, false])]
+    given all: List<Int> = [[0, 1]]
+    given bound: Vector<Bool> = [Vector.fromList([false, true]), Vector.fromList([true, true])]
+    given scope: List<Int> = [[], [0], [1, 0]]
+    when growReady(lines, [], values, reached, all)
+    when readsBelow(scope, values, bound)
+    using [grow.stoppedValue]
+    readsBelow(scope, grow(lines, store, [], values, reached, false, all), bound) holds
+
+verify grow law restartedBelow
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given store: List<Int> = [[]]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given reached: Vector<Bool> = [Vector.fromList([true, false])]
+    given all: List<Int> = [[0, 1]]
+    given bound: Vector<Bool> = [Vector.fromList([false, true]), Vector.fromList([true, true])]
+    given scope: List<Int> = [[], [0], [1, 0]]
+    when growReady(lines, [], values, reached, all)
+    when readsBelow(scope, grow(lines, store, all, values, reached, false, all), bound)
+    using [grow.restartedValue]
+    readsBelow(scope, grow(lines, store, [], values, reached, true, all), bound) holds
+
+verify grow law readBelow
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given store: List<Int> = [[]]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given reached: Vector<Bool> = [Vector.fromList([true, false])]
+    given all: List<Int> = [[0, 1]]
+    given bound: Vector<Bool> = [Vector.fromList([false, true]), Vector.fromList([true, true])]
+    given scope: List<Int> = [[], [0], [1, 0]]
+    given firstRoot: Int = [0, 1]
+    given remaining: List<Int> = [[], [0], [1, 0]]
+    given changed: Bool = [false, true]
+    when growReady(lines, List.prepend(firstRoot, remaining), values, reached, all)
+    when readsBelow(scope, grown(lines, store, remaining, firstRoot, lineValue(Option.withDefault(Vector.get(lines, firstRoot), Word.Known(false)), lines, store, values, []), values, reached, changed, all), bound)
+    using [grow.readValue]
+    readsBelow(scope, grow(lines, store, List.prepend(firstRoot, remaining), values, reached, changed, all), bound) holds
+
+verify readAnswer law tupleFields
+    given answer: Bool = [false, true]
+    given looked: List<Int> = [[], [0], [1]]
+    using []
+    readAnswer((answer, looked)) => answer
+
+verify grownBelowReady law tupleFields
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)])]
+    given store: List<Int> = [[]]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given reached: Vector<Bool> = [Vector.fromList([true, false])]
+    given all: List<Int> = [[0, 1]]
+    given bound: Vector<Bool> = [Vector.fromList([false, true]), Vector.fromList([true, true])]
+    given scope: List<Int> = [[], [0], [1, 0]]
+    given todo: List<Int> = [[], [0], [1, 0]]
+    given one: Int = [0, 1]
+    given answer: Bool = [false, true]
+    given looked: List<Int> = [[], [0], [1]]
+    using [readAnswer.tupleFields]
+    grownBelowReady(lines, store, todo, one, (answer, looked), values, reached, all, bound, scope) => Bool.and(grownReady(lines, todo, one, (answer, looked), values, reached, all), Bool.and(closedOn(scope, bound, scope, lines, store), readsBelow(scope, marked(one, answer, values), bound)))
+
+verify grown law joinedBelow
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given store: List<Int> = [[]]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given reached: Vector<Bool> = [Vector.fromList([true, false])]
+    given changed: Bool = [false, true]
+    given all: List<Int> = [[0, 1]]
+    given bound: Vector<Bool> = [Vector.fromList([false, true]), Vector.fromList([true, true])]
+    given scope: List<Int> = [[], [0], [1, 0]]
+    given todo: List<Int> = [[], [0], [1, 0]]
+    given firstRoot: Int = [0, 1]
+    given valueAnswer: Bool = [false, true]
+    given references: List<Int> = [[], [0], [1]]
+    when grownReady(lines, todo, firstRoot, (valueAnswer, references), values, reached, all)
+    when readsBelow(scope, joined(lines, store, todo, newLines(references, reached, []), marked(firstRoot, valueAnswer, values), Bool.or(changed, Bool.and(valueAnswer, Bool.not(Option.withDefault(Vector.get(values, firstRoot), false)))), reached, all), bound)
+    using [grown.joinedValue]
+    readsBelow(scope, grown(lines, store, todo, firstRoot, (valueAnswer, references), values, reached, changed, all), bound) holds
+
+verify joined law emptyBelow
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given store: List<Int> = [[]]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given reached: Vector<Bool> = [Vector.fromList([true, false])]
+    given changed: Bool = [false, true]
+    given all: List<Int> = [[0, 1]]
+    given bound: Vector<Bool> = [Vector.fromList([false, true]), Vector.fromList([true, true])]
+    given scope: List<Int> = [[], [0], [1, 0]]
+    given todo: List<Int> = [[], [0], [1, 0]]
+    when joinedReady(lines, todo, [], values, reached, all)
+    when readsBelow(scope, grow(lines, store, todo, values, reached, changed, all), bound)
+    using [joined.emptyValue]
+    readsBelow(scope, joined(lines, store, todo, [], values, changed, reached, all), bound) holds
+
+verify joined law freshBelow
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given store: List<Int> = [[]]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given reached: Vector<Bool> = [Vector.fromList([true, false])]
+    given changed: Bool = [false, true]
+    given all: List<Int> = [[0, 1]]
+    given bound: Vector<Bool> = [Vector.fromList([false, true]), Vector.fromList([true, true])]
+    given scope: List<Int> = [[], [0], [1, 0]]
+    given todo: List<Int> = [[], [0], [1, 0]]
+    given freshHead: Int = [0, 1]
+    given freshTail: List<Int> = [[], [0], [1]]
+    when joinedReady(lines, todo, List.prepend(freshHead, freshTail), values, reached, all)
+    when readsBelow(scope, grow(lines, store, List.concat(todo, List.prepend(freshHead, freshTail)), values, markAll(List.prepend(freshHead, freshTail), reached), true, List.concat(all, List.prepend(freshHead, freshTail))), bound)
+    using [joined.freshValue]
+    readsBelow(scope, joined(lines, store, todo, List.prepend(freshHead, freshTail), values, changed, reached, all), bound) holds
+
+verify grow law stoppedValue
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given store: List<Int> = [[]]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given reached: Vector<Bool> = [Vector.fromList([true, false])]
+    given all: List<Int> = [[0, 1]]
+    when growReady(lines, [], values, reached, all)
+    using []
+    grow(lines, store, [], values, reached, false, all) => values
+
+verify grow law restartedValue
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given store: List<Int> = [[]]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given reached: Vector<Bool> = [Vector.fromList([true, false])]
+    given all: List<Int> = [[0, 1]]
+    when growReady(lines, [], values, reached, all)
+    using [growReady.restart]
+    grow(lines, store, [], values, reached, true, all) => grow(lines, store, all, values, reached, false, all)
+
+verify grow law readValue
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given store: List<Int> = [[]]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given reached: Vector<Bool> = [Vector.fromList([true, false])]
+    given all: List<Int> = [[0, 1]]
+    given firstRoot: Int = [0, 1]
+    given remaining: List<Int> = [[], [0], [1, 0]]
+    given changed: Bool = [false, true]
+    when growReady(lines, List.prepend(firstRoot, remaining), values, reached, all)
+    using [growReady.read, growReady.readResult]
+    grow(lines, store, List.prepend(firstRoot, remaining), values, reached, changed, all) => grown(lines, store, remaining, firstRoot, lineValue(Option.withDefault(Vector.get(lines, firstRoot), Word.Known(false)), lines, store, values, []), values, reached, changed, all)
+
+verify grown law joinedValue
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given store: List<Int> = [[]]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given reached: Vector<Bool> = [Vector.fromList([true, false])]
+    given changed: Bool = [false, true]
+    given all: List<Int> = [[0, 1]]
+    given todo: List<Int> = [[], [0], [1, 0]]
+    given firstRoot: Int = [0, 1]
+    given valueAnswer: Bool = [false, true]
+    given references: List<Int> = [[], [0], [1]]
+    when grownReady(lines, todo, firstRoot, (valueAnswer, references), values, reached, all)
+    using [grownReady.joined]
+    grown(lines, store, todo, firstRoot, (valueAnswer, references), values, reached, changed, all) => joined(lines, store, todo, newLines(references, reached, []), marked(firstRoot, valueAnswer, values), Bool.or(changed, Bool.and(valueAnswer, Bool.not(Option.withDefault(Vector.get(values, firstRoot), false)))), reached, all)
+
+verify joined law emptyValue
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given store: List<Int> = [[]]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given reached: Vector<Bool> = [Vector.fromList([true, false])]
+    given changed: Bool = [false, true]
+    given all: List<Int> = [[0, 1]]
+    given todo: List<Int> = [[], [0], [1, 0]]
+    when joinedReady(lines, todo, [], values, reached, all)
+    using [joinedReady.empty]
+    joined(lines, store, todo, [], values, changed, reached, all) => grow(lines, store, todo, values, reached, changed, all)
+
+verify joined law freshValue
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0)]), Vector.fromList([Word.Not(Word.Line(1)), Word.Known(true)]), Vector.fromList([Word.Or(Word.Line(0), Word.Known(false)), Word.Not(Word.Line(0))])]
+    given store: List<Int> = [[]]
+    given values: Vector<Bool> = [Vector.fromList([false, false])]
+    given reached: Vector<Bool> = [Vector.fromList([true, false])]
+    given changed: Bool = [false, true]
+    given all: List<Int> = [[0, 1]]
+    given todo: List<Int> = [[], [0], [1, 0]]
+    given freshHead: Int = [0, 1]
+    given freshTail: List<Int> = [[], [0], [1]]
+    when joinedReady(lines, todo, List.prepend(freshHead, freshTail), values, reached, all)
+    using [joinedReady.fresh]
+    joined(lines, store, todo, List.prepend(freshHead, freshTail), values, changed, reached, all) => grow(lines, store, List.concat(todo, List.prepend(freshHead, freshTail)), values, markAll(List.prepend(freshHead, freshTail), reached), true, List.concat(all, List.prepend(freshHead, freshTail)))
+
+verify readsBelow law implied
+    given scope: List<Int> = [[], [0], [1, 0]]
+    given one: Int = [0, 1]
+    given values: Vector<Bool> = [Vector.fromList([false, true])]
+    given bound: Vector<Bool> = [Vector.fromList([false, true]), Vector.fromList([true, true])]
+    induction scope
+    using []
+    Bool.or(Bool.not(readsBelow(scope, values, bound)), Bool.or(Bool.not(List.contains(scope, one)), bitBelow(one, values, bound))) holds
+
+verify readsBelow law member
+    given scope: List<Int> = [[], [0], [1, 0]]
+    given one: Int = [0, 1]
+    given values: Vector<Bool> = [Vector.fromList([false, true])]
+    given bound: Vector<Bool> = [Vector.fromList([false, true]), Vector.fromList([true, true])]
+    when readsBelow(scope, values, bound)
+    when List.contains(scope, one)
+    because Bool.or(Bool.not(readsBelow(scope, values, bound)), Bool.or(Bool.not(List.contains(scope, one)), bitBelow(one, values, bound)))
+    using [readsBelow.implied]
+    bitBelow(one, values, bound) holds
+
+verify readsBelow law memberOpen
+    given scope: List<Int> = [[], [0], [1, 0]]
+    given one: Int = [0, 1]
+    given values: Vector<Bool> = [Vector.fromList([false, true])]
+    given bound: Vector<Bool> = [Vector.fromList([false, true]), Vector.fromList([true, true])]
+    when readsBelow(scope, values, bound)
+    because Bool.or(Bool.not(readsBelow(scope, values, bound)), Bool.or(Bool.not(List.contains(scope, one)), bitBelow(one, values, bound)))
+    using [readsBelow.implied]
+    Bool.or(Bool.not(List.contains(scope, one)), Bool.or(Bool.not(Option.withDefault(Vector.get(values, one), false)), Option.withDefault(Vector.get(bound, one), false))) holds
+
+verify readsIn law impliesBelow
+    given looked: List<Int> = [[], [0], [1, 0]]
+    given scope: List<Int> = [[], [0], [1, 0]]
+    given values: Vector<Bool> = [Vector.fromList([false, true])]
+    given bound: Vector<Bool> = [Vector.fromList([false, true]), Vector.fromList([true, true])]
+    induction looked
+    using [readsBelow.member, readsBelow.memberOpen]
+    Bool.or(Bool.not(readsBelow(scope, values, bound)), Bool.or(Bool.not(readsIn(looked, scope)), readsBelow(looked, values, bound))) holds
+
+
+fn lineReads(word: Word, lines: Vector<Word>, store: List<Int>, values: Vector<Bool>) -> List<Int>
+    ? "Which lines a line looks at: the second side only when the first does not decide."
+    match word
+        Word.Line(one) -> [one]
+        Word.And(one, two) -> match lineAnswer(one, lines, store, values)
+            true -> List.concat(lineReads(two, lines, store, values), lineReads(one, lines, store, values))
+            false -> lineReads(one, lines, store, values)
+        Word.Or(one, two) -> match lineAnswer(one, lines, store, values)
+            true -> lineReads(one, lines, store, values)
+            false -> List.concat(lineReads(two, lines, store, values), lineReads(one, lines, store, values))
+        Word.Is(_, _) -> []
+        Word.Not(_) -> []
+        Word.Surely(_) -> []
+        Word.Maybe(_) -> []
+        Word.Known(_) -> []
+        Word.Fix(_, _, _) -> []
+
+fn lineAnswer(word: Word, lines: Vector<Word>, store: List<Int>, values: Vector<Bool>) -> Bool
+    ? "The answer of a line, with no word of what was looked at."
+    match word
+        Word.Line(one) -> Option.withDefault(Vector.get(values, one), false)
+        Word.And(one, two) -> Bool.and(lineAnswer(one, lines, store, values), lineAnswer(two, lines, store, values))
+        Word.Or(one, two) -> Bool.or(lineAnswer(one, lines, store, values), lineAnswer(two, lines, store, values))
+        Word.Is(_, _) -> sealed(word, lines, store)
+        Word.Not(_) -> sealed(word, lines, store)
+        Word.Surely(_) -> sealed(word, lines, store)
+        Word.Maybe(_) -> sealed(word, lines, store)
+        Word.Known(_) -> sealed(word, lines, store)
+        Word.Fix(_, _, _) -> sealed(word, lines, store)
+
+fn bothPlain(first: Tuple<Bool, List<Int>>, two: Word, lines: Vector<Word>, store: List<Int>, values: Vector<Bool>, enough: Bool) -> Tuple<Bool, List<Int>>
+    ? "The second side said plainly, after a first side already read."
+    match first
+        (answer, looked) -> match answer == enough
+            true -> (answer, looked)
+            false -> (lineAnswer(two, lines, store, values), List.concat(lineReads(two, lines, store, values), looked))
+
+verify readsBelow law together
+    given first: List<Int> = [[], [0], [1, 0]]
+    given second: List<Int> = [[], [0], [1, 0]]
+    given lower: Vector<Bool> = [Vector.fromList([false, true]), Vector.fromList([true, false])]
+    given upper: Vector<Bool> = [Vector.fromList([false, true]), Vector.fromList([true, true])]
+    induction first
+    using []
+    readsBelow(List.concat(first, second), lower, upper) => Bool.and(readsBelow(first, lower, upper), readsBelow(second, lower, upper))
+
+verify lineAnswer law belowPlain
+    given word: Word = [Word.Known(true), Word.Line(0), Word.And(Word.Line(0), Word.Line(1)), Word.Or(Word.Line(1), Word.Line(0))]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0), Word.Known(true)])]
+    given store: List<Int> = [[], [1]]
+    given lower: Vector<Bool> = [Vector.fromList([false, true]), Vector.fromList([true, false])]
+    given upper: Vector<Bool> = [Vector.fromList([false, true]), Vector.fromList([true, true])]
+    induction word
+    using [readsBelow.together]
+    Bool.or(Bool.not(readsBelow(lineReads(word, lines, store, upper), lower, upper)), Bool.or(Bool.not(lineAnswer(word, lines, store, lower)), lineAnswer(word, lines, store, upper))) holds
+
+verify lineValue law asPlain
+    given word: Word = [Word.Known(false), Word.Line(0), Word.And(Word.Line(0), Word.Line(1)), Word.Or(Word.Line(0), Word.Line(1))]
+    given lines: Vector<Word> = [Vector.fromList([Word.And(Word.Line(0), Word.Line(1)), Word.Or(Word.Line(0), Word.Line(1))])]
+    given store: List<Int> = [[]]
+    given values: Vector<Bool> = [Vector.fromList([false, true]), Vector.fromList([true, false])]
+    given looked: List<Int> = [[], [0], [1]]
+    when graphRead(word, lines)
+    using [bothSides.asPlain, graphRead.andParts, graphRead.orParts, graphRead.andOne, graphRead.andTwo, graphRead.orOne, graphRead.orTwo, graphRead.lineValueAndLeftSmaller, graphRead.lineValueAndRightSmaller, graphRead.lineValueOrLeftSmaller, graphRead.lineValueOrRightSmaller, wordMass.andLeft, wordMass.andRight, wordMass.orLeft, wordMass.orRight, wordMass.positive, wordsMass.nonnegative, storedLevel.nonnegative, topLevel.nonnegative, openLevel.nonnegative, closedLevel.nonnegative, pending.nonnegative, unlit.togetherNonnegative, wordMass.leftBound, wordMass.rightBound]
+    lineValue(word, lines, store, values, looked) => (lineAnswer(word, lines, store, values), List.concat(lineReads(word, lines, store, values), looked))
+
+verify bothSides law asPlain
+    given first: Tuple<Bool, List<Int>> = [(false, []), (true, [0]), (false, [1])]
+    given two: Word = [Word.Known(false), Word.Line(0), Word.And(Word.Line(0), Word.Line(1)), Word.Or(Word.Line(0), Word.Line(1))]
+    given lines: Vector<Word> = [Vector.fromList([Word.And(Word.Line(0), Word.Line(1)), Word.Or(Word.Line(0), Word.Line(1))])]
+    given store: List<Int> = [[]]
+    given values: Vector<Bool> = [Vector.fromList([false, true]), Vector.fromList([true, false])]
+    given enough: Bool = [false, true]
+    when graphRead(two, lines)
+    using [lineValue.asPlain, wordMass.positive, wordsMass.nonnegative, storedLevel.nonnegative, topLevel.nonnegative, openLevel.nonnegative, closedLevel.nonnegative, pending.nonnegative, unlit.togetherNonnegative]
+    bothSides(first, two, lines, store, values, enough) => bothPlain(first, two, lines, store, values, enough)
+
+verify lineValue law refsPlain
+    given word: Word = [Word.Known(true), Word.Line(0), Word.And(Word.Line(0), Word.Line(1)), Word.Or(Word.Line(1), Word.Line(0))]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0), Word.Known(true)])]
+    given store: List<Int> = [[]]
+    given looked: List<Int> = [[], [0]]
+    given values: Vector<Bool> = [Vector.fromList([false, true])]
+    when graphRead(word, lines)
+    using [lineValue.asPlain]
+    readRefs(lineValue(word, lines, store, values, looked)) => List.concat(lineReads(word, lines, store, values), looked)
+
+verify lineValue law answerPlain
+    given word: Word = [Word.Known(true), Word.Line(0), Word.And(Word.Line(0), Word.Line(1)), Word.Or(Word.Line(1), Word.Line(0))]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0), Word.Known(true)])]
+    given store: List<Int> = [[]]
+    given looked: List<Int> = [[], [0]]
+    given values: Vector<Bool> = [Vector.fromList([false, true])]
+    when graphRead(word, lines)
+    using [lineValue.asPlain]
+    readAnswer(lineValue(word, lines, store, values, looked)) => lineAnswer(word, lines, store, values)
+
+verify lineValue law answerBelow
+    given word: Word = [Word.Known(true), Word.Line(0), Word.And(Word.Line(0), Word.Line(1)), Word.Or(Word.Line(1), Word.Line(0))]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0), Word.Known(true)])]
+    given store: List<Int> = [[]]
+    given lower: Vector<Bool> = [Vector.fromList([false, true]), Vector.fromList([true, false])]
+    given upper: Vector<Bool> = [Vector.fromList([false, true]), Vector.fromList([true, true])]
+    given looked: List<Int> = [[], [0]]
+    given otherLooked: List<Int> = [[], [1]]
+    when graphRead(word, lines)
+    when readsBelow(readRefs(lineValue(word, lines, store, upper, otherLooked)), lower, upper)
+    because readsBelow(readRefs(lineValue(word, lines, store, upper, otherLooked)), lower, upper) == readsBelow(List.concat(lineReads(word, lines, store, upper), otherLooked), lower, upper)
+    because readsBelow(List.concat(lineReads(word, lines, store, upper), otherLooked), lower, upper)
+    because readsBelow(lineReads(word, lines, store, upper), lower, upper)
+    because Bool.or(Bool.not(readsBelow(lineReads(word, lines, store, upper), lower, upper)), Bool.or(Bool.not(lineAnswer(word, lines, store, lower)), lineAnswer(word, lines, store, upper)))
+    because Bool.or(Bool.not(lineAnswer(word, lines, store, lower)), lineAnswer(word, lines, store, upper))
+    using [lineValue.refsPlain, lineValue.asPlain, readsBelow.together, lineAnswer.belowPlain]
+    answerBelow(lineValue(word, lines, store, lower, looked), lineValue(word, lines, store, upper, otherLooked)) holds
+
+verify closedOn law implied
+    given todo: List<Int> = [[], [0], [1, 0]]
+    given one: Int = [0, 1]
+    given bound: Vector<Bool> = [Vector.fromList([false, true]), Vector.fromList([true, true])]
+    given scope: List<Int> = [[], [0], [1, 0]]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0), Word.Known(true)])]
+    given store: List<Int> = [[]]
+    induction todo
+    using []
+    Bool.or(Bool.not(closedOn(todo, bound, scope, lines, store)), Bool.or(Bool.not(List.contains(todo, one)), closedAt(one, bound, scope, lines, store))) holds
+
+verify closedOn law member
+    given todo: List<Int> = [[], [0], [1, 0]]
+    given one: Int = [0, 1]
+    given bound: Vector<Bool> = [Vector.fromList([false, true]), Vector.fromList([true, true])]
+    given scope: List<Int> = [[], [0], [1, 0]]
+    given lines: Vector<Word> = [Vector.fromList([Word.Line(0), Word.Known(true)])]
+    given store: List<Int> = [[]]
+    when closedOn(todo, bound, scope, lines, store)
+    when List.contains(todo, one)
+    because Bool.or(Bool.not(closedOn(todo, bound, scope, lines, store)), Bool.or(Bool.not(List.contains(todo, one)), closedAt(one, bound, scope, lines, store)))
+    using [closedOn.implied]
+    closedAt(one, bound, scope, lines, store) holds
+
+verify readsIn law below
+    given looked: List<Int> = [[], [0], [1, 0]]
+    given scope: List<Int> = [[], [0], [1, 0]]
+    given values: Vector<Bool> = [Vector.fromList([false, true])]
+    given bound: Vector<Bool> = [Vector.fromList([false, true]), Vector.fromList([true, true])]
+    when readsIn(looked, scope)
+    when readsBelow(scope, values, bound)
+    because Bool.or(Bool.not(readsBelow(scope, values, bound)), Bool.or(Bool.not(readsIn(looked, scope)), readsBelow(looked, values, bound)))
+    using [readsIn.impliesBelow]
+    readsBelow(looked, values, bound) holds
