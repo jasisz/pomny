@@ -1723,25 +1723,78 @@ verify answersMade law oneMore
     using [bothMarks.forDone]
     answersMade(List.prepend(first, rest), world, done) => answersMade(rest, world, List.prepend(surely(Word.Maybe(first.word), view(world, first.who)), List.prepend(surely(first.word, view(world, first.who)), done)))
 
-fn marksOnTop(one: Bool, two: Bool, done: List<Bool>, more: List<Bool>) -> Bool
-    ? "Two marks taken off the stack come before the rest."
-    List.concat(List.reverse(List.prepend(two, List.prepend(one, done))), more) == List.concat(List.reverse(done), List.prepend(one, List.prepend(two, more)))
+fn marksOf(questions: List<Question>, world: World) -> List<Tuple<Bool, Bool>>
+    ? "Surely and maybe of every question, as pairs."
+    match questions
+        [] -> []
+        [first, ..rest] -> List.prepend((surely(first.word, view(world, first.who)), surely(Word.Maybe(first.word), view(world, first.who))), marksOf(rest, world))
 
-verify marksOnTop law always
-    given one: Bool = [true, false]
-    given two: Bool = [true]
+verify marksOf
+    marksOf([], begin(switch())) => []
+
+fn pushed(marks: List<Tuple<Bool, Bool>>, done: List<Bool>) -> List<Bool>
+    ? "Every pair put on the stack, then the stack turned over."
+    match marks
+        [] -> List.reverse(done)
+        [first, ..rest] -> pushed(rest, pushedOne(first, done))
+
+verify pushed
+    pushed([(true, false)], [false]) => [false, true, false]
+
+fn pushedOne(mark: Tuple<Bool, Bool>, done: List<Bool>) -> List<Bool>
+    ? "Surely first, maybe on top of it."
+    match mark
+        (one, two) -> List.prepend(two, List.prepend(one, done))
+
+verify pushedOne
+    pushedOne((true, false), []) => [false, true]
+
+fn spread(marks: List<Tuple<Bool, Bool>>) -> List<Bool>
+    ? "The pairs written out in order."
+    match marks
+        [] -> []
+        [first, ..rest] -> spreadOne(first, spread(rest))
+
+verify spread
+    spread([(true, false)]) => [true, false]
+
+fn spreadOne(mark: Tuple<Bool, Bool>, more: List<Bool>) -> List<Bool>
+    ? "One pair in front of the rest."
+    match mark
+        (one, two) -> List.prepend(one, List.prepend(two, more))
+
+verify spreadOne
+    spreadOne((true, false), []) => [true, false]
+
+verify pushed law spread
+    given marks: List<Tuple<Bool, Bool>> = [[], [(true, false)]]
     given done: List<Bool> = [[], [true]]
-    given more: List<Bool> = [[], [false]]
+    induction marks
     using []
-    marksOnTop(one, two, done, more) holds
+    pushed(marks, done) => List.concat(List.reverse(done), spread(marks))
 
-verify answersMade law onTop
+verify marksOf law spread
+    given questions: List<Question> = [[], switch().asked]
+    given world: World = [begin(switch())]
+    induction questions
+    using []
+    spread(marksOf(questions, world)) => answers(questions, world)
+
+verify answersMade law asPushed
     given questions: List<Question> = [[], switch().asked]
     given world: World = [begin(switch())]
     given done: List<Bool> = [[], [true, false]]
     when foundedQuestions(questions)
     induction questions
     using [answersMade.oneMore, foundedQuestions.headFounded, foundedQuestions.tailFounded]
+    answersMade(questions, world, done) => pushed(marksOf(questions, world), done)
+
+verify answersMade law onTop
+    given questions: List<Question> = [[], switch().asked]
+    given world: World = [begin(switch())]
+    given done: List<Bool> = [[], [true, false]]
+    when foundedQuestions(questions)
+    using [answersMade.asPushed, pushed.spread, marksOf.spread]
     answersMade(questions, world, done) => List.concat(List.reverse(done), answers(questions, world))
 
 fn indexedAnswers(program: Program, world: World) -> List<Bool>
