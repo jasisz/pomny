@@ -608,20 +608,64 @@ fn howMany(at: Here, name: String, rest: List<String>) -> Result<Got, String>
             true -> match List.contains(roleNames(at.vars), name)
                 true -> Result.Err("'number of {name}' would count the {name} who asks as well; say: number of other:{name} with ...")
                 false -> cameAnd(at, name, name, kindNamed(at.book.kinds, name), rest)
-            false -> Result.Err("number of {name}: only for a kind made with 'new'")
+            false -> match List.contains(roleNames(at.vars), name)
+                true -> Result.Err("'number of {name}' would count the {name} who is named here already as well; say: number of other:{name} with ...")
+                false -> listed(at, name, name, kindNamed(at.book.kinds, name), rest)
         true -> manyOf(at, either(Here.update(at, counting = true, vars = List.prepend((name, "@"), at.vars)), rest)?)
 
 verify howMany
-    howMany(here("a"), "U", []) => Result.Err("number of U: only for a kind made with 'new'")
+    howMany(here("a"), "U", ["with", "marry", "ever"]) => listed(here("a"), "U", "U", ["Ola", "Jan"], ["with", "marry", "ever"])
+    howMany(Here.update(here("a"), vars = [("U", "Ola")]), "U", []) => Result.Err("'number of U' would count the U who is named here already as well; say: number of other:U with ...")
+    howMany(here("a"), "T", []) => Result.Err("number of T: only for a kind with a list of values, or one made with 'new'")
+
+fn listed(at: Here, role: String, kind: String, names: List<String>, rest: List<String>) -> Result<Got, String>
+    ? "Everyone is on the list, so each of them is one or nothing, and these are added up."
+    match names
+        [] -> Result.Err("number of {kind}: only for a kind with a list of values, or one made with 'new'")
+        [one] -> oneOrNone(at, role, one, rest)
+        _ -> halves(at, role, kind, names, List.len(names), rest)
+
+verify listed
+    listed(here("a"), "T", "T", [], []) => Result.Err("number of T: only for a kind with a list of values, or one made with 'new'")
+    listed(here("a"), "U", "U", ["Ola"], ["marry", "ever"]) => oneOrNone(here("a"), "U", "Ola", ["marry", "ever"])
+
+fn halves(at: Here, role: String, kind: String, names: List<String>, many: Int, rest: List<String>) -> Result<Got, String>
+    ? "Half of them and the other half. The conditions stay much shorter than when they are added one by one."
+    half = Int.div(many, 2)
+    oneMore(listed(at, role, kind, List.take(names, half), rest)?, listed(at, role, kind, List.drop(names, half), rest)?)
+
+verify halves
+    halves(here("a"), "U", "U", ["Ola", "Jan"], 2, ["marry", "ever"]) => oneMore(oneOrNone(here("a"), "U", "Ola", ["marry", "ever"])?, oneOrNone(here("a"), "U", "Jan", ["marry", "ever"])?)
+
+fn oneOrNone(at: Here, role: String, one: String, rest: List<String>) -> Result<Got, String>
+    ? "1 when it is so for this one, 0 when it is not: the higher of a 1 that is there only then, and a 0."
+    got = either(Here.update(at, counting = true, vars = List.prepend((role, one), at.vars)), rest)?
+    Result.Ok(Got(found = Expr.Highest([("1", Expr.While(Expr.Const("1"), condition(got.found)?)), ("0", Expr.Const("0"))]), rest = got.rest))
+
+verify oneOrNone
+    oneOrNone(here("a"), "U", "Ola", ["marry", "ever"]) => Result.Ok(Got(found = Expr.Highest([("1", Expr.While(Expr.Const("1"), Expr.Since([Match(event = "marry", binds = [])], []))), ("0", Expr.Const("0"))]), rest = []))
 
 fn othersOf(at: Here, role: String, name: String, rest: List<String>) -> Result<Got, String>
     ? "number of other:U with ..., everyone but those who are named here already."
     match Bool.and(isComer(at.book, name), Text.isName(role))
-        false -> Result.Err("number of {role}:{name}: only for a kind made with 'new', when two who were made can meet")
+        false -> match Bool.and(kindNamed(at.book.kinds, name) != [], Text.isName(role))
+            true -> othersListed(at, role, name, notAmong(kindNamed(at.book.kinds, name), values(at.vars)), rest)
+            false -> Result.Err("number of {role}:{name}: only for a kind with a list of values, or one made with 'new' when two who were made can meet")
         true -> cameAnd(at, role, name, orElse(notAmong(kindNamed(at.book.kinds, name), values(at.vars)), name), rest)
 
 verify othersOf
-    othersOf(here("a"), "other", "U", []) => Result.Err("number of other:U: only for a kind made with 'new', when two who were made can meet")
+    othersOf(here("a"), "other", "T", []) => Result.Err("number of other:T: only for a kind with a list of values, or one made with 'new' when two who were made can meet")
+    othersOf(Here.update(here("a"), vars = [("U", "Ola")]), "other", "U", ["marry", "ever"]) => oneOrNone(Here.update(here("a"), vars = [("U", "Ola")]), "other", "Jan", ["marry", "ever"])
+
+fn othersListed(at: Here, role: String, kind: String, names: List<String>, rest: List<String>) -> Result<Got, String>
+    ? "Everyone on the list but those who are named here. When nobody is left it is 0, and what was asked about them is still read."
+    match names
+        [] -> Result.Ok(Got(found = Expr.Const("0"), rest = listed(at, role, kind, List.take(kindNamed(at.book.kinds, kind), 1), rest)?.rest))
+        _ -> listed(at, role, kind, names, rest)
+
+verify othersListed
+    othersListed(here("a"), "other", "U", [], ["marry", "ever", ")"]) => Result.Ok(Got(found = Expr.Const("0"), rest = [")"]))
+    othersListed(here("a"), "other", "U", ["Jan"], ["marry", "ever"]) => oneOrNone(here("a"), "other", "Jan", ["marry", "ever"])
 
 fn orElse(names: List<String>, kind: String) -> List<String>
     ? "There is always somebody else."
@@ -847,12 +891,14 @@ fn numeric(book: Book, x: Expr) -> Bool
         Expr.Sum(_, _, _, _) -> true
         Expr.Given(name) -> Bool.not(String.startsWith(name, "#"))
         Expr.Number(_) -> true
+        Expr.Highest([("1", Expr.While(Expr.Const("1"), _)), ("0", Expr.Const("0"))]) -> true
         Expr.Plus(_, _) -> true
         Expr.Minus(_, _) -> true
         Expr.Gap(_, _) -> true
         _ -> false
 
 verify numeric
+    numeric(marriage(), Expr.Highest([("1", Expr.While(Expr.Const("1"), Expr.Known(true))), ("0", Expr.Const("0"))])) => true
     numeric(marriage(), Expr.Last([Pick(event = "love", binds = [], place = 0)])) => false
     numeric(marriage(), Expr.Const("7")) => true
 

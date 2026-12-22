@@ -106,7 +106,8 @@ fn readWith(source: String, cast: List<Grammar.Kind>, byName: Bool) -> Result<Fo
     ? "Kinds first, then events, then everything else."
     all = Text.lines(source)?
     kinds = declare(all, "kind", nothing())?
-    events = playedBy(mayMeet(declare(all, "happen", kinds)?, cast, others(all)), cast)?
+    happened = declare(all, "happen", kinds)?
+    events = playedBy(mayMeet(happened, cast, others(all, happened.book.thing)), cast)?
     draft = declare(all, "", Draft.update(events, book = Grammar.Book.update(events.book, everyone = byName)))?
     so = pooledIn(checked(circledIn(draft))?)?
     happenings = everything(so.book.kinds, so.book.events, [])
@@ -123,7 +124,8 @@ verify readAs
 fn meets(source: String) -> Result<Draft, String>
     ? "Who can come, and whether they can meet. Kinds and events only."
     all = Text.lines(source)?
-    Result.Ok(together(declare(all, "happen", declare(all, "kind", nothing())?)?, others(all)))
+    happened = declare(all, "happen", declare(all, "kind", nothing())?)?
+    Result.Ok(together(happened, others(all, happened.book.thing)))
 
 verify meets
     meets("kind A") => Result.Ok(withKind(nothing(), Grammar.Kind(name = "A", values = [], least = Option.None)))
@@ -153,26 +155,27 @@ fn together(draft: Draft, mind: Bool) -> Draft
 verify together
     together(nothing(), true) => nothing()
 
-fn others(all: List<Text.Line>) -> Bool
-    ? "Does anybody ask about the others, like: number of other:U?"
+fn others(all: List<Text.Line>, thing: String) -> Bool
+    ? "Does anybody ask about the others of those who are made with 'new', like: number of other:U? Those on a list are always known."
     match all
         [] -> false
-        [first, ..rest] -> Bool.or(othersIn(Result.withDefault(Text.words(first.text), [])), others(rest))
+        [first, ..rest] -> Bool.or(othersIn(Result.withDefault(Text.words(first.text), []), thing), others(rest, thing))
 
 verify others
-    others([]) => false
+    others([], "U") => false
 
-fn othersIn(words: List<String>) -> Bool
+fn othersIn(words: List<String>, thing: String) -> Bool
     ? "In one line."
     match words
         [] -> false
-        ["number", "of", _, ":", .._] -> true
+        ["number", "of", _, ":", name, ..rest] -> Bool.or(name == thing, othersIn(rest, thing))
         ["each", _, ":", _, ":", .._] -> true
-        [_, ..rest] -> othersIn(rest)
+        [_, ..rest] -> othersIn(rest, thing)
 
 verify othersIn
-    othersIn(["U", ":", "number", "of", "other", ":", "U"]) => true
-    othersIn(["number", "of", "U", "with"]) => false
+    othersIn(["U", ":", "number", "of", "other", ":", "U"], "U") => true
+    othersIn(["U", ":", "number", "of", "other", ":", "U"], "M") => false
+    othersIn(["number", "of", "U", "with"], "U") => false
 
 fn anyTwo(events: List<Grammar.Event>, thing: String) -> Bool
     ? "Is one of them about two things?"
