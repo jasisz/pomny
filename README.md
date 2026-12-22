@@ -343,7 +343,7 @@ So permissions, reservations, simple games and workflows fit. "The five newest l
 
 ## Running it
 
-You need [Aver](https://github.com/jasisz/aver) 0.39 or later. Run these from the main folder:
+You need [Aver](https://github.com/jasisz/aver) 0.40 or later. Run these from the main folder:
 
 ```text
 ./pomny demo robot
@@ -390,6 +390,7 @@ Pomny is an alpha, and the language may still change. It is written in [Aver](ht
 
 - The core covers yes/no words, last values, `if`, `surely` and `maybe`, and any number of people who live `apart` and meet as often as they like. For every program in it, and whatever happens, forgetting changes nothing: the answers and the allowed events are the same as with the full history.
 - Finding the situations is not proved, but a small check accepts or rejects the result, and the check is. A program whose questions have nothing to do with each other is split into parts first, and they can run side by side, each with its own table. The check covers that too: the parts together say exactly what the whole program would.
+- These pieces now meet in one theorem. If a table passes the check, then after any sequence of the program's events it gives the same answers, and allows the same events, as reading the whole history again. All 1559 laws behind it are checked by Aver's proof kernel. Lean, the second checker, does not cover all of them yet. You can run the proof yourself, it takes about ten minutes: `aver proof aver/parts.av --module-root aver --backend aver`.
 - Sums read from memory are the same as those read from the full history. This part is not connected to the rest yet.
 
 The rest is only tested: reading `.pomny` files, turning the checked tables into the answers you see, `still possible`, numbers and texts in a whole program, things made with `new`, questions that end with `until`, and programs too big for a list of situations.
