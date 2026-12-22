@@ -563,8 +563,8 @@ verify looks law sameAnswer
     given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.Surely(Lives.Word.Is(1, 1))]
     given store: List<Int> = [[], [4, 5]]
     when looks(places, word)
-    induction word
-    using [looks.ourPlace, looks.nothingThere]
+    when Lives.foundedWord(word)
+    using [looks.sameReads, Lives.foundedWord.flatReady, Lives.flat.sameStores]
     Lives.flat(word, mask(places, store, 0)) => Lives.flat(word, store)
 
 verify looks law sameInEvery
@@ -572,6 +572,7 @@ verify looks law sameInEvery
     given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.Surely(Lives.Word.Is(1, 1))]
     given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
     when looks(places, word)
+    when Lives.foundedWord(word)
     induction pasts
     using [looks.sameAnswer]
     Lives.every(word, masks(places, pasts)) => Lives.every(word, pasts)
@@ -602,7 +603,7 @@ verify settled law looksAtOurs
     given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
     when looks(places, word)
     induction word
-    using []
+    using [settled.asLives, looks.settleKeeps]
     looks(places, settled(word, pasts)) => true
 
 verify settled law masked
@@ -610,8 +611,9 @@ verify settled law masked
     given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.Surely(Lives.Word.Is(1, 1))]
     given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
     when looks(places, word)
+    when Lives.foundedWord(word)
     induction word
-    using [settled.looksAtOurs, looks.sameInEvery]
+    using [settled.asLives, settled.maskedDirect]
     Lives.settle(word, masks(places, pasts)) => settled(word, pasts)
 
 verify looks law sameForSure
@@ -619,7 +621,8 @@ verify looks law sameForSure
     given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.Surely(Lives.Word.Is(1, 1))]
     given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
     when looks(places, word)
-    using [settled.masked, settled.plain, settled.looksAtOurs, looks.sameInEvery]
+    when Lives.foundedWord(word)
+    using [Lives.settle.founded, settled.masked, settled.plain, settled.looksAtOurs, looks.sameInEvery]
     Lives.surely(word, masks(places, pasts)) => Lives.surely(word, pasts)
 
 fn owned(places: List<Int>, word: Lives.Word) -> Lives.Word
@@ -736,11 +739,76 @@ fn pieceMade(places: List<Int>, program: Lives.Program) -> Lives.Program
     ? "The same part, for big programs. A phone has little room for going deep."
     Lives.Program(people = program.people, places = program.places, acts = actsMade(places, program.acts, []), asked = askedMade(places, program.asked, []), actIndex = Vector.fromList([]), fixLines = Vector.fromList([]), questionFixRoots = Vector.fromList([]), questionCodes = Vector.fromList([]), actCodes = Vector.fromList([]))
 
+verify piece law prepared
+    given places: List<Int> = [[], [0], [0, 1]]
+    given program: Lives.Program = [sample()]
+    using []
+    Lives.prepared(piece(places, program)) holds
+
 verify pieceMade law theSame
     given places: List<Int> = [[], [1], [0, 1]]
     given program: Lives.Program = [sample()]
     using [actsMade.onTop, askedMade.onTop]
     pieceMade(places, program) => piece(places, program)
+
+verify owned law founded
+    given places: List<Int> = [[], [0]]
+    given word: Lives.Word = [Lives.always(), Lives.Word.Is(0, 1)]
+    when Lives.foundedWord(word)
+    using [Lives.foundedWord.negativeFact]
+    Lives.foundedWord(owned(places, word)) holds
+
+verify needsOf law founded
+    given places: List<Int> = [[], [0]]
+    given word: Lives.Word = [Lives.always(), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Is(1, 1))]
+    when Lives.foundedWord(word)
+    induction word
+    using [owned.founded]
+    Lives.foundedWord(needsOf(places, word)) holds
+
+verify actOf law founded
+    given places: List<Int> = [[], [0]]
+    given act: Lives.Act = [Lives.act(sample().acts, 0)]
+    when Lives.foundedWord(act.needs)
+    using [needsOf.founded]
+    Lives.foundedWord(actOf(places, act).needs) holds
+
+verify actsOf law founded
+    given places: List<Int> = [[], [0]]
+    given acts: List<Lives.Act> = [[], sample().acts]
+    when Lives.foundedActs(acts)
+    induction acts
+    using [actOf.founded]
+    Lives.foundedActs(actsOf(places, acts)) holds
+
+verify askedBy law founded
+    given places: List<Int> = [[], [0]]
+    given question: Lives.Question = [Lives.Question(who = Lives.Who.Together, word = Lives.always())]
+    when Lives.foundedWord(question.word)
+    using [Lives.foundedWord.negativeFact]
+    Lives.foundedWord(askedBy(places, question).word) holds
+
+verify askedOf law founded
+    given places: List<Int> = [[], [0]]
+    given asked: List<Lives.Question> = [[], sample().asked]
+    when Lives.foundedQuestions(asked)
+    induction asked
+    using [askedBy.founded]
+    Lives.foundedQuestions(askedOf(places, asked)) holds
+
+verify piece law founded
+    given places: List<Int> = [[], [0], [0, 1]]
+    given program: Lives.Program = [sample()]
+    when Lives.founded(program)
+    using [actsOf.founded, askedOf.founded]
+    Lives.founded(piece(places, program)) holds
+
+verify pieceMade law founded
+    given places: List<Int> = [[], [0], [0, 1]]
+    given program: Lives.Program = [sample()]
+    when Lives.founded(program)
+    using [pieceMade.theSame, piece.founded]
+    Lives.founded(pieceMade(places, program)) holds
 
 fn sample() -> Lives.Program
     ? "Two people, two places that have nothing to do with each other, and a meeting."
@@ -843,18 +911,18 @@ verify owned law theirs
 verify owned law alwaysMet
     given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
     induction pasts
-    using [looks.nothingThere]
+    using [Lives.every.alwaysTrue]
     Lives.every(Lives.always(), pasts) => true
 
 verify owned law neverRefused
     given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
     induction pasts
-    using []
+    using [Lives.every.knownTrue]
     Lives.every(Lives.Word.Known(true), pasts) => true
 
 verify owned law neverMissed
     given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
-    using [looks.nothingThere, owned.neverRefused]
+    using [Lives.surely.alwaysMaybe]
     Lives.surely(Lives.Word.Maybe(Lives.always()), pasts) => true
 
 verify owned law forSureOurs
@@ -862,6 +930,7 @@ verify owned law forSureOurs
     given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.Surely(Lives.Word.Is(1, 1))]
     given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
     when looks(places, word)
+    when Lives.foundedWord(word)
     using [owned.mine, looks.sameForSure]
     Lives.surely(owned(places, word), masks(places, pasts)) => Lives.surely(word, pasts)
 
@@ -883,6 +952,7 @@ verify forSure law always
     given places: List<Int> = [[], [1], [0, 1]]
     given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.Surely(Lives.Word.Is(1, 1))]
     given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
+    when Lives.foundedWord(word)
     using [owned.forSureOurs, owned.forSureOthers]
     forSure(places, word, pasts) holds
 
@@ -890,6 +960,7 @@ verify owned law forSure
     given places: List<Int> = [[], [1], [0, 1]]
     given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.Surely(Lives.Word.Is(1, 1))]
     given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
+    when Lives.foundedWord(word)
     because forSure(places, word, pasts)
     using [forSure.always]
     Lives.surely(owned(places, word), masks(places, pasts)) => Bool.or(Bool.not(looks(places, word)), Lives.surely(word, pasts))
@@ -899,8 +970,10 @@ verify looks law sameMaybe
     given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.Surely(Lives.Word.Is(1, 1))]
     given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
     when looks(places, word)
-    because Lives.surely(Lives.Word.Maybe(word), masks(places, pasts)) == Lives.surely(Lives.Word.Maybe(word), pasts)
-    using [looks.sameForSure]
+    when Lives.foundedWord(word)
+    because looks(places, Lives.Word.Maybe(word))
+    because Lives.foundedWord(Lives.Word.Maybe(word))
+    using [Lives.foundedWord.maybeFounded, looks.sameForSure]
     Lives.surely(Lives.Word.Maybe(word), masks(places, pasts)) => Lives.surely(Lives.Word.Maybe(word), pasts)
 
 verify owned law perhapsOurs
@@ -908,6 +981,7 @@ verify owned law perhapsOurs
     given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.Surely(Lives.Word.Is(1, 1))]
     given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
     when looks(places, word)
+    when Lives.foundedWord(word)
     using [owned.mine, looks.sameMaybe]
     Lives.surely(Lives.Word.Maybe(owned(places, word)), masks(places, pasts)) => Lives.surely(Lives.Word.Maybe(word), pasts)
 
@@ -929,6 +1003,7 @@ verify perhaps law always
     given places: List<Int> = [[], [1], [0, 1]]
     given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.Surely(Lives.Word.Is(1, 1))]
     given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
+    when Lives.foundedWord(word)
     using [owned.perhapsOurs, owned.perhapsOthers]
     perhaps(places, word, pasts) holds
 
@@ -936,10 +1011,10 @@ verify owned law perhaps
     given places: List<Int> = [[], [1], [0, 1]]
     given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.Surely(Lives.Word.Is(1, 1))]
     given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
+    when Lives.foundedWord(word)
     because perhaps(places, word, pasts)
     using [perhaps.always]
     Lives.surely(Lives.Word.Maybe(owned(places, word)), masks(places, pasts)) => Bool.or(Bool.not(looks(places, word)), Lives.surely(Lives.Word.Maybe(word), pasts))
-
 
 fn shared(groups: List<List<Int>>, word: Lives.Word) -> Bool
     ? "Does it belong to one of the parts?"
@@ -1013,23 +1088,28 @@ verify settledAnd law apart
     given one: Lives.Word = [Lives.Word.Is(0, 1)]
     given two: Lives.Word = [Lives.Word.Is(1, 1)]
     given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
+    when Lives.foundedWord(one)
+    when Lives.foundedWord(two)
     induction pasts
-    using []
+    using [Lives.flat.andAnswer]
     Lives.every(Lives.Word.And(one, two), pasts) => Bool.and(Lives.every(one, pasts), Lives.every(two, pasts))
 
 verify settledAnd law forSure
     given one: Lives.Word = [Lives.Word.Is(0, 1)]
     given two: Lives.Word = [Lives.Word.Is(1, 1)]
     given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
-    using [settledAnd.apart]
+    when Lives.foundedWord(one)
+    when Lives.foundedWord(two)
+    using [settledAnd.apart, Lives.settle.founded]
     Lives.surely(Lives.Word.And(one, two), pasts) => Bool.and(Lives.surely(one, pasts), Lives.surely(two, pasts))
 
 verify needed law ofPart
     given places: List<Int> = [[], [1], [0, 1]]
     given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Is(1, 1))]
     given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
+    when Lives.foundedWord(word)
     induction word
-    using [settledAnd.forSure, owned.forSure]
+    using [Lives.foundedWord.andParts, needsOf.founded, settledAnd.forSure, owned.forSure]
     Lives.surely(needsOf(places, word), masks(places, pasts)) => needed(places, word, pasts)
 
 fn neededAll(groups: List<List<Int>>, word: Lives.Word, pasts: List<List<Int>>) -> Bool
@@ -1127,16 +1207,113 @@ verify wholeAll law sideBySide
     given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Is(1, 1))]
     given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
     induction word
-    using [neededAll.ofAnd, neededAll.ofIs, neededAll.ofNot, neededAll.ofOr, neededAll.ofSurely, neededAll.ofMaybe, neededAll.ofKnown]
+    using [neededAll.ofAnd, neededAll.ofIs, neededAll.ofNot, neededAll.ofOr, neededAll.ofSurely, neededAll.ofMaybe, neededAll.ofKnown, neededAll.ofFix, neededAll.ofLine]
     neededAll(groups, word, pasts) => wholeAll(groups, word, pasts)
+
+verify said law whole
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given word: Lives.Word = [Lives.Word.Is(0, 1)]
+    given answer: Bool = [true, false]
+    when shared(groups, word)
+    using [said.once]
+    said(groups, word, answer) => answer
+
+verify covered law andParts
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given one: Lives.Word = [Lives.Word.Is(0, 1)]
+    given two: Lives.Word = [Lives.Word.Is(1, 1)]
+    using []
+    covered(groups, Lives.Word.And(one, two)) => Bool.and(covered(groups, one), covered(groups, two))
+
+verify wholeAll law ofAnd
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given one: Lives.Word = [Lives.Word.Is(0, 1)]
+    given two: Lives.Word = [Lives.Word.Is(1, 1)]
+    given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
+    when Lives.foundedWord(one)
+    when Lives.foundedWord(two)
+    when wholeAll(groups, one, pasts) == Lives.surely(one, pasts)
+    when wholeAll(groups, two, pasts) == Lives.surely(two, pasts)
+    because Lives.surely(Lives.Word.And(one, two), pasts) == Bool.and(Lives.surely(one, pasts), Lives.surely(two, pasts))
+    using [settledAnd.forSure]
+    wholeAll(groups, Lives.Word.And(one, two), pasts) => Lives.surely(Lives.Word.And(one, two), pasts)
+
+verify wholeAll law ofIs
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given place: Int = [0, 1]
+    given value: Int = [0, 1]
+    given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
+    when covered(groups, Lives.Word.Is(place, value))
+    using [said.whole]
+    wholeAll(groups, Lives.Word.Is(place, value), pasts) => Lives.surely(Lives.Word.Is(place, value), pasts)
+
+verify wholeAll law ofNot
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given inner: Lives.Word = [Lives.Word.Is(0, 1)]
+    given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
+    when covered(groups, Lives.Word.Not(inner))
+    using [said.whole]
+    wholeAll(groups, Lives.Word.Not(inner), pasts) => Lives.surely(Lives.Word.Not(inner), pasts)
+
+verify wholeAll law ofOr
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given one: Lives.Word = [Lives.Word.Is(0, 1)]
+    given two: Lives.Word = [Lives.Word.Is(0, 1)]
+    given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
+    when covered(groups, Lives.Word.Or(one, two))
+    using [said.whole]
+    wholeAll(groups, Lives.Word.Or(one, two), pasts) => Lives.surely(Lives.Word.Or(one, two), pasts)
+
+verify wholeAll law ofSurely
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given inner: Lives.Word = [Lives.Word.Is(0, 1)]
+    given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
+    when covered(groups, Lives.Word.Surely(inner))
+    using [said.whole]
+    wholeAll(groups, Lives.Word.Surely(inner), pasts) => Lives.surely(Lives.Word.Surely(inner), pasts)
+
+verify wholeAll law ofMaybe
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given inner: Lives.Word = [Lives.Word.Is(0, 1)]
+    given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
+    when covered(groups, Lives.Word.Maybe(inner))
+    using [said.whole]
+    wholeAll(groups, Lives.Word.Maybe(inner), pasts) => Lives.surely(Lives.Word.Maybe(inner), pasts)
+
+verify wholeAll law ofKnown
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given answer: Bool = [false, true]
+    given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
+    when covered(groups, Lives.Word.Known(answer))
+    using [said.whole]
+    wholeAll(groups, Lives.Word.Known(answer), pasts) => Lives.surely(Lives.Word.Known(answer), pasts)
+
+verify wholeAll law ofFix
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given root: Int = [0, 1]
+    given lines: Vector<Lives.Word> = [Vector.fromList([Lives.Word.Is(0, 1)])]
+    given asks: Bool = [false, true]
+    given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
+    when covered(groups, Lives.Word.Fix(root, lines, asks))
+    using [said.whole]
+    wholeAll(groups, Lives.Word.Fix(root, lines, asks), pasts) => Lives.surely(Lives.Word.Fix(root, lines, asks), pasts)
+
+verify wholeAll law ofLine
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given one: Int = [0, 1]
+    given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
+    when covered(groups, Lives.Word.Line(one))
+    using [said.whole]
+    wholeAll(groups, Lives.Word.Line(one), pasts) => Lives.surely(Lives.Word.Line(one), pasts)
 
 verify wholeAll law isWhole
     given groups: List<List<Int>> = [[], [[1], [0]]]
     given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Is(1, 1))]
     given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
     when covered(groups, word)
+    when Lives.foundedWord(word)
     induction word
-    using [said.once, settledAnd.forSure, settledAnd.apart]
+    using [wholeAll.ofIs, wholeAll.ofNot, wholeAll.ofOr, wholeAll.ofSurely, wholeAll.ofMaybe, wholeAll.ofKnown, wholeAll.ofFix, wholeAll.ofLine, covered.andParts, wholeAll.ofAnd, Lives.foundedWord.andParts]
     wholeAll(groups, word, pasts) => Lives.surely(word, pasts)
 
 verify neededAll law theWhole
@@ -1144,6 +1321,7 @@ verify neededAll law theWhole
     given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Is(1, 1))]
     given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
     when covered(groups, word)
+    when Lives.foundedWord(word)
     using [wholeAll.sideBySide, wholeAll.isWhole]
     neededAll(groups, word, pasts) => Lives.surely(word, pasts)
 
@@ -1194,6 +1372,7 @@ verify piece law forSure
     given program: Lives.Program = [sample()]
     given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
     given who: Lives.Who = [Lives.Who.Person(1), Lives.Who.Together]
+    when Lives.foundedWord(word)
     using [piece.samePasts, owned.forSure]
     Lives.surely(owned(places, word), Lives.possible(piece(places, program), past, who)) => Bool.or(Bool.not(looks(places, word)), Lives.surely(word, Lives.possible(program, past, who)))
 
@@ -1203,6 +1382,7 @@ verify piece law perhaps
     given program: Lives.Program = [sample()]
     given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
     given who: Lives.Who = [Lives.Who.Person(1), Lives.Who.Together]
+    when Lives.foundedWord(word)
     using [piece.samePasts, owned.perhaps]
     Lives.surely(Lives.Word.Maybe(owned(places, word)), Lives.possible(piece(places, program), past, who)) => Bool.or(Bool.not(looks(places, word)), Lives.surely(Lives.Word.Maybe(word), Lives.possible(program, past, who)))
 
@@ -1213,6 +1393,7 @@ verify piece law sureOfOurs
     given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
     given who: Lives.Who = [Lives.Who.Person(1), Lives.Who.Together]
     when looks(places, word)
+    when Lives.foundedWord(word)
     using [piece.samePasts, looks.sameForSure]
     Lives.surely(word, Lives.possible(piece(places, program), past, who)) => Lives.surely(word, Lives.possible(program, past, who))
 
@@ -1223,6 +1404,7 @@ verify piece law maybeOurs
     given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
     given who: Lives.Who = [Lives.Who.Person(1), Lives.Who.Together]
     when looks(places, word)
+    when Lives.foundedWord(word)
     using [piece.samePasts, looks.sameMaybe]
     Lives.surely(Lives.Word.Maybe(word), Lives.possible(piece(places, program), past, who)) => Lives.surely(Lives.Word.Maybe(word), Lives.possible(program, past, who))
 
@@ -1232,6 +1414,7 @@ verify piece law allows
     given program: Lives.Program = [sample()]
     given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
     given who: Lives.Who = [Lives.Who.Person(1), Lives.Who.Together]
+    when Lives.foundedWord(word)
     using [piece.samePasts, needed.ofPart]
     Lives.surely(needsOf(places, word), Lives.possible(piece(places, program), past, who)) => needed(places, word, Lives.possible(program, past, who))
 
@@ -1268,12 +1451,14 @@ verify askedBy law theirs
 verify heard law writtenOut
     given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
     induction pasts
-    using [looks.nothingThere]
+    because Lives.every(Lives.always(), pasts)
+    using [Lives.every.alwaysTrue]
     Lives.every(Lives.Word.Not(Lives.Word.Is(-1, 1)), pasts) => true
 
 verify heard law writtenOutToo
     given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
-    using [looks.nothingThere, owned.neverRefused]
+    because Lives.every(Lives.Word.Not(Lives.Word.Not(Lives.Word.Is(-1, 1))), pasts) == (pasts == [])
+    using [Lives.every.knownAnswer, Lives.every.alwaysNegated, Lives.every.expandedAlwaysNegated]
     Lives.every(Lives.Word.Known(Bool.not(Lives.every(Lives.Word.Not(Lives.Word.Not(Lives.Word.Is(-1, 1))), pasts))), pasts) => true
 
 verify heard law ofYes
@@ -1383,6 +1568,7 @@ verify toldOne law always
     given first: Lives.Question = [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]
     given program: Lives.Program = [sample()]
     given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    when Lives.foundedWord(first.word)
     using [piece.sureOfOurs, piece.maybeOurs]
     toldOne(places, first, piece(places, program), program, past) holds
 
@@ -1399,6 +1585,40 @@ fn toldMore(places: List<Int>, first: Lives.Question, rest: List<Lives.Question>
         false -> true
         true -> told(places, List.prepend(first, rest), part, program, past)
 
+verify heard law ofOne
+    given places: List<Int> = [[], [1], [0, 1]]
+    given first: Lives.Question = [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]
+    given rest: List<Lives.Question> = [[], sample().asked]
+    given part: Lives.Program = [piece([1], sample())]
+    given past: List<Int> = [[], [2, 1, 0]]
+    when looks(places, first.word)
+    using []
+    heard(places, List.prepend(first, rest), part, past) => List.prepend(Lives.surely(first.word, Lives.possible(part, past, first.who)), List.prepend(Lives.surely(Lives.Word.Maybe(first.word), Lives.possible(part, past, first.who)), heard(places, rest, part, past)))
+
+verify answeredPart law ofOne
+    given places: List<Int> = [[], [1], [0, 1]]
+    given first: Lives.Question = [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]
+    given rest: List<Lives.Question> = [[], sample().asked]
+    given program: Lives.Program = [sample()]
+    given past: List<Int> = [[], [2, 1, 0]]
+    when looks(places, first.word)
+    using []
+    answeredPart(places, List.prepend(first, rest), program, past) => List.prepend(Lives.surely(first.word, Lives.possible(program, past, first.who)), List.prepend(Lives.surely(Lives.Word.Maybe(first.word), Lives.possible(program, past, first.who)), answeredPart(places, rest, program, past)))
+
+verify told law oneMore
+    given places: List<Int> = [[], [1], [0, 1]]
+    given first: Lives.Question = [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]
+    given rest: List<Lives.Question> = [[], sample().asked]
+    given part: Lives.Program = [piece([1], sample())]
+    given program: Lives.Program = [sample()]
+    given past: List<Int> = [[], [2, 1, 0]]
+    when looks(places, first.word)
+    when Lives.surely(first.word, Lives.possible(part, past, first.who)) == Lives.surely(first.word, Lives.possible(program, past, first.who))
+    when Lives.surely(Lives.Word.Maybe(first.word), Lives.possible(part, past, first.who)) == Lives.surely(Lives.Word.Maybe(first.word), Lives.possible(program, past, first.who))
+    when heard(places, rest, part, past) == answeredPart(places, rest, program, past)
+    using [heard.ofOne, answeredPart.ofOne]
+    heard(places, List.prepend(first, rest), part, past) == answeredPart(places, List.prepend(first, rest), program, past) holds
+
 verify toldMore law always
     given places: List<Int> = [[], [1], [0, 1]]
     given first: Lives.Question = [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]
@@ -1406,7 +1626,7 @@ verify toldMore law always
     given part: Lives.Program = [piece([1], sample())]
     given program: Lives.Program = [sample()]
     given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
-    using []
+    using [told.oneMore]
     toldMore(places, first, rest, part, program, past) holds
 
 fn toldSteps(places: List<Int>, asked: List<Lives.Question>, part: Lives.Program, program: Lives.Program, past: List<Int>) -> Bool
@@ -1420,6 +1640,7 @@ verify toldSteps law always
     given asked: List<Lives.Question> = [[], sample().asked]
     given program: Lives.Program = [sample()]
     given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    when Lives.foundedQuestions(asked)
     induction asked
     using [toldOne.always, toldMore.always]
     toldSteps(places, asked, piece(places, program), program, past) holds
@@ -1445,6 +1666,7 @@ verify answeredPart law ofPiece
     given asked: List<Lives.Question> = [[], sample().asked]
     given program: Lives.Program = [sample()]
     given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    when Lives.foundedQuestions(asked)
     because toldSteps(places, asked, piece(places, program), program, past)
     because toldEnds(places, asked, piece(places, program), program, past)
     using [toldSteps.always, toldEnds.always, heard.theAnswers]
@@ -1493,6 +1715,7 @@ verify letOne law always
     given first: Lives.Act = [Lives.act(sample().acts, 0)]
     given program: Lives.Program = [sample()]
     given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    when Lives.foundedWord(first.needs)
     using [piece.allows]
     letOne(places, first, piece(places, program), program, past) holds
 
@@ -1507,6 +1730,7 @@ verify letSteps law always
     given acts: List<Lives.Act> = [[], sample().acts]
     given program: Lives.Program = [sample()]
     given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    when Lives.foundedActs(acts)
     induction acts
     using [letOne.always]
     letSteps(places, acts, piece(places, program), program, past) holds
@@ -1532,6 +1756,7 @@ verify permittedPart law ofPiece
     given acts: List<Lives.Act> = [[], sample().acts]
     given program: Lives.Program = [sample()]
     given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    when Lives.foundedActs(acts)
     because letSteps(places, acts, piece(places, program), program, past)
     because letEnds(places, acts, piece(places, program), program, past)
     using [letSteps.always, letEnds.always]
@@ -1561,6 +1786,7 @@ verify permittedAll law theWhole
     given program: Lives.Program = [sample()]
     given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
     when allCovered(groups, acts)
+    when Lives.foundedActs(acts)
     induction acts
     using [neededAll.theWhole]
     permittedAll(groups, acts, program, past) => Lives.permitted(acts, program, past)
@@ -1590,8 +1816,9 @@ verify needed law whenTheWholeDoes
     given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Is(1, 1))]
     given pasts: List<List<Int>> = [[], [[4, 5], [1, 1]]]
     when Lives.surely(word, pasts)
+    when Lives.foundedWord(word)
     induction word
-    using [settledAnd.forSure, settledAnd.apart]
+    using [Lives.foundedWord.andParts, settledAnd.forSure]
     needed(places, word, pasts) => true
 
 verify actsOf law sameAllowed
@@ -1612,7 +1839,8 @@ verify letIn law always
     given program: Lives.Program = [sample()]
     given event: Int = [0, 1, 2, 5]
     given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
-    using [piece.allows]
+    when Lives.founded(program)
+    using [Lives.act.founded, piece.allows]
     letIn(places, piece(places, program), program, event, past) holds
 
 fn stays(places: List<Int>, part: Lives.Program, program: Lives.Program, event: Int, past: List<Int>) -> Bool
@@ -1627,7 +1855,8 @@ verify needed law fromWhole
     given event: Int = [0, 1, 2, 5]
     given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
     when Lives.surely(Lives.act(program.acts, event).needs, Lives.possible(program, past, Lives.act(program.acts, event).who))
-    using [needed.whenTheWholeDoes]
+    when Lives.founded(program)
+    using [Lives.act.founded, needed.whenTheWholeDoes]
     needed(places, Lives.act(program.acts, event).needs, Lives.possible(program, past, Lives.act(program.acts, event).who)) => true
 
 fn fromWhole(places: List<Int>, program: Lives.Program, event: Int, past: List<Int>) -> Bool
@@ -1641,6 +1870,7 @@ verify fromWhole law always
     given program: Lives.Program = [sample()]
     given event: Int = [0, 1, 2, 5]
     given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    when Lives.founded(program)
     using [needed.fromWhole]
     fromWhole(places, program, event, past) holds
 
@@ -1677,6 +1907,7 @@ verify stays law always
     given program: Lives.Program = [sample()]
     given event: Int = [0, 1, 2, 5]
     given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    when Lives.founded(program)
     because letIn(places, piece(places, program), program, event, past)
     because fromWhole(places, program, event, past)
     because sameLetIn(places, program.acts, piece(places, program), event, past)
@@ -1753,6 +1984,7 @@ verify staysToo law always
     given program: Lives.Program = [sample()]
     given event: Int = [0, 1, 2, 5]
     given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    when Lives.founded(program)
     because stays(places, piece(places, program), program, event, past)
     because letInBy(piece(places, program), event, past) == Lives.surely(Lives.act(actsOf(places, program.acts), event).needs, Lives.possible(piece(places, program), past, Lives.act(actsOf(places, program.acts), event).who))
     using [stays.always, piece.letsInBy]
@@ -1763,6 +1995,7 @@ verify getsIn law always
     given program: Lives.Program = [sample()]
     given event: Int = [0, 1, 2, 5]
     given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    when Lives.founded(program)
     because staysToo(places, program, event, past)
     using [staysToo.always, letInBy.thenItHappens]
     getsIn(places, program, event, past) holds
@@ -1778,6 +2011,7 @@ verify livesMore law always
     given program: Lives.Program = [sample()]
     given event: Int = [0, 1, 2, 5]
     given older: List<Int> = [[], [1, 0]]
+    when Lives.founded(program)
     because getsIn(places, program, event, Lives.happened(program, older))
     because swapped(piece(places, program), event, Lives.happened(piece(places, program), Lives.happened(program, older)), Lives.happened(program, older))
     using [getsIn.always, swapped.always]
@@ -1793,6 +2027,7 @@ verify livesSteps law always
     given places: List<Int> = [[], [1], [0, 1]]
     given program: Lives.Program = [sample()]
     given attempts: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    when Lives.founded(program)
     induction attempts
     using [livesMore.always]
     livesSteps(places, program, attempts) holds
@@ -1815,6 +2050,7 @@ verify livesOn law always
     given places: List<Int> = [[], [1], [0, 1]]
     given program: Lives.Program = [sample()]
     given attempts: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    when Lives.founded(program)
     because livesSteps(places, program, attempts)
     because livesEnds(places, program, attempts)
     using [livesSteps.always, livesEnds.always]
@@ -1946,13 +2182,38 @@ fn noticed(program: Lives.Program, past: List<Int>) -> List<Bool>
 verify noticed
     List.len(noticed(sample(), [])) => 7
 
+verify noticed law opened
+    given program: Lives.Program = [sample()]
+    given past: List<Int> = [[], [2, 1, 0]]
+    using []
+    noticed(program, past) => List.concat(Lives.answered(program.asked, program, past), Lives.permitted(program.acts, program, past))
+
+verify piece law itsAsked
+    given places: List<Int> = [[], [1]]
+    given program: Lives.Program = [sample()]
+    using []
+    piece(places, program).asked => askedOf(places, program.asked)
+
+verify piece law itsActs
+    given places: List<Int> = [[], [1]]
+    given program: Lives.Program = [sample()]
+    using []
+    piece(places, program).acts => actsOf(places, program.acts)
+
+verify noticed law asTold
+    given program: Lives.Program = [sample()]
+    given attempts: List<Int> = [[], [2, 1, 0]]
+    using []
+    noticed(program, Lives.happened(program, attempts)) => Lives.tells(program, attempts)
+
 verify noticed law ofPiece
     given places: List<Int> = [[], [1], [0, 1]]
     given program: Lives.Program = [sample()]
     given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
-    because Lives.answered(askedOf(places, program.asked), piece(places, program), past) == answeredPart(places, program.asked, program, past)
-    because Lives.permitted(actsOf(places, program.acts), piece(places, program), past) == permittedPart(places, program.acts, program, past)
-    using [answeredPart.ofPiece, permittedPart.ofPiece]
+    when Lives.founded(program)
+    because Lives.foundedQuestions(program.asked)
+    because Lives.foundedActs(program.acts)
+    using [noticed.opened, piece.itsAsked, piece.itsActs, answeredPart.ofPiece, permittedPart.ofPiece]
     noticed(piece(places, program), past) => List.concat(answeredPart(places, program.asked, program, past), permittedPart(places, program.acts, program, past))
 
 fn rightMark(program: Lives.Program, event: Int, past: List<Int>) -> Bool
@@ -2056,6 +2317,7 @@ verify agreed law spelledOut
     given groups: List<List<Int>> = [[], [[1], [0]]]
     given program: Lives.Program = [sample()]
     given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
+    when Lives.founded(program)
     induction groups
     using [noticed.ofPiece, answeredAll.onePartMore, yes.noParts]
     agreed(groups, program, past) => List.concat(answeredAll(groups, program.asked, program, past), permittedAll(groups, program.acts, program, past))
@@ -2073,5 +2335,227 @@ verify agreed law theWhole
     given program: Lives.Program = [sample()]
     given past: List<Int> = [[], [2, 1, 0], [0, 2, 1]]
     when fits(groups, program)
+    when Lives.founded(program)
     using [agreed.spelledOut, answeredAll.theWhole, permittedAll.theWhole]
     agreed(groups, program, past) => noticed(program, past)
+
+verify neededAll law ofFix
+    given groups: List<List<Int>> = [[], [[0], [1]]]
+    given root: Int = [0]
+    given lines: Vector<Lives.Word> = [Vector.fromList([Lives.Word.Line(0)])]
+    given asks: Bool = [false, true]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    induction groups
+    using []
+    neededAll(groups, Lives.Word.Fix(root, lines, asks), pasts) => said(groups, Lives.Word.Fix(root, lines, asks), Lives.surely(Lives.Word.Fix(root, lines, asks), pasts))
+
+verify neededAll law ofLine
+    given groups: List<List<Int>> = [[], [[0], [1]]]
+    given root: Int = [0]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    induction groups
+    using []
+    neededAll(groups, Lives.Word.Line(root), pasts) => said(groups, Lives.Word.Line(root), Lives.surely(Lives.Word.Line(root), pasts))
+
+verify settled law asLives
+    given word: Lives.Word = [Lives.Word.Known(true)]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    using [settled.plain]
+    settled(word, pasts) => Lives.settle(word, pasts)
+
+verify looksAll law headLooks
+    given places: List<Int> = [[], [0]]
+    given first: Lives.Word = [Lives.Word.Known(true)]
+    given rest: List<Lives.Word> = [[], [Lives.Word.Known(false)]]
+    when looksAll(places, List.prepend(first, rest))
+    using []
+    looks(places, first) holds
+
+verify looksAll law tailLooks
+    given places: List<Int> = [[], [0]]
+    given first: Lives.Word = [Lives.Word.Known(true)]
+    given rest: List<Lives.Word> = [[], [Lives.Word.Known(false)]]
+    when looksAll(places, List.prepend(first, rest))
+    using []
+    looksAll(places, rest) holds
+
+verify looksAll law asAnd
+    given places: List<Int> = [[], [0]]
+    given first: Lives.Word = [Lives.Word.Known(true)]
+    given rest: List<Lives.Word> = [[], [Lives.Word.Known(false)]]
+    using []
+    looksAll(places, List.prepend(first, rest)) => Bool.and(looks(places, first), looksAll(places, rest))
+
+verify looks law throughNot
+    given places: List<Int> = [[], [0]]
+    given word: Lives.Word = [Lives.Word.Known(true)]
+    when looks(places, word)
+    using []
+    looks(places, Lives.Word.Not(word)) holds
+
+verify looks law fixLines
+    given places: List<Int> = [[], [0]]
+    given root: Int = [0]
+    given lines: Vector<Lives.Word> = [Vector.fromList([])]
+    given asks: Bool = [false, true]
+    when looks(places, Lives.Word.Fix(root, lines, asks))
+    using []
+    looksAll(places, List.fromVector(lines)) holds
+
+verify looks law settleKeeps
+    given places: List<Int> = [[], [0], [1]]
+    given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.Fix(0, Vector.fromList([Lives.Word.Is(0, 1)]), true)]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    when looks(places, word)
+    induction word
+    using [Lives.settleAll.asList, looksAll.asAnd]
+    looks(places, Lives.settle(word, pasts)) holds
+
+verify looks law notSettled
+    given places: List<Int> = [[], [0]]
+    given word: Lives.Word = [Lives.Word.Is(0, 1)]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    when looks(places, word)
+    using [looks.settleKeeps]
+    looks(places, Lives.Word.Not(Lives.settle(word, pasts))) holds
+
+verify looks law ends
+    given places: List<Int> = [[], [0]]
+    given word: Lives.Word = [Lives.Word.Is(0, 1)]
+    using [Lives.wordMass.positive, Lives.wordsMass.nonnegative]
+    shrinks
+        Lives.wordMass(word)
+        0
+        0
+
+verify looksAll law ends
+    given places: List<Int> = [[], [0]]
+    given lines: List<Lives.Word> = [[], [Lives.Word.Is(0, 1)]]
+    using [Lives.wordMass.positive, Lives.wordsMass.nonnegative]
+    shrinks
+        Lives.wordsMass(lines) + 1
+        List.len(lines)
+        0
+
+verify settled law maskedNot
+    given places: List<Int> = [[], [0]]
+    given word: Lives.Word = [Lives.Word.Is(0, 1)]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    when Lives.settle(word, masks(places, pasts)) == Lives.settle(word, pasts)
+    using []
+    Lives.settle(Lives.Word.Not(word), masks(places, pasts)) => Lives.settle(Lives.Word.Not(word), pasts)
+
+verify settled law maskedAnd
+    given places: List<Int> = [[], [0]]
+    given one: Lives.Word = [Lives.Word.Is(0, 1)]
+    given two: Lives.Word = [Lives.Word.Is(1, 1)]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    when Lives.settle(one, masks(places, pasts)) == Lives.settle(one, pasts)
+    when Lives.settle(two, masks(places, pasts)) == Lives.settle(two, pasts)
+    using []
+    Lives.settle(Lives.Word.And(one, two), masks(places, pasts)) => Lives.settle(Lives.Word.And(one, two), pasts)
+
+verify settled law maskedOr
+    given places: List<Int> = [[], [0]]
+    given one: Lives.Word = [Lives.Word.Is(0, 1)]
+    given two: Lives.Word = [Lives.Word.Is(1, 1)]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    when Lives.settle(one, masks(places, pasts)) == Lives.settle(one, pasts)
+    when Lives.settle(two, masks(places, pasts)) == Lives.settle(two, pasts)
+    using []
+    Lives.settle(Lives.Word.Or(one, two), masks(places, pasts)) => Lives.settle(Lives.Word.Or(one, two), pasts)
+
+verify settled law maskedFix
+    given places: List<Int> = [[], [0]]
+    given root: Int = [0]
+    given lines: Vector<Lives.Word> = [Vector.fromList([Lives.Word.Is(0, 1)])]
+    given asks: Bool = [false, true]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    when Lives.settledList(List.fromVector(lines), masks(places, pasts)) == Lives.settledList(List.fromVector(lines), pasts)
+    using [Lives.settle.vectorList]
+    Lives.settle(Lives.Word.Fix(root, lines, asks), masks(places, pasts)) => Lives.settle(Lives.Word.Fix(root, lines, asks), pasts)
+
+verify looks law sameSettle
+    given places: List<Int> = [[], [0], [1]]
+    given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.Fix(0, Vector.fromList([Lives.Word.Is(0, 1)]), true)]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    when looks(places, word)
+    when Lives.foundedWord(word)
+    using [settled.maskedNot, settled.maskedAnd, settled.maskedOr, settled.maskedSurely, settled.maskedMaybe, settled.maskedFix, Lives.foundedWord.fixFields, looksAll.sameSettle, Lives.wordMass.positive, Lives.wordsMass.nonnegative]
+    Lives.settle(word, masks(places, pasts)) => Lives.settle(word, pasts)
+
+verify looksAll law sameSettle
+    given places: List<Int> = [[], [0], [1]]
+    given lines: List<Lives.Word> = [[], [Lives.Word.Is(0, 1)]]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    when looksAll(places, lines)
+    when Lives.foundedWords(lines)
+    using [looks.sameSettle, looksAll.asAnd, Lives.foundedWords.asAnd, Lives.wordMass.positive, Lives.wordsMass.nonnegative]
+    Lives.settledList(lines, masks(places, pasts)) => Lives.settledList(lines, pasts)
+
+verify settled law maskedDirect
+    given places: List<Int> = [[], [0], [1]]
+    given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.Fix(0, Vector.fromList([Lives.Word.Is(0, 1)]), true)]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    when looks(places, word)
+    when Lives.foundedWord(word)
+    using [looks.sameSettle]
+    Lives.settle(word, masks(places, pasts)) => Lives.settle(word, pasts)
+
+verify settled law maskedSurely
+    given places: List<Int> = [[], [0]]
+    given word: Lives.Word = [Lives.Word.Is(0, 1)]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    when looks(places, word)
+    when Lives.settle(word, masks(places, pasts)) == Lives.settle(word, pasts)
+    when Lives.foundedWord(word)
+    because looks(places, Lives.settle(word, pasts))
+    because Lives.every(Lives.settle(word, pasts), masks(places, pasts)) == Lives.every(Lives.settle(word, pasts), pasts)
+    using [Lives.settle.founded, looks.settleKeeps, looks.sameInEvery]
+    Lives.settle(Lives.Word.Surely(word), masks(places, pasts)) => Lives.settle(Lives.Word.Surely(word), pasts)
+
+verify settled law maskedMaybe
+    given places: List<Int> = [[], [0]]
+    given word: Lives.Word = [Lives.Word.Is(0, 1)]
+    given pasts: List<List<Int>> = [[], [[0], [1]]]
+    when looks(places, word)
+    when Lives.settle(word, masks(places, pasts)) == Lives.settle(word, pasts)
+    when Lives.foundedWord(word)
+    because looks(places, Lives.Word.Not(Lives.settle(word, pasts)))
+    because Lives.every(Lives.Word.Not(Lives.settle(word, pasts)), masks(places, pasts)) == Lives.every(Lives.Word.Not(Lives.settle(word, pasts)), pasts)
+    using [Lives.settle.founded, looks.notSettled, looks.sameInEvery]
+    Lives.settle(Lives.Word.Maybe(word), masks(places, pasts)) => Lives.settle(Lives.Word.Maybe(word), pasts)
+
+verify looksAll law indexedWord
+    given places: List<Int> = [[], [0]]
+    given words: List<Lives.Word> = [[], [Lives.Word.Is(0, 1), Lives.Word.Line(0)]]
+    given index: Int = [-1, 0, 1, 2]
+    given start: Int = [-1, 0, 1]
+    when looksAll(places, words)
+    induction words
+    using [looksAll.asAnd]
+    looks(places, Lives.wordAtFrom(words, index, start)) holds
+
+verify looksAll law vectorWord
+    given places: List<Int> = [[], [0]]
+    given lines: Vector<Lives.Word> = [Vector.fromList([]), Vector.fromList([Lives.Word.Is(0, 1), Lives.Word.Line(0)])]
+    given index: Int = [-1, 0, 1, 2]
+    when looksAll(places, List.fromVector(lines))
+    using [looksAll.indexedWord, Lives.wordAtFrom.vectorDefault]
+    looks(places, Option.withDefault(Vector.get(lines, index), Lives.Word.Known(false))) holds
+
+verify looks law sameReads
+    given places: List<Int> = [[], [0], [1]]
+    given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.Fix(0, Vector.fromList([Lives.Word.Is(0, 1)]), true)]
+    given store: List<Int> = [[], [0], [1]]
+    when looks(places, word)
+    using [looks.ourPlace, looks.nothingThere, looksAll.sameReads, Lives.wordMass.positive, Lives.wordsMass.nonnegative]
+    Lives.sameReads(word, mask(places, store, 0), store) holds
+
+verify looksAll law sameReads
+    given places: List<Int> = [[], [0], [1]]
+    given lines: List<Lives.Word> = [[], [Lives.Word.Is(0, 1)]]
+    given store: List<Int> = [[], [0], [1]]
+    when looksAll(places, lines)
+    using [looks.sameReads, looksAll.asAnd, Lives.wordMass.positive, Lives.wordsMass.nonnegative]
+    Lives.sameReadsAll(lines, mask(places, store, 0), store) holds
