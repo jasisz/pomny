@@ -1,0 +1,568 @@
+module Force
+    intent =
+        "Can somebody get there whatever the others do? It is worked out from the end: where it is so already, one move before that, and so on."
+        "Nobody writes a strategy. It comes from the list of situations, so that list has to be whole."
+    exposes [forced, reply]
+    depends [Company, Doubt, Kept]
+    effects []
+
+record Node
+    goal: Bool
+    mine: List<Tuple<String, Int>>
+    theirs: List<Tuple<String, Int>>
+
+record Graph
+    ids: Map<String, Int>
+    nodes: List<Node>
+    whole: Bool
+
+record Chart
+    game: Company.Company
+    moves: List<Doubt.Move>
+    aims: List<Doubt.Aim>
+    who: List<String>
+    most: Int
+
+record Queue
+    front: List<Company.Now>
+    back: List<Company.Now>
+
+fn race() -> Company.Company
+    ? "A step or two at a time, in turns, and whoever comes to the fourth place has won. For the examples below."
+    Result.withDefault(Company.open("kind P = a1, b1\nkind S = 1..4\nhappen go P S if turn(P) and (at(S - 1) or at(S - 2) or S <= 2 and not go ever)\nword\n    turn(P) = who is not P and (P is a1 or go ever)\n    who = P of last go\n    place = S of last go\n    at(S) = place is S\n    won(P) = who is P and place is 4\nask any : each P: won(P)", 500), Company.none())
+
+verify race
+    race().page.asked == [] => false
+
+fn lamp() -> Company.Company
+    ? "Anybody can do anything at any time. For the examples below."
+    Result.withDefault(Company.open("happen\n    on if not lit\n    off if lit\n    sing\nword lit = on since last off\nask any : lit", 500), Company.none())
+
+verify lamp
+    lamp().page.asked == [] => false
+
+fn forced(game: Company.Company, now: Company.Now, who: String, words: String, most: Int) -> String
+    ? "Can they get there, whatever the others do?"
+    match Doubt.aimed(String.trim(words), Doubt.questions(game.page.asked, []), [])
+        Result.Err(why) -> why
+        Result.Ok(aims) -> match Bool.and(Doubt.noneOpen(game.page.buttons), game.page.book.comers == [])
+            false -> "nobody can tell in a program with amounts, open texts or 'new'"
+            true -> known(chartOf(game, String.split(who, " or "), aims, most), now, who)
+
+verify forced
+    forced(race(), Company.begin(race()), "a1", "won(a1)", 50) => "yes, in at most 3 moves: go a1 1, go b1 3, go a1 4"
+    forced(race(), Company.begin(race()), "b1", "won(b1)", 50) => "never, the others can prevent it: go a1"
+    forced(lamp(), Company.begin(lamp()), "on", "lit", 50) => "yes, if everybody gets a turn"
+    forced(lamp(), Company.begin(lamp()), "on or sing", "lit", 50) => "yes, in at most 1 move: on"
+    forced(lamp(), Company.begin(lamp()), "on", "not lit", 50) => "yes, it is so now"
+    forced(lamp(), Company.begin(lamp()), "on", "lit and not lit", 50) => "never, not even with everybody's help"
+    forced(lamp(), Company.begin(lamp()), "x", "lit", 50) => "there is nobody and no event called 'x'"
+    forced(lamp(), Company.begin(lamp()), "on", "dark", 50) => "nobody asks 'dark'"
+    forced(lamp(), Company.begin(lamp()), "on", "lit", 1) => "there are too many situations to tell"
+
+fn chartOf(game: Company.Company, who: List<String>, aims: List<Doubt.Aim>, most: Int) -> Chart
+    ? "What is looked for, and by whom."
+    Chart(game = game, moves = Doubt.movesOf(game, aims), aims = aims, who = who, most = most)
+
+verify chartOf
+    chartOf(lamp(), ["on"], [], 5).who => ["on"]
+
+fn known(chart: Chart, now: Company.Now, who: String) -> String
+    ? "Only of those who are there."
+    match stranger(chart.who, chart.moves)
+        "" -> told(drawn(chart, now))
+        name -> "there is nobody and no event called '{name}'"
+
+verify known
+    known(chartOf(lamp(), ["x"], [], 5), Company.begin(lamp()), "x") => "there is nobody and no event called 'x'"
+
+fn stranger(who: List<String>, moves: List<Doubt.Move>) -> String
+    ? "The first one that can't do anything ever."
+    match who
+        [] -> ""
+        [first, ..rest] -> match anyBy(first, moves)
+            true -> stranger(rest, moves)
+            false -> first
+
+verify stranger
+    stranger(["on", "x"], Doubt.movesOf(lamp(), [])) => "x"
+    stranger(["a1"], Doubt.movesOf(race(), [])) => ""
+
+fn anyBy(name: String, moves: List<Doubt.Move>) -> Bool
+    ? "Is there a move of theirs?"
+    match moves
+        [] -> false
+        [first, ..rest] -> match isBy([name], first.line)
+            true -> true
+            false -> anyBy(name, rest)
+
+verify anyBy
+    anyBy("a1", []) => false
+
+fn isBy(who: List<String>, line: String) -> Bool
+    ? "The event is called that, or the first word after it is."
+    anyOf(who, List.take(String.split(line, " "), 2))
+
+verify isBy
+    isBy(["x"], "put x 1 2") => true
+    isBy(["1"], "put x 1 2") => false
+    isBy(["put"], "put x 1 2") => true
+
+fn anyOf(who: List<String>, words: List<String>) -> Bool
+    ? "Is one of these there?"
+    match words
+        [] -> false
+        [first, ..rest] -> match List.contains(who, first)
+            true -> true
+            false -> anyOf(who, rest)
+
+verify anyOf
+    anyOf(["a"], ["b", "a"]) => true
+
+fn drawn(chart: Chart, now: Company.Now) -> Graph
+    ? "Every situation there is from here, with who can lead where. The numbers follow the order in which they were found."
+    visit(chart, Queue(front = [now], back = []), Graph(ids = Map.set({}, Kept.write(0, now), 0), nodes = [], whole = true))
+
+verify drawn
+    List.len(drawn(chartOf(lamp(), ["on"], [], 9), Company.begin(lamp())).nodes) => 2
+
+fn visit(chart: Chart, queue: Queue, graph: Graph) -> Graph
+    ? "The next one that was found."
+    match queue.front
+        [now, ..rest] -> leads(chart, Queue.update(queue, front = rest), graph, Doubt.openings(chart.game, now, chart.moves), Node(goal = Doubt.holds(chart.game, now, chart.aims), mine = [], theirs = []))
+        [] -> match queue.back
+            [] -> Graph.update(graph, nodes = List.reverse(graph.nodes))
+            _ -> visit(chart, Queue(front = List.reverse(queue.back), back = []), graph)
+
+verify visit
+    visit(chartOf(lamp(), [], [], 9), Queue(front = [], back = []), Graph(ids = {}, nodes = [], whole = true)).nodes => []
+
+fn leads(chart: Chart, queue: Queue, graph: Graph, left: List<Tuple<String, Company.Now>>, node: Node) -> Graph
+    ? "Move by move."
+    match left
+        [] -> visit(chart, queue, Graph.update(graph, nodes = List.prepend(node, graph.nodes)))
+        [(line, new), ..rest] -> arrived(chart, queue, graph, rest, node, line, new)
+
+verify leads
+    leads(chartOf(lamp(), [], [], 9), Queue(front = [], back = []), Graph(ids = {}, nodes = [], whole = true), [], Node(goal = true, mine = [], theirs = [])).nodes => [Node(goal = true, mine = [], theirs = [])]
+
+fn arrived(chart: Chart, queue: Queue, graph: Graph, left: List<Tuple<String, Company.Now>>, node: Node, line: String, new: Company.Now) -> Graph
+    ? "A new situation gets the next number. When there are too many, that is all there is to say."
+    key = Kept.write(0, new)
+    size = Map.len(graph.ids)
+    match Map.get(graph.ids, key)
+        Option.Some(id) -> leads(chart, queue, graph, left, joined(node, chart.who, line, id))
+        Option.None -> match size >= chart.most
+            true -> Graph.update(graph, whole = false)
+            false -> leads(chart, Queue.update(queue, back = List.prepend(new, queue.back)), Graph.update(graph, ids = Map.set(graph.ids, key, size)), left, joined(node, chart.who, line, size))
+
+verify arrived
+    arrived(chartOf(lamp(), [], [], 0), Queue(front = [], back = []), Graph(ids = {}, nodes = [], whole = true), [], Node(goal = true, mine = [], theirs = []), "on", Company.begin(lamp())).whole => false
+
+fn joined(node: Node, who: List<String>, line: String, id: Int) -> Node
+    ? "Whose move is it?"
+    match isBy(who, line)
+        true -> Node.update(node, mine = List.prepend((line, id), node.mine))
+        false -> Node.update(node, theirs = List.prepend((line, id), node.theirs))
+
+verify joined
+    joined(Node(goal = false, mine = [], theirs = []), ["on"], "on", 3).mine => [("on", 3)]
+    joined(Node(goal = false, mine = [], theirs = []), ["on"], "off", 3).theirs => [("off", 3)]
+
+fn told(graph: Graph) -> String
+    ? "Without any condition, only if everybody gets a turn, or not at all."
+    match graph.whole
+        false -> "there are too many situations to tell"
+        true -> inWords(graph.nodes, Vector.fromList(graph.nodes), distances(graph.nodes))
+
+verify told
+    told(Graph(ids = {}, nodes = [], whole = false)) => "there are too many situations to tell"
+
+fn inWords(nodes: List<Node>, all: Vector<Node>, far: Vector<Int>) -> String
+    ? "What it comes to where it starts."
+    match away(far, 0)
+        -1 -> match isIn(patiently(nodes), 0)
+            true -> "yes, if everybody gets a turn"
+            false -> prevented(nodes)
+        0 -> "yes, it is so now"
+        1 -> "yes, in at most 1 move: {String.join(wayThere(all, far, 0, []), ", ")}"
+        count -> "yes, in at most {count} moves: {String.join(wayThere(all, far, 0, []), ", ")}"
+
+verify inWords
+    inWords([Node(goal = true, mine = [], theirs = [])], Vector.fromList([Node(goal = true, mine = [], theirs = [])]), Vector.fromList([0])) => "yes, it is so now"
+
+fn prevented(nodes: List<Node>) -> String
+    ? "By whom. Somebody who was left out by mistake is seen here."
+    match anyGoal(nodes)
+        false -> "never, not even with everybody's help"
+        true -> "never, the others can prevent it: {String.join(others(nodes, ourWords(nodes, []), []), ", ")}"
+
+verify prevented
+    prevented([Node(goal = false, mine = [], theirs = [])]) => "never, not even with everybody's help"
+    prevented([Node(goal = true, mine = [("put x 1", 0)], theirs = [("put o 1", 0), ("stop now", 0), ("put o 2", 0)])]) => "never, the others can prevent it: put o, stop"
+
+fn anyGoal(nodes: List<Node>) -> Bool
+    ? "Is it so anywhere?"
+    match nodes
+        [] -> false
+        [first, ..rest] -> match first.goal
+            true -> true
+            false -> anyGoal(rest)
+
+verify anyGoal
+    anyGoal([]) => false
+
+fn ourWords(nodes: List<Node>, done: List<String>) -> List<String>
+    ? "The events that are ours."
+    match nodes
+        [] -> done
+        [first, ..rest] -> ourWords(rest, firstWords(first.mine, done))
+
+verify ourWords
+    ourWords([Node(goal = false, mine = [("put x 1", 0)], theirs = [])], []) => ["put"]
+
+fn firstWords(moves: List<Tuple<String, Int>>, done: List<String>) -> List<String>
+    ? "None twice."
+    match moves
+        [] -> done
+        [(said, _), ..rest] -> firstWords(rest, once(String.join(List.take(String.split(said, " "), 1), ""), done))
+
+verify firstWords
+    firstWords([("put x 1", 0), ("put x 2", 0)], []) => ["put"]
+
+fn others(nodes: List<Node>, ours: List<String>, done: List<String>) -> List<String>
+    ? "Everybody else's, in the order they come up."
+    match nodes
+        [] -> List.reverse(done)
+        [first, ..rest] -> others(rest, ours, otherWords(List.reverse(first.theirs), ours, done))
+
+verify others
+    others([], [], ["b", "a"]) => ["a", "b"]
+
+fn otherWords(moves: List<Tuple<String, Int>>, ours: List<String>, done: List<String>) -> List<String>
+    ? "When we have an event of that name too, it matters who does it."
+    match moves
+        [] -> done
+        [(said, _), ..rest] -> otherWords(rest, ours, once(shortened(String.split(said, " "), ours), done))
+
+verify otherWords
+    otherWords([("put o 1", 0)], ["put"], []) => ["put o"]
+
+fn shortened(words: List<String>, ours: List<String>) -> String
+    ? "One word, or two."
+    match anyOf(ours, List.take(words, 1))
+        true -> String.join(List.take(words, 2), " ")
+        false -> String.join(List.take(words, 1), "")
+
+verify shortened
+    shortened(["put", "o", "1"], []) => "put"
+
+fn once(word: String, done: List<String>) -> List<String>
+    ? "If it is not there yet."
+    match List.contains(done, word)
+        true -> done
+        false -> List.prepend(word, done)
+
+verify once
+    once("a", ["a"]) => ["a"]
+    once("b", ["a"]) => ["b", "a"]
+
+fn distances(nodes: List<Node>) -> Vector<Int>
+    ? "In how many moves at most, or -1."
+    farther(nodes, Vector.fromList(started(nodes, [])), 1)
+
+verify distances
+    List.fromVector(distances([Node(goal = false, mine = [("a", 1)], theirs = []), Node(goal = false, mine = [], theirs = [("b", 2)]), Node(goal = true, mine = [], theirs = [])])) => [2, 1, 0]
+    List.fromVector(distances([Node(goal = false, mine = [("a", 1)], theirs = [("b", 0)]), Node(goal = true, mine = [], theirs = [])])) => [-1, 0]
+
+fn started(nodes: List<Node>, done: List<Int>) -> List<Int>
+    ? "Zero where it is so."
+    match nodes
+        [] -> List.reverse(done)
+        [first, ..rest] -> match first.goal
+            true -> started(rest, List.prepend(0, done))
+            false -> started(rest, List.prepend(-1, done))
+
+verify started
+    started([], [1]) => [1]
+
+fn farther(nodes: List<Node>, far: Vector<Int>, round: Int) -> Vector<Int>
+    ? "Until nothing new is won."
+    more = Vector.fromList(measured(nodes, far, round, 0, []))
+    match more == far
+        true -> far
+        false -> farther(nodes, more, round + 1)
+
+verify farther
+    farther([], Vector.fromList([]), 1) => Vector.fromList([])
+
+fn measured(nodes: List<Node>, far: Vector<Int>, round: Int, at: Int, done: List<Int>) -> List<Int>
+    ? "Won when the others can't get away, and there is a move."
+    match nodes
+        [] -> List.reverse(done)
+        [first, ..rest] -> match Bool.and(away(far, at) < 0, isWon(first, far))
+            true -> measured(rest, far, round, at + 1, List.prepend(round, done))
+            false -> measured(rest, far, round, at + 1, List.prepend(away(far, at), done))
+
+verify measured
+    measured([], Vector.fromList([]), 1, 0, [2]) => [2]
+
+fn isWon(node: Node, far: Vector<Int>) -> Bool
+    ? "Whoever moves next."
+    Bool.and(allNear(node.theirs, far), Bool.or(nearest(node.mine, far, false, Option.None) != Option.None, Bool.and(node.mine == [], node.theirs != [])))
+
+verify isWon
+    isWon(Node(goal = false, mine = [], theirs = []), Vector.fromList([])) => false
+
+fn away(far: Vector<Int>, at: Int) -> Int
+    ? "How far it is, or -1."
+    Option.withDefault(Vector.get(far, at), -1)
+
+verify away
+    away(Vector.fromList([3]), 0) => 3
+    away(Vector.fromList([3]), 1) => -1
+
+fn allNear(moves: List<Tuple<String, Int>>, far: Vector<Int>) -> Bool
+    ? "Every one of them leads where it is won."
+    match moves
+        [] -> true
+        [(_, id), ..rest] -> match away(far, id) >= 0
+            true -> allNear(rest, far)
+            false -> false
+
+verify allNear
+    allNear([("a", 0)], Vector.fromList([-1])) => false
+
+fn nearest(moves: List<Tuple<String, Int>>, far: Vector<Int>, longest: Bool, found: Option<Tuple<String, Int>>) -> Option<Tuple<String, Int>>
+    ? "The shortest way that is won, or the longest."
+    match moves
+        [] -> found
+        [(said, id), ..rest] -> match better(away(far, id), found, far, longest)
+            true -> nearest(rest, far, longest, Option.Some((said, id)))
+            false -> nearest(rest, far, longest, found)
+
+verify nearest
+    nearest([("a", 0), ("b", 1), ("c", 2)], Vector.fromList([3, 1, -1]), false, Option.None) => Option.Some(("b", 1))
+    nearest([("a", 0), ("b", 1), ("c", 2)], Vector.fromList([3, 1, -1]), true, Option.None) => Option.Some(("a", 0))
+
+fn better(count: Int, found: Option<Tuple<String, Int>>, far: Vector<Int>, longest: Bool) -> Bool
+    ? "Than what there is."
+    match found
+        Option.None -> count >= 0
+        Option.Some((_, id)) -> match longest
+            true -> count > away(far, id)
+            false -> Bool.and(count >= 0, count < away(far, id))
+
+verify better
+    better(0, Option.None, Vector.fromList([]), true) => true
+    better(-1, Option.None, Vector.fromList([]), true) => false
+
+fn wayThere(nodes: Vector<Node>, far: Vector<Int>, at: Int, done: List<String>) -> List<String>
+    ? "We take the shortest way, and they take the longest."
+    match away(far, at) <= 0
+        true -> List.reverse(done)
+        false -> match nextMove(Vector.get(nodes, at), far)
+            Option.None -> List.reverse(done)
+            Option.Some((said, id)) -> wayThere(nodes, far, id, List.prepend(said, done))
+
+verify wayThere
+    wayThere(Vector.fromList([]), Vector.fromList([]), 0, ["b", "a"]) => ["a", "b"]
+
+fn nextMove(node: Option<Node>, far: Vector<Int>) -> Option<Tuple<String, Int>>
+    ? "Ours if there is one."
+    match node
+        Option.None -> Option.None
+        Option.Some(here) -> match here.mine
+            [] -> nearest(here.theirs, far, true, Option.None)
+            _ -> nearest(here.mine, far, false, Option.None)
+
+verify nextMove
+    nextMove(Option.None, Vector.fromList([])) => Option.None
+
+fn patiently(nodes: List<Node>) -> Vector<Bool>
+    ? "Where it can be forced when whoever has a move again and again gets to make one."
+    layered(nodes, Vector.fromList(goals(nodes, [])))
+
+verify patiently
+    List.fromVector(patiently([Node(goal = false, mine = [("a", 1)], theirs = [("b", 0)]), Node(goal = true, mine = [], theirs = [])])) => [true, true]
+    List.fromVector(patiently([Node(goal = false, mine = [("a", 1)], theirs = [("b", 2)]), Node(goal = true, mine = [], theirs = []), Node(goal = false, mine = [], theirs = [("c", 2)])])) => [false, true, false]
+    List.fromVector(patiently([Node(goal = false, mine = [("a", 1)], theirs = []), Node(goal = false, mine = [], theirs = [("b", 0)])])) => [false, false]
+
+fn goals(nodes: List<Node>, done: List<Bool>) -> List<Bool>
+    ? "Where it is so."
+    match nodes
+        [] -> List.reverse(done)
+        [first, ..rest] -> goals(rest, List.prepend(first.goal, done))
+
+verify goals
+    goals([Node(goal = true, mine = [], theirs = [])], []) => [true]
+
+fn layered(nodes: List<Node>, won: Vector<Bool>) -> Vector<Bool>
+    ? "In a new layer one move of ours is enough, and the others can't leave it for anything worse."
+    more = Vector.fromList(either(List.fromVector(won), List.fromVector(settled(nodes, won, Vector.fromList(everywhere(nodes, [])))), []))
+    match more == won
+        true -> won
+        false -> layered(nodes, more)
+
+verify layered
+    layered([], Vector.fromList([])) => Vector.fromList([])
+
+fn everywhere(nodes: List<Node>, done: List<Bool>) -> List<Bool>
+    ? "Every situation, to begin with."
+    match nodes
+        [] -> done
+        [_, ..rest] -> everywhere(rest, List.prepend(true, done))
+
+verify everywhere
+    everywhere([Node(goal = false, mine = [], theirs = [])], []) => [true]
+
+fn settled(nodes: List<Node>, won: Vector<Bool>, stay: Vector<Bool>) -> Vector<Bool>
+    ? "The largest layer there is."
+    less = led(nodes, won, Vector.fromList(ready(nodes, won, stay, [])))
+    match less == stay
+        true -> stay
+        false -> settled(nodes, won, less)
+
+verify settled
+    settled([], Vector.fromList([]), Vector.fromList([])) => Vector.fromList([])
+
+fn ready(nodes: List<Node>, won: Vector<Bool>, stay: Vector<Bool>, done: List<Bool>) -> List<Bool>
+    ? "A move of ours wins here, and theirs don't get them out."
+    match nodes
+        [] -> List.reverse(done)
+        [first, ..rest] -> ready(rest, won, stay, List.prepend(Bool.and(someIn(first.mine, won), allIn(first.theirs, won, stay)), done))
+
+verify ready
+    ready([], Vector.fromList([]), Vector.fromList([]), [true]) => [true]
+
+fn led(nodes: List<Node>, won: Vector<Bool>, so: Vector<Bool>) -> Vector<Bool>
+    ? "And where only they can move, and have to come to one of those."
+    more = Vector.fromList(coming(nodes, won, so, 0, []))
+    match more == so
+        true -> so
+        false -> led(nodes, won, more)
+
+verify led
+    led([], Vector.fromList([]), Vector.fromList([])) => Vector.fromList([])
+
+fn coming(nodes: List<Node>, won: Vector<Bool>, so: Vector<Bool>, at: Int, done: List<Bool>) -> List<Bool>
+    ? "One step closer."
+    match nodes
+        [] -> List.reverse(done)
+        [first, ..rest] -> coming(rest, won, so, at + 1, List.prepend(Bool.or(isIn(so, at), Bool.and(first.mine == [], Bool.and(first.theirs != [], allIn(first.theirs, won, so)))), done))
+
+verify coming
+    coming([Node(goal = false, mine = [], theirs = [("a", 1)])], Vector.fromList([false, true]), Vector.fromList([false, false]), 0, []) => [true]
+
+fn isIn(all: Vector<Bool>, at: Int) -> Bool
+    ? "Is this one of them?"
+    Option.withDefault(Vector.get(all, at), false)
+
+verify isIn
+    isIn(Vector.fromList([true]), 0) => true
+    isIn(Vector.fromList([true]), 1) => false
+
+fn someIn(moves: List<Tuple<String, Int>>, all: Vector<Bool>) -> Bool
+    ? "One is enough."
+    match moves
+        [] -> false
+        [(_, id), ..rest] -> match isIn(all, id)
+            true -> true
+            false -> someIn(rest, all)
+
+verify someIn
+    someIn([("a", 0)], Vector.fromList([true])) => true
+
+fn allIn(moves: List<Tuple<String, Int>>, one: Vector<Bool>, other: Vector<Bool>) -> Bool
+    ? "Every one, in this or that."
+    match moves
+        [] -> true
+        [(_, id), ..rest] -> match Bool.or(isIn(one, id), isIn(other, id))
+            true -> allIn(rest, one, other)
+            false -> false
+
+verify allIn
+    allIn([("a", 0)], Vector.fromList([false]), Vector.fromList([false])) => false
+
+fn either(left: List<Bool>, right: List<Bool>, done: List<Bool>) -> List<Bool>
+    ? "This or that, place by place."
+    match left
+        [] -> List.reverse(done)
+        [first, ..rest] -> match right
+            [] -> List.concat(List.reverse(done), left)
+            [other, ..more] -> either(rest, more, List.prepend(Bool.or(first, other), done))
+
+verify either
+    either([true, false], [false, false], []) => [true, false]
+
+fn reply(game: Company.Company, now: Company.Now, who: String, win: String, lose: String, most: Int) -> String
+    ? "A move for them: the shortest way to win if there is one, or else one after which nobody can make them lose. Nothing when it is not their turn."
+    match goal(game, win)
+        [] -> ""
+        aims -> match goal(game, lose)
+            [] -> ""
+            fears -> answered(drawn(chartOf(game, [who], aims, most), now), drawn(chartOf(game, [who], fears, most), now))
+
+verify reply
+    reply(race(), Company.begin(race()), "a1", "won(a1)", "won(b1)", 50) => "go a1 1"
+    reply(race(), Company.begin(race()), "b1", "won(b1)", "won(a1)", 50) => ""
+    reply(race(), Company.happen(race(), Company.begin(race()), 1, []), "b1", "won(b1)", "won(a1)", 50) => "go b1 4"
+
+fn goal(game: Company.Company, words: String) -> List<Doubt.Aim>
+    ? "Nothing when nobody asks that."
+    Result.withDefault(Doubt.aimed(words, Doubt.questions(game.page.asked, []), []), [])
+
+verify goal
+    goal(lamp(), "dark") => []
+
+fn answered(hoped: Graph, feared: Graph) -> String
+    ? "The two were drawn in the same order, so the numbers are the same."
+    match Bool.and(hoped.whole, feared.whole)
+        false -> ""
+        true -> chosen(hoped.nodes, distances(hoped.nodes), distances(turnedRound(feared.nodes, [])))
+
+verify answered
+    answered(Graph(ids = {}, nodes = [], whole = false), Graph(ids = {}, nodes = [], whole = true)) => ""
+
+fn turnedRound(nodes: List<Node>, done: List<Node>) -> List<Node>
+    ? "Seen by the others."
+    match nodes
+        [] -> List.reverse(done)
+        [first, ..rest] -> turnedRound(rest, List.prepend(Node(goal = first.goal, mine = first.theirs, theirs = first.mine), done))
+
+verify turnedRound
+    turnedRound([Node(goal = true, mine = [("a", 0)], theirs = [])], []) => [Node(goal = true, mine = [], theirs = [("a", 0)])]
+
+fn chosen(nodes: List<Node>, hope: Vector<Int>, fear: Vector<Int>) -> String
+    ? "To win, or else not to lose, or else to lose as late as possible."
+    match nodes
+        [] -> ""
+        [here, .._] -> match nearest(here.mine, hope, false, Option.None)
+            Option.Some((said, _)) -> said
+            Option.None -> match safest(List.reverse(here.mine), fear)
+                "" -> saidBy(nearest(here.mine, fear, true, Option.None))
+                said -> said
+
+verify chosen
+    chosen([], Vector.fromList([]), Vector.fromList([])) => ""
+    chosen([Node(goal = false, mine = [("a", 1), ("b", 2)], theirs = [])], Vector.fromList([-1, -1, -1]), Vector.fromList([-1, 1, 3])) => "b"
+
+fn safest(moves: List<Tuple<String, Int>>, fear: Vector<Int>) -> String
+    ? "The first one after which the others can't force it."
+    match moves
+        [] -> ""
+        [(said, id), ..rest] -> match away(fear, id) < 0
+            true -> said
+            false -> safest(rest, fear)
+
+verify safest
+    safest([("a", 0), ("b", 1)], Vector.fromList([1, -1])) => "b"
+
+fn saidBy(move: Option<Tuple<String, Int>>) -> String
+    ? "Its words, if there is one."
+    match move
+        Option.None -> ""
+        Option.Some((said, _)) -> said
+
+verify saidBy
+    saidBy(Option.None) => ""

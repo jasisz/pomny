@@ -233,6 +233,22 @@ still remembered: situation 6 of 14, which is final
 
 You can ask for several things at once: `can Erwin: cat be alive and Wigner: cat be dead`. Numbers go like `can left be < 0`, and a yes or no needs nothing more: `can won(x) and won(o)`.
 
+`can` asks whether something can happen at all, with everybody helping. `force` asks whether somebody can make it happen, whatever the others do:
+
+```text
+> can x force won(x)
+    never, the others can prevent it: put o
+```
+
+This is `examples/tictactoe.pomny`, before the first move. If x takes a corner and o the place next to it, the answer is another one:
+
+```text
+> can x force won(x)
+    yes, in at most 5 moves: put x 3 1, put o 2 1, put x 3 3, put o 3 2, put x 2 2
+```
+
+There is no strategy in the program, only the rules. On the page you can [play against it](https://jasisz.github.io/pomny/#tictactoe), and you will not win. Where nobody waits for a turn the answer can be `yes, if everybody gets a turn`: the others may get in the way as often as they like, but not for ever. Where a program has no people, name the events: `can king or rook force mate`. All this needs a program small enough to look at every situation, without amounts, open texts or `new`.
+
 ## A love story
 
 Meeting combines the separate views. Leaving ends the relationship part of the program. The purse remains.
