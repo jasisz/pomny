@@ -1,0 +1,40 @@
+-- MQTT, QoS 2: a message must arrive exactly once, over a link that breaks.
+-- Whatever is on the wire when the link breaks is lost. Each side decides only by what it saw itself.
+
+happen
+    connect     if not online
+    disconnect  if online
+
+    -- the sender
+    write       if not busy                                       -- a message to send
+    publish     if online and busy and not received and not published
+    confirm     if online and rec-on-wire                         -- PUBREC came
+    release     if online and busy and received and not released  -- PUBREL goes
+    complete    if online and comp-on-wire                        -- PUBCOMP came
+
+    -- the receiver, who answers each of them at once
+    accept      if online and publish-on-wire and not holding     -- sends PUBREC
+    ignore      if online and publish-on-wire and holding         -- sends PUBREC again
+    forget      if online and rel-on-wire                         -- sends PUBCOMP
+
+word
+    online           = connect since last disconnect
+
+    busy             = write since last complete
+    received         = confirm since last write
+    published        = publish since last connect and publish since last write
+    released         = release since last connect and release since last write
+
+    holding          = accept since last forget
+
+    publish-on-wire  = publish since last connect and publish since last accept or ignore
+    rec-on-wire      = accept or ignore since last connect and accept or ignore since last confirm
+    rel-on-wire      = release since last connect and release since last forget
+    comp-on-wire     = forget since last connect and forget since last complete
+
+    arrived          = sum of 1 over accept since last write
+    twice            = arrived > 1
+    lost             = complete since last write and arrived < 1
+
+ask
+    anyone : busy, holding, twice, lost
