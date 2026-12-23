@@ -247,7 +247,7 @@ This is `examples/tictactoe.pomny`, before the first move. If x takes a corner a
     yes, in at most 5 moves: put x 3 1, put o 2 1, put x 3 3, put o 3 2, put x 2 2
 ```
 
-There is no strategy in the program, only the rules. On the page you can [play against it](https://jasisz.github.io/pomny/#tictactoe), and you will not win. Where nobody waits for a turn the answer can be `yes, if everybody gets a turn`: the others may get in the way as often as they like, but not for ever. Where a program has no people, name the events: `can king or rook force mate`. All this needs a program small enough to look at every situation, without amounts, open texts or `new`.
+There is no strategy in the program, only the rules. On the page you can [play against it](https://jasisz.github.io/pomny/#tictactoe), and you will not win. In [matches](https://jasisz.github.io/pomny/#matches) you will always lose, if you begin. Where nobody waits for a turn the answer can be `yes, if everybody gets a turn`: the others may get in the way as often as they like, but not for ever. Where a program has no people, name the events: `can king or rook force mate`. All this needs a program small enough to look at every situation, without amounts, open texts or `new`.
 
 ## A love story
 
