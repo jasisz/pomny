@@ -50,13 +50,34 @@ verify pots
     pots().game.why => ""
 
 fn tell(story: Story, line: String) -> Told
-    ? "One event, and what is new to whom."
+    ? "One event, and what is new to whom. Or a question about what can still be, and then nothing happens."
+    match wonders(story.game.board.page, line)
+        true -> Told(story = story, name = "", lines = ["    " + Web.wonder(story.game, story.memory, String.join(List.drop(String.chars(String.trim(line)), 4), ""))])
+        false -> happens(story, line)
+
+fn wonders(page: Program.Page, line: String) -> Bool
+    ? "Does it start with 'can'? A program may have an event of that name, and then it is the event."
+    Bool.and(String.startsWith(String.trim(line), "can "), Grammar.eventNamed(page.book.events, "can") == Option.None)
+
+verify wonders
+    wonders(pots().game.board.page, "can pot < 0") => true
+    wonders(pots().game.board.page, "put 5") => false
+    wonders(Web.open("kind N = 1..\nhappen can N\nask you : can ever").board.page, "can 5") => false
+
+fn happens(story: Story, line: String) -> Told
+    ? "It is an event, or nothing that is known."
     match understood(story.game.board.page, line)
         Result.Err(why) -> Told(story = story, name = "", lines = ["    " + why])
         Result.Ok(call) -> settled(story, call, Web.whyNot(story.game, story.memory, call.event, call.args))
 
+verify happens
+    happens(pots(), "sing").lines => ["    there is no event 'sing'"]
+
 verify tell
-    tell(pots(), "put 5").lines => ["    you: pot = 5"]
+    tell(pots(), "can pot be 2").lines => ["    yes: put 2"]
+    tell(tell(pots(), "put 2").story, "can pot be 2").lines => ["    yes, it is so now"]
+    tell(pots(), "can pot be 2").story == pots() => true
+    tell(pots(), "put 5").lines => ["    you: pot is 5"]
     tell(pots(), "take 5").lines => ["    refused: needs opened"]
     tell(tell(pots(), "open").story, "take 5").lines => ["    refused: needs pot >= N"]
     tell(pots(), "put 0").lines => ["    refused: N must be a whole number, at least 1"]
@@ -306,9 +327,9 @@ fn changes(before: List<Machine.Seen>, now: List<Machine.Seen>) -> List<String>
     lines(List.reverse(gone(before, now, fresh(now, before, []))), [])
 
 verify changes
-    changes([], [Machine.Seen(who = "Ola", label = "a", answers = ["yes"]), Machine.Seen(who = "Ola", label = "b", answers = ["no"]), Machine.Seen(who = "Ola", label = "c", answers = ["2", "1"])]) => ["    Ola: a = yes, c = 1 or 2"]
+    changes([], [Machine.Seen(who = "Ola", label = "a", answers = ["yes"]), Machine.Seen(who = "Ola", label = "b", answers = ["no"]), Machine.Seen(who = "Ola", label = "c", answers = ["2", "1"])]) => ["    Ola: a is yes, c is 1 or 2"]
     changes([Machine.Seen(who = "Ola", label = "a", answers = ["yes"])], []) => ["    Ola: a is gone"]
-    changes([Machine.Seen(who = "Ola", label = "a", answers = ["yes"])], [Machine.Seen(who = "Ola", label = "a", answers = ["no"])]) => ["    Ola: a = no"]
+    changes([Machine.Seen(who = "Ola", label = "a", answers = ["yes"])], [Machine.Seen(who = "Ola", label = "a", answers = ["no"])]) => ["    Ola: a is no"]
 
 fn fresh(now: List<Machine.Seen>, before: List<Machine.Seen>, all: List<Change>) -> List<Change>
     ? "What is answered now."
@@ -344,10 +365,10 @@ fn heard(answers: List<String>) -> String
     ? "It is gone, or it is this or that."
     match List.contains([["none"], ["hidden"]], answers)
         true -> " is gone"
-        false -> " = " + String.join(sorted(answers, []), " or ")
+        false -> " is " + String.join(sorted(answers, []), " or ")
 
 verify heard
-    heard(["b", "a"]) => " = a or b"
+    heard(["b", "a"]) => " is a or b"
 
 fn sorted(all: List<String>, done: List<String>) -> List<String>
     ? "In order."
@@ -630,7 +651,7 @@ fn listed(game: Web.Game) -> List<String>
         parts -> List.concat(partByPart(parts, 1), ofThose(game.board.views))
 
 verify listed
-    listed(pots().game) => ["1. at the start", "    you: pot = a number", "    open -> 2", "    stays here: put N", "2. open", "    you: pot = a number", "    stays here: put N, take N, open"]
+    listed(pots().game) => ["1. at the start", "    you: pot is a number", "    open -> 2", "    stays here: put N", "2. open", "    you: pot is a number", "    stays here: put N, take N, open"]
     List.take(listed(shops().game), 4) => ["Part 1", "1. at the start", "    buy milk -> 2", "    stays here: eat milk"]
 
 fn ofThose(views: List<Company.View>) -> List<String>
@@ -723,7 +744,7 @@ fn showing(all: List<List<Program.Said>>, asked: List<Program.Asked>) -> List<Ch
             [] -> []
             [one, ..others] -> match Bool.or(first == [], quiet(kinds(first)))
                 true -> showing(rest, others)
-                false -> List.prepend(Change(who = one.who, what = ["{one.text} = {several(kinds(first))}"]), showing(rest, others))
+                false -> List.prepend(Change(who = one.who, what = ["{one.text} is {several(kinds(first))}"]), showing(rest, others))
 
 verify showing
     showing([], []) => []

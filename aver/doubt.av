@@ -1,0 +1,931 @@
+module Doubt
+    intent =
+        "Can it ever be so? The engine itself walks through what can happen from here, the shortest histories first."
+        "Never is only said when every situation was looked at. Otherwise it is only: not found."
+    exposes [asked, doubts]
+    depends [Company, Kept, Machine, Program]
+    effects []
+
+record Place
+    now: Company.Now
+    way: List<String>
+
+record Move
+    event: Int
+    args: List<String>
+    line: String
+    about: Int
+
+record Turn
+    args: List<String>
+    line: String
+
+record Aim
+    who: String
+    label: String
+    how: String
+    what: String
+
+record Tour
+    aims: List<Aim>
+    hit: Option<List<String>>
+    stuck: Option<List<String>>
+    seen: Map<String, Bool>
+    count: Int
+    told: Map<Tuple<String, String>, Map<String, List<String>>>
+    done: Map<String, Bool>
+    whole: Bool
+    crowded: Bool
+
+record Walk
+    game: Company.Company
+    moves: List<Move>
+    most: Int
+    made: Int
+
+record Ahead
+    front: List<Place>
+    back: List<Place>
+
+fn light() -> Company.Company
+    ? "A light, for the examples below."
+    Result.withDefault(Company.open("happen\n    on if not lit\n    off if lit\n    blow if lit and not lit\nword lit = on since last off\nask you : lit", 500), Company.none())
+
+verify light
+    light().page.asked == [] => false
+
+fn shop() -> Company.Company
+    ? "Two who sell the same things without talking."
+    Result.withDefault(Company.open("kind S = a1, b1\nkind N = 1..\napart S until sync\nhappen\n    stock S N\n    sell S N if left >= N so far\n    sync\nword left = sum of N over stock - sum of N over sell\nask S : left", 500), Company.none())
+
+verify shop
+    shop().page.asked == [] => false
+
+fn inbox() -> Company.Company
+    ? "Letters, as many as anybody likes."
+    Result.withDefault(Company.open("kind L\nhappen\n    come new L\n    burn L if come L since last burn L\nask you : each L: come L since last burn L", 500), Company.none())
+
+verify inbox
+    inbox().page.asked == [] => false
+
+fn doubts(game: Company.Company, most: Int) -> List<String>
+    ? "Whatever is odd about a program: what never happens, answers that never change, numbers below zero, and where it all ends."
+    walk = Walk(game = game, moves = movesOf(game, []), most = most, made = 3)
+    findings(walk, toured(walk, Company.begin(game), []))
+
+verify doubts
+    doubts(light(), 100) => ["looked at all 2 situations", "never: blow"]
+    doubts(shop(), 200) => ["looked at 200 situations, there are more", "a1: left is -1 after: stock a1 1, sync, sell a1 1, sell b1 1, sync", "b1: left is -1 after: stock a1 1, sync, sell a1 1, sell b1 1, sync"]
+    doubts(inbox(), 200) => ["looked at all situations with no more than 3 made"]
+
+fn asked(game: Company.Company, now: Company.Now, words: String, most: Int) -> String
+    ? "Can this be so, now or later?"
+    match aimed(String.trim(words), questions(game.page.asked, []), [])
+        Result.Err(why) -> why
+        Result.Ok(aims) -> answered(Walk(game = game, moves = movesOf(game, aims), most = most, made = Company.made(now) + 3), now, aims)
+
+verify asked
+    asked(light(), Company.begin(light()), "lit", 100) => "yes: on"
+    asked(light(), Company.begin(light()), "not lit", 100) => "yes, it is so now"
+    asked(light(), Company.begin(light()), "lit and not lit", 100) => "never"
+    asked(light(), Company.begin(light()), "lit = no", 100) => "after 'lit' say 'be' and an answer, like: lit be 2, or lit be < 2"
+    asked(light(), Company.begin(light()), "dark", 100) => "nobody asks 'dark'"
+    asked(shop(), Company.begin(shop()), "left < 0", 200) => "yes: stock a1 1, sync, sell a1 1, sell b1 1, sync"
+    asked(shop(), Company.begin(shop()), "left < -100", 50) => "not found, but there is more to look at than 50 situations"
+
+fn answered(walk: Walk, now: Company.Now, aims: List<Aim>) -> String
+    ? "Yes with a history, never, or not found."
+    replied(walk, toured(walk, now, aims))
+
+verify answered
+    answered(Walk(game = light(), moves = [], most = 5, made = 3), Company.begin(light()), [Aim(who = "", label = "lit", how = "=", what = "yes")]) => "never"
+
+fn replied(walk: Walk, tour: Tour) -> String
+    ? "In words. Whoever asks for a yes where there is never a yes or no meant something else."
+    match neverYesNo(tour.aims, tour.told)
+        "" -> inWords(walk, tour)
+        label -> sayBe(label)
+
+verify replied
+    replied(Walk(game = light(), moves = [], most = 5, made = 3), empty([])) => "never"
+    replied(Walk(game = light(), moves = [], most = 5, made = 3), Tour.update(empty([Aim(who = "", label = "a", how = "=", what = "yes")]), told = {("Ola", "a") => {"2" => []}})) => sayBe("a")
+
+fn neverYesNo(aims: List<Aim>, told: Map<Tuple<String, String>, Map<String, List<String>>>) -> String
+    ? "The first question that was asked like a yes or no, and isn't one."
+    match aims
+        [] -> ""
+        [first, ..rest] -> match Bool.and(List.contains(["yes", "no"], first.what), othersOnly(first, Map.entries(told), false))
+            true -> first.label
+            false -> neverYesNo(rest, told)
+
+verify neverYesNo
+    neverYesNo([Aim(who = "", label = "a", how = "=", what = "yes")], {("Ola", "a") => {"no" => []}}) => ""
+    neverYesNo([Aim(who = "", label = "a", how = "=", what = "yes")], {}) => ""
+
+fn othersOnly(aim: Aim, told: List<Tuple<Tuple<String, String>, Map<String, List<String>>>>, so: Bool) -> Bool
+    ? "Was something said, and never yes or no?"
+    match told
+        [] -> so
+        [((who, label), answers), ..rest] -> match about(aim, Machine.Seen(who = who, label = label, answers = []))
+            false -> othersOnly(aim, rest, so)
+            true -> match Bool.or(Map.has(answers, "yes"), Bool.or(Map.has(answers, "no"), Map.has(answers, "no or yes")))
+                true -> false
+                false -> othersOnly(aim, rest, true)
+
+verify othersOnly
+    othersOnly(Aim(who = "", label = "a", how = "=", what = "yes"), [(("Ola", "a"), {"dead" => []})], false) => true
+    othersOnly(Aim(who = "", label = "a", how = "=", what = "yes"), [(("Ola", "a"), {"no" => []})], false) => false
+
+fn inWords(walk: Walk, tour: Tour) -> String
+    ? "Yes with a history, never, or not found."
+    match tour.hit
+        Option.Some([]) -> "yes, it is so now"
+        Option.Some(way) -> "yes: {story(way)}"
+        Option.None -> match sure(walk, tour)
+            false -> "not found, but there is more to look at than {tour.count} situations"
+            true -> match tour.crowded
+                true -> "never, with no more than 3 new ones made"
+                false -> "never"
+
+verify inWords
+    inWords(Walk(game = light(), moves = [], most = 5, made = 3), Tour.update(empty([]), hit = Option.Some(["b", "a"]))) => "yes: a, b"
+
+fn sure(walk: Walk, tour: Tour) -> Bool
+    ? "Was everything looked at? A number or a text left open can always be another one."
+    Bool.and(tour.whole, noneOpen(walk.game.page.buttons))
+
+verify sure
+    sure(Walk(game = light(), moves = [], most = 5, made = 3), empty([])) => true
+    sure(Walk(game = shop(), moves = [], most = 5, made = 3), empty([])) => false
+
+fn noneOpen(all: List<Program.Button>) -> Bool
+    ? "Button by button."
+    match all
+        [] -> true
+        [first, ..rest] -> match first.least
+            [] -> noneOpen(rest)
+            _ -> false
+
+verify noneOpen
+    noneOpen([]) => true
+
+fn questions(all: List<Program.Asked>, done: List<Tuple<String, String>>) -> List<Tuple<String, String>>
+    ? "Who can ask what."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> questions(rest, List.prepend((first.who, nameless(first.text, [])), done))
+
+verify questions
+    questions(light().page.asked, []) => [("you", "lit")]
+
+fn aimed(text: String, all: List<Tuple<String, String>>, done: List<Aim>) -> Result<List<Aim>, String>
+    ? "One thing after another, with 'and' in between."
+    denied = String.startsWith(text, "not ")
+    found = longest(without(text, "not "), all, Option.None)
+    match found
+        Option.None -> Result.Err("nobody asks '{text}'")
+        Option.Some((who, label, rest)) -> next(compared(who, label, rest, denied)?, all, done)
+
+verify aimed
+    aimed("lit", [("you", "lit")], []) => Result.Ok([Aim(who = "", label = "lit", how = "=", what = "yes")])
+    aimed("not lit and you: lit", [("you", "lit")], []) => Result.Ok([Aim(who = "", label = "lit", how = "=", what = "no"), Aim(who = "you", label = "lit", how = "=", what = "yes")])
+    aimed("a and b", [("you", "a"), ("you", "a and b")], []) => Result.Ok([Aim(who = "", label = "a and b", how = "=", what = "yes")])
+    aimed("x", [("you", "lit")], []) => Result.Err("nobody asks 'x'")
+
+fn next(one: Tuple<Aim, String>, all: List<Tuple<String, String>>, done: List<Aim>) -> Result<List<Aim>, String>
+    ? "Is there more?"
+    match one
+        (aim, "") -> Result.Ok(List.reverse(List.prepend(aim, done)))
+        (aim, rest) -> aimed(rest, all, List.prepend(aim, done))
+
+verify next
+    next((Aim(who = "", label = "a", how = "=", what = "yes"), ""), [], []) => Result.Ok([Aim(who = "", label = "a", how = "=", what = "yes")])
+
+fn without(text: String, start: String) -> String
+    ? "What comes after this start, if it starts so."
+    match String.startsWith(text, start)
+        true -> String.join(List.drop(String.chars(text), String.len(start)), "")
+        false -> text
+
+verify without
+    without("not a", "not ") => "a"
+    without("a", "not ") => "a"
+
+fn longest(text: String, all: List<Tuple<String, String>>, best: Option<Tuple<String, String, String>>) -> Option<Tuple<String, String, String>>
+    ? "The question it starts with, with or without the one who asks. The longest one, because a question can have 'and' inside."
+    match all
+        [] -> best
+        [(who, label), ..rest] -> longest(text, rest, longer(longer(best, taken(text, label, "", label)), taken(text, "{who}: {label}", who, label)))
+
+verify longest
+    longest("Ola: a = 1", [("Jan", "a"), ("Ola", "a")], Option.None) => Option.Some(("Ola", "a", " = 1"))
+    longest("ab", [("Ola", "a")], Option.None) => Option.None
+
+fn taken(text: String, start: String, who: String, label: String) -> Option<Tuple<String, String, String>>
+    ? "Only a whole question, not the beginning of another word."
+    rest = without(text, start)
+    match Bool.and(String.startsWith(text, start), Bool.or(rest == "", String.startsWith(rest, " ")))
+        true -> Option.Some((who, label, rest))
+        false -> Option.None
+
+verify taken
+    taken("a = 1", "a", "", "a") => Option.Some(("", "a", " = 1"))
+    taken("ab", "a", "", "a") => Option.None
+
+fn longer(best: Option<Tuple<String, String, String>>, one: Option<Tuple<String, String, String>>) -> Option<Tuple<String, String, String>>
+    ? "The one that leaves less."
+    match one
+        Option.None -> best
+        Option.Some((_, _, rest)) -> match best
+            Option.None -> one
+            Option.Some((_, _, other)) -> match String.len(rest) < String.len(other)
+                true -> one
+                false -> best
+
+verify longer
+    longer(Option.Some(("", "a", " b")), Option.Some(("", "a b", ""))) => Option.Some(("", "a b", ""))
+
+fn compared(who: String, label: String, rest: String, denied: Bool) -> Result<Tuple<Aim, String>, String>
+    ? "Yes when nothing is said, no after 'not', or what it is compared with."
+    match upTo(String.trim(rest))
+        ("", others) -> Result.Ok((Aim(who = who, label = label, how = "=", what = yesUnless(denied)), others))
+        (sign, others) -> match denied
+            true -> Result.Err("say 'not' only about a yes or no")
+            false -> Result.Ok((aimOf(who, label, String.split(sign, " "))?, others))
+
+verify compared
+    compared("", "a", "", true) => Result.Ok((Aim(who = "", label = "a", how = "=", what = "no"), ""))
+    compared("", "a", " < 2 and b", false) => Result.Ok((Aim(who = "", label = "a", how = "<", what = "2"), "b"))
+    compared("", "a", " and b", false) => Result.Ok((Aim(who = "", label = "a", how = "=", what = "yes"), "b"))
+    compared("", "a", " be 2", true) => Result.Err("say 'not' only about a yes or no")
+
+fn yesUnless(denied: Bool) -> String
+    ? "As the engine says it."
+    match denied
+        true -> "no"
+        false -> "yes"
+
+verify yesUnless
+    yesUnless(true) => "no"
+
+fn upTo(text: String) -> Tuple<String, String>
+    ? "Before the first 'and', and after it."
+    match String.split(" {text}", " and ")
+        [first, ..rest] -> (String.trim(first), String.join(rest, " and "))
+        [] -> ("", "")
+
+verify upTo
+    upTo("= 1 and b and c") => ("= 1", "b and c")
+    upTo("and b") => ("", "b")
+    upTo("") => ("", "")
+
+fn aimOf(who: String, label: String, words: List<String>) -> Result<Aim, String>
+    ? "'be' and an answer, or a sign and a number."
+    match words
+        ["be", sign, number] -> match isSign(sign)
+            true -> numbered(who, label, sign, number)
+            false -> Result.Ok(Aim(who = who, label = label, how = "=", what = sides("{sign} {number}")))
+        ["be", first, ..rest] -> Result.Ok(Aim(who = who, label = label, how = "=", what = sides(String.join(List.prepend(first, rest), " "))))
+        [sign, number] -> match isSign(sign)
+            true -> numbered(who, label, sign, number)
+            false -> Result.Err(sayBe(label))
+        _ -> Result.Err(sayBe(label))
+
+verify aimOf
+    aimOf("", "a", ["be", "b", "or", "a"]) => Result.Ok(Aim(who = "", label = "a", how = "=", what = "a or b"))
+    aimOf("", "a", ["be", "5", "euro"]) => Result.Ok(Aim(who = "", label = "a", how = "=", what = "5 euro"))
+    aimOf("", "a", ["be", "<", "0"]) => Result.Ok(Aim(who = "", label = "a", how = "<", what = "0"))
+    aimOf("", "a", [">=", "0"]) => Result.Ok(Aim(who = "", label = "a", how = ">=", what = "0"))
+    aimOf("", "a", ["b"]) => Result.Err("after 'a' say 'be' and an answer, like: a be 2, or a be < 2")
+
+fn isSign(word: String) -> Bool
+    ? "Something that needs a number."
+    List.contains(["<", ">", "<=", ">="], word)
+
+verify isSign
+    isSign("<=") => true
+    isSign("=") => false
+
+fn sayBe(label: String) -> String
+    ? "How to go on."
+    "after '{label}' say 'be' and an answer, like: {label} be 2, or {label} be < 2"
+
+verify sayBe
+    String.contains(sayBe("a"), "a be 2") => true
+
+fn numbered(who: String, label: String, how: String, number: String) -> Result<Aim, String>
+    ? "Only a whole number has something below it."
+    match Int.fromString(number)
+        Result.Ok(_) -> Result.Ok(Aim(who = who, label = label, how = how, what = number))
+        Result.Err(_) -> Result.Err("'{number}' is not a whole number")
+
+verify numbered
+    numbered("", "a", "<", "x") => Result.Err("'x' is not a whole number")
+
+fn sides(text: String) -> String
+    ? "In the order the engine says them."
+    String.join(ordered(String.split(text, " or "), []), " or ")
+
+verify sides
+    sides("dead or alive") => "alive or dead"
+
+fn ordered(all: List<String>, done: List<String>) -> List<String>
+    ? "In order."
+    match all
+        [] -> done
+        [first, ..rest] -> ordered(rest, placed(first, done))
+
+verify ordered
+    ordered(["b", "c", "a"], []) => ["a", "b", "c"]
+
+fn placed(one: String, all: List<String>) -> List<String>
+    ? "Before the first one that comes later."
+    match all
+        [] -> [one]
+        [first, ..rest] -> match one < first
+            true -> List.prepend(one, all)
+            false -> List.prepend(first, placed(one, rest))
+
+verify placed
+    placed("b", ["a", "c"]) => ["a", "b", "c"]
+
+fn reached(aims: List<Aim>, all: List<Machine.Seen>) -> Bool
+    ? "Is all of it so, at the same time?"
+    match aims
+        [] -> true
+        [first, ..rest] -> match reachedOne(first, all)
+            true -> reached(rest, all)
+            false -> false
+
+verify reached
+    reached([Aim(who = "", label = "a", how = "=", what = "yes")], [Machine.Seen(who = "Ola", label = "a", answers = ["yes"])]) => true
+    reached([Aim(who = "", label = "a", how = "=", what = "yes")], []) => false
+
+fn reachedOne(aim: Aim, all: List<Machine.Seen>) -> Bool
+    ? "By somebody who asks it."
+    match all
+        [] -> false
+        [first, ..rest] -> match Bool.and(about(aim, first), fits(aim, String.join(ordered(first.answers, []), " or ")))
+            true -> true
+            false -> reachedOne(aim, rest)
+
+verify reachedOne
+    reachedOne(Aim(who = "Jan", label = "a", how = "=", what = "yes"), [Machine.Seen(who = "Ola", label = "a", answers = ["yes"])]) => false
+
+fn about(aim: Aim, one: Machine.Seen) -> Bool
+    ? "The same question, asked by the right one."
+    Bool.and(aim.label == one.label, Bool.or(aim.who == "", aim.who == one.who))
+
+verify about
+    about(Aim(who = "", label = "a", how = "=", what = "yes"), Machine.Seen(who = "Ola", label = "a", answers = [])) => true
+
+fn fits(aim: Aim, answer: String) -> Bool
+    ? "Is this what was meant? An answer that is not sure is none of its sides."
+    match aim.how
+        "=" -> answer == aim.what
+        how -> match Int.fromString(answer)
+            Result.Err(_) -> false
+            Result.Ok(number) -> beyond(how, number, Result.withDefault(Int.fromString(aim.what), 0))
+
+verify fits
+    fits(Aim(who = "", label = "a", how = "=", what = "yes"), "no or yes") => false
+    fits(Aim(who = "", label = "a", how = "<", what = "0"), "-1") => true
+    fits(Aim(who = "", label = "a", how = ">", what = "0"), "yes") => false
+
+fn beyond(how: String, number: Int, limit: Int) -> Bool
+    ? "Below or above."
+    match how
+        "<" -> number < limit
+        "<=" -> number <= limit
+        ">=" -> number >= limit
+        _ -> number > limit
+
+verify beyond
+    beyond("<", 1, 2) => true
+    beyond(">", 1, 2) => false
+    beyond("<=", 2, 2) => true
+    beyond(">=", 2, 2) => true
+
+fn movesOf(game: Company.Company, aims: List<Aim>) -> List<Move>
+    ? "Everything that can be tried. An open number is tried with a few numbers only, an open text with a few texts."
+    allMoves(game.page.buttons, 0, numbersOf(game.page.buttons, "", numbersIn(String.chars(String.join(whats(aims, []), " ")), "", [])), textsToTry(aims), [])
+
+verify movesOf
+    movesOf(light(), []) => [Move(event = 0, args = [], line = "on", about = 0), Move(event = 1, args = [], line = "off", about = 0), Move(event = 2, args = [], line = "blow", about = 0)]
+
+fn numbersOf(buttons: List<Program.Button>, before: String, done: List<Int>) -> List<Int>
+    ? "The numbers in the question, then those in the conditions. The same condition stands on many buttons in a row."
+    match buttons
+        [] -> done
+        [first, ..rest] -> match first.needs == before
+            true -> numbersOf(rest, before, done)
+            false -> numbersOf(rest, first.needs, added(numbersIn(String.chars(first.needs), "", []), done))
+
+verify numbersOf
+    numbersOf([], "", [7]) => [7]
+    numbersOf(shop().page.buttons, "", []) => []
+
+fn added(new: List<Int>, done: List<Int>) -> List<Int>
+    ? "Only those that are not there yet."
+    match new
+        [] -> done
+        [first, ..rest] -> match List.contains(done, first)
+            true -> added(rest, done)
+            false -> added(rest, List.concat(done, [first]))
+
+verify added
+    added([1, 2, 1], [2]) => [2, 1]
+
+fn whats(aims: List<Aim>, done: List<String>) -> List<String>
+    ? "What the questions name."
+    match aims
+        [] -> List.reverse(done)
+        [first, ..rest] -> whats(rest, List.prepend(first.what, done))
+
+verify whats
+    whats([Aim(who = "", label = "a", how = "<", what = "7")], []) => ["7"]
+
+fn textsToTry(aims: List<Aim>) -> List<String>
+    ? "What is looked for and one other text. When nothing is looked for, two that differ."
+    match aims
+        [] -> ["a", "b"]
+        _ -> textsOf(aims, ["a"])
+
+verify textsToTry
+    textsToTry([]) => ["a", "b"]
+    textsToTry([Aim(who = "", label = "a", how = "<", what = "0")]) => ["a"]
+
+fn textsOf(aims: List<Aim>, done: List<String>) -> List<String>
+    ? "Not what is only a yes, a no or a number to compare with. Every text more makes the search much longer."
+    match aims
+        [] -> done
+        [first, ..rest] -> match Bool.or(first.how != "=", List.contains(List.concat(["yes", "no"], done), first.what))
+            true -> textsOf(rest, done)
+            false -> textsOf(rest, List.prepend(first.what, done))
+
+verify textsOf
+    textsOf([Aim(who = "", label = "a", how = "=", what = "x"), Aim(who = "", label = "a", how = "=", what = "yes")], ["a"]) => ["x", "a"]
+
+fn allMoves(buttons: List<Program.Button>, at: Int, numbers: List<Int>, texts: List<String>, done: List<Move>) -> List<Move>
+    ? "In the order of the program."
+    match buttons
+        [] -> List.reverse(done)
+        [first, ..rest] -> allMoves(rest, at + 1, numbers, texts, List.concat(List.reverse(filled(ways(first.least, numbers, texts), at, first.name, [])), done))
+
+verify allMoves
+    allMoves([], 0, [], [], []) => []
+
+fn filled(all: List<List<String>>, at: Int, name: String, done: List<Move>) -> List<Move>
+    ? "One move for each way to fill what is open."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> filled(rest, at, name, List.prepend(Move(event = at, args = first, line = spoken(String.split(name, " "), first, []), about = holes(String.split(name, " "), 0)), done))
+
+verify filled
+    filled([["5"]], 1, "put @ #N", []) => [Move(event = 1, args = ["5"], line = "put @ 5", about = 1)]
+
+fn ways(opens: List<Option<Int>>, numbers: List<Int>, texts: List<String>) -> List<List<String>>
+    ? "Every way to fill what is open."
+    match opens
+        [] -> [[]]
+        [Option.None, ..rest] -> withAll(texts, ways(rest, numbers, texts), [])
+        [Option.Some(low), ..rest] -> withAll(tries(List.concat([low, low + 1], numbers), low, []), ways(rest, numbers, texts), [])
+
+verify ways
+    ways([], [], []) => [[]]
+    ways([Option.Some(1), Option.None], [], ["a"]) => [["1", "a"], ["2", "a"]]
+
+fn tries(numbers: List<Int>, low: Int, done: List<String>) -> List<String>
+    ? "At most four, none twice and none too small."
+    match numbers
+        [] -> List.reverse(done)
+        [first, ..rest] -> match Bool.or(first < low, Bool.or(List.len(done) >= 4, List.contains(done, String.fromInt(first))))
+            true -> tries(rest, low, done)
+            false -> tries(rest, low, List.prepend(String.fromInt(first), done))
+
+verify tries
+    tries([1, 2, 0, 2, 7, 8, 9], 1, []) => ["1", "2", "7", "8"]
+
+fn numbersIn(letters: List<String>, so: String, done: List<Int>) -> List<Int>
+    ? "The numbers written there."
+    match letters
+        [] -> List.reverse(ended(so, done))
+        [first, ..rest] -> match String.contains("0123456789", first)
+            true -> numbersIn(rest, so + first, done)
+            false -> numbersIn(rest, "", ended(so, done))
+
+verify numbersIn
+    numbersIn(String.chars("a >= 10 and b < 3"), "", []) => [10, 3]
+
+fn ended(so: String, done: List<Int>) -> List<Int>
+    ? "If there was one."
+    match Int.fromString(so)
+        Result.Ok(number) -> List.prepend(number, done)
+        Result.Err(_) -> done
+
+verify ended
+    ended("", [1]) => [1]
+    ended("2", [1]) => [2, 1]
+
+fn spoken(words: List<String>, args: List<String>, done: List<String>) -> String
+    ? "As somebody would type it."
+    match words
+        [] -> String.join(List.reverse(done), " ")
+        [first, ..rest] -> match String.startsWith(first, "#")
+            false -> spoken(rest, args, List.prepend(first, done))
+            true -> match args
+                [] -> spoken(rest, args, List.prepend(first, done))
+                [arg, ..others] -> spoken(rest, others, List.prepend(arg, done))
+
+verify spoken
+    spoken(["put", "#N", "##T"], ["5", "x"], []) => "put 5 x"
+
+fn holes(words: List<String>, so: Int) -> Int
+    ? "How many of those who came it is about."
+    match words
+        [] -> so
+        ["@", ..rest] -> holes(rest, so + 1)
+        [_, ..rest] -> holes(rest, so)
+
+verify holes
+    holes(["wave", "@", "@"], 0) => 2
+
+fn turns(move: Move, names: List<String>) -> List<Turn>
+    ? "The move with everyone it can be about right now."
+    turned(cast(move.about, names), move, [])
+
+verify turns
+    turns(Move(event = 0, args = ["5"], line = "pay @ 5", about = 1), ["n1", "n2"]) => [Turn(args = ["n1", "5"], line = "pay n1 5"), Turn(args = ["n2", "5"], line = "pay n2 5")]
+
+fn turned(casts: List<List<String>>, move: Move, done: List<Turn>) -> List<Turn>
+    ? "Cast by cast."
+    match casts
+        [] -> List.reverse(done)
+        [first, ..rest] -> turned(rest, move, List.prepend(Turn(args = List.concat(first, move.args), line = named(String.split(move.line, " "), first, [])), done))
+
+verify turned
+    turned([], Move(event = 0, args = [], line = "a", about = 0), []) => []
+
+fn cast(places: Int, names: List<String>) -> List<List<String>>
+    ? "Every way to fill so many places."
+    match places <= 0
+        true -> [[]]
+        false -> withAll(names, cast(places - 1, names), [])
+
+verify cast
+    cast(0, ["a"]) => [[]]
+    cast(2, ["a", "b"]) => [["a", "a"], ["a", "b"], ["b", "a"], ["b", "b"]]
+
+fn withAll(names: List<String>, casts: List<List<String>>, done: List<List<String>>) -> List<List<String>>
+    ? "Each name in front of each cast."
+    match names
+        [] -> done
+        [first, ..rest] -> withAll(rest, casts, List.concat(done, inFront(first, casts, [])))
+
+verify withAll
+    withAll(["a", "b"], [["c"]], []) => [["a", "c"], ["b", "c"]]
+
+fn inFront(name: String, casts: List<List<String>>, done: List<List<String>>) -> List<List<String>>
+    ? "This name first."
+    match casts
+        [] -> List.reverse(done)
+        [first, ..rest] -> inFront(name, rest, List.prepend(List.prepend(name, first), done))
+
+verify inFront
+    inFront("a", [["b"], []], []) => [["a", "b"], ["a"]]
+
+fn named(words: List<String>, names: List<String>, done: List<String>) -> String
+    ? "With names instead of @."
+    match words
+        [] -> String.join(List.reverse(done), " ")
+        ["@", ..rest] -> named(rest, List.drop(names, 1), List.prepend(String.join(List.take(names, 1), ""), done))
+        [first, ..rest] -> named(rest, names, List.prepend(first, done))
+
+verify named
+    named(["pay", "@", "@", "5"], ["n1", "n2"], []) => "pay n1 n2 5"
+
+fn present(game: Company.Company, now: Company.Now) -> List<String>
+    ? "The names of those who are still remembered."
+    presentIn(Company.things(game, now), [])
+
+verify present
+    present(light(), Company.begin(light())) => []
+
+fn presentIn(all: List<Machine.One>, done: List<String>) -> List<String>
+    ? "One by one."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> presentIn(rest, List.prepend(first.name, done))
+
+verify presentIn
+    presentIn([Machine.One(name = "n1", at = 0, numbers = {}, texts = [])], []) => ["n1"]
+
+fn nameless(label: String, names: List<String>) -> String
+    ? "A question about one of them is the same question about any."
+    match names
+        [] -> String.join(anyone(String.split(String.replace(label, "(@2)", "(@)"), " "), "@2", []), " ")
+        [first, ..rest] -> nameless(String.join(anyone(String.split(String.replace(label, "({first})", "(@)"), " "), first, []), " "), rest)
+
+verify nameless
+    nameless("owes(n1)-to(n2)", ["n1", "n2"]) => "owes(@)-to(@)"
+    nameless("owes(@)-to(@2)", []) => "owes(@)-to(@)"
+    nameless("come n1 since last burn n1", ["n1"]) => "come @ since last burn @"
+
+fn anyone(words: List<String>, name: String, done: List<String>) -> List<String>
+    ? "Where the name stands alone."
+    match words
+        [] -> List.reverse(done)
+        [first, ..rest] -> match first == name
+            true -> anyone(rest, name, List.prepend("@", done))
+            false -> anyone(rest, name, List.prepend(first, done))
+
+verify anyone
+    anyone(["burn", "n1", "n10"], "n1", []) => ["burn", "@", "n10"]
+
+fn unnamed(all: List<Machine.Seen>, names: List<String>, done: List<Machine.Seen>) -> List<Machine.Seen>
+    ? "The same for all the questions."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> unnamed(rest, names, List.prepend(Machine.Seen(who = whoAsks(first.who, names), label = nameless(first.label, names), answers = first.answers), done))
+
+verify unnamed
+    unnamed([Machine.Seen(who = "n1", label = "a(n1)", answers = [])], ["n1"], []) => [Machine.Seen(who = "@", label = "a(@)", answers = [])]
+
+fn whoAsks(who: String, names: List<String>) -> String
+    ? "Somebody who came, or one of the people."
+    match List.contains(names, who)
+        true -> "@"
+        false -> who
+
+verify whoAsks
+    whoAsks("Ola", ["n1"]) => "Ola"
+
+fn empty(aims: List<Aim>) -> Tour
+    ? "Nothing was looked at, except where it starts."
+    Tour(aims = aims, hit = Option.None, stuck = Option.None, seen = {}, count = 1, told = {}, done = {}, whole = true, crowded = false)
+
+verify empty
+    empty([]).count => 1
+
+fn toured(walk: Walk, now: Company.Now, aims: List<Aim>) -> Tour
+    ? "From here, nearest first."
+    onward(walk, Ahead(front = [Place(now = now, way = [])], back = []), Tour.update(empty(aims), seen = Map.set({}, Kept.write(0, now), true)))
+
+verify toured
+    toured(Walk(game = light(), moves = movesOf(light(), []), most = 9, made = 3), Company.begin(light()), []).count => 2
+
+fn onward(walk: Walk, ahead: Ahead, tour: Tour) -> Tour
+    ? "Place by place, until it is found or there are no more."
+    match tour.hit
+        Option.Some(_) -> tour
+        Option.None -> match ahead.front
+            [place, ..rest] -> lookedAt(walk, place, Ahead.update(ahead, front = rest), tour)
+            [] -> match ahead.back
+                [] -> tour
+                _ -> onward(walk, Ahead(front = List.reverse(ahead.back), back = []), tour)
+
+verify onward
+    onward(Walk(game = light(), moves = [], most = 9, made = 3), Ahead(front = [], back = []), empty([])) => empty([])
+
+fn lookedAt(walk: Walk, place: Place, ahead: Ahead, tour: Tour) -> Tour
+    ? "What is said here, then everything that may happen."
+    names = present(walk.game, place.now)
+    all = unnamed(Company.answers(walk.game, place.now), names, [])
+    possible = allowed(walk, place, names, walk.moves, [])
+    stepped(walk, place, possible, ahead, noted(tour, all, place.way, possible == []))
+
+verify lookedAt
+    lookedAt(Walk(game = light(), moves = [], most = 9, made = 3), Place(now = Company.begin(light()), way = []), Ahead(front = [], back = []), empty([])).stuck => Option.Some([])
+
+fn noted(tour: Tour, all: List<Machine.Seen>, way: List<String>, final: Bool) -> Tour
+    ? "Whether this is what was looked for, whether it is the end, and every answer the first time it is heard."
+    Tour.update(tour, told = heard(all, way, tour.told), hit = firstOne(tour.hit, Bool.and(tour.aims != [], reached(tour.aims, all)), way), stuck = firstOne(tour.stuck, final, way))
+
+verify noted
+    noted(empty([]), [], ["a"], true).stuck => Option.Some(["a"])
+    noted(empty([]), [], ["a"], false).hit => Option.None
+
+fn firstOne(found: Option<List<String>>, so: Bool, way: List<String>) -> Option<List<String>>
+    ? "Nearest first, so the first one is the shortest."
+    match found
+        Option.Some(_) -> found
+        Option.None -> match so
+            true -> Option.Some(way)
+            false -> Option.None
+
+verify firstOne
+    firstOne(Option.Some(["a"]), true, ["b"]) => Option.Some(["a"])
+    firstOne(Option.None, false, ["b"]) => Option.None
+
+fn heard(all: List<Machine.Seen>, way: List<String>, told: Map<Tuple<String, String>, Map<String, List<String>>>) -> Map<Tuple<String, String>, Map<String, List<String>>>
+    ? "The first history for every answer."
+    match all
+        [] -> told
+        [first, ..rest] -> heard(rest, way, Map.set(told, (first.who, first.label), firstTime(Option.withDefault(Map.get(told, (first.who, first.label)), {}), String.join(ordered(first.answers, []), " or "), way)))
+
+verify heard
+    heard([Machine.Seen(who = "Ola", label = "a", answers = ["yes"])], ["x"], {}) => {("Ola", "a") => {"yes" => ["x"]}}
+
+fn firstTime(answers: Map<String, List<String>>, answer: String, way: List<String>) -> Map<String, List<String>>
+    ? "Later ones are not shorter."
+    match Map.has(answers, answer)
+        true -> answers
+        false -> Map.set(answers, answer, way)
+
+verify firstTime
+    firstTime({"yes" => []}, "yes", ["a"]) => {"yes" => []}
+
+fn allowed(walk: Walk, place: Place, names: List<String>, moves: List<Move>, done: List<Tuple<Move, Turn>>) -> List<Tuple<Move, Turn>>
+    ? "Whatever may happen here, with everyone it can be about."
+    match moves
+        [] -> List.reverse(done)
+        [first, ..rest] -> allowed(walk, place, names, rest, allowedTurns(walk, place, first, turns(first, names), done))
+
+verify allowed
+    allowed(Walk(game = light(), moves = [], most = 9, made = 3), Place(now = Company.begin(light()), way = []), [], movesOf(light(), []), []) => [(Move(event = 0, args = [], line = "on", about = 0), Turn(args = [], line = "on"))]
+
+fn allowedTurns(walk: Walk, place: Place, move: Move, all: List<Turn>, done: List<Tuple<Move, Turn>>) -> List<Tuple<Move, Turn>>
+    ? "One by one."
+    match all
+        [] -> done
+        [first, ..rest] -> match Company.may(walk.game, place.now, move.event, first.args)
+            true -> allowedTurns(walk, place, move, rest, List.prepend((move, first), done))
+            false -> allowedTurns(walk, place, move, rest, done)
+
+verify allowedTurns
+    allowedTurns(Walk(game = light(), moves = [], most = 9, made = 3), Place(now = Company.begin(light()), way = []), Move(event = 1, args = [], line = "off", about = 0), [Turn(args = [], line = "off")], []) => []
+
+fn stepped(walk: Walk, place: Place, all: List<Tuple<Move, Turn>>, ahead: Ahead, tour: Tour) -> Tour
+    ? "Each of them happens."
+    match all
+        [] -> onward(walk, ahead, tour)
+        [(move, turn), ..rest] -> landed(walk, place, rest, ahead, Tour.update(tour, done = Map.set(tour.done, move.line, true)), Place(now = Company.happen(walk.game, place.now, move.event, turn.args), way = List.prepend(turn.line, place.way)))
+
+verify stepped
+    stepped(Walk(game = light(), moves = [], most = 9, made = 3), Place(now = Company.begin(light()), way = []), [], Ahead(front = [], back = []), empty([])) => empty([])
+
+fn landed(walk: Walk, place: Place, left: List<Tuple<Move, Turn>>, ahead: Ahead, tour: Tour, new: Place) -> Tour
+    ? "A place seen before is not looked at again, and one where too many came is not looked at."
+    key = Kept.write(0, new.now)
+    match Map.has(tour.seen, key)
+        true -> stepped(walk, place, left, ahead, tour)
+        false -> match Company.made(new.now) > walk.made
+            true -> stepped(walk, place, left, ahead, Tour.update(tour, crowded = true))
+            false -> match tour.count >= walk.most
+                true -> stepped(walk, place, left, ahead, Tour.update(tour, whole = false))
+                false -> stepped(walk, place, left, Ahead.update(ahead, back = List.prepend(new, ahead.back)), Tour.update(tour, seen = Map.set(tour.seen, key, true), count = tour.count + 1))
+
+verify landed
+    landed(Walk(game = light(), moves = [], most = 1, made = 3), Place(now = Company.begin(light()), way = []), [], Ahead(front = [], back = []), empty([]), Place(now = Company.begin(light()), way = [])).whole => false
+
+fn findings(walk: Walk, tour: Tour) -> List<String>
+    ? "How much was seen, then what was found. About what was not seen it says nothing, unless everything was looked at."
+    found = List.concat(over(tour.stuck), below(Map.entries(tour.told), []))
+    match sure(walk, tour)
+        true -> List.prepend(looked(tour, true), List.concat(found, List.concat(unmoved(walk.moves, tour.done, []), steady(Map.entries(tour.told), []))))
+        false -> List.prepend(looked(tour, false), found)
+
+verify findings
+    findings(Walk(game = light(), moves = [], most = 9, made = 3), empty([])) => ["looked at all 1 situations"]
+
+fn looked(tour: Tour, all: Bool) -> String
+    ? "How much was seen."
+    match all
+        false -> "looked at {tour.count} situations, there are more"
+        true -> match tour.crowded
+            true -> "looked at all situations with no more than 3 made"
+            false -> "looked at all {tour.count} situations"
+
+verify looked
+    looked(empty([]), false) => "looked at 1 situations, there are more"
+
+fn over(stuck: Option<List<String>>) -> List<String>
+    ? "Where nothing can happen any more."
+    match stuck
+        Option.None -> []
+        Option.Some(way) -> ["nothing more can happen after: {story(way)}"]
+
+verify over
+    over(Option.Some(["b", "a"])) => ["nothing more can happen after: a, b"]
+
+fn story(way: List<String>) -> String
+    ? "In the order it happened."
+    String.join(List.reverse(way), ", ")
+
+verify story
+    story(["b", "a"]) => "a, b"
+
+fn below(all: List<Tuple<Tuple<String, String>, Map<String, List<String>>>>, done: List<String>) -> List<String>
+    ? "Numbers that go below zero."
+    match all
+        [] -> List.reverse(done)
+        [((who, label), answers), ..rest] -> match least(Map.entries(answers), Option.None)
+            Option.None -> below(rest, done)
+            Option.Some((answer, way)) -> below(rest, List.prepend("{who}: {label} is {answer} after: {story(way)}", done))
+
+verify below
+    below([(("Ola", "a"), {"1" => [], "-2" => ["x"]})], []) => ["Ola: a is -2 after: x"]
+
+fn least(answers: List<Tuple<String, List<String>>>, best: Option<Tuple<String, List<String>>>) -> Option<Tuple<String, List<String>>>
+    ? "The shortest history to a number below zero."
+    match answers
+        [] -> best
+        [(answer, way), ..rest] -> match Result.withDefault(Int.fromString(answer), 0) < 0
+            false -> least(rest, best)
+            true -> least(rest, Option.Some(shorter((answer, way), best)))
+
+verify least
+    least([("-1", ["a", "b"]), ("-2", ["a"])], Option.None) => Option.Some(("-2", ["a"]))
+
+fn shorter(one: Tuple<String, List<String>>, best: Option<Tuple<String, List<String>>>) -> Tuple<String, List<String>>
+    ? "By the number of events."
+    match best
+        Option.None -> one
+        Option.Some(other) -> match length(one) < length(other)
+            true -> one
+            false -> other
+
+verify shorter
+    shorter(("-1", []), Option.None) => ("-1", [])
+
+fn length(one: Tuple<String, List<String>>) -> Int
+    ? "Of its history."
+    match one
+        (_, way) -> List.len(way)
+
+verify length
+    length(("a", ["b"])) => 1
+
+fn steady(all: List<Tuple<Tuple<String, String>, Map<String, List<String>>>>, done: List<String>) -> List<String>
+    ? "Questions with one answer for ever. A question about somebody who came goes away with them, so it doesn't count."
+    match all
+        [] -> List.reverse(done)
+        [((who, label), answers), ..rest] -> match String.contains("{who} {label}", "@")
+            true -> steady(rest, done)
+            false -> match Map.entries(answers)
+                [(only, _)] -> steady(rest, List.prepend("always: {who}: {label} is {only}", done))
+                _ -> steady(rest, done)
+
+verify steady
+    steady([(("Ola", "a"), {"no" => []}), (("Ola", "b(@)"), {"yes" => []}), (("Ola", "c"), {"yes" => [], "no" => []})], []) => ["always: Ola: a is no"]
+
+fn unmoved(moves: List<Move>, done: Map<String, Bool>, all: List<String>) -> List<String>
+    ? "Events that were always refused, one line for all of one name."
+    match moves
+        [] -> List.reverse(all)
+        [first, .._] -> match sameName(moves, nameOf(first), [], [])
+            (these, others) -> unmoved(others, done, List.concat(refusals(these, refusedOf(these, done, []), nameOf(first)), all))
+
+verify unmoved
+    unmoved([Move(event = 0, args = [], line = "a", about = 0), Move(event = 1, args = [], line = "b", about = 0)], {"b" => true}, []) => ["never: a"]
+
+fn nameOf(move: Move) -> String
+    ? "The first word says what happens."
+    String.join(List.take(String.split(move.line, " "), 1), "")
+
+verify nameOf
+    nameOf(Move(event = 0, args = [], line = "put 5", about = 0)) => "put"
+
+fn sameName(moves: List<Move>, name: String, these: List<Move>, others: List<Move>) -> Tuple<List<Move>, List<Move>>
+    ? "Those called this, and the rest."
+    match moves
+        [] -> (List.reverse(these), List.reverse(others))
+        [first, ..rest] -> match nameOf(first) == name
+            true -> sameName(rest, name, List.prepend(first, these), others)
+            false -> sameName(rest, name, these, List.prepend(first, others))
+
+verify sameName
+    sameName([], "a", [], []) => ([], [])
+
+fn refusedOf(moves: List<Move>, done: Map<String, Bool>, all: List<Move>) -> List<Move>
+    ? "Those that never happened."
+    match moves
+        [] -> List.reverse(all)
+        [first, ..rest] -> match Map.has(done, first.line)
+            true -> refusedOf(rest, done, all)
+            false -> refusedOf(rest, done, List.prepend(first, all))
+
+verify refusedOf
+    refusedOf([Move(event = 0, args = [], line = "a", about = 0)], {"a" => true}, []) => []
+
+fn refusals(these: List<Move>, refused: List<Move>, name: String) -> List<String>
+    ? "All of them, some of them or none."
+    match refused
+        [] -> []
+        [first, ..rest] -> match List.len(refused) == List.len(these)
+            true -> ["never: {name}"]
+            false -> ["never: {first.line}{andMore(List.len(rest), List.len(these), name)}"]
+
+verify refusals
+    refusals([Move(event = 0, args = [], line = "a 1", about = 0), Move(event = 1, args = [], line = "a 2", about = 0)], [Move(event = 0, args = [], line = "a 1", about = 0)], "a") => ["never: a 1"]
+    refusals([], [], "a") => []
+
+fn andMore(count: Int, all: Int, name: String) -> String
+    ? "How many others."
+    match count
+        0 -> ""
+        _ -> ", nor {count} more of the {all} ways to {name}"
+
+verify andMore
+    andMore(0, 3, "a") => ""
+    andMore(1, 3, "a") => ", nor 1 more of the 3 ways to a"

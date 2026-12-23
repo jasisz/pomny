@@ -32,9 +32,9 @@ Running `./pomny demo marriage` prints:
 
 ```text
 > marry
-    anyone: married = yes
+    anyone: married is yes
 > leave
-    anyone: married = no
+    anyone: married is no
 
 still remembered: nothing, it is all as at the start
 ```
@@ -49,7 +49,7 @@ All the memory there is, from `./pomny situations marriage`:
 1. at the start
     marry -> 2
 2. marry
-    anyone: married = yes
+    anyone: married is yes
     leave -> 1
 ```
 
@@ -82,17 +82,17 @@ Running `./pomny demo robot` ends with:
 
 ```text
 > start 0
-    robot: here = 0
+    robot: here is 0
 > move 7
-    robot: here = 7, used = 7
+    robot: here is 7, used is 7
 > move 3
-    robot: here = 3, used = 11
+    robot: here is 3, used is 11
 > move 9
     refused: needs used + gap(here, X) <= 12
 > move 0
     refused: needs used + gap(here, X) <= 12
 > move 2
-    robot: here = 2, used = 12
+    robot: here is 2, used is 12
 
 still remembered: situation 4 of 11, 1 number
 ```
@@ -138,31 +138,93 @@ Running `./pomny demo servers` ends with:
 
 ```text
 > stock paris 10
-    paris: left = 10
+    paris: left is 10
 > price paris 5 euro
-    paris: now = 5 euro
+    paris: now is 5 euro
 > sync
-    tokyo: left = 10, now = 5 euro
+    tokyo: left is 10, now is 5 euro
 > sell paris 8
-    paris: left = 2
+    paris: left is 2
 > sell tokyo 8
-    tokyo: left = 2
+    tokyo: left is 2
 > price paris 6 euro
-    paris: now = 6 euro
+    paris: now is 6 euro
 > price tokyo 7 euro
-    tokyo: now = 7 euro
+    tokyo: now is 7 euro
 > sync
-    paris: left = -6, now = 6 euro or 7 euro
-    tokyo: left = -6, now = 6 euro or 7 euro
+    paris: left is -6, now is 6 euro or 7 euro
+    tokyo: left is -6, now is 6 euro or 7 euro
 > price tokyo 6 euro
-    tokyo: now = 6 euro
+    tokyo: now is 6 euro
 > sync
-    paris: now = 6 euro
+    paris: now is 6 euro
 
 still remembered: situation 5 of 10, 1 text, 1 number
 ```
 
 More small programs are in `examples/`. In `boxes.pomny` every box carries its own count, and scrapping a box removes the count with it. In `party.pomny` guests arrive while the program runs, as many as come, and each one gets answers about themselves. They can bring a name: `arrive Ola`. Without one they are n1, n2 and so on. In `dance.pomny` any two guests who wave at each other dance, and Pomny remembers that for each pair until one of them leaves. In `snake.pomny` a snake has no body, only a memory of where it has just been, and you can [play it](https://jasisz.github.io/pomny/#snake). The page keeps the time and throws the flowers, Pomny does the rest. In `rows.pomny` pieces fall and full rows go away, and you can [play that too](https://jasisz.github.io/pomny/#rows). Every row is a thing that arrives. Nobody asks what the pieces looked like, so Pomny forgets it, and it forgets a full row whole. Here the page does more: it turns the pieces, lets them fall and says when a row goes away. Pomny knows which places are full, and won't take a piece where there is one already.
+
+## Asking what could happen
+
+The servers above end at -6. You can find that out before it happens:
+
+```text
+$ ./pomny doubt servers
+looked at 20000 situations, there are more
+paris: left is -1 after: stock paris 1, sync, sell paris 1, sell tokyo 1, sync
+tokyo: left is -1 after: stock paris 1, sync, sell paris 1, sell tokyo 1, sync
+```
+
+Nobody told it to look for negative numbers in this program. `doubt` tries everything that can happen, shortest histories first, and says what looks odd: events that can never happen, answers that never change, numbers below zero, and places where nothing more can happen. Odd is not always wrong. A finished game is one of those places.
+
+You can also ask while a program runs, about anything it already answers. This is `examples/cat.pomny`:
+
+```pomny
+-- Schrodinger's cat.
+-- Nobody knows who put it in last, so it is alive or dead until somebody looks. Whoever did not look has to be told.
+
+kind U = Erwin, Wigner
+kind S = alive, dead
+
+apart U until meet
+
+happen
+    put U S       if not put ever
+    look U S      if maybe cat is S
+    meet
+
+word
+    cat = S of last put or look
+
+ask
+    U : cat
+```
+
+A line that starts with `can` is a question, and the search starts from where you are:
+
+```text
+> put Erwin alive
+    Erwin: cat is alive
+> put Wigner dead
+    Wigner: cat is dead
+> meet
+    Erwin: cat is alive or dead
+    Wigner: cat is alive or dead
+> look Erwin alive
+    Erwin: cat is alive
+> can Erwin: cat be dead
+    yes: look Wigner dead, meet, look Erwin dead
+> meet
+    Wigner: cat is alive
+> can cat be dead
+    never
+
+still remembered: situation 6 of 14, which is final
+```
+
+`never` means that every situation was looked at. That works because there are only 14 of them, however long the history gets. With amounts or open texts there is no end, and only a few of them are tried, so the answer is then `yes` with a history, or `not found`. It is also `not found` when the search gives up, after 20,000 situations, or much sooner in a program as big as checkers. With things made by `new` it looks at no more than three new ones, and says so.
+
+You can ask for several things at once: `can Erwin: cat be alive and Wigner: cat be dead`. Numbers go like `can left be < 0`, and a yes or no needs nothing more: `can won(x) and won(o)`.
 
 ## A love story
 
@@ -236,33 +298,33 @@ Running `./pomny demo love` ends with:
 
 ```text
 > save Ola 40
-    Ola: purse = 40
+    Ola: purse is 40
 > write Ola I miss you   (this is n1)
 > meet
-    Jan: waiting(Jan) = 1, purse = 40
+    Jan: waiting(Jan) is 1, purse is 40
 > open Jan n1
-    Jan: waiting(Jan) = 0, text-of(n1)-to(Jan) = I miss you
+    Jan: waiting(Jan) is 0, text-of(n1)-to(Jan) is I miss you
 > love Jan
 > write Jan me too   (this is n2)
 > love Ola
 > meet
-    Ola: match = yes, waiting(Ola) = 1
-    Jan: match = yes
+    Ola: match is yes, waiting(Ola) is 1
+    Jan: match is yes
 > open Ola n2
-    Ola: waiting(Ola) = 0, text-of(n2)-to(Ola) = me too
+    Ola: waiting(Ola) is 0, text-of(n2)-to(Ola) is me too
 > propose Jan
-    Jan: proposer = Jan
+    Jan: proposer is Jan
 > meet
-    Ola: proposer = Jan
+    Ola: proposer is Jan
 > accept Ola
-    Ola: married = yes
+    Ola: married is yes
 > burn Ola n1
 > meet
-    Jan: married = yes, text-of(n1)-to(Jan) is gone
+    Jan: married is yes, text-of(n1)-to(Jan) is gone
 > leave Jan
-    Jan: ended = yes, match is gone, proposer is gone, married is gone, waiting(Jan) is gone
+    Jan: ended is yes, match is gone, proposer is gone, married is gone, waiting(Jan) is gone
 > meet
-    Ola: ended = yes, match is gone, proposer is gone, married is gone, waiting(Ola) is gone, text-of(n2)-to(Ola) is gone
+    Ola: ended is yes, match is gone, proposer is gone, married is gone, waiting(Ola) is gone, text-of(n2)-to(Ola) is gone
 
 still remembered: situation 14 of 48, which is final, 1 number
 ```
@@ -298,14 +360,14 @@ Running `./pomny demo grammar` prints:
 
 ```text
 > love Ola
-    anyone: love(Ola)-ed = yes, love(Ola)-ing = yes
+    anyone: love(Ola)-ed is yes, love(Ola)-ing is yes
 > love Jan
-    anyone: love(Jan)-ed-un = no
+    anyone: love(Jan)-ed-un is no
 > propose Jan
-    anyone: propose-er = Jan, propose-able = no
+    anyone: propose-er is Jan, propose-able is no
 > leave Jan
 > leave Ola
-    anyone: love(Ola)-ing = no
+    anyone: love(Ola)-ing is no
 
 still remembered: situation 2 of 2 in part 1, situation 10 of 12 in part 2, situation 2 of 2 in part 3
 ```
@@ -350,6 +412,7 @@ You need [Aver](https://github.com/jasisz/aver) 0.40 or later. Run these from th
 ./pomny run program.pomny --events history.txt
 ./pomny check program.pomny
 ./pomny situations program.pomny
+./pomny doubt program.pomny
 ```
 
 Bigger programs take a while to start this way. With Rust installed, `./pomny build` turns the engine into a native program in about a minute, and from then on the same commands use it. Checkers start in three seconds then instead of eighty, and `chat_offline` in one instead of twenty.

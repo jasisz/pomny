@@ -1,9 +1,9 @@
 module Pomny
     intent =
         "Runs .pomny programs in a terminal."
-        "demo letter  |  run program.pomny [--events history.txt]  |  check program.pomny  |  situations program.pomny"
+        "demo letter  |  run program.pomny [--events history.txt]  |  check program.pomny  |  situations program.pomny  |  doubt program.pomny"
     exposes [main, story]
-    depends [Aot, AotWitness, AotFlightWitness, Board, Company, Room, Talk, Web]
+    depends [Aot, AotWitness, AotFlightWitness, Board, Company, Doubt, Room, Talk, Web]
     effects [Args.get, Console.print, Console.readLine, Disk.exists, Disk.listDir, Disk.readText, Disk.writeText, Disk.makeDir]
 
 fn main() -> Result<Unit, String>
@@ -15,6 +15,7 @@ fn main() -> Result<Unit, String>
         ["run", path] -> typed(Talk.begin(opened(path)?))
         ["run", path, "--events", events] -> played(opened(path)?, Disk.readText(events)?)
         ["check", path] -> checked(opened(path)?)
+        ["doubt", name] -> doubted(opened(example(name, Disk.exists(name)))?)
         ["compile", path, "--out", out] -> Aot.compile(path, out)
         ["compile", path, "--numeric", "--out", out] -> Aot.numeric(path, out)
         ["compile", path, "--flight", "--out", out] -> Aot.flight(path, out)
@@ -27,7 +28,7 @@ fn main() -> Result<Unit, String>
 
 fn usage() -> String
     ? "How to ask."
-    "say one of: demo NAME, run PROGRAM, run PROGRAM --events FILE, check PROGRAM, situations PROGRAM, compile PROGRAM [--numeric|--flight] --out DIR"
+    "say one of: demo NAME, run PROGRAM, run PROGRAM --events FILE, check PROGRAM, situations PROGRAM, doubt PROGRAM, compile PROGRAM [--numeric|--flight] --out DIR"
 
 verify usage
     String.contains(usage(), "demo") => true
@@ -112,14 +113,14 @@ fn story(now: Talk.Story, lines: List<String>, done: List<String>) -> List<Strin
             line -> next(line, Talk.tell(now, line), rest, done)
 
 verify story
-    story(Talk.begin(Web.open("happen a\nask you : a ever")), ["a  -- first", ""], []) => ["> a", "    you: a ever = yes", "", "still remembered: situation 2 of 2, which is final"]
+    story(Talk.begin(Web.open("happen a\nask you : a ever")), ["a  -- first", ""], []) => ["> a", "    you: a ever is yes", "", "still remembered: situation 2 of 2, which is final"]
 
 fn next(line: String, told: Talk.Told, rest: List<String>, done: List<String>) -> List<String>
     ? "The event, what it changed, and the others."
     story(told.story, rest, List.concat(List.reverse(told.lines), List.prepend("> {line}{named(told.name)}", done)))
 
 verify next
-    next("a", Talk.tell(Talk.begin(Web.open("happen a\nask you : a ever")), "a"), [], []) => ["> a", "    you: a ever = yes", "", "still remembered: situation 2 of 2, which is final"]
+    next("a", Talk.tell(Talk.begin(Web.open("happen a\nask you : a ever")), "a"), [], []) => ["> a", "    you: a ever is yes", "", "still remembered: situation 2 of 2, which is final"]
 
 fn named(name: String) -> String
     ? "How to call the new thing."
@@ -194,6 +195,22 @@ fn checked(game: Web.Game) -> Result<Unit, String>
     ! [Console.print]
     Console.print(String.join(List.prepend("ok: {howMany(game)}", Talk.ofThose(game.board.views)), "\n"))
     Result.Ok(Unit)
+
+fn doubted(game: Web.Game) -> Result<Unit, String>
+    ? "What is odd about it."
+    ! [Console.print]
+    Console.print(String.join(Doubt.doubts(game.board, howFar(game)), "\n"))
+    Result.Ok(Unit)
+
+fn howFar(game: Web.Game) -> Int
+    ? "How many situations to look at. Each takes much longer where there is no map."
+    match Company.flies(game.board)
+        true -> 300
+        false -> 20000
+
+verify howFar
+    howFar(Web.open("happen a\nask you : a ever")) => 20000
+    howFar(Web.aloft()) => 300
 
 fn howMany(game: Web.Game) -> String
     ? "How many situations, if anybody knows."
