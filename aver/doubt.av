@@ -36,6 +36,7 @@ record Tour
     done: Map<String, Bool>
     whole: Bool
     crowded: Bool
+    broken: String
 
 record Walk
     game: Company.Company
@@ -141,9 +142,11 @@ verify answered
 
 fn replied(walk: Walk, tour: Tour) -> String
     ? "In words. Whoever asks for a yes where there is never a yes or no meant something else."
-    match neverYesNo(tour.aims, tour.told)
-        "" -> inWords(walk, tour)
-        label -> sayBe(label)
+    match tour.broken
+        "" -> match neverYesNo(tour.aims, tour.told)
+            "" -> inWords(walk, tour)
+            label -> sayBe(label)
+        why -> why
 
 verify replied
     replied(Walk(game = light(), moves = [], most = 5, made = 3, open = false), empty([])) => "never"
@@ -701,7 +704,7 @@ verify whoAsks
 
 fn empty(aims: List<Aim>) -> Tour
     ? "Nothing was looked at, except where it starts."
-    Tour(aims = aims, hit = Option.None, stuck = Option.None, seen = {}, count = 1, told = {}, done = {}, whole = true, crowded = false)
+    Tour(aims = aims, hit = Option.None, stuck = Option.None, seen = {}, count = 1, told = {}, done = {}, whole = true, crowded = false, broken = "")
 
 verify empty
     empty([]).count => 1
@@ -718,13 +721,22 @@ fn onward(walk: Walk, ahead: Ahead, tour: Tour) -> Tour
     match tour.hit
         Option.Some(_) -> tour
         Option.None -> match ahead.front
-            [place, ..rest] -> lookedAt(walk, place, Ahead.update(ahead, front = rest), tour)
+            [place, ..rest] -> onwardFrom(walk, place, Ahead.update(ahead, front = rest), tour, Company.trouble(place.now))
             [] -> match ahead.back
                 [] -> tour
                 _ -> onward(walk, Ahead(front = List.reverse(ahead.back), back = []), tour)
 
 verify onward
     onward(Walk(game = light(), moves = [], most = 9, made = 3, open = false), Ahead(front = [], back = []), empty([])) => empty([])
+
+fn onwardFrom(walk: Walk, place: Place, ahead: Ahead, tour: Tour, trouble: String) -> Tour
+    ? "A program that can't go on says so, and then nothing else can be said about it."
+    match trouble
+        "" -> lookedAt(walk, place, ahead, tour)
+        why -> Tour.update(tour, broken = "the program can't go on after {story(place.way)}: {why}", whole = false)
+
+verify onwardFrom
+    onwardFrom(Walk(game = light(), moves = [], most = 9, made = 3, open = false), Place(now = Company.begin(light()), way = ["b", "a"]), Ahead(front = [], back = []), empty([]), "no").broken => "the program can't go on after a, b: no"
 
 fn lookedAt(walk: Walk, place: Place, ahead: Ahead, tour: Tour) -> Tour
     ? "What is said here, then everything that may happen."
@@ -843,10 +855,18 @@ verify landed
 
 fn findings(walk: Walk, tour: Tour) -> List<String>
     ? "How much was seen, then what was found. About what was not seen it says nothing, unless everything was looked at."
-    found = List.concat(over(tour.stuck), below(Map.entries(tour.told), []))
+    match tour.broken
+        "" -> foundIn(walk, tour, List.concat(over(tour.stuck), below(Map.entries(tour.told), [])))
+        why -> [why]
+
+fn foundIn(walk: Walk, tour: Tour, found: List<String>) -> List<String>
+    ? "What never happens is only known when everything was looked at."
     match sure(walk, tour)
         true -> List.prepend(looked(tour, true), List.concat(found, List.concat(unmoved(walk.moves, tour.done, []), steady(Map.entries(tour.told), []))))
         false -> List.prepend(looked(tour, false), found)
+
+verify foundIn
+    foundIn(Walk(game = light(), moves = [], most = 9, made = 3, open = true), empty([]), ["a"]) => ["looked at 1 situations, there are more", "a"]
 
 verify findings
     findings(Walk(game = light(), moves = [], most = 9, made = 3, open = false), empty([])) => ["looked at all 1 situations"]

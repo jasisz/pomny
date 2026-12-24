@@ -15,6 +15,7 @@ record Graph
     ids: Map<String, Int>
     nodes: List<Node>
     whole: Bool
+    broken: String
 
 record Chart
     game: Company.Company
@@ -121,7 +122,7 @@ verify anyOf
 
 fn drawn(chart: Chart, now: Company.Now) -> Graph
     ? "Every situation there is from here, with who can lead where. The numbers follow the order in which they were found."
-    visit(chart, Queue(front = [now], back = []), Graph(ids = Map.set({}, Kept.write(0, now), 0), nodes = [], whole = true))
+    visit(chart, Queue(front = [now], back = []), Graph(ids = Map.set({}, Kept.write(0, now), 0), nodes = [], whole = true, broken = ""))
 
 verify drawn
     List.len(drawn(chartOf(lamp(), ["on"], [], 9), Company.begin(lamp())).nodes) => 2
@@ -129,13 +130,15 @@ verify drawn
 fn visit(chart: Chart, queue: Queue, graph: Graph) -> Graph
     ? "The next one that was found."
     match queue.front
-        [now, ..rest] -> leads(chart, Queue.update(queue, front = rest), graph, Doubt.openings(chart.game, now, chart.moves), Node(goal = Doubt.holds(chart.game, now, chart.aims), mine = [], theirs = []))
+        [now, ..rest] -> match Company.trouble(now)
+            "" -> leads(chart, Queue.update(queue, front = rest), graph, Doubt.openings(chart.game, now, chart.moves), Node(goal = Doubt.holds(chart.game, now, chart.aims), mine = [], theirs = []))
+            why -> Graph.update(graph, whole = false, broken = "the program can't always go on: {why}")
         [] -> match queue.back
             [] -> Graph.update(graph, nodes = List.reverse(graph.nodes))
             _ -> visit(chart, Queue(front = List.reverse(queue.back), back = []), graph)
 
 verify visit
-    visit(chartOf(lamp(), [], [], 9), Queue(front = [], back = []), Graph(ids = {}, nodes = [], whole = true)).nodes => []
+    visit(chartOf(lamp(), [], [], 9), Queue(front = [], back = []), Graph(ids = {}, nodes = [], whole = true, broken = "")).nodes => []
 
 fn leads(chart: Chart, queue: Queue, graph: Graph, left: List<Tuple<String, Company.Now>>, node: Node) -> Graph
     ? "Move by move."
@@ -144,7 +147,7 @@ fn leads(chart: Chart, queue: Queue, graph: Graph, left: List<Tuple<String, Comp
         [(line, new), ..rest] -> arrived(chart, queue, graph, rest, node, line, new)
 
 verify leads
-    leads(chartOf(lamp(), [], [], 9), Queue(front = [], back = []), Graph(ids = {}, nodes = [], whole = true), [], Node(goal = true, mine = [], theirs = [])).nodes => [Node(goal = true, mine = [], theirs = [])]
+    leads(chartOf(lamp(), [], [], 9), Queue(front = [], back = []), Graph(ids = {}, nodes = [], whole = true, broken = ""), [], Node(goal = true, mine = [], theirs = [])).nodes => [Node(goal = true, mine = [], theirs = [])]
 
 fn arrived(chart: Chart, queue: Queue, graph: Graph, left: List<Tuple<String, Company.Now>>, node: Node, line: String, new: Company.Now) -> Graph
     ? "A new situation gets the next number. When there are too many, that is all there is to say."
@@ -157,7 +160,7 @@ fn arrived(chart: Chart, queue: Queue, graph: Graph, left: List<Tuple<String, Co
             false -> leads(chart, Queue.update(queue, back = List.prepend(new, queue.back)), Graph.update(graph, ids = Map.set(graph.ids, key, size)), left, joined(node, chart.who, line, size))
 
 verify arrived
-    arrived(chartOf(lamp(), [], [], 0), Queue(front = [], back = []), Graph(ids = {}, nodes = [], whole = true), [], Node(goal = true, mine = [], theirs = []), "on", Company.begin(lamp())).whole => false
+    arrived(chartOf(lamp(), [], [], 0), Queue(front = [], back = []), Graph(ids = {}, nodes = [], whole = true, broken = ""), [], Node(goal = true, mine = [], theirs = []), "on", Company.begin(lamp())).whole => false
 
 fn joined(node: Node, who: List<String>, line: String, id: Int) -> Node
     ? "Whose move is it?"
@@ -172,11 +175,13 @@ verify joined
 fn told(graph: Graph) -> String
     ? "Without any condition, only if everybody gets a turn, or not at all."
     match graph.whole
-        false -> "there are too many situations to tell"
+        false -> match graph.broken
+            "" -> "there are too many situations to tell"
+            why -> why
         true -> inWords(graph.nodes, Vector.fromList(graph.nodes), distances(graph.nodes))
 
 verify told
-    told(Graph(ids = {}, nodes = [], whole = false)) => "there are too many situations to tell"
+    told(Graph(ids = {}, nodes = [], whole = false, broken = "")) => "there are too many situations to tell"
 
 fn inWords(nodes: List<Node>, all: Vector<Node>, far: Vector<Int>) -> String
     ? "What it comes to where it starts."
@@ -522,7 +527,7 @@ fn answered(hoped: Graph, feared: Graph) -> String
         true -> chosen(hoped.nodes, distances(hoped.nodes), distances(turnedRound(feared.nodes, [])))
 
 verify answered
-    answered(Graph(ids = {}, nodes = [], whole = false), Graph(ids = {}, nodes = [], whole = true)) => ""
+    answered(Graph(ids = {}, nodes = [], whole = false, broken = ""), Graph(ids = {}, nodes = [], whole = true, broken = "")) => ""
 
 fn turnedRound(nodes: List<Node>, done: List<Node>) -> List<Node>
     ? "Seen by the others."
