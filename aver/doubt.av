@@ -3,7 +3,7 @@ module Doubt
         "Can it ever be so? The engine itself walks through what can happen from here, the shortest histories first."
         "Never is only said when every situation was looked at. Otherwise it is only: not found."
     exposes [asked, doubts, Aim, Move, aimed, questions, noneOpen, movesOf, holds, openings]
-    depends [Company, Kept, Machine, Program]
+    depends [Company, Kept, Machine, Matters, Program]
     effects []
 
 record Place
@@ -42,6 +42,7 @@ record Walk
     moves: List<Move>
     most: Int
     made: Int
+    open: Bool
 
 record Ahead
     front: List<Place>
@@ -70,7 +71,7 @@ verify inbox
 
 fn doubts(game: Company.Company, most: Int) -> List<String>
     ? "Whatever is odd about a program: what never happens, answers that never change, numbers below zero, and where it all ends."
-    walk = Walk(game = game, moves = movesOf(game, []), most = most, made = 3)
+    walk = Walk(game = game, moves = movesOf(game, []), most = most, made = 3, open = Bool.not(noneOpen(game.page.buttons)))
     findings(walk, toured(walk, Company.begin(game), []))
 
 verify doubts
@@ -82,7 +83,7 @@ fn asked(game: Company.Company, now: Company.Now, words: String, most: Int) -> S
     ? "Can this be so, now or later?"
     match aimed(String.trim(words), questions(game.page.asked, []), [])
         Result.Err(why) -> why
-        Result.Ok(aims) -> answered(Walk(game = game, moves = movesOf(game, aims), most = most, made = Company.made(now) + 3), now, aims)
+        Result.Ok(aims) -> narrowed(game, now, aims, most, Matters.events(game, labels(aims, [])))
 
 verify asked
     asked(light(), Company.begin(light()), "lit", 100) => "yes: on"
@@ -93,12 +94,50 @@ verify asked
     asked(shop(), Company.begin(shop()), "left < 0", 200) => "yes: stock a1 1, sync, sell a1 1, sell b1 1, sync"
     asked(shop(), Company.begin(shop()), "left < -100", 50) => "not found, but there is more to look at than 50 situations"
 
+fn narrowed(game: Company.Company, now: Company.Now, aims: List<Aim>, most: Int, names: List<String>) -> String
+    ? "Only with events that can make a difference to the question."
+    answered(Walk(game = game, moves = among(movesOf(game, aims), names, []), most = most, made = Company.made(now) + 3, open = Bool.not(noneOpen(buttonsOf(game.page.buttons, names, [])))), now, aims)
+
+verify narrowed
+    narrowed(light(), Company.begin(light()), [Aim(who = "", label = "lit", how = "=", what = "yes")], 9, ["off"]) => "never"
+
+fn labels(aims: List<Aim>, done: List<String>) -> List<String>
+    ? "What is asked."
+    match aims
+        [] -> List.reverse(done)
+        [first, ..rest] -> labels(rest, List.prepend(first.label, done))
+
+verify labels
+    labels([Aim(who = "", label = "lit", how = "=", what = "yes")], []) => ["lit"]
+
+fn among(moves: List<Move>, names: List<String>, done: List<Move>) -> List<Move>
+    ? "Moves with one of these events."
+    match moves
+        [] -> List.reverse(done)
+        [first, ..rest] -> match List.contains(names, nameOf(first))
+            true -> among(rest, names, List.prepend(first, done))
+            false -> among(rest, names, done)
+
+verify among
+    List.len(among(movesOf(light(), []), ["on"], [])) => 1
+
+fn buttonsOf(buttons: List<Program.Button>, names: List<String>, done: List<Program.Button>) -> List<Program.Button>
+    ? "The same for buttons."
+    match buttons
+        [] -> List.reverse(done)
+        [first, ..rest] -> match List.contains(names, String.join(List.take(String.split(first.name, " "), 1), ""))
+            true -> buttonsOf(rest, names, List.prepend(first, done))
+            false -> buttonsOf(rest, names, done)
+
+verify buttonsOf
+    List.len(buttonsOf(light().page.buttons, ["on", "off"], [])) => 2
+
 fn answered(walk: Walk, now: Company.Now, aims: List<Aim>) -> String
     ? "Yes with a history, never, or not found."
     replied(walk, toured(walk, now, aims))
 
 verify answered
-    answered(Walk(game = light(), moves = [], most = 5, made = 3), Company.begin(light()), [Aim(who = "", label = "lit", how = "=", what = "yes")]) => "never"
+    answered(Walk(game = light(), moves = [], most = 5, made = 3, open = false), Company.begin(light()), [Aim(who = "", label = "lit", how = "=", what = "yes")]) => "never"
 
 fn replied(walk: Walk, tour: Tour) -> String
     ? "In words. Whoever asks for a yes where there is never a yes or no meant something else."
@@ -107,8 +146,8 @@ fn replied(walk: Walk, tour: Tour) -> String
         label -> sayBe(label)
 
 verify replied
-    replied(Walk(game = light(), moves = [], most = 5, made = 3), empty([])) => "never"
-    replied(Walk(game = light(), moves = [], most = 5, made = 3), Tour.update(empty([Aim(who = "", label = "a", how = "=", what = "yes")]), told = {("Ola", "a") => {"2" => []}})) => sayBe("a")
+    replied(Walk(game = light(), moves = [], most = 5, made = 3, open = false), empty([])) => "never"
+    replied(Walk(game = light(), moves = [], most = 5, made = 3, open = false), Tour.update(empty([Aim(who = "", label = "a", how = "=", what = "yes")]), told = {("Ola", "a") => {"2" => []}})) => sayBe("a")
 
 fn neverYesNo(aims: List<Aim>, told: Map<Tuple<String, String>, Map<String, List<String>>>) -> String
     ? "The first question that was asked like a yes or no, and isn't one."
@@ -148,15 +187,15 @@ fn inWords(walk: Walk, tour: Tour) -> String
                 false -> "never"
 
 verify inWords
-    inWords(Walk(game = light(), moves = [], most = 5, made = 3), Tour.update(empty([]), hit = Option.Some(["b", "a"]))) => "yes: a, b"
+    inWords(Walk(game = light(), moves = [], most = 5, made = 3, open = false), Tour.update(empty([]), hit = Option.Some(["b", "a"]))) => "yes: a, b"
 
 fn sure(walk: Walk, tour: Tour) -> Bool
     ? "Was everything looked at? A number or a text left open can always be another one."
-    Bool.and(tour.whole, noneOpen(walk.game.page.buttons))
+    Bool.and(tour.whole, Bool.not(walk.open))
 
 verify sure
-    sure(Walk(game = light(), moves = [], most = 5, made = 3), empty([])) => true
-    sure(Walk(game = shop(), moves = [], most = 5, made = 3), empty([])) => false
+    sure(Walk(game = light(), moves = [], most = 5, made = 3, open = false), empty([])) => true
+    sure(Walk(game = shop(), moves = [], most = 5, made = 3, open = true), empty([])) => false
 
 fn noneOpen(all: List<Program.Button>) -> Bool
     ? "Button by button."
@@ -672,7 +711,7 @@ fn toured(walk: Walk, now: Company.Now, aims: List<Aim>) -> Tour
     onward(walk, Ahead(front = [Place(now = now, way = [])], back = []), Tour.update(empty(aims), seen = Map.set({}, Kept.write(0, now), true)))
 
 verify toured
-    toured(Walk(game = light(), moves = movesOf(light(), []), most = 9, made = 3), Company.begin(light()), []).count => 2
+    toured(Walk(game = light(), moves = movesOf(light(), []), most = 9, made = 3, open = false), Company.begin(light()), []).count => 2
 
 fn onward(walk: Walk, ahead: Ahead, tour: Tour) -> Tour
     ? "Place by place, until it is found or there are no more."
@@ -685,7 +724,7 @@ fn onward(walk: Walk, ahead: Ahead, tour: Tour) -> Tour
                 _ -> onward(walk, Ahead(front = List.reverse(ahead.back), back = []), tour)
 
 verify onward
-    onward(Walk(game = light(), moves = [], most = 9, made = 3), Ahead(front = [], back = []), empty([])) => empty([])
+    onward(Walk(game = light(), moves = [], most = 9, made = 3, open = false), Ahead(front = [], back = []), empty([])) => empty([])
 
 fn lookedAt(walk: Walk, place: Place, ahead: Ahead, tour: Tour) -> Tour
     ? "What is said here, then everything that may happen."
@@ -695,7 +734,7 @@ fn lookedAt(walk: Walk, place: Place, ahead: Ahead, tour: Tour) -> Tour
     stepped(walk, place, possible, ahead, noted(tour, all, place.way, possible == []))
 
 verify lookedAt
-    lookedAt(Walk(game = light(), moves = [], most = 9, made = 3), Place(now = Company.begin(light()), way = []), Ahead(front = [], back = []), empty([])).stuck => Option.Some([])
+    lookedAt(Walk(game = light(), moves = [], most = 9, made = 3, open = false), Place(now = Company.begin(light()), way = []), Ahead(front = [], back = []), empty([])).stuck => Option.Some([])
 
 fn noted(tour: Tour, all: List<Machine.Seen>, way: List<String>, final: Bool) -> Tour
     ? "Whether this is what was looked for, whether it is the end, and every answer the first time it is heard."
@@ -742,7 +781,7 @@ fn allowed(walk: Walk, place: Place, names: List<String>, moves: List<Move>, don
         [first, ..rest] -> allowed(walk, place, names, rest, allowedTurns(walk, place, first, turns(first, names), done))
 
 verify allowed
-    allowed(Walk(game = light(), moves = [], most = 9, made = 3), Place(now = Company.begin(light()), way = []), [], movesOf(light(), []), []) => [(Move(event = 0, args = [], line = "on", about = 0), Turn(args = [], line = "on"))]
+    allowed(Walk(game = light(), moves = [], most = 9, made = 3, open = false), Place(now = Company.begin(light()), way = []), [], movesOf(light(), []), []) => [(Move(event = 0, args = [], line = "on", about = 0), Turn(args = [], line = "on"))]
 
 fn allowedTurns(walk: Walk, place: Place, move: Move, all: List<Turn>, done: List<Tuple<Move, Turn>>) -> List<Tuple<Move, Turn>>
     ? "One by one."
@@ -753,7 +792,7 @@ fn allowedTurns(walk: Walk, place: Place, move: Move, all: List<Turn>, done: Lis
             false -> allowedTurns(walk, place, move, rest, done)
 
 verify allowedTurns
-    allowedTurns(Walk(game = light(), moves = [], most = 9, made = 3), Place(now = Company.begin(light()), way = []), Move(event = 1, args = [], line = "off", about = 0), [Turn(args = [], line = "off")], []) => []
+    allowedTurns(Walk(game = light(), moves = [], most = 9, made = 3, open = false), Place(now = Company.begin(light()), way = []), Move(event = 1, args = [], line = "off", about = 0), [Turn(args = [], line = "off")], []) => []
 
 fn stepped(walk: Walk, place: Place, all: List<Tuple<Move, Turn>>, ahead: Ahead, tour: Tour) -> Tour
     ? "Each of them happens."
@@ -762,7 +801,7 @@ fn stepped(walk: Walk, place: Place, all: List<Tuple<Move, Turn>>, ahead: Ahead,
         [(move, turn), ..rest] -> landed(walk, place, rest, ahead, Tour.update(tour, done = Map.set(tour.done, move.line, true)), Place(now = Company.happen(walk.game, place.now, move.event, turn.args), way = List.prepend(turn.line, place.way)))
 
 verify stepped
-    stepped(Walk(game = light(), moves = [], most = 9, made = 3), Place(now = Company.begin(light()), way = []), [], Ahead(front = [], back = []), empty([])) => empty([])
+    stepped(Walk(game = light(), moves = [], most = 9, made = 3, open = false), Place(now = Company.begin(light()), way = []), [], Ahead(front = [], back = []), empty([])) => empty([])
 
 fn holds(game: Company.Company, now: Company.Now, aims: List<Aim>) -> Bool
     ? "Is all of it so right now?"
@@ -774,7 +813,7 @@ verify holds
 
 fn openings(game: Company.Company, now: Company.Now, moves: List<Move>) -> List<Tuple<String, Company.Now>>
     ? "Everything that may happen here, and what comes of it."
-    opened(game, now, allowed(Walk(game = game, moves = moves, most = 1, made = 0), Place(now = now, way = []), present(game, now), moves, []), [])
+    opened(game, now, allowed(Walk(game = game, moves = moves, most = 1, made = 0, open = false), Place(now = now, way = []), present(game, now), moves, []), [])
 
 verify openings
     openings(light(), Company.begin(light()), movesOf(light(), [])) => [("on", Company.happen(light(), Company.begin(light()), 0, []))]
@@ -800,7 +839,7 @@ fn landed(walk: Walk, place: Place, left: List<Tuple<Move, Turn>>, ahead: Ahead,
                 false -> stepped(walk, place, left, Ahead.update(ahead, back = List.prepend(new, ahead.back)), Tour.update(tour, seen = Map.set(tour.seen, key, true), count = tour.count + 1))
 
 verify landed
-    landed(Walk(game = light(), moves = [], most = 1, made = 3), Place(now = Company.begin(light()), way = []), [], Ahead(front = [], back = []), empty([]), Place(now = Company.begin(light()), way = [])).whole => false
+    landed(Walk(game = light(), moves = [], most = 1, made = 3, open = false), Place(now = Company.begin(light()), way = []), [], Ahead(front = [], back = []), empty([]), Place(now = Company.begin(light()), way = [])).whole => false
 
 fn findings(walk: Walk, tour: Tour) -> List<String>
     ? "How much was seen, then what was found. About what was not seen it says nothing, unless everything was looked at."
@@ -810,7 +849,7 @@ fn findings(walk: Walk, tour: Tour) -> List<String>
         false -> List.prepend(looked(tour, false), found)
 
 verify findings
-    findings(Walk(game = light(), moves = [], most = 9, made = 3), empty([])) => ["looked at all 1 situations"]
+    findings(Walk(game = light(), moves = [], most = 9, made = 3, open = false), empty([])) => ["looked at all 1 situations"]
 
 fn looked(tour: Tour, all: Bool) -> String
     ? "How much was seen."

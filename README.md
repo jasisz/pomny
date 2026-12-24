@@ -222,7 +222,7 @@ A line that starts with `can` is a question, and the search starts from where yo
 still remembered: situation 6 of 14, which is final
 ```
 
-`never` means that every situation was looked at. That works because there are only 14 of them, however long the history gets. With amounts or open texts there is no end, and only a few of them are tried, so the answer is then `yes` with a history, or `not found`. It is also `not found` when the search gives up, after 20,000 situations, or much sooner in a program as big as checkers. With things made by `new` it looks at no more than three new ones, and says so.
+`never` means that every situation was looked at. That works because the cat has only 14 of them, however long the history gets. Events that can make no difference to a question are left out of the search first. With amounts or open texts there is no end, and only a few of them are tried, so the answer is then `yes` with a history, or `not found`. It is also `not found` when the search gives up, after 20,000 situations, or much sooner in a program as big as checkers. With things made by `new` it looks at no more than three new ones, and says so.
 
 `examples/qos2.pomny` is a problem people really have: MQTT's way to deliver a message exactly once over a link that breaks. Can it arrive twice? `never`, in all 18 situations. But if the sender forgets, when the link breaks, that the receiver has the message already:
 

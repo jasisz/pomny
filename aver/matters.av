@@ -1,0 +1,272 @@
+module Matters
+    intent =
+        "Which events can make a difference to a question: those it names, those their conditions name, and so on."
+        "All the others can be struck out of any history, and it is still a history with the same answer. Whatever is in doubt stays."
+    exposes [events]
+    depends [Company, Grammar]
+    effects []
+
+record Reach
+    names: List<String>
+    text: String
+
+fn events(game: Company.Company, asked: List<String>) -> List<String>
+    ? "By name. The end of a phase always matters, and when people are apart so does every event without arguments, because one of them brings them together."
+    book = game.page.book
+    reachedBy(book, Reach(names = [], text = String.join(List.concat(asked, List.concat(ends(book.events, []), List.concat(makers(asked, book.comers, []), meetings(game.page.apart, book.events, [])))), " ; ")))
+
+verify events
+    events(house(), ["lit"]) => ["on", "off"]
+    events(house(), ["loud"]) => ["sing", "on", "off"]
+    events(house(), ["sing-ing"]) => ["sing", "stop", "on", "off"]
+    events(letters(), ["text(@)"]) => ["write", "burn"]
+    events(letters(), ["purse"]) => ["save"]
+    events(letters(), ["number of L with not (save ever)"]) => ["save", "write"]
+    events(couple(), ["food"]) => ["meet", "cook"]
+
+fn house() -> Company.Company
+    ? "For the examples: one can only sing in the light."
+    Result.withDefault(Company.open("happen\n    on\n    off\n    sing if lit\n    stop\n    knock\nword\n    lit = on since last off\n    loud = sing ever\nending E-ing = E since last stop\nask any : lit, loud, sing-ing, knock ever", 500), Company.none())
+
+verify house
+    house().page.asked == [] => false
+
+fn letters() -> Company.Company
+    ? "Letters and a purse that have nothing to do with each other."
+    Result.withDefault(Company.open("kind L\nkind T\nkind N = 1..\nhappen\n    write new L T\n    burn L if write L since last burn L\n    save N\nword\n    text(L) = T of last write L, while write L since last burn L\n    purse = sum of N over save\nask any : purse, each L: text(L)", 500), Company.none())
+
+verify letters
+    letters().page.asked == [] => false
+
+fn couple() -> Company.Company
+    ? "Two who are apart."
+    Result.withDefault(Company.open("kind U = Ola, Jan\napart U until meet\nhappen\n    cook U\n    sing U\n    meet\nword food = cook ever\nask U : food, sing ever", 500), Company.none())
+
+verify couple
+    couple().page.asked == [] => false
+
+fn ends(all: List<Grammar.Event>, done: List<String>) -> List<String>
+    ? "What closes a phase."
+    match all
+        [] -> done
+        [first, ..rest] -> match Bool.or(first.phase == "", List.contains(done, first.phase))
+            true -> ends(rest, done)
+            false -> ends(rest, List.prepend(first.phase, done))
+
+verify ends
+    ends([Grammar.Event(name = "a", args = [], needs = "", phase = "leave", line = 1)], []) => ["leave"]
+
+fn makers(asked: List<String>, comers: List<Grammar.Comer>, done: List<String>) -> List<String>
+    ? "A question about those who come is about their coming too."
+    match String.contains(String.join(asked, " "), "@")
+        false -> done
+        true -> match comers
+            [] -> done
+            [first, ..rest] -> makers(asked, rest, List.prepend(first.maker, done))
+
+verify makers
+    makers(["a(@)"], [Grammar.Comer(kind = "L", maker = "write", place = 0)], []) => ["write"]
+    makers(["a"], [Grammar.Comer(kind = "L", maker = "write", place = 0)], []) => []
+
+fn meetings(apart: Bool, all: List<Grammar.Event>, done: List<String>) -> List<String>
+    ? "Without arguments, so it can be the one."
+    match apart
+        false -> []
+        true -> match all
+            [] -> done
+            [first, ..rest] -> match first.args
+                [] -> meetings(apart, rest, List.prepend(first.name, done))
+                _ -> meetings(apart, rest, done)
+
+verify meetings
+    meetings(true, [Grammar.Event(name = "meet", args = [], needs = "", phase = "", line = 1)], []) => ["meet"]
+    meetings(false, [Grammar.Event(name = "meet", args = [], needs = "", phase = "", line = 1)], []) => []
+
+fn reachedBy(book: Grammar.Book, so: Reach) -> List<String>
+    ? "Until nothing new is named."
+    words = named(tokens(so.text))
+    more = endings(book.endings, meanings(book.words, words, kinds(book.comers, words, happenings(book.events, book.comers, words, so))))
+    match more.text == so.text
+        true -> List.reverse(eventsOnly(book.events, List.reverse(so.names), []))
+        false -> reachedBy(book, more)
+
+verify reachedBy
+    reachedBy(house().page.book, Reach(names = [], text = "")) => []
+
+fn eventsOnly(all: List<Grammar.Event>, names: List<String>, done: List<String>) -> List<String>
+    ? "Without the words, in the order they were reached."
+    match names
+        [] -> done
+        [first, ..rest] -> match Grammar.eventNamed(all, first)
+            Option.None -> eventsOnly(all, rest, done)
+            Option.Some(_) -> eventsOnly(all, rest, List.prepend(first, done))
+
+verify eventsOnly
+    eventsOnly([], ["a"], []) => []
+
+fn happenings(all: List<Grammar.Event>, comers: List<Grammar.Comer>, words: List<String>, so: Reach) -> Reach
+    ? "An event that is named brings its condition, and those it is about have to come first."
+    match all
+        [] -> so
+        [first, ..rest] -> match Bool.and(List.contains(words, first.name), Bool.not(List.contains(so.names, first.name)))
+            false -> happenings(rest, comers, words, so)
+            true -> happenings(rest, comers, words, added(so, first.name, "{first.needs} ; {String.join(coming(first.args, comers, []), " ; ")}"))
+
+verify happenings
+    happenings([Grammar.Event(name = "a", args = [], needs = "b ever", phase = "", line = 1)], [], ["a"], Reach(names = [], text = "a")).names => ["a"]
+
+fn added(so: Reach, name: String, text: String) -> Reach
+    ? "One more."
+    Reach(names = List.prepend(name, so.names), text = "{so.text} ; {text}")
+
+verify added
+    added(Reach(names = [], text = "a"), "a", "b") => Reach(names = ["a"], text = "a ; b")
+
+fn coming(args: List<Grammar.Arg>, comers: List<Grammar.Comer>, done: List<String>) -> List<String>
+    ? "Who makes the ones it is about."
+    match args
+        [] -> done
+        [first, ..rest] -> coming(rest, comers, List.concat(makersOf(first.kind, comers, []), done))
+
+verify coming
+    coming([Grammar.Arg(role = "L", kind = "L")], [Grammar.Comer(kind = "L", maker = "write", place = 0)], []) => ["write"]
+
+fn makersOf(kind: String, comers: List<Grammar.Comer>, done: List<String>) -> List<String>
+    ? "For this kind."
+    match comers
+        [] -> done
+        [first, ..rest] -> match first.kind == kind
+            true -> makersOf(kind, rest, List.prepend(first.maker, done))
+            false -> makersOf(kind, rest, done)
+
+verify makersOf
+    makersOf("U", [Grammar.Comer(kind = "L", maker = "write", place = 0)], []) => []
+
+fn kinds(comers: List<Grammar.Comer>, words: List<String>, so: Reach) -> Reach
+    ? "Whoever speaks of a kind, like 'number of L with ...', speaks of those who came, and so of their coming."
+    match comers
+        [] -> so
+        [first, ..rest] -> match Bool.and(List.contains(words, first.kind), Bool.not(List.contains(so.names, "kind {first.kind}")))
+            false -> kinds(rest, words, so)
+            true -> kinds(rest, words, added(so, "kind {first.kind}", first.maker))
+
+verify kinds
+    kinds([Grammar.Comer(kind = "L", maker = "write", place = 0)], ["L"], Reach(names = [], text = "a")).text => "a ; write"
+    kinds([Grammar.Comer(kind = "L", maker = "write", place = 0)], [], Reach(names = [], text = "a")).text => "a"
+
+fn meanings(all: List<Grammar.Meaning>, words: List<String>, so: Reach) -> Reach
+    ? "A word that is named brings what it means."
+    match all
+        [] -> so
+        [first, ..rest] -> match Bool.and(List.contains(words, "word {firstPiece(first.name)}"), Bool.not(List.contains(so.names, "word {spelled(first.name, [])}")))
+            false -> meanings(rest, words, so)
+            true -> meanings(rest, words, added(so, "word {spelled(first.name, [])}", first.text))
+
+verify meanings
+    meanings([], [], Reach(names = [], text = "a")) => Reach(names = [], text = "a")
+
+fn endings(all: List<Grammar.Meaning>, so: Reach) -> Reach
+    ? "An ending that could have been used brings what it means."
+    match all
+        [] -> so
+        [first, ..rest] -> match Bool.and(used(first.name, so.text), Bool.not(List.contains(so.names, "ending {spelled(first.name, [])}")))
+            false -> endings(rest, so)
+            true -> endings(rest, added(so, "ending {spelled(first.name, [])}", first.text))
+
+verify endings
+    endings([], Reach(names = [], text = "a")) => Reach(names = [], text = "a")
+
+fn used(name: List<Grammar.Piece>, text: String) -> Bool
+    ? "Everything after the first piece, which stands for any word, is written somewhere with its dash."
+    match name
+        [] -> true
+        [_, ..rest] -> dashed(rest, text)
+
+verify used
+    used([Grammar.Piece(word = "E", held = Grammar.Held.Nothing), Grammar.Piece(word = "ed", held = Grammar.Held.Nothing)], "love(Ola)-ed") => true
+    used([Grammar.Piece(word = "E", held = Grammar.Held.Nothing), Grammar.Piece(word = "ed", held = Grammar.Held.Nothing)], "loved ever") => false
+
+fn dashed(name: List<Grammar.Piece>, text: String) -> Bool
+    ? "Every one."
+    match name
+        [] -> true
+        [first, ..rest] -> match String.contains(text, "-{first.word}")
+            true -> dashed(rest, text)
+            false -> false
+
+verify dashed
+    dashed([Grammar.Piece(word = "of", held = Grammar.Held.Nothing), Grammar.Piece(word = "to", held = Grammar.Held.Nothing)], "text-of(L)") => false
+
+fn firstPiece(name: List<Grammar.Piece>) -> String
+    ? "What a word begins with."
+    match name
+        [] -> ""
+        [first, .._] -> first.word
+
+verify firstPiece
+    firstPiece([]) => ""
+
+fn spelled(name: List<Grammar.Piece>, done: List<String>) -> String
+    ? "To tell words apart."
+    match name
+        [] -> String.join(List.reverse(done), " ")
+        [first, ..rest] -> spelled(rest, List.prepend(first.word, done))
+
+verify spelled
+    spelled([Grammar.Piece(word = "has", held = Grammar.Held.Nothing), Grammar.Piece(word = "-at", held = Grammar.Held.Nothing)], []) => "has -at"
+
+fn tokens(text: String) -> List<String>
+    ? "Cut at everything that can't be in a name."
+    cut(String.chars(text), [], [])
+
+verify tokens
+    tokens("love(Ola)-ed since 2") => ["love", "Ola", "-ed", "since", "2"]
+
+fn cut(chars: List<String>, word: List<String>, done: List<String>) -> List<String>
+    ? "Letter by letter."
+    match chars
+        [] -> List.reverse(closed(word, done))
+        [first, ..rest] -> match String.contains("()[]{}:;,.+*/<>=\"' \t\n", first)
+            true -> cut(rest, [], closed(word, done))
+            false -> cut(rest, List.prepend(first, word), done)
+
+verify cut
+    cut(["a", " ", "b"], [], []) => ["a", "b"]
+
+fn closed(word: List<String>, done: List<String>) -> List<String>
+    ? "If there is one, and not twice."
+    said = String.join(List.reverse(word), "")
+    match Bool.or(said == "", List.contains(done, said))
+        true -> done
+        false -> List.prepend(said, done)
+
+verify closed
+    closed([], ["a"]) => ["a"]
+    closed(["b"], ["a"]) => ["b", "a"]
+
+fn named(all: List<String>) -> List<String>
+    ? "Each as an event and as a word, also without what follows a dash: love-ed is about love."
+    namedIn(all, [])
+
+verify named
+    named(["love-ed-un"]) => ["love", "word love", "love-ed", "word love-ed", "love-ed-un", "word love-ed-un"]
+
+fn namedIn(all: List<String>, done: List<String>) -> List<String>
+    ? "One after another."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> namedIn(rest, shorter(String.split(first, "-"), "", done))
+
+verify namedIn
+    namedIn([], ["b", "a"]) => ["a", "b"]
+
+fn shorter(parts: List<String>, so: String, done: List<String>) -> List<String>
+    ? "Dash by dash."
+    match parts
+        [] -> done
+        [first, ..rest] -> match so
+            "" -> shorter(rest, first, List.prepend("word {first}", List.prepend(first, done)))
+            _ -> shorter(rest, "{so}-{first}", List.prepend("word {so}-{first}", List.prepend("{so}-{first}", done)))
+
+verify shorter
+    shorter(["a", "b"], "", []) => ["word a-b", "a-b", "word a", "a"]
