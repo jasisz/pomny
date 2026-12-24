@@ -3,7 +3,7 @@ module Find
         "Finds the situations of a program by itself: every world that can come up, then glues those nothing can tell apart."
         "Nothing here is proved and nothing has to be: nobody uses the result before Whole.checked says yes."
     exposes [find, from, empty]
-    depends [Apart, Glue, Lives, Mix, Rows, Whole]
+    depends [Apart, Glimpse, Glue, Lives, Mix, Rows, Whole]
     effects []
 
 fn empty() -> Lives.Program
@@ -84,6 +84,59 @@ record Trip
     game: Mix.Game
     events: List<Int>
     most: Int
+    needs: Vector<Lives.Word>
+    now: List<Int>
+    store: Vector<Int>
+
+fn tripOf(game: Mix.Game, most: Int) -> Trip
+    ? "With nobody apart there is only one past, and then what can't happen is seen at a glance."
+    Trip(game = game, events = Lives.eventsMade(game.program), most = most, needs = Vector.fromList(needsOf(game.program.people, game.program.acts, [])), now = [], store = Vector.fromList([]))
+
+verify tripOf
+    tripOf(whole(switch()), 5).events => [0, 1]
+
+fn needsOf(people: Int, acts: List<Lives.Act>, done: List<Lives.Word>) -> List<Lives.Word>
+    ? "The conditions, or nothing when some are apart."
+    match people == 0
+        false -> []
+        true -> match acts
+            [] -> List.reverse(done)
+            [first, ..rest] -> needsOf(people, rest, List.prepend(first.needs, done))
+
+verify needsOf
+    needsOf(1, switch().acts, []) => []
+    needsOf(0, switch().acts, []) => [always(), always()]
+
+fn looking(trip: Trip, memory: Mix.Spot) -> Trip
+    ? "What is known in this place."
+    match memory
+        Mix.Spot.Alone(world) -> match world.common
+            [store] -> Trip.update(trip, now = store, store = Vector.fromList(store))
+            _ -> Trip.update(trip, needs = Vector.fromList([]))
+        _ -> Trip.update(trip, needs = Vector.fromList([]))
+
+verify looking
+    looking(tripOf(whole(switch()), 5), on()).now => [1]
+
+fn gone(trip: Trip, memory: Mix.Spot, event: Int) -> Mix.Spot
+    ? "It may happen, so nobody asks again."
+    match memory
+        Mix.Spot.Alone(world) -> Mix.Spot.Alone(Lives.stepAllowed(trip.game.program, world, event))
+        _ -> Mix.step(trip.game, memory, event)
+
+verify gone
+    gone(tripOf(whole(switch()), 5), off(), 0) => on()
+
+fn stepped(trip: Trip, memory: Mix.Spot, event: Int) -> Mix.Spot
+    ? "Nothing changes when it can't happen. Where some are apart it is all up to Mix."
+    match Vector.get(trip.needs, event)
+        Option.None -> Mix.step(trip.game, memory, event)
+        Option.Some(word) -> match Glimpse.met(word, trip.store, trip.now)
+            true -> gone(trip, memory, event)
+            false -> memory
+
+verify stepped
+    stepped(looking(tripOf(whole(switch()), 5), off()), off(), 0) => on()
 
 fn explore(trip: Trip, wave: List<Mix.Spot>, next: List<Mix.Spot>, ids: Map<Mix.Spot, Int>, count: Int, done: Met) -> Met
     ? "Every memory that can ever come up, one event further each time. The numbers go in the order we meet them."
@@ -93,19 +146,19 @@ fn explore(trip: Trip, wave: List<Mix.Spot>, next: List<Mix.Spot>, ids: Map<Mix.
             more -> explore(trip, List.reverse(more), [], ids, count, done)
         [memory, ..rest] -> match count > trip.most
             true -> Met(all = [], leads = [])
-            false -> after(trip, memory, trip.events, [], rest, next, ids, count, done)
+            false -> after(looking(trip, memory), memory, trip.events, [], rest, next, ids, count, done)
 
 verify explore
-    explore(Trip(game = whole(switch()), events = [0, 1], most = 100), [off()], [], {off() => 0}, 1, Met(all = [], leads = [])) => Met(all = [off(), on()], leads = [[Rows.Way(event = 0, target = 1), Rows.Way(event = 1, target = 0)], [Rows.Way(event = 0, target = 1), Rows.Way(event = 1, target = 0)]])
+    explore(Trip.update(tripOf(whole(switch()), 100), events = [0, 1]), [off()], [], {off() => 0}, 1, Met(all = [], leads = [])) => Met(all = [off(), on()], leads = [[Rows.Way(event = 0, target = 1), Rows.Way(event = 1, target = 0)], [Rows.Way(event = 0, target = 1), Rows.Way(event = 1, target = 0)]])
 
 fn after(trip: Trip, memory: Mix.Spot, left: List<Int>, leads: List<Rows.Way>, wave: List<Mix.Spot>, next: List<Mix.Spot>, ids: Map<Mix.Spot, Int>, count: Int, done: Met) -> Met
     ? "The memories one event away."
     match left
         [] -> explore(trip, wave, next, ids, count, Met(all = List.prepend(memory, done.all), leads = List.prepend(List.reverse(leads), done.leads)))
-        [event, ..rest] -> greet(trip, memory, event, Mix.step(trip.game, memory, event), rest, leads, wave, next, ids, count, done)
+        [event, ..rest] -> greet(trip, memory, event, stepped(trip, memory, event), rest, leads, wave, next, ids, count, done)
 
 verify after
-    after(Trip(game = whole(switch()), events = [], most = 100), off(), [0], [], [], [], {on() => 5}, 6, Met(all = [], leads = [])).leads => [[Rows.Way(event = 0, target = 5)]]
+    after(Trip.update(tripOf(whole(switch()), 100), events = []), off(), [0], [], [], [], {on() => 5}, 6, Met(all = [], leads = [])).leads => [[Rows.Way(event = 0, target = 5)]]
 
 fn greet(trip: Trip, memory: Mix.Spot, event: Int, new: Mix.Spot, left: List<Int>, leads: List<Rows.Way>, wave: List<Mix.Spot>, next: List<Mix.Spot>, ids: Map<Mix.Spot, Int>, count: Int, done: Met) -> Met
     ? "Everyone gets a number when we meet for the first time."
@@ -114,7 +167,7 @@ fn greet(trip: Trip, memory: Mix.Spot, event: Int, new: Mix.Spot, left: List<Int
         Option.None -> after(trip, memory, left, List.prepend(Rows.Way(event = event, target = count), leads), wave, List.prepend(new, next), Map.set(ids, new, count), count + 1, done)
 
 verify greet
-    greet(Trip(game = whole(switch()), events = [], most = 100), off(), 0, on(), [], [], [], [], {on() => 5}, 6, Met(all = [], leads = [])).leads => [[Rows.Way(event = 0, target = 5)]]
+    greet(Trip.update(tripOf(whole(switch()), 100), events = []), off(), 0, on(), [], [], [], [], {on() => 5}, 6, Met(all = [], leads = [])).leads => [[Rows.Way(event = 0, target = 5)]]
 
 record Look
     shows: List<Bool>
@@ -237,7 +290,7 @@ verify index
 
 fn from(game: Mix.Game, here: Mix.Spot, most: Int) -> Option<List<Rows.Row>>
     ? "The situations that can still come up after this one, this one first. Nothing when there are too many."
-    met = explore(Trip(game = game, events = Lives.eventsMade(game.program), most = most), [here], [], Map.set({}, here, 0), 1, Met(all = [], leads = []))
+    met = explore(tripOf(game, most), [here], [], Map.set({}, here, 0), 1, Met(all = [], leads = []))
     match met.all
         [] -> Option.None
         _ -> Option.Some(glued(game, [], met).rows)
@@ -248,7 +301,7 @@ verify from
 fn find(game: Mix.Game, places: List<Int>, most: Int) -> Result<Whole.Found, String>
     ? "The situations of a program or of one part of it. Not checked yet."
     begin = Mix.begin(game)
-    met = explore(Trip(game = game, events = Lives.eventsMade(game.program), most = most), [begin], [], Map.set({}, begin, 0), 1, Met(all = [], leads = []))
+    met = explore(tripOf(game, most), [begin], [], Map.set({}, begin, 0), 1, Met(all = [], leads = []))
     match met.all
         [] -> Result.Err("this program has more than {most} different situations; that is too many for this version")
         _ -> Result.Ok(glued(game, places, met))
