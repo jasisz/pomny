@@ -118,7 +118,7 @@ kind S = paris, tokyo
 kind P                         -- a price, any text
 kind N = 1..
 
-apart S until sync             -- the link is down until they sync
+apart S unless sync             -- each sees only its own, unless they sync
 
 happen
     stock S N
@@ -186,7 +186,7 @@ You can also ask while a program runs, about anything it already answers. This i
 kind U = Erwin, Wigner
 kind S = alive, dead
 
-apart U until meet
+apart U unless meet
 
 happen
     put U S       if not put ever
@@ -264,7 +264,7 @@ kind L                       -- letters, as many as you like
 kind T                       -- what they say
 kind N = 1..                 -- money
 
-apart U until meet           -- each lives their own life until they meet
+apart U unless meet           -- each lives their own life, unless they meet
 
 until leave
     happen
@@ -406,7 +406,7 @@ still remembered: situation 2 of 2 in part 1, situation 10 of 12 in part 2, situ
 | `ending` | Defines reusable endings for words (`W-to(U)`) and for events (`E-ed`). |
 | `ask` | Says what may be asked, and by whom or what. |
 | `until` / `always` | An `until` block ends at the named event. An `always` block stays active. |
-| `apart` | Devices, servers or people each see only their own events until the named event brings them together. That event can't have a condition. |
+| `apart` / `unless` | Devices, servers or people each see only their own events, unless the named event happens. Then everybody knows everything so far. What comes after it, each sees alone again. That event can't have a condition. |
 | `E still possible` | `E` can happen, now or after something else. Only in questions, and not yet with `apart`. |
 | `surely` / `maybe` | A condition holds in every possible situation / at least one possible situation. |
 | `so far` | Accepts a numeric check against the local view before synchronization. |

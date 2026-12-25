@@ -37,7 +37,7 @@ the exported program and finite derivation budget; no example name is consulted.
 | Constants, statically known conditions (`Const`, `Known`) | Constants | All programs |
 | Integer neighbor expressions and `is there` | Build-time range substitution, preserving out-of-range behavior | Water, Lights; `chains` regression |
 | Recursive words (`Again` → `Fix`/`Line`), positive cycles, unseeded cycles, negation between strata | Compiled least-fixed-point loops; negative dependencies solved separately | Water; `chains`, `layers`, small `water` regressions |
-| `apart ... until ...`, local events, synchronization, ambiguous answer sets | Build-time finite map; compiled numeric/text updates and forgetting | Love, Court, Chat Offline, Fridge, Shopping, Servers |
+| `apart ... unless ...`, local events, synchronization, ambiguous answer sets | Build-time finite map; compiled numeric/text updates and forgetting | Love, Court, Chat Offline, Fridge, Shopping, Servers |
 | `new`, automatic and explicit names, reserved/duplicate names, multiple dynamic kinds | Compiled object lifecycle or Company collection functions | Trial, Dance, Party, Chat, Love |
 | Pair memory, creation-order defaults, exceptions, retired pairs/columns | Same shared-default Company representation; no eager Cartesian table | Trial, Dance, Bills |
 | Dead-object retirement, buried counts, text forgetting | Compiled finite dead-state/coordinate tables or conservative direct-scope retirement | Court, Love, Trial |
