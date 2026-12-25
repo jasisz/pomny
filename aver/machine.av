@@ -1044,7 +1044,7 @@ verify zeros
 
 fn settle(spots: List<Spot>, places: List<Int>) -> Merged
     ? "Split them again and again, starting from one, until nothing changes."
-    next = split(spots, Vector.fromList(places), [], [], 0)
+    next = split(spots, Vector.fromList(places), {}, [], [], 0)
     match next.places == places
         true -> next
         false -> settle(spots, next.places)
@@ -1053,35 +1053,24 @@ verify settle
     List.len(settle([Spot(made = false, answers = [], steps = [Step(event = 0, target = 1, names = [], limits = [], adds = [])], flags = []), Spot(made = false, answers = [], steps = [Step(event = 0, target = 0, names = [], limits = [], adds = [])], flags = [])], [0, 0]).spots) => 1
     List.len(settle([Spot(made = false, answers = [], steps = [Step(event = 0, target = 1, names = [], limits = [], adds = [])], flags = []), Spot(made = false, answers = [], steps = [], flags = [])], [0, 0]).spots) => 2
 
-fn split(todo: List<Spot>, at: Vector<Int>, spots: List<Spot>, places: List<Int>, count: Int) -> Merged
-    ? "Equal ones stay together, the others part."
+fn split(todo: List<Spot>, at: Vector<Int>, seen: Map<Spot, Int>, spots: List<Spot>, places: List<Int>, count: Int) -> Merged
+    ? "Equal ones stay together, the others part. Seen says where each one that was already met is."
     match todo
-        [] -> Merged(spots = spots, places = List.reverse(places))
-        [first, ..rest] -> put(Spot.update(first, steps = led(first.steps, at, [])), rest, at, spots, places, count)
+        [] -> Merged(spots = List.reverse(spots), places = List.reverse(places))
+        [first, ..rest] -> put(Spot.update(first, steps = led(first.steps, at, [])), rest, at, seen, spots, places, count)
 
 verify split
-    split([], Vector.fromList([]), [], [], 0) => Merged(spots = [], places = [])
+    split([], Vector.fromList([]), {}, [], [], 0) => Merged(spots = [], places = [])
 
-fn put(spot: Spot, rest: List<Spot>, at: Vector<Int>, spots: List<Spot>, places: List<Int>, count: Int) -> Merged
+fn put(spot: Spot, rest: List<Spot>, at: Vector<Int>, seen: Map<Spot, Int>, spots: List<Spot>, places: List<Int>, count: Int) -> Merged
     ? "Put it where an equal one is, or at the end."
-    place = position(spots, spot, 0)
-    match place == count
-        true -> split(rest, at, List.concat(spots, [spot]), List.prepend(place, places), count + 1)
-        false -> split(rest, at, spots, List.prepend(place, places), count)
+    match Map.get(seen, spot)
+        Option.Some(place) -> split(rest, at, seen, spots, List.prepend(place, places), count)
+        Option.None -> split(rest, at, Map.set(seen, spot, count), List.prepend(spot, spots), List.prepend(count, places), count + 1)
 
 verify put
-    put(Spot(made = false, answers = [], steps = [], flags = []), [], Vector.fromList([]), [], [], 0) => Merged(spots = [Spot(made = false, answers = [], steps = [], flags = [])], places = [0])
-
-fn position(spots: List<Spot>, spot: Spot, at: Int) -> Int
-    ? "Where this one is, or where it would be added."
-    match spots
-        [] -> at
-        [first, ..rest] -> match first == spot
-            true -> at
-            false -> position(rest, spot, at + 1)
-
-verify position
-    position([], Spot(made = false, answers = [], steps = [], flags = []), 0) => 0
+    put(Spot(made = false, answers = [], steps = [], flags = []), [], Vector.fromList([]), {}, [], [], 0) => Merged(spots = [Spot(made = false, answers = [], steps = [], flags = [])], places = [0])
+    put(Spot(made = false, answers = [], steps = [], flags = []), [], Vector.fromList([]), {Spot(made = false, answers = [], steps = [], flags = []) => 0}, [Spot(made = false, answers = [], steps = [], flags = [])], [0], 1) => Merged(spots = [Spot(made = false, answers = [], steps = [], flags = [])], places = [0, 0])
 
 fn led(steps: List<Step>, at: Vector<Int>, done: List<Step>) -> List<Step>
     ? "The same steps, to the new places."

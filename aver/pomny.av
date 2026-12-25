@@ -4,11 +4,11 @@ module Pomny
         "demo letter  |  run program.pomny [--events history.txt]  |  check program.pomny  |  situations program.pomny  |  doubt program.pomny"
     exposes [main, story]
     depends [Aot, AotWitness, AotFlightWitness, Board, Company, Doubt, Room, Talk, Web]
-    effects [Args.get, Console.print, Console.readLine, Disk.exists, Disk.listDir, Disk.readText, Disk.writeText, Disk.makeDir]
+    effects [Args.get, Console.print, Console.readLine, Disk.exists, Env.get, Disk.listDir, Disk.readText, Disk.writeText, Disk.makeDir]
 
 fn main() -> Result<Unit, String>
     ? "What was asked for."
-    ! [Args.get, Console.print, Console.readLine, Disk.exists, Disk.listDir, Disk.readText, Disk.writeText, Disk.makeDir]
+    ! [Args.get, Console.print, Console.readLine, Disk.exists, Env.get, Disk.listDir, Disk.readText, Disk.writeText, Disk.makeDir]
     match Args.get()
         ["demo", name] -> demo(name)
         ["demo"] -> demo("")
@@ -44,9 +44,22 @@ verify example
     example("a.pomny", true) => "a.pomny"
 
 fn opened(path: String) -> Result<Web.Game, String>
-    ? "Read a program and find its situations."
-    ! [Disk.readText]
-    ready(path, Web.open(Disk.readText(path)?))
+    ? "Read a program and find its situations, as many as POMNY_SITUATIONS says where it says so."
+    ! [Disk.readText, Env.get]
+    match Env.get("POMNY_SITUATIONS")
+        Option.None -> ready(path, Web.openEither(Disk.readText(path)?, 20000, 200000))
+        Option.Some(most) -> ready(path, Web.openAsked(Disk.readText(path)?, situations(most)?))
+
+fn situations(most: String) -> Result<Int, String>
+    ? "How many, as a number above zero."
+    match Result.withDefault(Int.fromString(most), 0) > 0
+        true -> Int.fromString(most)
+        false -> Result.Err("POMNY_SITUATIONS is how many situations to look for, like 50000, not '{most}'")
+
+verify situations
+    situations("50000") => Result.Ok(50000)
+    situations("many") => Result.Err("POMNY_SITUATIONS is how many situations to look for, like 50000, not 'many'")
+    situations("0") => Result.Err("POMNY_SITUATIONS is how many situations to look for, like 50000, not '0'")
 
 fn mapped(path: String) -> Result<Web.Game, String>
     ? "The same, but every situation has to be found, because all of them are to be listed."
@@ -206,10 +219,10 @@ fn howFar(game: Web.Game) -> Int
     ? "How many situations to look at. Each takes much longer where there is no map."
     match Company.flies(game.board)
         true -> 300
-        false -> 20000
+        false -> 200000
 
 verify howFar
-    howFar(Web.open("happen a\nask you : a ever")) => 20000
+    howFar(Web.open("happen a\nask you : a ever")) => 200000
     howFar(Web.aloft()) => 300
 
 fn howMany(game: Web.Game) -> String
