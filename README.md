@@ -162,6 +162,45 @@ Running `./pomny demo servers` ends with:
 still remembered: situation 5 of 10, 1 text, 1 number
 ```
 
+Often there is no moment when everybody meets. One only tells another:
+
+```pomny
+kind S = paris, tokyo, lima
+kind N = 1..
+
+apart S unless tell from:S to:S
+
+happen
+    stock S N
+    tell from:S to:S
+
+word
+    total = sum of N over stock
+
+ask
+    S : total
+```
+
+Whoever hears learns everything the other one knew, also what that one had only heard. Nobody else learns anything, and the one who told learns nothing back:
+
+```text
+> stock paris 10
+    paris: total is 10
+> tell paris tokyo
+    tokyo: total is 10
+> stock tokyo 5
+    tokyo: total is 15
+> tell tokyo lima
+    lima: total is 15
+> tell paris lima
+> tell lima paris
+    paris: total is 15
+
+still remembered: 1 number
+```
+
+Lima hears about the ten twice and counts them once. `examples/lamport.pomny` uses this for Lamport's lock: three processes that only talk to each other, and never two of them inside.
+
 More small programs are in `examples/`. In `boxes.pomny` every box carries its own count, and scrapping a box removes the count with it. In `party.pomny` guests arrive while the program runs, as many as come, and each one gets answers about themselves. They can bring a name: `arrive Ola`. Without one they are n1, n2 and so on. In `dance.pomny` any two guests who wave at each other dance, and Pomny remembers that for each pair until one of them leaves. In `snake.pomny` a snake has no body, only a memory of where it has just been, and you can [play it](https://jasisz.github.io/pomny/#snake). The page keeps the time and throws the flowers, Pomny does the rest. In `rows.pomny` pieces fall and full rows go away, and you can [play that too](https://jasisz.github.io/pomny/#rows). Every row is a thing that arrives. Nobody asks what the pieces looked like, so Pomny forgets it, and it forgets a full row whole. Here the page does more: it turns the pieces, lets them fall and says when a row goes away. Pomny knows which places are full, and won't take a piece where there is one already.
 
 ## Asking what could happen
@@ -408,6 +447,7 @@ still remembered: situation 2 of 2 in part 1, situation 10 of 12 in part 2, situ
 | `until` / `always` | An `until` block ends at the named event. An `always` block stays active. |
 | `apart` / `unless` | Devices, servers or people each see only their own events, unless the named event happens. Then everybody knows everything so far. What comes after it, each sees alone again. That event can't have a condition. |
 | `E still possible` | `E` can happen, now or after something else. Only in questions, and not yet with `apart`. |
+| `apart` / `unless tell from:P to:P` | After `tell`, the second one also knows everything the first one knew. `unless sync or tell from:P to:P` allows both. `tell` can have a condition. |
 | `surely` / `maybe` | A condition holds in every possible situation / at least one possible situation. |
 | `so far` | Accepts a numeric check against the local view before synchronization. |
 | `free(X + 1)` | Asks a word about the place next to X, for a kind like `1..9`; the spaces matter. Where there is no such place, nothing has ever happened there. |
@@ -483,7 +523,7 @@ Pomny is an alpha, and the language may still change. It is written in [Aver](ht
 - These pieces now meet in one theorem. If a table passes the check, then after any sequence of the program's events it gives the same answers, and allows the same events, as reading the whole history again. All 1560 laws behind it are checked by Aver's proof kernel. Lean, the second checker, does not cover all of them yet. You can run the proof yourself, it takes about ten minutes: `aver proof aver/parts.av --module-root aver --backend aver`.
 - Sums read from memory are the same as those read from the full history. This part is not connected to the rest yet.
 
-The rest is only tested: reading `.pomny` files, turning the checked tables into the answers you see, `still possible`, numbers and texts in a whole program, things made with `new`, questions that end with `until`, and programs too big for a list of situations.
+The rest is only tested: reading `.pomny` files, turning the checked tables into the answers you see, `still possible`, numbers and texts in a whole program, things made with `new`, questions that end with `until`, and programs too big for a list of situations. So is `unless tell`, which needs a list of situations and can't count things made with `new` yet.
 
 The page keeps what a program remembers in your browser, unless the program is too big for a list, so it is still there the next day. In `examples/bills.pomny` friends pay for each other: after a thousand bills among five of them that is 700 bytes, and the bills are gone. Only the same program can read it back. The terminal version saves nothing, and there is no network. Pomny simulates both sides of a missing link in one process. Memory is not promised to be minimal, and it can grow with the number of live things and the length of their texts. Where things can meet, a pair that nothing has happened to costs nothing. In a library of 200 members and 200 books with twenty loans out, Pomny keeps twenty pair memories, not forty thousand. A pair that is finished for good keeps a small mark, so what was refused stays refused. Asking about every pair can still take time and output proportional to their number.
 
