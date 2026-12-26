@@ -1,0 +1,440 @@
+module Moved
+    intent =
+        "Anything that is still among the newest can be the last thing that happened."
+        "Take it, and everything done by people who knew it, and put all that at the end. Nobody can tell."
+    exposes [moved, goesLast]
+    depends [Alike, Apart, Newest, Orders, Saw]
+    effects []
+
+fn chained(history: List<Newest.Step>, later: Int, one: Int, day: Int) -> Bool
+    ? "Whoever knew an event knew what its author knew."
+    match Bool.and(Saw.saw(history, later, one), Saw.saw(history, one, day))
+        false -> true
+        true -> Saw.saw(history, later, day)
+
+verify chained law oneMore
+    given first: Newest.Step = [Newest.Step.Wrote(1), Newest.Step.Told(1, 2)]
+    given rest: List<Newest.Step> = [[], [Newest.Step.Wrote(1), Newest.Step.Wrote(1)], [Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)]]
+    given later: Int = [0, 1, 2]
+    given one: Int = [0, 1, 2]
+    given day: Int = [0, 1, 2]
+    when chained(rest, later, one, day)
+    because Saw.closed(rest, Newest.writer(first), one, day)
+    because Newest.future(rest, Newest.writer(first), one)
+    because Orders.notSeenYet(rest, later, one)
+    using [Saw.closed.always, Newest.future.always, Orders.notSeenYet.always]
+    chained(List.prepend(first, rest), later, one, day) => true
+
+verify chained law always
+    given history: List<Newest.Step> = [[], [Newest.Step.Wrote(1), Newest.Step.Wrote(1)], [Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)]]
+    given later: Int = [0, 1, 2]
+    given one: Int = [0, 1, 2]
+    given day: Int = [0, 1, 2]
+    induction history
+    using [chained.oneMore]
+    chained(history, later, one, day) holds
+
+fn after(history: List<Newest.Step>, day: Int, one: Int) -> Bool
+    ? "Does it have to go to the end together with this day?"
+    Bool.or(one == day, Saw.saw(history, one, day))
+
+verify after
+    after([Newest.Step.Wrote(1), Newest.Step.Wrote(1)], 0, 1) => true
+
+fn side(end: Bool, so: Bool) -> Bool
+    ? "Is it on this side?"
+    match end
+        true -> so
+        false -> Bool.not(so)
+
+verify side
+    side(false, false) => true
+
+fn those(history: List<Newest.Step>, group: List<Int>, day: Int, end: Bool, days: List<Int>) -> List<Int>
+    ? "The known ones that go to the end, or the known ones that stay."
+    match days
+        [] -> []
+        [first, ..rest] -> match Bool.and(Newest.knows(history, group, first), side(end, after(history, day, first)))
+            true -> List.prepend(first, those(history, group, day, end, rest))
+            false -> those(history, group, day, end, rest)
+
+verify those
+    those([Newest.Step.Wrote(2), Newest.Step.Wrote(1)], [1, 2], 0, true, [1, 0]) => [0]
+
+fn moved(history: List<Newest.Step>, group: List<Int>, day: Int) -> List<Int>
+    ? "First what goes to the end, then everything else."
+    List.concat(those(history, group, day, true, Orders.allDays(history)), those(history, group, day, false, Orders.allDays(history)))
+
+verify moved
+    moved([Newest.Step.Wrote(2), Newest.Step.Wrote(1)], [1, 2], 0) => [0, 1]
+
+verify those law allKnown
+    given history: List<Newest.Step> = [[], [Newest.Step.Wrote(1), Newest.Step.Wrote(1)], [Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)]]
+    given group: List<Int> = [[1], [2, 1]]
+    given day: Int = [0, 1, 2]
+    given end: Bool = [true, false]
+    given days: List<Int> = [[], [2, 1, 0]]
+    induction days
+    using []
+    Orders.allKnown(history, group, those(history, group, day, end, days)) => true
+
+fn knownBoth(history: List<Newest.Step>, group: List<Int>, one: List<Int>, two: List<Int>) -> Bool
+    ? "Two known parts make a known whole."
+    match Bool.and(Orders.allKnown(history, group, one), Orders.allKnown(history, group, two))
+        false -> true
+        true -> Orders.allKnown(history, group, List.concat(one, two))
+
+verify knownBoth law always
+    given history: List<Newest.Step> = [[], [Newest.Step.Wrote(1), Newest.Step.Wrote(1)], [Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)]]
+    given group: List<Int> = [[1], [2, 1]]
+    given one: List<Int> = [[], [1]]
+    given two: List<Int> = [[], [0]]
+    induction one
+    using []
+    knownBoth(history, group, one, two) holds
+
+fn inOne(history: List<Newest.Step>, group: List<Int>, day: Int, days: List<Int>, one: Int) -> Bool
+    ? "Every known day is in one of the two."
+    match Bool.and(Newest.isIn(days, one), Newest.knows(history, group, one))
+        false -> true
+        true -> Bool.or(Newest.isIn(those(history, group, day, true, days), one), Newest.isIn(those(history, group, day, false, days), one))
+
+verify inOne law always
+    given history: List<Newest.Step> = [[], [Newest.Step.Wrote(1), Newest.Step.Wrote(1)], [Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)]]
+    given group: List<Int> = [[1], [2, 1]]
+    given day: Int = [0, 1, 2]
+    given days: List<Int> = [[], [2, 1, 0]]
+    given one: Int = [0, 1, 2]
+    induction days
+    using []
+    inOne(history, group, day, days, one) holds
+
+fn below(days: List<Int>, one: Int) -> Bool
+    ? "All of them came before this day."
+    match days
+        [] -> true
+        [first, ..rest] -> Bool.and(first < one, below(rest, one))
+
+verify below
+    below([1, 0], 2) => true
+
+fn falling(days: List<Int>) -> Bool
+    ? "The newest first."
+    match days
+        [] -> true
+        [first, ..rest] -> Bool.and(below(rest, first), falling(rest))
+
+verify falling
+    falling([2, 1, 0]) => true
+
+fn belowMore(days: List<Int>, one: Int) -> Bool
+    ? "Then also before the next one."
+    match below(days, one)
+        false -> true
+        true -> below(days, one + 1)
+
+verify belowMore law always
+    given days: List<Int> = [[], [2, 1, 0]]
+    given one: Int = [0, 1, 2]
+    induction days
+    using []
+    belowMore(days, one) holds
+
+fn daysBelow(history: List<Newest.Step>) -> Bool
+    ? "Days are counted from 0."
+    below(Orders.allDays(history), List.len(history))
+
+verify daysBelow law oneMore
+    given first: Newest.Step = [Newest.Step.Wrote(1), Newest.Step.Told(1, 2)]
+    given rest: List<Newest.Step> = [[], [Newest.Step.Wrote(1), Newest.Step.Wrote(1)], [Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)]]
+    when daysBelow(rest)
+    because belowMore(Orders.allDays(rest), List.len(rest))
+    using [belowMore.always]
+    daysBelow(List.prepend(first, rest)) => true
+
+verify daysBelow law always
+    given history: List<Newest.Step> = [[], [Newest.Step.Wrote(1), Newest.Step.Wrote(1)], [Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)]]
+    induction history
+    using [daysBelow.oneMore]
+    daysBelow(history) holds
+
+fn daysFall(history: List<Newest.Step>) -> Bool
+    ? "And listed from the newest."
+    falling(Orders.allDays(history))
+
+verify daysFall law oneMore
+    given first: Newest.Step = [Newest.Step.Wrote(1), Newest.Step.Told(1, 2)]
+    given rest: List<Newest.Step> = [[], [Newest.Step.Wrote(1), Newest.Step.Wrote(1)], [Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)]]
+    when daysFall(rest)
+    because daysBelow(rest)
+    using [daysBelow.always]
+    daysFall(List.prepend(first, rest)) => true
+
+verify daysFall law always
+    given history: List<Newest.Step> = [[], [Newest.Step.Wrote(1), Newest.Step.Wrote(1)], [Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)]]
+    induction history
+    using [daysFall.oneMore]
+    daysFall(history) holds
+
+fn olderFine(history: List<Newest.Step>, group: List<Int>, day: Int, end: Bool, days: List<Int>, one: Int) -> Bool
+    ? "None of the older ones knew this day."
+    match below(days, one)
+        false -> true
+        true -> Orders.noneKnew(history, those(history, group, day, end, days), one)
+
+verify olderFine law oneMore
+    given history: List<Newest.Step> = [[], [Newest.Step.Wrote(1), Newest.Step.Wrote(1)], [Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)]]
+    given group: List<Int> = [[1], [2, 1]]
+    given day: Int = [0, 1, 2]
+    given end: Bool = [true, false]
+    given first: Int = [0, 1]
+    given rest: List<Int> = [[], [2, 1, 0]]
+    given one: Int = [0, 1, 2]
+    when olderFine(history, group, day, end, rest, one)
+    because Orders.onlyBefore(history, first, one)
+    using [Orders.onlyBefore.always]
+    olderFine(history, group, day, end, List.prepend(first, rest), one) => true
+
+verify olderFine law always
+    given history: List<Newest.Step> = [[], [Newest.Step.Wrote(1), Newest.Step.Wrote(1)], [Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)]]
+    given group: List<Int> = [[1], [2, 1]]
+    given day: Int = [0, 1, 2]
+    given end: Bool = [true, false]
+    given days: List<Int> = [[], [2, 1, 0]]
+    given one: Int = [0, 1, 2]
+    induction days
+    using [olderFine.oneMore]
+    olderFine(history, group, day, end, days, one) holds
+
+fn partInOrder(history: List<Newest.Step>, group: List<Int>, day: Int, end: Bool, days: List<Int>) -> Bool
+    ? "So each part alone is in order."
+    match falling(days)
+        false -> true
+        true -> Orders.inOrder(history, those(history, group, day, end, days))
+
+verify partInOrder law oneMore
+    given history: List<Newest.Step> = [[], [Newest.Step.Wrote(1), Newest.Step.Wrote(1)], [Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)]]
+    given group: List<Int> = [[1], [2, 1]]
+    given day: Int = [0, 1, 2]
+    given end: Bool = [true, false]
+    given first: Int = [0, 1, 3]
+    given rest: List<Int> = [[], [2, 1, 0]]
+    when partInOrder(history, group, day, end, rest)
+    because olderFine(history, group, day, end, rest, first)
+    using [olderFine.always]
+    partInOrder(history, group, day, end, List.prepend(first, rest)) => true
+
+verify partInOrder law always
+    given history: List<Newest.Step> = [[], [Newest.Step.Wrote(1), Newest.Step.Wrote(1)], [Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)]]
+    given group: List<Int> = [[1], [2, 1]]
+    given day: Int = [0, 1, 2]
+    given end: Bool = [true, false]
+    given days: List<Int> = [[], [2, 1, 0]]
+    induction days
+    using [partInOrder.oneMore]
+    partInOrder(history, group, day, end, days) holds
+
+fn stayed(history: List<Newest.Step>, day: Int, first: Int, one: Int) -> Bool
+    ? "Whoever stayed did not know this one, and is not this one."
+    match Bool.and(after(history, day, one), Bool.not(after(history, day, first)))
+        false -> true
+        true -> Bool.and(first != one, Bool.not(Saw.saw(history, first, one)))
+
+verify stayed law theDayItself
+    given history: List<Newest.Step> = [[], [Newest.Step.Wrote(1), Newest.Step.Wrote(1)], [Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)]]
+    given day: Int = [0, 1, 2]
+    given first: Int = [0, 1, 2]
+    using []
+    stayed(history, day, first, day) holds
+
+verify stayed law itself
+    given history: List<Newest.Step> = [[], [Newest.Step.Wrote(1), Newest.Step.Wrote(1)], [Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)]]
+    given day: Int = [0, 1, 2]
+    given first: Int = [0, 1, 2]
+    using []
+    stayed(history, day, first, first) holds
+
+verify stayed law another
+    given history: List<Newest.Step> = [[], [Newest.Step.Wrote(1), Newest.Step.Wrote(1)], [Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)]]
+    given day: Int = [0, 1, 2]
+    given first: Int = [0, 1, 2]
+    given one: Int = [0, 1, 2]
+    when Bool.not(one == day)
+    when Bool.not(first == one)
+    because chained(history, first, one, day)
+    using [chained.always]
+    stayed(history, day, first, one) holds
+
+fn stayedCases(history: List<Newest.Step>, day: Int, first: Int, one: Int) -> Bool
+    ? "One case at a time."
+    match one == day
+        true -> stayed(history, day, first, one)
+        false -> match first == one
+            true -> stayed(history, day, first, one)
+            false -> stayed(history, day, first, one)
+
+verify stayedCases law always
+    given history: List<Newest.Step> = [[], [Newest.Step.Wrote(1), Newest.Step.Wrote(1)], [Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)]]
+    given day: Int = [0, 1, 2]
+    given first: Int = [0, 1, 2]
+    given one: Int = [0, 1, 2]
+    using [stayed.theDayItself, stayed.itself, stayed.another]
+    stayedCases(history, day, first, one) holds
+
+verify stayed law always
+    given history: List<Newest.Step> = [[], [Newest.Step.Wrote(1), Newest.Step.Wrote(1)], [Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)]]
+    given day: Int = [0, 1, 2]
+    given first: Int = [0, 1, 2]
+    given one: Int = [0, 1, 2]
+    because stayedCases(history, day, first, one)
+    using [stayedCases.always]
+    stayed(history, day, first, one) holds
+
+fn restFine(history: List<Newest.Step>, group: List<Int>, day: Int, days: List<Int>, one: Int) -> Bool
+    ? "Nobody who stayed knew anything that went to the end."
+    match after(history, day, one)
+        false -> true
+        true -> Orders.noneKnew(history, those(history, group, day, false, days), one)
+
+verify restFine law oneMore
+    given history: List<Newest.Step> = [[], [Newest.Step.Wrote(1), Newest.Step.Wrote(1)], [Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)]]
+    given group: List<Int> = [[1], [2, 1]]
+    given day: Int = [0, 1, 2]
+    given first: Int = [0, 1, 3]
+    given rest: List<Int> = [[], [2, 1, 0]]
+    given one: Int = [0, 1, 2]
+    when restFine(history, group, day, rest, one)
+    because stayed(history, day, first, one)
+    using [stayed.always]
+    restFine(history, group, day, List.prepend(first, rest), one) => true
+
+verify restFine law always
+    given history: List<Newest.Step> = [[], [Newest.Step.Wrote(1), Newest.Step.Wrote(1)], [Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)]]
+    given group: List<Int> = [[1], [2, 1]]
+    given day: Int = [0, 1, 2]
+    given days: List<Int> = [[], [2, 1, 0]]
+    given one: Int = [0, 1, 2]
+    induction days
+    using [restFine.oneMore]
+    restFine(history, group, day, days, one) holds
+
+fn allFine(history: List<Newest.Step>, one: List<Int>, two: List<Int>) -> Bool
+    ? "Nobody in the second part knew anything in the first."
+    match one
+        [] -> true
+        [first, ..rest] -> Bool.and(Orders.noneKnew(history, two, first), allFine(history, rest, two))
+
+verify allFine
+    allFine([], [], [1]) => true
+
+fn endFine(history: List<Newest.Step>, group: List<Int>, day: Int, days: List<Int>, all: List<Int>) -> Bool
+    ? "That holds for everything at the end."
+    allFine(history, those(history, group, day, true, days), those(history, group, day, false, all))
+
+verify endFine law oneMore
+    given history: List<Newest.Step> = [[], [Newest.Step.Wrote(1), Newest.Step.Wrote(1)], [Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)]]
+    given group: List<Int> = [[1], [2, 1]]
+    given day: Int = [0, 1, 2]
+    given first: Int = [0, 1, 3]
+    given rest: List<Int> = [[], [2, 1, 0]]
+    given all: List<Int> = [[2, 1, 0]]
+    when endFine(history, group, day, rest, all)
+    because restFine(history, group, day, all, first)
+    using [restFine.always]
+    endFine(history, group, day, List.prepend(first, rest), all) => true
+
+verify endFine law always
+    given history: List<Newest.Step> = [[], [Newest.Step.Wrote(1), Newest.Step.Wrote(1)], [Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)]]
+    given group: List<Int> = [[1], [2, 1]]
+    given day: Int = [0, 1, 2]
+    given days: List<Int> = [[], [2, 1, 0]]
+    given all: List<Int> = [[2, 1, 0]]
+    induction days
+    using [endFine.oneMore]
+    endFine(history, group, day, days, all) holds
+
+fn noneInBoth(history: List<Newest.Step>, one: List<Int>, two: List<Int>, day: Int) -> Bool
+    ? "None in either part is none in the whole."
+    match Bool.and(Orders.noneKnew(history, one, day), Orders.noneKnew(history, two, day))
+        false -> true
+        true -> Orders.noneKnew(history, List.concat(one, two), day)
+
+verify noneInBoth law always
+    given history: List<Newest.Step> = [[], [Newest.Step.Wrote(1), Newest.Step.Wrote(1)], [Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)]]
+    given one: List<Int> = [[], [1]]
+    given two: List<Int> = [[], [0]]
+    given day: Int = [0, 1, 2]
+    induction one
+    using []
+    noneInBoth(history, one, two, day) holds
+
+fn joinedFine(history: List<Newest.Step>, one: List<Int>, two: List<Int>) -> Bool
+    ? "Two parts in order, with nobody in the second who knew the first, are in order together."
+    match Bool.and(Orders.inOrder(history, one), Bool.and(Orders.inOrder(history, two), allFine(history, one, two)))
+        false -> true
+        true -> Orders.inOrder(history, List.concat(one, two))
+
+verify joinedFine law oneMore
+    given history: List<Newest.Step> = [[], [Newest.Step.Wrote(1), Newest.Step.Wrote(1)], [Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)]]
+    given first: Int = [0, 2]
+    given rest: List<Int> = [[], [1]]
+    given two: List<Int> = [[], [0]]
+    when joinedFine(history, rest, two)
+    because noneInBoth(history, rest, two, first)
+    using [noneInBoth.always]
+    joinedFine(history, List.prepend(first, rest), two) => true
+
+verify joinedFine law always
+    given history: List<Newest.Step> = [[], [Newest.Step.Wrote(1), Newest.Step.Wrote(1)], [Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)]]
+    given one: List<Int> = [[], [1]]
+    given two: List<Int> = [[], [0]]
+    induction one
+    using [joinedFine.oneMore]
+    joinedFine(history, one, two) holds
+
+fn missesNothing(history: List<Newest.Step>, group: List<Int>, day: Int, all: List<Int>, days: List<Int>) -> Bool
+    ? "Nothing known is left out."
+    match Alike.within(days, all)
+        false -> true
+        true -> Orders.nothingMissing(history, group, List.concat(those(history, group, day, true, all), those(history, group, day, false, all)), days)
+
+verify missesNothing law oneMore
+    given history: List<Newest.Step> = [[], [Newest.Step.Wrote(1), Newest.Step.Wrote(1)], [Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)]]
+    given group: List<Int> = [[1], [2, 1]]
+    given day: Int = [0, 1, 2]
+    given all: List<Int> = [[2, 1, 0]]
+    given first: Int = [0, 1, 3]
+    given rest: List<Int> = [[], [2, 1, 0]]
+    when missesNothing(history, group, day, all, rest)
+    because inOne(history, group, day, all, first)
+    using [inOne.always, Newest.isIn.joined]
+    missesNothing(history, group, day, all, List.prepend(first, rest)) => true
+
+verify missesNothing law always
+    given history: List<Newest.Step> = [[], [Newest.Step.Wrote(1), Newest.Step.Wrote(1)], [Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)]]
+    given group: List<Int> = [[1], [2, 1]]
+    given day: Int = [0, 1, 2]
+    given all: List<Int> = [[2, 1, 0]]
+    given days: List<Int> = [[], [2, 1, 0]]
+    induction days
+    using [missesNothing.oneMore]
+    missesNothing(history, group, day, all, days) holds
+
+fn isLegal(history: List<Newest.Step>, group: List<Int>, day: Int) -> Bool
+    ? "It can have been like this."
+    Orders.legal(history, group, moved(history, group, day))
+
+verify isLegal law always
+    given history: List<Newest.Step> = [[], [Newest.Step.Wrote(1), Newest.Step.Wrote(1)], [Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)]]
+    given group: List<Int> = [[1], [2, 1]]
+    given day: Int = [0, 1, 2]
+    because daysFall(history)
+    because partInOrder(history, group, day, true, Orders.allDays(history))
+    because partInOrder(history, group, day, false, Orders.allDays(history))
+    because endFine(history, group, day, Orders.allDays(history), Orders.allDays(history))
+    because joinedFine(history, those(history, group, day, true, Orders.allDays(history)), those(history, group, day, false, Orders.allDays(history)))
+    because knownBoth(history, group, those(history, group, day, true, Orders.allDays(history)), those(history, group, day, false, Orders.allDays(history)))
+    because Alike.within(Orders.allDays(history), Orders.allDays(history))
+    because missesNothing(history, group, day, Orders.allDays(history), Orders.allDays(history))
+    using [daysFall.always, partInOrder.always, endFine.always, joinedFine.always, knownBoth.always, those.allKnown, Alike.within.itself, missesNothing.always]
+    isLegal(history, group, day) holds
