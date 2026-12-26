@@ -3,7 +3,7 @@ module Hear
         "People who are apart, and one tells another. Whoever hears learns everything the teller knew, second hand too."
         "News is forgotten as soon as the same person knows newer news about the same thing, whoever it came from."
         "Nothing here is proved. The slow judge says the same, and that is all we know."
-    exposes [World, News, begin, view, happen, shows, derive, deriveAll]
+    exposes [World, News, begin, view, happen, derive, deriveAll]
     depends [Apart, Find, Lives, Parts, Rows, Split]
     effects []
 
@@ -16,10 +16,12 @@ record News
 record World
     news: List<News>
     heard: List<List<Int>>
+    ranks: List<List<Int>>
 
 record Trip
     program: Lives.Program
     tells: List<Int>
+    adds: List<Bool>
     most: Int
 
 record Met
@@ -28,10 +30,10 @@ record Met
 
 fn begin(people: Int) -> World
     ? "Nobody knows anything."
-    World(news = [], heard = nothing(people, []))
+    World(news = [], heard = nothing(people, []), ranks = [])
 
 verify begin
-    begin(2) => World(news = [], heard = [[], []])
+    begin(2) => World(news = [], heard = [[], []], ranks = [])
 
 fn nothing(people: Int, done: List<List<Int>>) -> List<List<Int>>
     ? "One empty list for each person."
@@ -41,6 +43,154 @@ fn nothing(people: Int, done: List<List<Int>>) -> List<List<Int>>
 
 verify nothing
     nothing(1, []) => [[]]
+
+fn counting(people: Int) -> World
+    ? "The same, where sums or texts are passed on too. Then it matters who knows more about whom."
+    World.update(begin(people), ranks = level(people, people, []))
+
+verify counting
+    counting(2).ranks => [[0, 0], [0, 0]]
+
+fn level(people: Int, left: Int, done: List<List<Int>>) -> List<List<Int>>
+    ? "For each person, how much of what they did everybody knows. At first all the same."
+    match left <= 0
+        true -> done
+        false -> level(people, left - 1, List.prepend(zeros(people, []), done))
+
+verify level
+    level(1, 1, []) => [[0]]
+
+fn zeros(people: Int, done: List<Int>) -> List<Int>
+    ? "One for each."
+    match people <= 0
+        true -> done
+        false -> zeros(people - 1, List.prepend(0, done))
+
+verify zeros
+    zeros(2, []) => [0, 0]
+
+fn rankAt(all: List<Int>, place: Int) -> Int
+    ? "The number in this place."
+    match all
+        [] -> 0
+        [first, ..rest] -> match place == 0
+            true -> first
+            false -> rankAt(rest, place - 1)
+
+verify rankAt
+    rankAt([4, 5], 1) => 5
+
+fn set(all: List<Int>, place: Int, value: Int, done: List<Int>) -> List<Int>
+    ? "Another number in this place."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> match place == 0
+            true -> set(rest, -1, value, List.prepend(value, done))
+            false -> set(rest, place - 1, value, List.prepend(first, done))
+
+verify set
+    set([4, 5], 1, 7, []) => [4, 7]
+
+fn ranked(ranks: List<List<Int>>, who: Lives.Who, to: Int, adds: Bool) -> List<List<Int>>
+    ? "Whoever adds something knows more of their own than the others. Whoever hears knows at least as much as the teller. After a meeting all know the same."
+    match who
+        Lives.Who.Together -> levelAgain(ranks, [])
+        Lives.Who.Person(person) -> heardRanks(ownRank(ranks, person, person, adds, []), person, to, [])
+
+verify ranked
+    ranked([[0, 0], [0, 0]], Lives.Who.Person(0), -1, true) => [[1, 0], [0, 0]]
+    ranked([[1, 0], [0, 0]], Lives.Who.Person(0), 1, false) => [[0, 0], [0, 0]]
+    ranked([[1, 0], [0, 1]], Lives.Who.Together, -1, false) => [[0, 0], [0, 0]]
+
+fn levelAgain(ranks: List<List<Int>>, done: List<List<Int>>) -> List<List<Int>>
+    ? "Everybody knows everything."
+    match ranks
+        [] -> List.reverse(done)
+        [first, ..rest] -> levelAgain(rest, List.prepend(zeros(List.len(first), []), done))
+
+verify levelAgain
+    levelAgain([[2, 1]], []) => [[0, 0]]
+
+fn ownRank(ranks: List<List<Int>>, origin: Int, person: Int, adds: Bool, done: List<List<Int>>) -> List<List<Int>>
+    ? "One more thing only its author knows."
+    match ranks
+        [] -> List.reverse(done)
+        [first, ..rest] -> match Bool.and(adds, origin == 0)
+            true -> ownRank(rest, origin - 1, person, adds, List.prepend(packed(set(first, person, highest(first, 0) + 1, [])), done))
+            false -> ownRank(rest, origin - 1, person, adds, List.prepend(first, done))
+
+verify ownRank
+    ownRank([[1, 0]], 0, 0, true, []) => [[1, 0]]
+
+fn heardRanks(ranks: List<List<Int>>, person: Int, to: Int, done: List<List<Int>>) -> List<List<Int>>
+    ? "The better of the two."
+    match to < 0
+        true -> ranks
+        false -> match ranks
+            [] -> List.reverse(done)
+            [first, ..rest] -> heardRanks(rest, person, to, List.prepend(packed(set(first, to, Int.max(rankAt(first, person), rankAt(first, to)), [])), done))
+
+verify heardRanks
+    heardRanks([[1, 0]], 0, 1, []) => [[0, 0]]
+
+fn highest(all: List<Int>, top: Int) -> Int
+    ? "The biggest."
+    match all
+        [] -> top
+        [first, ..rest] -> highest(rest, Int.max(first, top))
+
+verify highest
+    highest([1, 3], 0) => 3
+
+fn packed(ranks: List<Int>) -> List<Int>
+    ? "Only the order matters, so no number is left out."
+    packedBy(ranks, Vector.fromList(Map.keys(idsHere(ranks, {}))), [])
+
+verify packed
+    packed([5, 2, 5]) => [1, 0, 1]
+
+fn idsHere(all: List<Int>, done: Map<Int, Bool>) -> Map<Int, Bool>
+    ? "Each once, in order."
+    match all
+        [] -> done
+        [first, ..rest] -> idsHere(rest, Map.set(done, first, true))
+
+verify idsHere
+    idsHere([1], {}) => {1 => true}
+
+fn packedBy(ranks: List<Int>, order: Vector<Int>, done: List<Int>) -> List<Int>
+    ? "Its place in the order."
+    match ranks
+        [] -> List.reverse(done)
+        [first, ..rest] -> packedBy(rest, order, List.prepend(placeOf(List.fromVector(order), first, 0), done))
+
+verify packedBy
+    packedBy([5], Vector.fromList([2, 5]), []) => [1]
+
+fn placeOf(all: List<Int>, one: Int, place: Int) -> Int
+    ? "Where it is."
+    match all
+        [] -> place
+        [first, ..rest] -> match first == one
+            true -> place
+            false -> placeOf(rest, one, place + 1)
+
+verify placeOf
+    placeOf([2, 5], 5, 0) => 1
+
+fn newer(trip: Trip, world: World, code: Int) -> Bool
+    ? "Would this event tell the other one something new that this person did? One number says which event and which person."
+    people = trip.program.people
+    event = Result.withDefault(Int.div(code, people), 0)
+    origin = Result.withDefault(Int.mod(code, people), 0)
+    who = Lives.number(Lives.act(trip.program.acts, event).who)
+    to = rankAt(trip.tells, event)
+    known = heardBy(world.ranks, origin)
+    Bool.and(who != to, Bool.or(rankAt(known, who) > rankAt(known, to), Bool.and(origin == who, List.contains(List.take(List.drop(trip.adds, event), 1), true))))
+
+verify newer
+    newer(Trip(program = talk(), tells = [-1, -1, 1], adds = [false, false, true], most = 5), counting(2), 4) => true
+    newer(Trip(program = talk(), tells = [-1, -1, 1], adds = [false, false, false], most = 5), counting(2), 4) => false
 
 fn noNews() -> List<Int>
     ? "Nothing heard yet."
@@ -129,18 +279,25 @@ fn placed(news: List<News>, one: News) -> List<News>
 verify placed
     placed([wrote(0, 0, 1, []), wrote(1, 1, 1, [])], wrote(2, 0, 2, [0])) => [wrote(0, 0, 1, []), wrote(2, 0, 2, [0]), wrote(1, 1, 1, [])]
 
-fn happen(world: World, done: Lives.Act, to: Int) -> World
-    ? "The world after an event that was allowed. To: who hears about it and about everything before, -1 when nobody does."
+fn happen(world: World, done: Lives.Act, to: Int, adds: Bool) -> World
+    ? "The world after an event that was allowed. To: who hears about it and about everything before, -1 when nobody does. Adds: does it change a sum or bring a text?"
+    World.update(happened(world, done, to), ranks = ranked(world.ranks, done.who, to, adds))
+
+fn happened(world: World, done: Lives.Act, to: Int) -> World
+    ? "What everybody knows about the facts."
     id = List.len(world.news)
     match done.who
         Lives.Who.Person(person) -> tidy(told(withNews(world, id, person, done.writes, heardBy(world.heard, person)), person, id, done.writes, to))
         Lives.Who.Together -> tidy(met(world, id, done.writes, everything(world.heard, [])))
 
+verify happened
+    happened(begin(2), writing(0, 7), 1) => World(news = [wrote(0, 0, 7, [])], heard = [[0], [0]], ranks = [])
+    happened(happened(begin(2), writing(0, 7), -1), writing(1, 8), -1).heard => [[0], [1]]
+    happened(happened(begin(2), writing(0, 7), 1), writing(1, 8), -1) => World(news = [wrote(0, 0, 7, []), wrote(1, 1, 8, [0])], heard = [[0], [1]], ranks = [])
+    happened(happened(happened(begin(2), writing(0, 7), 1), writing(1, 8), -1), Lives.Act(who = Lives.Who.Together, needs = Lives.Word.Known(true), writes = []), -1) => World(news = [wrote(0, 1, 8, [])], heard = [[0], [0]], ranks = [])
+
 verify happen
-    happen(begin(2), writing(0, 7), 1) => World(news = [wrote(0, 0, 7, [])], heard = [[0], [0]])
-    happen(happen(begin(2), writing(0, 7), -1), writing(1, 8), -1).heard => [[0], [1]]
-    happen(happen(begin(2), writing(0, 7), 1), writing(1, 8), -1) => World(news = [wrote(0, 0, 7, []), wrote(1, 1, 8, [0])], heard = [[0], [1]])
-    happen(happen(happen(begin(2), writing(0, 7), 1), writing(1, 8), -1), Lives.Act(who = Lives.Who.Together, needs = Lives.Word.Known(true), writes = []), -1) => World(news = [wrote(0, 1, 8, [])], heard = [[0], [0]])
+    happen(counting(2), writing(0, 7), -1, true).ranks => [[1, 0], [0, 0]]
 
 fn writing(person: Int, value: Int) -> Lives.Act
     ? "For the examples: this person writes something in place 0."
@@ -164,7 +321,7 @@ fn told(world: World, person: Int, id: Int, writes: List<Apart.Write>, to: Int) 
     World.update(world, heard = learned(mine, to, heardBy(mine, person)))
 
 verify told
-    told(World(news = [], heard = [[3], []]), 0, 4, [], 1).heard => [[3], [3]]
+    told(World(news = [], heard = [[3], []], ranks = []), 0, 4, [], 1).heard => [[3], [3]]
 
 fn isNews(id: Int, writes: List<Apart.Write>) -> List<Int>
     ? "Its number, when there is anything to know."
@@ -181,17 +338,17 @@ fn met(world: World, id: Int, writes: List<Apart.Write>, all: List<Int>) -> Worl
     World.update(with, heard = allLearned(world.heard, adding(isNews(id, writes), all)))
 
 verify met
-    met(World(news = [], heard = [[3], []]), 4, [], [3]).heard => [[3], [3]]
+    met(World(news = [], heard = [[3], []], ranks = []), 4, [], [3]).heard => [[3], [3]]
 
 fn tidy(world: World) -> World
     ? "Forget what is covered, and number the rest again."
     needed = neededAll(world.heard, world.news, [])
     left = trimmed(world.news, world.heard, needed, [])
     names = named(left, 0, {})
-    World(news = renamed(left, names, 0, []), heard = renamedAll(needed, left, names, []))
+    World(news = renamed(left, names, 0, []), heard = renamedAll(needed, left, names, []), ranks = world.ranks)
 
 verify tidy
-    tidy(World(news = [wrote(5, 0, 1, []), wrote(9, 0, 2, [5])], heard = [[5, 9]])) => World(news = [wrote(0, 0, 2, [])], heard = [[0]])
+    tidy(World(news = [wrote(5, 0, 1, []), wrote(9, 0, 2, [5])], heard = [[5, 9]], ranks = [])) => World(news = [wrote(0, 0, 2, [])], heard = [[0]], ranks = [])
 
 fn only(news: List<News>, ids: List<Int>, done: List<News>) -> List<News>
     ? "Those with these numbers."
@@ -341,8 +498,8 @@ fn view(world: World, person: Int, places: Int) -> List<List<Int>>
 
 verify view
     view(begin(1), 0, 2) => [[0, 0]]
-    view(World(news = [wrote(0, 0, 1, []), wrote(1, 1, 2, [])], heard = [[0, 1], [1]]), 0, 1) => [[1], [2]]
-    view(World(news = [wrote(0, 0, 1, []), wrote(1, 1, 2, [0])], heard = [[0, 1], [1]]), 0, 1) => [[2]]
+    view(World(news = [wrote(0, 0, 1, []), wrote(1, 1, 2, [])], heard = [[0, 1], [1]], ranks = []), 0, 1) => [[1], [2]]
+    view(World(news = [wrote(0, 0, 1, []), wrote(1, 1, 2, [0])], heard = [[0, 1], [1]], ranks = []), 0, 1) => [[2]]
 
 fn ends(left: List<News>, done: Map<Int, Int>, places: Int, all: Map<List<Int>, Bool>) -> Map<List<Int>, Bool>
     ? "From the last event back. Only the last one in each place matters, and where just one event wrote, the order does not matter at all."
@@ -486,29 +643,40 @@ fn seen(all: Vector<List<List<Int>>>, who: Lives.Who) -> List<List<Int>>
 verify seen
     seen(Vector.fromList([[[1]]]), Lives.Who.Person(0)) => [[1]]
 
-fn shows(program: Lives.Program, world: World) -> List<Bool>
+fn shows(trip: Trip, world: World) -> List<Bool>
     ? "Everything that can be noticed now: surely and maybe of every question, then what may happen."
-    all = views(world, program.people - 1, program.places, [])
-    answers(program.asked, all, allowed(program.acts, all, []))
+    all = views(world, trip.program.people - 1, trip.program.places, [])
+    answers(trip, world, List.reverse(trip.program.asked), all, allowed(trip.program.acts, all, []))
 
 verify shows
-    shows(Lives.Program.update(Find.empty(), people = 1, places = 1, acts = [writing(0, 1)], asked = [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]), begin(1)) => [false, false, true]
+    shows(Trip(program = Lives.Program.update(Find.empty(), people = 1, places = 1, acts = [writing(0, 1)], asked = [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]), tells = [-1], adds = [false], most = 5), begin(1)) => [false, false, true]
 
-fn answers(asked: List<Lives.Question>, all: Vector<List<List<Int>>>, after: List<Bool>) -> List<Bool>
-    ? "In front of what may happen."
-    answersMade(List.reverse(asked), all, after)
-
-verify answers
-    answers([], Vector.fromList([]), [true]) => [true]
-
-fn answersMade(asked: List<Lives.Question>, all: Vector<List<List<Int>>>, done: List<Bool>) -> List<Bool>
-    ? "From the last question."
+fn answers(trip: Trip, world: World, asked: List<Lives.Question>, all: Vector<List<List<Int>>>, done: List<Bool>) -> List<Bool>
+    ? "From the last question. A place below -1 is no place: it asks who knows more."
     match asked
         [] -> done
-        [first, ..rest] -> answersMade(rest, all, List.prepend(Lives.surely(first.word, seen(all, first.who)), List.prepend(Lives.surely(Lives.Word.Maybe(first.word), seen(all, first.who)), done)))
+        [first, ..rest] -> match first.word
+            Lives.Word.Is(place, _) -> match place < -1
+                true -> answers(trip, world, rest, all, twice(newer(trip, world, -2 - place), done))
+                false -> answers(trip, world, rest, all, asIs(first, all, done))
+            _ -> answers(trip, world, rest, all, asIs(first, all, done))
 
-verify answersMade
-    answersMade([], Vector.fromList([]), []) => []
+verify answers
+    answers(Trip(program = Find.empty(), tells = [], adds = [], most = 5), begin(1), [], Vector.fromList([]), [true]) => [true]
+
+fn twice(so: Bool, done: List<Bool>) -> List<Bool>
+    ? "Surely and maybe are the same here."
+    List.prepend(so, List.prepend(so, done))
+
+verify twice
+    twice(true, []) => [true, true]
+
+fn asIs(one: Lives.Question, all: Vector<List<List<Int>>>, done: List<Bool>) -> List<Bool>
+    ? "As far as the one who is asked can tell."
+    List.prepend(Lives.surely(one.word, seen(all, one.who)), List.prepend(Lives.surely(Lives.Word.Maybe(one.word), seen(all, one.who)), done))
+
+verify asIs
+    asIs(Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1)), Vector.fromList([[[1], [0]]]), []) => [false, true]
 
 fn allowed(acts: List<Lives.Act>, all: Vector<List<List<Int>>>, done: List<Bool>) -> List<Bool>
     ? "Whoever does it must be sure that it may happen."
@@ -519,7 +687,7 @@ fn allowed(acts: List<Lives.Act>, all: Vector<List<List<Int>>>, done: List<Bool>
 verify allowed
     allowed([writing(0, 1)], Vector.fromList([[[0]]]), []) => [true]
 
-fn next(world: World, acts: List<Lives.Act>, tells: List<Int>, may: List<Bool>, done: List<World>) -> List<World>
+fn next(world: World, acts: List<Lives.Act>, tells: List<Int>, adds: List<Bool>, may: List<Bool>, done: List<World>) -> List<World>
     ? "The world after every event. One that may not happen changes nothing."
     match acts
         [] -> List.reverse(done)
@@ -527,11 +695,11 @@ fn next(world: World, acts: List<Lives.Act>, tells: List<Int>, may: List<Bool>, 
             [] -> List.reverse(done)
             [to, ..others] -> match may
                 [] -> List.reverse(done)
-                [true, ..more] -> next(world, rest, others, more, List.prepend(happen(world, first, to), done))
-                [false, ..more] -> next(world, rest, others, more, List.prepend(world, done))
+                [true, ..more] -> next(world, rest, others, List.drop(adds, 1), more, List.prepend(happen(world, first, to, List.contains(List.take(adds, 1), true)), done))
+                [false, ..more] -> next(world, rest, others, List.drop(adds, 1), more, List.prepend(world, done))
 
 verify next
-    next(begin(1), [writing(0, 1)], [-1], [false], []) => [begin(1)]
+    next(begin(1), [writing(0, 1)], [-1], [false], [false], []) => [begin(1)]
 
 fn explore(trip: Trip, wave: List<World>, later: List<World>, ids: Map<World, Int>, done: Met) -> Met
     ? "Every world that can ever come up, one event further each time."
@@ -541,17 +709,17 @@ fn explore(trip: Trip, wave: List<World>, later: List<World>, ids: Map<World, In
             more -> explore(trip, List.reverse(more), [], ids, done)
         [first, ..rest] -> match Map.len(ids) > trip.most
             true -> Met(shows = [], leads = [])
-            false -> walked(trip, first, shows(trip.program, first), rest, later, ids, done)
+            false -> walked(trip, first, shows(trip, first), rest, later, ids, done)
 
 verify explore
-    explore(Trip(program = Find.empty(), tells = [], most = 5), [], [], {}, Met(shows = [], leads = [])).leads => []
+    explore(Trip(program = Find.empty(), tells = [], adds = [], most = 5), [], [], {}, Met(shows = [], leads = [])).leads => []
 
 fn walked(trip: Trip, world: World, now: List<Bool>, wave: List<World>, later: List<World>, ids: Map<World, Int>, done: Met) -> Met
     ? "One world, and those one event away."
-    greet(trip, next(world, trip.program.acts, trip.tells, List.drop(now, List.len(trip.program.asked) * 2), []), 0, [], wave, later, ids, Met(shows = List.prepend(now, done.shows), leads = done.leads))
+    greet(trip, next(world, trip.program.acts, trip.tells, trip.adds, List.drop(now, List.len(trip.program.asked) * 2), []), 0, [], wave, later, ids, Met(shows = List.prepend(now, done.shows), leads = done.leads))
 
 verify walked
-    walked(Trip(program = Find.empty(), tells = [], most = 5), begin(0), [], [], [], {}, Met(shows = [], leads = [])).shows => [[]]
+    walked(Trip(program = Find.empty(), tells = [], adds = [], most = 5), begin(0), [], [], [], {}, Met(shows = [], leads = [])).shows => [[]]
 
 fn greet(trip: Trip, new: List<World>, event: Int, leads: List<Rows.Way>, wave: List<World>, later: List<World>, ids: Map<World, Int>, done: Met) -> Met
     ? "Every world gets a number when we meet it for the first time."
@@ -562,19 +730,21 @@ fn greet(trip: Trip, new: List<World>, event: Int, leads: List<Rows.Way>, wave: 
             Option.None -> greet(trip, rest, event + 1, List.prepend(Rows.Way(event = event, target = Map.len(ids)), leads), wave, List.prepend(first, later), Map.set(ids, first, Map.len(ids)), done)
 
 verify greet
-    greet(Trip(program = Find.empty(), tells = [], most = 5), [], 0, [], [], [], {}, Met(shows = [], leads = [])).leads => [[]]
+    greet(Trip(program = Find.empty(), tells = [], adds = [], most = 5), [], 0, [], [], [], {}, Met(shows = [], leads = [])).leads => [[]]
 
-fn derive(program: Lives.Program, tells: List<Int>, most: Int) -> Result<Parts.Small, String>
+fn derive(program: Lives.Program, tells: List<Int>, adds: List<Bool>, most: Int) -> Result<Parts.Small, String>
     ? "The situations of a program where people tell each other things. Many more worlds than situations come up on the way."
-    first = begin(program.people)
-    trip = explore(Trip(program = program, tells = tells, most = most * 20), [first], [], Map.set({}, first, 0), Met(shows = [], leads = []))
+    first = match List.contains(adds, true)
+        true -> counting(program.people)
+        false -> begin(program.people)
+    trip = explore(Trip(program = program, tells = tells, adds = adds, most = most * 20), [first], [], Map.set({}, first, 0), Met(shows = [], leads = []))
     match trip.shows
         [] -> Result.Err("this program has more than {most} different situations; that is too many for this version")
         _ -> enough(Find.alike(trip.shows, trip.leads), most)
 
 verify derive
-    size(derive(talk(), [-1, -1, 1], 100)) => 4
-    size(derive(talk(), [-1, -1, 1], 0)) => -1
+    size(derive(talk(), [-1, -1, 1], [], 100)) => 4
+    size(derive(talk(), [-1, -1, 1], [], 0)) => -1
 
 fn enough(rows: List<Rows.Row>, most: Int) -> Result<Parts.Small, String>
     ? "Counted after those that look alike became one."
@@ -605,7 +775,7 @@ fn deriveAll(program: Lives.Program, tells: List<Int>, cut: List<List<Int>>, mos
     ? "Things that never meet in one question or condition are looked at apart, and nobody multiplies them."
     match cut
         [] -> Result.Ok(List.reverse(done))
-        [first, ..rest] -> deriveAll(program, tells, rest, most, List.prepend(derive(Split.pieceMade(first, program), tells, most)?, done))
+        [first, ..rest] -> deriveAll(program, tells, rest, most, List.prepend(derive(Split.pieceMade(first, program), tells, [], most)?, done))
 
 verify deriveAll
     deriveAll(talk(), [], [], 5, []) => Result.Ok([])

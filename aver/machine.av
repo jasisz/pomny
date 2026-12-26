@@ -105,7 +105,7 @@ verify none
 
 fn purse() -> Program.Page
     ? "Put some money in, and ask how much there is. Only for the examples below."
-    Program.Page.update(Program.empty(), sums = 1, buttons = [Program.Button(name = "put #N", who = "", needs = "", words = [], limits = [], least = [Option.Some(1)], counts = [], named = false)], asked = [Program.Asked(who = "all", text = "pot", side = 0, answers = [Program.Said.Count([Program.Part(what = Program.Thing.Sum(0), times = 1)], 0)], ahead = [], closes = false, about = false, hides = false)], moves = [Program.Move(side = 0, limits = [[Program.Said.Check("<", [Program.Part(what = Program.Thing.Sum(0), times = 1)], -10)]], gains = [Program.Gain(sum = 0, weight = "N", amounts = [Program.Said.Count([Program.Part(what = Program.Thing.Given(0), times = 1)], 0)])], resets = [], makes = false, about = false, carries = [])])
+    Program.Page.update(Program.empty(), sums = 1, buttons = [Program.Button(name = "put #N", who = "", needs = "", words = [], limits = [], least = [Option.Some(1)], counts = [], named = false)], asked = [Program.Asked(who = "all", text = "pot", side = 0, answers = [Program.Said.Count([Program.Part(what = Program.Thing.Sum(0), times = 1)], 0)], ahead = [], closes = false, about = false, hides = false)], moves = [Program.Move(side = 0, limits = [[Program.Said.Check("<", [Program.Part(what = Program.Thing.Sum(0), times = 1)], -10)]], gains = [Program.Gain(sum = 0, weight = "N", amounts = [Program.Said.Count([Program.Part(what = Program.Thing.Given(0), times = 1)], 0)])], resets = [], makes = false, about = false, carries = [], hears = 0)])
 
 verify purse
     List.len(purse().moves) => 1
@@ -405,7 +405,7 @@ verify madeOnes
 
 fn moveAt(moves: Vector<Program.Move>, event: Int) -> Program.Move
     ? "The event with this number."
-    Option.withDefault(Vector.get(moves, event), Program.Move(side = 0, limits = [], gains = [], resets = [], makes = false, about = false, carries = []))
+    Option.withDefault(Vector.get(moves, event), Program.Move(side = 0, limits = [], gains = [], resets = [], makes = false, about = false, carries = [], hears = 0))
 
 verify moveAt
     moveAt(Vector.fromList([]), 0).side => 0
@@ -569,7 +569,7 @@ fn moveOne(page: Program.Page, made: Bool, ids: Map<Int, Int>, one: Program.Move
                 Option.Some(all) -> moved(page, made, ids, rest, amounts.rest, List.drop(allowed, 1), ways, event + 1, List.prepend(Step(event = event, target = leads(ids, ways, event, one, made), names = [], limits = open(found.said, []), adds = all), done))
 
 verify moveOne
-    moveOne(purse(), false, {}, Program.Move(side = 0, limits = [], gains = [], resets = [], makes = false, about = false, carries = []), [], Marks(said = [], rest = []), [true], [Rows.Way(event = 0, target = 3)], 0, []) => Read(steps = [Step(event = 0, target = 0, names = [], limits = [], adds = [])], trouble = "")
+    moveOne(purse(), false, {}, Program.Move(side = 0, limits = [], gains = [], resets = [], makes = false, about = false, carries = [], hears = 0), [], Marks(said = [], rest = []), [true], [Rows.Way(event = 0, target = 3)], 0, []) => Read(steps = [Step(event = 0, target = 0, names = [], limits = [], adds = [])], trouble = "")
 
 fn leads(ids: Map<Int, Int>, ways: List<Rows.Way>, event: Int, move: Program.Move, made: Bool) -> Int
     ? "The number of the next situation."
@@ -928,11 +928,69 @@ fn spotOf(made: Bool, marks: List<Bool>, steps: List<Step>, known: List<Bool>, p
     match made
         true -> Result.Ok(Spot(made = true, answers = onlyAbout(all, page.asked, true, []), steps = steps, flags = sureOnes(List.drop(marks, total(page.asked, 0)), List.len(page.flags))))
         false -> match speaksEarly(all, page.asked)
-            "" -> Result.Ok(Spot(made = false, answers = onlyAbout(all, page.asked, false, []), steps = steps, flags = []))
+            "" -> Result.Ok(Spot(made = false, answers = onlyAbout(all, page.asked, false, []), steps = steps, flags = tellMarks(marks, page)))
             label -> Result.Err("'{String.replace(label, "@", page.book.thing)}' has an answer even for a {page.book.thing} that was never made; add 'while' to say when it makes sense")
 
 verify spotOf
     spotOf(false, [], [], [], Program.empty()) => Result.Ok(Spot(made = false, answers = [], steps = [], flags = []))
+
+fn tellMarks(marks: List<Bool>, page: Program.Page) -> List<Bool>
+    ? "Who would hear something new. Only where people tell each other things."
+    match page.tells
+        [] -> []
+        _ -> sureOnes(List.drop(marks, total(page.asked, 0)), List.len(page.flags))
+
+verify tellMarks
+    tellMarks([true], Program.empty()) => []
+
+fn tellsNew(world: World, at: Int, event: Int, origin: Int) -> Bool
+    ? "Does this event tell the other one something new that this person did?"
+    match event < 0
+        true -> false
+        false -> yes(List.drop(spotIn(world.spots, at).flags, flagPlace(world.page.flags, -1, event * world.page.program.people + origin, 0)))
+
+verify tellsNew
+    tellsNew(none().world, 0, -1, 0) => false
+
+fn movesFor(spot: Spot, moves: Vector<Program.Move>) -> Vector<Program.Move>
+    ? "The same events, with only those copies of texts passed on that are newer here."
+    match spot.flags
+        [] -> moves
+        news -> Vector.fromList(movesNow(List.fromVector(moves), news, []))
+
+verify movesFor
+    movesFor(Spot(made = false, answers = [], steps = [], flags = []), Vector.fromList([])) => Vector.fromList([])
+
+fn movesNow(moves: List<Program.Move>, news: List<Bool>, done: List<Program.Move>) -> List<Program.Move>
+    ? "Event by event. The marks stand in the order of the events that somebody hears about."
+    match moves
+        [] -> List.reverse(done)
+        [first, ..rest] -> match first.hears
+            0 -> movesNow(rest, news, List.prepend(first, done))
+            people -> movesNow(rest, List.drop(news, people), List.prepend(Program.Move.update(first, carries = newerCopies(first.carries, news, people + 1, [])), done))
+
+verify movesNow
+    movesNow([], [], []) => []
+
+fn newerCopies(carries: List<Tuple<Int, Int>>, news: List<Bool>, many: Int, done: List<Tuple<Int, Int>>) -> List<Tuple<Int, Int>>
+    ? "The author can be read off the number of the copy."
+    match carries
+        [] -> List.reverse(done)
+        [(slot, place), ..rest] -> match Bool.or(place >= -1, yes(List.drop(news, authorOf(slot, many) - 1)))
+            true -> newerCopies(rest, news, many, List.prepend((slot, place), done))
+            false -> newerCopies(rest, news, many, done)
+
+verify newerCopies
+    newerCopies([(5, -6)], [true, false], 3, []) => [(5, -6)]
+    newerCopies([(5, -6), (5, 0)], [false, true], 3, []) => [(5, 0)]
+
+fn authorOf(slot: Int, many: Int) -> Int
+    ? "Copies stand in groups: word, author, who has it."
+    group = Result.withDefault(Int.div(slot, many), 0)
+    Result.withDefault(Int.mod(group, many), 0)
+
+verify authorOf
+    authorOf(5, 3) => 1
 
 fn onlyAbout(all: List<List<Program.Said>>, asked: List<Program.Asked>, about: Bool, done: List<List<Program.Said>>) -> List<List<Program.Said>>
     ? "The other questions are not asked here."
@@ -1319,11 +1377,56 @@ fn cells(parts: List<Program.Part>, side: Int, world: World, at: Int) -> List<Ce
             Program.Thing.Number(sum) -> counting(goneIn(world, at), flagPlace(world.page.flags, sum, side, 0), first.times, world, cells(rest, side, world, at))
             Program.Thing.Sum(sum) -> match List.contains(world.page.own, sum)
                 true -> cells(rest, side, world, at)
-                false -> twice(cells(rest, side, world, at), sum, side, first.times)
+                false -> match world.page.tells
+                    [] -> twice(cells(rest, side, world, at), sum, side, first.times)
+                    _ -> fromEach(insert(cells(rest, side, world, at), sum, 0, first.times), sum, side, world.page.program.people - 1, world.page.program.people, first.times)
 
 verify cells
     cells([Program.Part(what = Program.Thing.Sum(1), times = 2)], 2, none().world, 0) => [Cell(sum = 1, part = 0, times = 2), Cell(sum = 1, part = 2, times = 2)]
     cells([Program.Part(what = Program.Thing.Given(0), times = 2)], 0, none().world, 0) => []
+
+fn heardPart(viewer: Int, origin: Int, people: Int) -> Int
+    ? "The part of a sum that came from one person, as another one knows it. Part 0 is what came with the meetings."
+    1 + viewer * people + origin
+
+verify heardPart
+    heardPart(1, 0, 2) => 3
+
+fn fromEach(line: List<Cell>, sum: Int, side: Int, origin: Int, people: Int, many: Int) -> List<Cell>
+    ? "What this side has heard from everybody."
+    match Bool.or(origin < 0, side == 0)
+        true -> line
+        false -> fromEach(insert(line, sum, heardPart(side - 1, origin, people), many), sum, side, origin - 1, people, many)
+
+verify fromEach
+    fromEach([], 0, 2, 1, 2, 1) => [Cell(sum = 0, part = 3, times = 1), Cell(sum = 0, part = 4, times = 1)]
+
+fn passedOn(line: List<Cell>, cell: Cell, way: Road, world: World, at: Int) -> List<Cell>
+    ? "Where this part was before the event: at a meeting with its author, after hearing something new with the teller, otherwise where it is."
+    people = world.page.program.people
+    viewer = Result.withDefault(Int.div(cell.part - 1, people), 0)
+    origin = Result.withDefault(Int.mod(cell.part - 1, people), 0)
+    match cell.part == 0
+        true -> insert(line, cell.sum, 0, cell.times)
+        false -> match way.meeting
+            true -> insert(line, cell.sum, heardPart(origin, origin, people), cell.times)
+            false -> match Bool.and(viewer == toldIn(world.page.tells, way.event), tellsNew(world, at, way.event, origin))
+                true -> insert(line, cell.sum, heardPart(moveAt(world.moves, way.event).side - 1, origin, people), cell.times)
+                false -> insert(line, cell.sum, cell.part, cell.times)
+
+verify passedOn
+    passedOn([], Cell(sum = 0, part = 0, times = 2), Road(target = 0, resets = [], meeting = true, birth = false, event = 0), none().world, 0) => [Cell(sum = 0, part = 0, times = 2)]
+
+fn toldIn(tells: List<Int>, event: Int) -> Int
+    ? "Who hears about it, -1 when nobody does."
+    match tells
+        [] -> -1
+        [first, ..rest] -> match event == 0
+            true -> first
+            false -> toldIn(rest, event - 1)
+
+verify toldIn
+    toldIn([-1, 1], 1) => 1
 
 fn twice(line: List<Cell>, sum: Int, side: Int, many: Int) -> List<Cell>
     ? "Once for what was shared, once for my own."
@@ -1643,7 +1746,7 @@ fn roadsOut(steps: List<Step>, made: Bool, world: World, gone: List<Int>, done: 
         [] -> done
         [first, ..rest] -> match Bool.and(Bool.not(made), staysPut(moveAt(world.moves, first.event), world.page.early))
             true -> roadsOut(rest, made, world, gone, done)
-            false -> roadsOut(rest, made, world, gone, Map.set(done, road(first, moveAt(world.moves, first.event), gone), true))
+            false -> roadsOut(rest, made, world, gone, Map.set(done, road(first, moveAt(world.moves, first.event), gone, world.page.tells != []), true))
 
 verify roadsOut
     roadsOut([], false, none().world, [], {}) => {}
@@ -1655,15 +1758,15 @@ fn staysPut(move: Program.Move, early: List<Int>) -> Bool
 verify staysPut
     staysPut(moveAt(Vector.fromList([]), 0), []) => false
 
-fn road(step: Step, move: Program.Move, gone: List<Int>) -> Road
-    ? "Forgotten things go their own way after each event, so then it matters which one it was."
-    match gone
-        [] -> byRoad(step, move, -1)
-        _ -> byRoad(step, move, step.event)
+fn road(step: Step, move: Program.Move, gone: List<Int>, tells: Bool) -> Road
+    ? "Forgotten things go their own way after each event, so then it matters which one it was. So it does where people tell each other things."
+    match Bool.and(gone == [], Bool.not(tells))
+        true -> byRoad(step, move, -1)
+        false -> byRoad(step, move, step.event)
 
 verify road
-    road(Step(event = 3, target = 1, names = [], limits = [], adds = []), moveAt(Vector.fromList([]), 3), []).event => -1
-    road(Step(event = 3, target = 1, names = [], limits = [], adds = []), moveAt(Vector.fromList([]), 3), [7]).event => 3
+    road(Step(event = 3, target = 1, names = [], limits = [], adds = []), moveAt(Vector.fromList([]), 3), [], false).event => -1
+    road(Step(event = 3, target = 1, names = [], limits = [], adds = []), moveAt(Vector.fromList([]), 3), [7], false).event => 3
 
 fn byRoad(step: Step, move: Program.Move, event: Int) -> Road
     ? "Where it leads, and what it changes on the way."
@@ -1764,11 +1867,13 @@ fn pulled(line: List<Cell>, way: Road, world: World, at: Int) -> List<Cell>
             true -> cameFrom(goneIn(world, at), first, way.event, world, pulled(rest, way, world, at))
             false -> match Bool.or(List.contains(way.resets, first.sum), Bool.and(way.birth, Bool.not(List.contains(world.page.early, first.sum))))
                 true -> pulled(rest, way, world, at)
-                false -> match Bool.and(world.page.apart, way.meeting)
-                    false -> insert(pulled(rest, way, world, at), first.sum, first.part, first.times)
-                    true -> match first.part
-                        0 -> fromEveryone(insert(pulled(rest, way, world, at), first.sum, 0, first.times), first, world.page.program.people)
-                        _ -> pulled(rest, way, world, at)
+                false -> match world.page.tells
+                    [_, .._] -> passedOn(pulled(rest, way, world, at), first, way, world, at)
+                    [] -> match Bool.and(world.page.apart, way.meeting)
+                        false -> insert(pulled(rest, way, world, at), first.sum, first.part, first.times)
+                        true -> match first.part
+                            0 -> fromEveryone(insert(pulled(rest, way, world, at), first.sum, 0, first.times), first, world.page.program.people)
+                            _ -> pulled(rest, way, world, at)
 
 verify pulled
     pulled([Cell(sum = 0, part = 0, times = 1)], Road(target = 0, resets = [], meeting = true, birth = false, event = -1), working().world, 0) => [Cell(sum = 0, part = 0, times = 1)]
@@ -1863,7 +1968,7 @@ fn earlierTexts(spots: List<Spot>, moves: Vector<Program.Move>, apart: Bool, kno
         [] -> List.reverse(done)
         [first, ..rest] -> match known
             [] -> List.reverse(done)
-            [mine, ..others] -> earlierTexts(rest, moves, apart, others, at, List.prepend(textsBefore(first.steps, moves, apart, at, mine), done))
+            [mine, ..others] -> earlierTexts(rest, moves, apart, others, at, List.prepend(textsBefore(first.steps, movesFor(first, moves), apart, at, mine), done))
 
 verify earlierTexts
     earlierTexts([], Vector.fromList([]), false, [], Vector.fromList([]), []) => []
@@ -1890,9 +1995,11 @@ verify allBefore
 
 fn before(one: Keep, move: Program.Move, apart: Bool) -> Keep
     ? "At a meeting everyone learns what the others wrote last."
-    match Bool.and(apart, move.side == 0)
-        true -> Keep.update(one, fresh = true)
-        false -> one
+    match broughtPlace(move.carries, one.slot) < -1
+        true -> Keep.update(one, slot = -2 - broughtPlace(move.carries, one.slot))
+        false -> match Bool.and(apart, move.side == 0)
+            true -> Keep.update(one, fresh = true)
+            false -> one
 
 verify before
     before(Keep(slot = 0, fresh = false), moveAt(Vector.fromList([]), 0), true) => Keep(slot = 0, fresh = true)
@@ -1993,7 +2100,7 @@ fn parted(spots: List<Spot>, at: Int, moves: Vector<Program.Move>, apart: Bool, 
     ? "Situation by situation."
     match spots
         [] -> labels
-        [first, ..rest] -> parted(rest, at + 1, moves, apart, live, partedBy(first.steps, at, moves, apart, live, labels))
+        [first, ..rest] -> parted(rest, at + 1, moves, apart, live, partedBy(first.steps, at, movesFor(first, moves), apart, live, labels))
 
 verify parted
     parted([], 0, Vector.fromList([]), false, Vector.fromList([]), Vector.fromList([])) => Vector.fromList([])
@@ -2127,7 +2234,7 @@ fn numberedTexts(spots: List<Spot>, at: Int, moves: Vector<Program.Move>, apart:
     ? "One after another."
     match spots
         [] -> List.reverse(done)
-        [first, ..rest] -> numberedTexts(rest, at + 1, moves, apart, live, labels, orders, List.prepend(Spot.update(first, answers = saidByNumber(first.answers, keepsIn(live, at), listAt(labels, at), listAt(orders, at), []), steps = stepsByNumber(first.steps, at, moves, apart, live, labels, orders, [])), done))
+        [first, ..rest] -> numberedTexts(rest, at + 1, moves, apart, live, labels, orders, List.prepend(Spot.update(first, answers = saidByNumber(first.answers, keepsIn(live, at), listAt(labels, at), listAt(orders, at), []), steps = stepsByNumber(first.steps, at, movesFor(first, moves), apart, live, labels, orders, [])), done))
 
 verify numberedTexts
     numberedTexts([], 0, Vector.fromList([]), false, Vector.fromList([]), Vector.fromList([]), Vector.fromList([]), []) => []
@@ -2650,10 +2757,22 @@ fn afterEach(new: List<List<Cell>>, step: Step, world: World, at: Int, old: List
     ? "Line by line."
     match new
         [] -> List.reverse(done)
-        [first, ..rest] -> afterEach(rest, step, world, at, old, numbers, move, args, List.prepend(cut(first, world.page.caps, value(pulled(first, byRoad(step, move, step.event), world, at), old, numbers) + gained(first, step.adds, move.side, args)), done))
+        [first, ..rest] -> afterEach(rest, step, world, at, old, numbers, move, args, List.prepend(cut(first, world.page.caps, value(pulled(first, byRoad(step, move, step.event), world, at), old, numbers) + gainedHere(first, step, world, at, move.side, args)), done))
 
 verify afterEach
     afterEach([], Step(event = 0, target = 0, names = [], limits = [], adds = []), none().world, 0, [], {}, moveAt(Vector.fromList([]), 0), [], []) => []
+
+fn gainedHere(line: List<Cell>, step: Step, world: World, at: Int, side: Int, args: List<String>) -> Int
+    ? "Whoever does it counts it. Where people tell each other things, so does the one who hears about it."
+    people = world.page.program.people
+    match Bool.or(world.page.tells == [], side == 0)
+        true -> gained(line, step.adds, side, args)
+        false -> match tellsNew(world, at, step.event, side - 1)
+            true -> gained(line, step.adds, heardPart(side - 1, side - 1, people), args) + gained(line, step.adds, heardPart(toldIn(world.page.tells, step.event), side - 1, people), args)
+            false -> gained(line, step.adds, heardPart(side - 1, side - 1, people), args)
+
+verify gainedHere
+    gainedHere([], Step(event = 0, target = 0, names = [], limits = [], adds = []), none().world, 0, 0, []) => 0
 
 fn sharing(machine: Machine, memory: Memory, move: Program.Move, step: Step, args: List<String>) -> Memory
     ? "Something happens to all of them."

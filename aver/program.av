@@ -2,7 +2,7 @@ module Program
     intent =
         "Turns what was read into a program for the engine, which knows only yes and no."
         "Every other answer, every number to add and every limit becomes a few questions more. The tables here say how to read them back."
-    exposes [quoted, knows, lean, buttonAt, Thing, Part, Said, Button, Asked, Gain, Move, Flag, Page, Places, make, page, pageWith, empty]
+    exposes [adding, quoted, knows, lean, buttonAt, Thing, Part, Said, Button, Asked, Gain, Move, Flag, Page, Places, make, page, pageWith, empty]
     depends [Text, Grammar, Worth, Reader, Apart, Lives]
     effects []
 
@@ -56,6 +56,7 @@ record Move
     makes: Bool
     about: Bool
     carries: List<Tuple<Int, Int>>
+    hears: Int
 
 record Flag
     sum: Int
@@ -163,7 +164,7 @@ fn leaner(all: List<Move>, done: List<Move>) -> List<Move>
         [first, ..rest] -> leaner(rest, List.prepend(Move.update(first, gains = []), done))
 
 verify leaner
-    leaner([Move(side = 1, limits = [[]], gains = [Gain(sum = 0, weight = "N", amounts = [])], resets = [2], makes = false, about = false, carries = [])], []) => [Move(side = 1, limits = [[]], gains = [], resets = [2], makes = false, about = false, carries = [])]
+    leaner([Move(side = 1, limits = [[]], gains = [Gain(sum = 0, weight = "N", amounts = [])], resets = [2], makes = false, about = false, carries = [], hears = 0)], []) => [Move(side = 1, limits = [[]], gains = [], resets = [2], makes = false, about = false, carries = [], hears = 0)]
 
 fn make(source: String) -> Result<Page, String>
     ? "From text to questions."
@@ -209,13 +210,15 @@ fn written(found: Reader.Found, sums: List<Grammar.Expr>, aheads: List<Grammar.E
     draft = found.draft
     sight = Sight(draft = draft, sums = sums, args = [], carried = carriedIn(draft.book, Reader.walk(List.concat(poolBodies(draft.book.pool), meanings(found.queries, [])), []), []), side = 0)
     people = List.len(Grammar.kindNamed(draft.book.kinds, draft.apart))
-    flags = flagged(sums, 0, people)
+    tells = tellsOf(draft, found.happenings, [])
+    passing = Bool.and(tells != [], Bool.or(sums != [], sight.carried != []))
+    flags = List.concat(flagged(sums, 0, people), tellFlags(tells, passing, people, 0, []))
     tasks = prepared(found.queries, sight, aheads, [])
-    extra = List.concat(tasks, List.concat(counting(flags, sums, draft.book), efforted(draft, all, [])))
+    extra = List.concat(tasks, List.concat(counting(flagged(sums, 0, people), sums, draft.book), efforted(draft, all, [])))
     words = built(wordsOf(extra, []), pooledIn(draft.book, known)?, [])?
     conditions = built(plains(found.needs, []), words.places, [])?
     done = acts(draft, found.happenings, conditions.words, conditions.places.at, conditions.places.names, [])
-    ready = Page(program = Lives.plain(people, List.len(conditions.places.at), done.acts, posing(extra, words.words, [])), buttons = buttons(draft, found.happenings, found.needs, []), buttonIndex = Vector.fromList([]), asked = labels(draft, tasks, []), moves = moves(all, sight, []), people = shown(draft, found.queries), aheads = eventsOf(aheads, found.happenings, []), apart = draft.apart != "", tells = tellsOf(draft, found.happenings, []), own = ownSums(sums, 0), early = earlySums(sums, 0), sums = List.len(sums), flags = flags, book = draft.book, places = Places.update(conditions.places, names = done.names), carried = sight.carried, added = sums, caps = Vector.fromList([]))
+    ready = Page(program = Lives.plain(people, List.len(conditions.places.at), done.acts, withTells(posing(extra, words.words, []), List.len(wordsOf(tasks, [])), flags)), buttons = buttons(draft, found.happenings, found.needs, []), buttonIndex = Vector.fromList([]), asked = labels(draft, tasks, []), moves = moves(all, sight, []), people = shown(draft, found.queries), aheads = eventsOf(aheads, found.happenings, []), apart = draft.apart != "", tells = tells, own = ownSums(sums, 0), early = earlySums(sums, 0), sums = List.len(sums), flags = flags, book = draft.book, places = Places.update(conditions.places, names = done.names), carried = sight.carried, added = sums, caps = Vector.fromList([]))
     Result.Ok(Page.update(ready, caps = Vector.fromList(capsFor(ready, 0, []))))
 
 verify written
@@ -673,7 +676,7 @@ fn said(answer: Worth.Answer, sight: Sight) -> Said
         Worth.Answer.Check(sign, terms, known) -> Said.Check(sign, partsOf(terms, sight.sums, sight.args), known)
         Worth.Answer.All(all) -> Said.All(saidAll(all, sight))
         Worth.Answer.Any(all) -> Said.Any(saidAll(all, sight))
-        Worth.Answer.Carried(x, name) -> carriedBy(indexOf(sight.carried, x, 0) * seats(sight.draft) + placeOfPerson(sight.draft, name), placeOfPerson(sight.draft, name), sight.side)
+        Worth.Answer.Carried(x, name) -> carriedHere(sight, indexOf(sight.carried, x, 0), placeOfPerson(sight.draft, name))
         Worth.Answer.Text(text) -> Said.Word(quoted(text))
         _ -> Said.Word(Worth.shown(answer))
 
@@ -705,6 +708,26 @@ fn seats(draft: Reader.Draft) -> Int
 
 verify seats
     seats(Reader.nothing()) => 1
+
+fn carriedHere(sight: Sight, word: Int, author: Int) -> Said
+    ? "Where people tell each other things, everybody has their own copy of what they last heard from each author."
+    many = seats(sight.draft)
+    match sight.draft.tell.event
+        "" -> carriedBy(word * many + author, author, sight.side)
+        _ -> Said.Carried(copyAt(word, author, sight.side, many), true)
+
+verify carriedHere
+    carriedHere(blind(), 0, 0) => Said.Carried(0, true)
+
+fn copyAt(word: Int, author: Int, viewer: Int, many: Int) -> Int
+    ? "The number of this copy. What nobody in particular brought is the same for all."
+    match author
+        0 -> word * many * many
+        _ -> (word * many + author) * many + viewer
+
+verify copyAt
+    copyAt(0, 1, 2, 3) => 5
+    copyAt(1, 0, 2, 3) => 9
 
 fn carriedBy(slot: Int, author: Int, viewer: Int) -> Said
     ? "Everyone knows their own latest text, and of the others only what was there at the last meeting."
@@ -823,10 +846,85 @@ verify moves
 fn moveOf(one: Effort, happening: Reader.Happening, sight: Sight) -> Move
     ? "One event."
     place = number3(whose(sight.draft, happening), sight.draft.apart != "")
-    Move(side = place, limits = limited(one.checks, sight), gains = gained(one.weights, sight), resets = resetsOf(happening, sight.sums, 0), makes = happening.event.name == sight.draft.book.maker, about = List.contains(happening.values, "@"), carries = textsFrom(happening, sight.carried, place, seats(sight.draft)))
+    Move(side = place, limits = limited(one.checks, sight), gains = gained(one.weights, sight), resets = resetsOf(happening, sight.sums, 0), makes = happening.event.name == sight.draft.book.maker, about = List.contains(happening.values, "@"), carries = textsHere(happening, sight, place), hears = hearsHere(sight.draft, happening))
 
 verify moveOf
     moveOf(Effort(happening = Reader.Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = []), checks = [], weights = []), Reader.Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = []), blind()).gains => []
+
+fn hearsHere(draft: Reader.Draft, one: Reader.Happening) -> Int
+    ? "How many people there may be news about, 0 when nobody hears about this event."
+    match Reader.hearer(draft, one)
+        "" -> 0
+        _ -> seats(draft) - 1
+
+verify hearsHere
+    hearsHere(Reader.nothing(), Reader.Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = [])) => 0
+
+fn textsHere(one: Reader.Happening, sight: Sight, seat: Int) -> List<Tuple<Int, Int>>
+    ? "The texts an event brings. Where people tell each other things, also which copies are passed on."
+    many = seats(sight.draft)
+    match sight.draft.tell.event
+        "" -> textsFrom(one, sight.carried, seat, many)
+        _ -> match seat
+            0 -> List.concat(broughtCopies(textsFrom(one, sight.carried, 0, 1), 0, 0, many), sharedCopies(List.len(sight.carried) - 1, many, []))
+            _ -> passedCopies(one, sight, seat, placeOfPerson(sight.draft, Reader.hearer(sight.draft, one)), many)
+
+verify textsHere
+    textsHere(Reader.Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = []), blind(), 0) => []
+
+fn passedCopies(one: Reader.Happening, sight: Sight, seat: Int, to: Int, many: Int) -> List<Tuple<Int, Int>>
+    ? "The author has the text, and so does the one who is told."
+    new = textsFrom(one, sight.carried, 0, 1)
+    mine = broughtCopies(new, seat, seat, many)
+    match Bool.or(to == 0, to == seat)
+        true -> mine
+        false -> List.concat(mine, List.concat(broughtCopies(new, seat, to, many), toldCopies(List.len(sight.carried) - 1, many - 1, seat, to, many, [])))
+
+verify passedCopies
+    passedCopies(Reader.Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = []), blind(), 1, 0, 3) => []
+
+fn broughtCopies(new: List<Tuple<Int, Int>>, author: Int, viewer: Int, many: Int) -> List<Tuple<Int, Int>>
+    ? "For one of those who have it."
+    match new
+        [] -> []
+        [(word, place), ..rest] -> List.prepend((copyAt(word, author, viewer, many), place), broughtCopies(rest, author, viewer, many))
+
+verify broughtCopies
+    broughtCopies([(0, 7)], 1, 2, 3) => [(5, 7)]
+
+fn toldCopies(word: Int, author: Int, from: Int, to: Int, many: Int, done: List<Tuple<Int, Int>>) -> List<Tuple<Int, Int>>
+    ? "What the teller has from every author. The machine takes it only when it is newer."
+    match word < 0
+        true -> done
+        false -> match author <= 0
+            true -> toldCopies(word - 1, many - 1, from, to, many, done)
+            false -> toldCopies(word, author - 1, from, to, many, List.prepend((copyAt(word, author, to, many), -2 - copyAt(word, author, from, many)), done))
+
+verify toldCopies
+    toldCopies(0, 1, 1, 2, 3, []) => [(5, -6)]
+
+fn sharedCopies(word: Int, many: Int, done: List<Tuple<Int, Int>>) -> List<Tuple<Int, Int>>
+    ? "At a meeting everybody gets what each author has."
+    match word < 0
+        true -> done
+        false -> sharedCopies(word - 1, many, List.concat(fromAuthors(word, many - 1, many - 1, many, []), done))
+
+verify sharedCopies
+    sharedCopies(0, 2, []) => []
+    sharedCopies(0, 3, []) => [(5, -6), (7, -10)]
+
+fn fromAuthors(word: Int, author: Int, viewer: Int, many: Int, done: List<Tuple<Int, Int>>) -> List<Tuple<Int, Int>>
+    ? "Every author, everybody else."
+    match author <= 0
+        true -> done
+        false -> match viewer <= 0
+            true -> fromAuthors(word, author - 1, many - 1, many, done)
+            false -> match viewer == author
+                true -> fromAuthors(word, author, viewer - 1, many, done)
+                false -> fromAuthors(word, author, viewer - 1, many, List.prepend((copyAt(word, author, viewer, many), -2 - copyAt(word, author, author, many)), done))
+
+verify fromAuthors
+    fromAuthors(0, 0, 0, 3, []) => []
 
 fn textsFrom(one: Reader.Happening, carried: List<Grammar.Expr>, slot: Int, seatsHere: Int) -> List<Tuple<Int, Int>>
     ? "Which texts it replaces, and with which of the things given."
@@ -1244,6 +1342,75 @@ fn doer(draft: Reader.Draft, one: Reader.Happening) -> String
 
 verify doer
     doer(Reader.nothing(), Reader.Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = [])) => ""
+
+fn tellFlags(tells: List<Int>, passing: Bool, people: Int, event: Int, done: List<Flag>) -> List<Flag>
+    ? "Where numbers or texts are passed on: for every event that somebody hears about and for every person, would it say something new about what that person did?"
+    match passing
+        false -> []
+        true -> match tells
+            [] -> List.reverse(done)
+            [first, ..rest] -> match first < 0
+                true -> tellFlags(rest, passing, people, event + 1, done)
+                false -> tellFlags(rest, passing, people, event + 1, eachOrigin(event * people, people - 1, done))
+
+verify tellFlags
+    tellFlags([-1, 0], true, 2, 0, []) => [Flag(sum = -1, side = 2), Flag(sum = -1, side = 3)]
+
+fn eachOrigin(base: Int, person: Int, done: List<Flag>) -> List<Flag>
+    ? "One for each person. The list is still to be turned around, so the first one goes in first."
+    match person < 0
+        true -> done
+        false -> List.prepend(Flag(sum = -1, side = base + person), eachOrigin(base, person - 1, done))
+
+verify eachOrigin
+    eachOrigin(4, 1, []) => [Flag(sum = -1, side = 5), Flag(sum = -1, side = 4)]
+
+fn withTells(asked: List<Lives.Question>, at: Int, flags: List<Flag>) -> List<Lives.Question>
+    ? "They stand right after the questions of the program."
+    List.concat(List.take(asked, at), List.concat(tellQuestions(flags, []), List.drop(asked, at)))
+
+verify withTells
+    withTells([], 0, [Flag(sum = 0, side = 1)]) => []
+
+fn tellQuestions(flags: List<Flag>, done: List<Lives.Question>) -> List<Lives.Question>
+    ? "Written as a place that is no place, -2 and below."
+    match flags
+        [] -> List.reverse(done)
+        [first, ..rest] -> match first.sum < 0
+            true -> tellQuestions(rest, List.prepend(Lives.Question(who = Lives.Who.Together, word = Lives.Word.Is(-2 - first.side, 1)), done))
+            false -> tellQuestions(rest, done)
+
+verify tellQuestions
+    List.len(tellQuestions([Flag(sum = -1, side = 1)], [])) => 1
+
+fn adding(ready: Page) -> List<Bool>
+    ? "Which events change a sum or bring a text. Empty when nothing like that is passed on."
+    match Bool.and(ready.tells != [], Bool.or(ready.sums > 0, ready.carried != []))
+        false -> []
+        true -> addingIn(ready.moves, [])
+
+verify adding
+    adding(empty()) => []
+
+fn addingIn(all: List<Move>, done: List<Bool>) -> List<Bool>
+    ? "Event by event."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> addingIn(rest, List.prepend(Bool.or(first.gains != [], brings(first.carries)), done))
+
+verify addingIn
+    addingIn([], []) => []
+
+fn brings(carries: List<Tuple<Int, Int>>) -> Bool
+    ? "Is there a text that comes with the event itself?"
+    match carries
+        [] -> false
+        [(_, place), ..rest] -> match place >= 0
+            true -> true
+            false -> brings(rest)
+
+verify brings
+    brings([(3, -4)]) => false
 
 fn tellsOf(draft: Reader.Draft, all: List<Reader.Happening>, done: List<Int>) -> List<Int>
     ? "For every event who hears about it, -1 when nobody does. Empty when nobody ever tells anybody."
