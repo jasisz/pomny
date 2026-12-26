@@ -1,0 +1,377 @@
+module Meeting
+    intent =
+        "A meeting is everybody telling one person everything, and then that person telling everybody."
+        "So nothing new has to be believed about meetings: they are many tells in a row."
+    exposes [Tell, meeting, days, wroteThere, sharedRight, sharingWorks, writtenRight, meetingWorks]
+    depends [Lines, Newest, Reading, Tables]
+    effects []
+
+record Tell
+    from: Int
+    to: Int
+
+fn meeting(people: Int) -> List<Tell>
+    ? "The newest first: person 0 tells everybody what everybody told person 0."
+    List.concat(fromZero(people - 1), toZero(people - 1))
+
+verify meeting
+    meeting(2) => [Tell(from = 0, to = 1), Tell(from = 1, to = 0)]
+    meeting(1) => []
+
+fn fromZero(last: Int) -> List<Tell>
+    ? "Person 0 tells everybody else."
+    match last <= 0
+        true -> []
+        false -> List.prepend(Tell(from = 0, to = last), fromZero(last - 1))
+
+verify fromZero
+    fromZero(1) => [Tell(from = 0, to = 1)]
+
+fn toZero(last: Int) -> List<Tell>
+    ? "Everybody else tells person 0."
+    match last <= 0
+        true -> []
+        false -> List.prepend(Tell(from = last, to = 0), toZero(last - 1))
+
+verify toZero
+    toZero(1) => [Tell(from = 1, to = 0)]
+
+fn days(tells: List<Tell>, history: List<Reading.Day>) -> List<Reading.Day>
+    ? "All of them on top of the history."
+    match tells
+        [] -> history
+        [first, ..rest] -> List.prepend(Lines.told(first.from, first.to), days(rest, history))
+
+verify days
+    List.len(days(meeting(2), [])) => 2
+
+fn askedAll(tells: List<Tell>, group: List<Int>) -> List<Int>
+    ? "Whom to ask before all of this."
+    match tells
+        [] -> group
+        [first, ..rest] -> askedAll(rest, Newest.asked(group, first.from, first.to))
+
+verify askedAll
+    askedAll(meeting(2), [1]) => [1, 0, 1]
+    askedAll(meeting(3), []) => []
+
+fn before(tells: List<Tell>, history: List<Reading.Day>, some: List<Int>, others: List<Int>) -> Bool
+    ? "After many tells you read what others knew before them."
+    Reading.reads(days(tells, history), some, others) == Reading.reads(history, askedAll(tells, some), askedAll(tells, others))
+
+verify before law oneMore
+    given first: Tell = [Tell(from = 1, to = 0)]
+    given rest: List<Tell> = [[], [Tell(from = 1, to = 2)], [Tell(from = 0, to = 1), Tell(from = 1, to = 0)]]
+    given history: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given some: List<Int> = [[1], [0, 1]]
+    given others: List<Int> = [[], [1], [0, 1]]
+    when beforeEnds(rest, history, Newest.asked(some, first.from, first.to), Newest.asked(others, first.from, first.to))
+    because before(rest, history, Newest.asked(some, first.from, first.to), Newest.asked(others, first.from, first.to))
+    using [beforeEnds.endsHere]
+    before(List.prepend(first, rest), history, some, others) => true
+
+verify before law always
+    given tells: List<Tell> = [[], [Tell(from = 1, to = 2)], [Tell(from = 0, to = 1), Tell(from = 1, to = 0)]]
+    given history: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given some: List<Int> = [[1], [0, 1]]
+    given others: List<Int> = [[], [1], [0, 1]]
+    because beforeEnds(tells, history, some, others)
+    using [beforeEnds.always, beforeEnds.endsHere]
+    before(tells, history, some, others) holds
+
+fn beforeEnds(tells: List<Tell>, history: List<Reading.Day>, some: List<Int>, others: List<Int>) -> Bool
+    ? "One tell after another."
+    match tells
+        [] -> before(tells, history, some, others)
+        [first, ..rest] -> Bool.and(beforeEnds(rest, history, Newest.asked(some, first.from, first.to), Newest.asked(others, first.from, first.to)), before(tells, history, some, others))
+
+verify beforeEnds law endsHere
+    given tells: List<Tell> = [[], [Tell(from = 1, to = 2)], [Tell(from = 0, to = 1), Tell(from = 1, to = 0)]]
+    given history: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given some: List<Int> = [[1], [0, 1]]
+    given others: List<Int> = [[], [1], [0, 1]]
+    when beforeEnds(tells, history, some, others)
+    using []
+    before(tells, history, some, others) holds
+
+verify beforeEnds law always
+    given tells: List<Tell> = [[], [Tell(from = 1, to = 2)], [Tell(from = 0, to = 1), Tell(from = 1, to = 0)]]
+    given history: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given some: List<Int> = [[1], [0, 1]]
+    given others: List<Int> = [[], [1], [0, 1]]
+    using [before.oneMore]
+    induction tells
+    beforeEnds(tells, history, some, others) holds
+
+fn sharedRight(all: List<Lines.Pair>, pairs: List<Lines.Pair>, tells: List<Tell>, pass: List<Int>) -> Bool
+    ? "Is this the plan for all these tells at once?"
+    match pairs
+        [] -> pass == []
+        [pair, ..others] -> match pass
+            [] -> false
+            [place, ..rest] -> Bool.and(Lines.standsFor(Lines.pick(all, place), askedAll(tells, pair.some), askedAll(tells, pair.others)), sharedRight(all, others, tells, rest))
+
+verify sharedRight
+    sharedRight([Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])], [Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])], meeting(2), [4, -1, 4, -1, 4]) => true
+    sharedRight([Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])], [Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])], meeting(2), [4, -1, 4, 1, 4]) => false
+
+fn sharingWorks(history: List<Reading.Day>, all: List<Lines.Pair>, pairs: List<Lines.Pair>, tells: List<Tell>, pass: List<Int>) -> Bool
+    ? "With the right plan the next table is what the longer history says."
+    match sharedRight(all, pairs, tells, pass)
+        false -> true
+        true -> Tables.passedAll(pass, Vector.fromList(Lines.table(history, all))) == Lines.table(days(tells, history), pairs)
+
+verify sharingWorks law oneMore
+    given history: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given all: List<Lines.Pair> = [[Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])]]
+    given pair: Lines.Pair = [Lines.Pair(some = [1], others = [])]
+    given others: List<Lines.Pair> = [[], [Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])]]
+    given tells: List<Tell> = [[], [Tell(from = 1, to = 2)], [Tell(from = 0, to = 1), Tell(from = 1, to = 0)]]
+    given head: Int = [0]
+    given rest: List<Int> = [[], [4, -1, 4, -1, 4]]
+    when sharingWorks(history, all, others, tells, rest)
+    because Lines.saysThat(history, Lines.pick(all, head), askedAll(tells, pair.some), askedAll(tells, pair.others))
+    because before(tells, history, pair.some, pair.others)
+    using [Lines.nth.byVector, Lines.nth.ofTable, Lines.saysThat.always, before.always]
+    sharingWorks(history, all, List.prepend(pair, others), tells, List.prepend(head, rest)) => true
+
+verify sharingWorks law always
+    given history: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given all: List<Lines.Pair> = [[Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])]]
+    given pairs: List<Lines.Pair> = [[], [Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])]]
+    given tells: List<Tell> = [[], [Tell(from = 1, to = 2)], [Tell(from = 0, to = 1), Tell(from = 1, to = 0)]]
+    given pass: List<Int> = [[], [4, -1, 4, -1, 4]]
+    because sharingWorksEnds(history, all, pairs, tells, pass)
+    using [sharingWorksEnds.always, sharingWorksEnds.endsHere]
+    sharingWorks(history, all, pairs, tells, pass) holds
+
+fn sharingWorksEnds(history: List<Reading.Day>, all: List<Lines.Pair>, pairs: List<Lines.Pair>, tells: List<Tell>, pass: List<Int>) -> Bool
+    ? "Line after line."
+    match pairs
+        [] -> sharingWorks(history, all, pairs, tells, pass)
+        [_, ..others] -> Bool.and(sharingWorksEnds(history, all, others, tells, Lines.tail(pass)), sharingWorks(history, all, pairs, tells, pass))
+
+verify sharingWorksEnds law endsHere
+    given history: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given all: List<Lines.Pair> = [[Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])]]
+    given pairs: List<Lines.Pair> = [[], [Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])]]
+    given tells: List<Tell> = [[], [Tell(from = 1, to = 2)], [Tell(from = 0, to = 1), Tell(from = 1, to = 0)]]
+    given pass: List<Int> = [[], [4, -1, 4, -1, 4]]
+    when sharingWorksEnds(history, all, pairs, tells, pass)
+    using []
+    sharingWorks(history, all, pairs, tells, pass) holds
+
+verify sharingWorksEnds law always
+    given history: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given all: List<Lines.Pair> = [[Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])]]
+    given pairs: List<Lines.Pair> = [[], [Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])]]
+    given tells: List<Tell> = [[], [Tell(from = 1, to = 2)], [Tell(from = 0, to = 1), Tell(from = 1, to = 0)]]
+    given pass: List<Int> = [[], [4, -1, 4, -1, 4]]
+    using [sharingWorks.oneMore, sharingWorksEnds.endsHere]
+    induction pairs
+    sharingWorksEnds(history, all, pairs, tells, pass) holds
+
+fn wroteThere(tells: List<Tell>, history: List<Reading.Day>, value: Int) -> List<Reading.Day>
+    ? "They meet, person 0 writes it down, and they meet again, so it does not matter who wrote."
+    days(tells, List.prepend(Lines.wrote(0, value), days(tells, history)))
+
+verify wroteThere
+    List.len(wroteThere(meeting(2), [], 7)) => 5
+
+fn ownAt(own: List<Tuple<Bool, Int>>, at: Int) -> Option<Tuple<Bool, Int>>
+    ? "What the plan says about this line."
+    match own
+        [] -> Option.None
+        [first, ..rest] -> match at == 0
+            true -> Option.Some(first)
+            false -> ownAt(rest, at - 1)
+
+verify ownAt
+    ownAt([(true, 1)], 0) => Option.Some((true, 1))
+
+fn ownLine(found: Option<Tuple<Bool, Int>>, value: Int, old: Vector<List<Int>>) -> List<Int>
+    ? "And the line it makes."
+    match found
+        Option.None -> []
+        Option.Some((mine, from)) -> Tables.entered(mine, value, Tables.taken(old, from))
+
+verify ownLine
+    ownLine(Option.None, 1, Vector.fromList([])) => []
+
+verify ownLine law ofPut
+    given own: List<Tuple<Bool, Int>> = [[(true, -1), (false, -1), (true, -1), (false, -1), (true, -1)]]
+    given value: Int = [8]
+    given old: Vector<List<Int>> = [Vector.fromList([[1]])]
+    given at: Int = [-1, 0, 1]
+    using []
+    induction own
+    Lines.nth(Tables.putAll(own, value, old), at) => ownLine(ownAt(own, at), value, old)
+
+fn freshThere(all: List<Lines.Pair>, found: Option<Tuple<Bool, Int>>) -> Bool
+    ? "A line with the new value and nothing else, or an empty one."
+    match found
+        Option.None -> false
+        Option.Some((mine, from)) -> Bool.and(mine, Lines.pick(all, from) == Option.None)
+
+verify freshThere
+    freshThere([], Option.Some((true, -1))) => true
+    freshThere([], Option.None) => false
+
+fn onlyNew(tells: List<Tell>, some: List<Int>, others: List<Int>) -> Bool
+    ? "After the meeting they know what was written there, and it covered everything else."
+    step = Newest.Step.Wrote(0)
+    Bool.and(Reading.fresh(step, askedAll(tells, some), askedAll(tells, others)), Reading.silent(askedAll(tells, Newest.before(step, askedAll(tells, some))), askedAll(tells, Newest.left(step, askedAll(tells, some), askedAll(tells, others)))))
+
+verify onlyNew
+    onlyNew(meeting(2), [1], []) => true
+    onlyNew(meeting(2), [1], [0]) => false
+
+fn placeRight(all: List<Lines.Pair>, own: List<Tuple<Bool, Int>>, tells: List<Tell>, place: Int, pair: Lines.Pair) -> Bool
+    ? "Is this the right line after something was written at a meeting?"
+    match freshThere(all, ownAt(own, place))
+        true -> onlyNew(tells, pair.some, pair.others)
+        false -> Bool.and(ownAt(own, place) == Option.None, Reading.silent(askedAll(tells, pair.some), askedAll(tells, pair.others)))
+
+verify placeRight
+    placeRight([Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])], [(true, -1), (false, -1), (true, -1), (false, -1), (true, -1)], meeting(2), 4, Lines.Pair(some = [1], others = [])) => true
+
+fn readsNew(tells: List<Tell>, history: List<Reading.Day>, value: Int, some: List<Int>, others: List<Int>) -> Bool
+    ? "What was written at the meeting is all there is to read."
+    match onlyNew(tells, some, others)
+        false -> true
+        true -> Reading.reads(wroteThere(tells, history, value), some, others) == [value]
+
+verify readsNew law always
+    given tells: List<Tell> = [[], [Tell(from = 0, to = 1), Tell(from = 1, to = 0)]]
+    given history: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given value: Int = [8]
+    given some: List<Int> = [[1], [0, 1]]
+    given others: List<Int> = [[], [1], [0, 1]]
+    because before(tells, List.prepend(Lines.wrote(0, value), days(tells, history)), some, others)
+    because before(tells, history, Newest.before(Newest.Step.Wrote(0), askedAll(tells, some)), Newest.left(Newest.Step.Wrote(0), askedAll(tells, some), askedAll(tells, others)))
+    because Reading.nothing(history, askedAll(tells, Newest.before(Newest.Step.Wrote(0), askedAll(tells, some))), askedAll(tells, Newest.left(Newest.Step.Wrote(0), askedAll(tells, some), askedAll(tells, others))))
+    using [before.always, Reading.nothing.always]
+    readsNew(tells, history, value, some, others) holds
+
+fn newLine(history: List<Reading.Day>, all: List<Lines.Pair>, found: Option<Tuple<Bool, Int>>, value: Int) -> Bool
+    ? "And it is all that stands in the line."
+    match freshThere(all, found)
+        false -> true
+        true -> ownLine(found, value, Vector.fromList(Lines.table(history, all))) == [value]
+
+verify newLine law always
+    given history: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given all: List<Lines.Pair> = [[Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])]]
+    given found: Option<Tuple<Bool, Int>> = [Option.None, Option.Some((true, -1)), Option.Some((false, 0))]
+    given value: Int = [8]
+    using [Lines.nth.byVector, Lines.nth.ofTable]
+    newLine(history, all, found, value) holds
+
+fn placeWorks(history: List<Reading.Day>, all: List<Lines.Pair>, pair: Lines.Pair, tells: List<Tell>, value: Int, own: List<Tuple<Bool, Int>>, place: Int) -> Bool
+    ? "The right line says what the longer history says."
+    match placeRight(all, own, tells, place, pair)
+        false -> true
+        true -> ownLine(ownAt(own, place), value, Vector.fromList(Lines.table(history, all))) == Reading.reads(wroteThere(tells, history, value), pair.some, pair.others)
+
+verify placeWorks law always
+    given history: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given all: List<Lines.Pair> = [[Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])]]
+    given pair: Lines.Pair = [Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [1])]
+    given tells: List<Tell> = [[], [Tell(from = 0, to = 1), Tell(from = 1, to = 0)]]
+    given value: Int = [8]
+    given own: List<Tuple<Bool, Int>> = [[(true, -1), (false, -1), (true, -1), (false, -1), (true, -1)]]
+    given place: Int = [-1, 0, 1, 4]
+    because newLine(history, all, ownAt(own, place), value)
+    because readsNew(tells, history, value, pair.some, pair.others)
+    because before(tells, List.prepend(Lines.wrote(0, value), days(tells, history)), pair.some, pair.others)
+    because Reading.nothing(List.prepend(Lines.wrote(0, value), days(tells, history)), askedAll(tells, pair.some), askedAll(tells, pair.others))
+    using [newLine.always, readsNew.always, before.always, Reading.nothing.always]
+    placeWorks(history, all, pair, tells, value, own, place) holds
+
+fn writtenRight(all: List<Lines.Pair>, pairs: List<Lines.Pair>, tells: List<Tell>, own: List<Tuple<Bool, Int>>, pass: List<Int>) -> Bool
+    ? "Is this the plan for writing something at a meeting?"
+    match pairs
+        [] -> pass == []
+        [pair, ..others] -> match pass
+            [] -> false
+            [place, ..rest] -> Bool.and(placeRight(all, own, tells, place, pair), writtenRight(all, others, tells, own, rest))
+
+verify writtenRight
+    writtenRight([Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])], [Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])], meeting(2), [(true, -1), (false, -1), (true, -1), (false, -1), (true, -1)], [4, -1, 4, -1, 4]) => true
+    writtenRight([Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])], [Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])], meeting(2), [(true, -1), (false, -1), (true, -1), (false, -1), (true, -1)], [4, 1, 4, -1, 4]) => false
+
+fn meetingWorks(history: List<Reading.Day>, all: List<Lines.Pair>, pairs: List<Lines.Pair>, tells: List<Tell>, value: Int, own: List<Tuple<Bool, Int>>, pass: List<Int>) -> Bool
+    ? "With the right plan the next table is what the longer history says."
+    match writtenRight(all, pairs, tells, own, pass)
+        false -> true
+        true -> Tables.passedAll(pass, Vector.fromList(Tables.putAll(own, value, Vector.fromList(Lines.table(history, all))))) == Lines.table(wroteThere(tells, history, value), pairs)
+
+verify meetingWorks law oneMore
+    given history: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given all: List<Lines.Pair> = [[Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])]]
+    given pair: Lines.Pair = [Lines.Pair(some = [1], others = [])]
+    given others: List<Lines.Pair> = [[], [Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])]]
+    given tells: List<Tell> = [[], [Tell(from = 0, to = 1), Tell(from = 1, to = 0)]]
+    given value: Int = [8]
+    given own: List<Tuple<Bool, Int>> = [[(true, -1), (false, -1), (true, -1), (false, -1), (true, -1)]]
+    given head: Int = [4]
+    given rest: List<Int> = [[], [4, -1, 4, -1, 4]]
+    when meetingWorks(history, all, others, tells, value, own, rest)
+    because placeWorks(history, all, pair, tells, value, own, head)
+    using [Lines.nth.byVector, ownLine.ofPut, placeWorks.always]
+    meetingWorks(history, all, List.prepend(pair, others), tells, value, own, List.prepend(head, rest)) => true
+
+verify meetingWorks law oneMoreAt
+    given history: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given all: List<Lines.Pair> = [[Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])]]
+    given pair: Lines.Pair = [Lines.Pair(some = [1], others = [])]
+    given others: List<Lines.Pair> = [[], [Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])]]
+    given tells: List<Tell> = [[], [Tell(from = 0, to = 1), Tell(from = 1, to = 0)]]
+    given value: Int = [8]
+    given own: List<Tuple<Bool, Int>> = [[(true, -1), (false, -1), (true, -1), (false, -1), (true, -1)]]
+    given pass: List<Int> = [[], [4, 4, -1, 4, -1, 4]]
+    when meetingWorks(history, all, others, tells, value, own, Lines.tail(pass))
+    using [meetingWorks.oneMore]
+    meetingWorks(history, all, List.prepend(pair, others), tells, value, own, pass) => true
+
+verify meetingWorks law always
+    given history: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given all: List<Lines.Pair> = [[Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])]]
+    given pairs: List<Lines.Pair> = [[], [Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])]]
+    given tells: List<Tell> = [[], [Tell(from = 0, to = 1), Tell(from = 1, to = 0)]]
+    given value: Int = [8]
+    given own: List<Tuple<Bool, Int>> = [[(true, -1), (false, -1), (true, -1), (false, -1), (true, -1)]]
+    given pass: List<Int> = [[], [4, -1, 4, -1, 4]]
+    because meetingWorksEnds(history, all, pairs, tells, value, own, pass)
+    using [meetingWorksEnds.always, meetingWorksEnds.endsHere]
+    meetingWorks(history, all, pairs, tells, value, own, pass) holds
+
+fn meetingWorksEnds(history: List<Reading.Day>, all: List<Lines.Pair>, pairs: List<Lines.Pair>, tells: List<Tell>, value: Int, own: List<Tuple<Bool, Int>>, pass: List<Int>) -> Bool
+    ? "Line after line."
+    match pairs
+        [] -> meetingWorks(history, all, pairs, tells, value, own, pass)
+        [_, ..others] -> Bool.and(meetingWorksEnds(history, all, others, tells, value, own, Lines.tail(pass)), meetingWorks(history, all, pairs, tells, value, own, pass))
+
+verify meetingWorksEnds law endsHere
+    given history: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given all: List<Lines.Pair> = [[Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])]]
+    given pairs: List<Lines.Pair> = [[], [Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])]]
+    given tells: List<Tell> = [[], [Tell(from = 0, to = 1), Tell(from = 1, to = 0)]]
+    given value: Int = [8]
+    given own: List<Tuple<Bool, Int>> = [[(true, -1), (false, -1), (true, -1), (false, -1), (true, -1)]]
+    given pass: List<Int> = [[], [4, -1, 4, -1, 4]]
+    when meetingWorksEnds(history, all, pairs, tells, value, own, pass)
+    using []
+    meetingWorks(history, all, pairs, tells, value, own, pass) holds
+
+verify meetingWorksEnds law always
+    given history: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given all: List<Lines.Pair> = [[Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])]]
+    given pairs: List<Lines.Pair> = [[], [Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])]]
+    given tells: List<Tell> = [[], [Tell(from = 0, to = 1), Tell(from = 1, to = 0)]]
+    given value: Int = [8]
+    given own: List<Tuple<Bool, Int>> = [[(true, -1), (false, -1), (true, -1), (false, -1), (true, -1)]]
+    given pass: List<Int> = [[], [4, -1, 4, -1, 4]]
+    using [meetingWorks.oneMoreAt, meetingWorksEnds.endsHere]
+    induction pairs
+    meetingWorksEnds(history, all, pairs, tells, value, own, pass) holds
