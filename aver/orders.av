@@ -1,0 +1,144 @@
+module Orders
+    intent =
+        "In which order can everything have happened, for somebody who only heard about it?"
+        "In any order that has everything they know of, once, and never puts an event before something its author knew."
+    exposes [Event, steps, about, written, legal, lastIn]
+    depends [Apart, Newest, Saw]
+    effects []
+
+record Event
+    step: Newest.Step
+    writes: List<Apart.Write>
+
+fn steps(history: List<Event>) -> List<Newest.Step>
+    ? "Who did what to whom, without the values."
+    match history
+        [] -> []
+        [first, ..rest] -> List.prepend(first.step, steps(rest))
+
+verify steps
+    steps([Event(step = Newest.Step.Told(1, 2), writes = [])]) => [Newest.Step.Told(1, 2)]
+
+fn seenAs(step: Newest.Step, wrote: Bool) -> Newest.Step
+    ? "Writing something else is nothing here. Telling always counts."
+    match step
+        Newest.Step.Wrote(person) -> match wrote
+            true -> Newest.Step.Wrote(person)
+            false -> Newest.Step.Idle
+        Newest.Step.Told(from, to) -> Newest.Step.Told(from, to)
+        Newest.Step.Idle -> Newest.Step.Idle
+
+verify seenAs
+    seenAs(Newest.Step.Wrote(1), false) => Newest.Step.Idle
+
+fn writer(step: Newest.Step) -> Bool
+    ? "Did somebody write?"
+    match step
+        Newest.Step.Wrote(_) -> true
+        _ -> false
+
+verify writer
+    writer(Newest.Step.Idle) => false
+
+fn there(first: Event, place: Int) -> Bool
+    ? "Did this event write here?"
+    Bool.and(writer(first.step), Apart.some(Apart.find(first.writes, place)))
+
+verify there
+    there(Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), 0) => false
+
+fn about(history: List<Event>, place: Int) -> List<Newest.Step>
+    ? "The history of one thing. The days keep their numbers."
+    match history
+        [] -> []
+        [first, ..rest] -> List.prepend(seenAs(first.step, there(first, place)), about(rest, place))
+
+verify about
+    about([Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], 0) => [Newest.Step.Idle, Newest.Step.Wrote(1)]
+
+fn written(history: List<Event>, day: Int, place: Int) -> Bool
+    ? "Was this thing written on that day?"
+    match history
+        [] -> false
+        [first, ..rest] -> match day == List.len(rest)
+            true -> there(first, place)
+            false -> written(rest, day, place)
+
+verify written
+    written([Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], 1, 0) => false
+    written([Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], 0, 0) => true
+
+verify steps law asLong
+    given history: List<Event> = [[], [Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Event(step = Newest.Step.Told(1, 2), writes = []), Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    induction history
+    using []
+    List.len(steps(history)) => List.len(history)
+
+verify about law asLong
+    given history: List<Event> = [[], [Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Event(step = Newest.Step.Told(1, 2), writes = []), Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given place: Int = [0]
+    induction history
+    using []
+    List.len(about(history, place)) => List.len(history)
+
+fn sameWrote(step: Newest.Step, wrote: Bool, group: List<Int>) -> Bool
+    ? "One event, seen from one thing."
+    Bool.and(Newest.wrote(seenAs(step, Bool.and(writer(step), wrote)), group) == Bool.and(Bool.and(writer(step), wrote), Newest.wrote(step, group)), Newest.before(seenAs(step, Bool.and(writer(step), wrote)), group) == Newest.before(step, group))
+
+verify sameWrote law always
+    given step: Newest.Step = [Newest.Step.Wrote(1), Newest.Step.Told(1, 2)]
+    given wrote: Bool = [true, false]
+    given group: List<Int> = [[1], [2, 1]]
+    using []
+    sameWrote(step, wrote, group) holds
+
+fn knowsHere(history: List<Event>, group: List<Int>, day: Int, place: Int) -> Bool
+    ? "Of one thing you know exactly what you know of everything, only less."
+    Newest.knows(about(history, place), group, day) == Bool.and(written(history, day, place), Newest.knows(steps(history), group, day))
+
+fn knowsHereEnds(history: List<Event>, group: List<Int>, day: Int, place: Int) -> Bool
+    ? "At every point on the way."
+    match history
+        [] -> knowsHere(history, group, day, place)
+        [first, ..rest] -> Bool.and(knowsHereEnds(rest, Newest.before(first.step, group), day, place), knowsHere(history, group, day, place))
+
+verify knowsHereEnds law endsHere
+    given history: List<Event> = [[], [Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Event(step = Newest.Step.Told(1, 2), writes = []), Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given group: List<Int> = [[1], [2, 1]]
+    given day: Int = [0, 1, 2]
+    given place: Int = [0]
+    when knowsHereEnds(history, group, day, place)
+    using []
+    knowsHere(history, group, day, place) holds
+
+verify knowsHere law oneMore
+    given first: Event = [Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)]), Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Event(step = Newest.Step.Told(1, 2), writes = [])]
+    given rest: List<Event> = [[], [Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Event(step = Newest.Step.Told(1, 2), writes = []), Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given group: List<Int> = [[1], [2, 1]]
+    given day: Int = [0, 1, 2]
+    given place: Int = [0]
+    when knowsHereEnds(rest, Newest.before(first.step, group), day, place)
+    because knowsHere(rest, Newest.before(first.step, group), day, place)
+    because sameWrote(first.step, Apart.some(Apart.find(first.writes, place)), group)
+    because Newest.future(steps(rest), Newest.before(first.step, group), day)
+    because Newest.future(about(rest, place), Newest.before(first.step, group), day)
+    using [knowsHereEnds.endsHere, sameWrote.always, Newest.future.always, steps.asLong, about.asLong]
+    knowsHere(List.prepend(first, rest), group, day, place) => true
+
+verify knowsHereEnds law always
+    given history: List<Event> = [[], [Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Event(step = Newest.Step.Told(1, 2), writes = []), Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given group: List<Int> = [[1], [2, 1]]
+    given day: Int = [0, 1, 2]
+    given place: Int = [0]
+    induction history
+    using [knowsHere.oneMore]
+    knowsHereEnds(history, group, day, place) holds
+
+verify knowsHere law always
+    given history: List<Event> = [[], [Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Event(step = Newest.Step.Told(1, 2), writes = []), Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given group: List<Int> = [[1], [2, 1]]
+    given day: Int = [0, 1, 2]
+    given place: Int = [0]
+    because knowsHereEnds(history, group, day, place)
+    using [knowsHereEnds.always, knowsHereEnds.endsHere]
+    knowsHere(history, group, day, place) holds
