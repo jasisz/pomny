@@ -1,7 +1,7 @@
 module Trail
     intent =
         "The engine walks from table to table by number. When every step was checked, the number always stands for the right table."
-    exposes [Deed, tableAt, wayAt, number, within, wayWithin, known, allKnown, trail, stepsFine, standsFor, tableAfter, gluedFine, gluedStep, renamed]
+    exposes [Deed, tableAt, wayAt, number, within, wayWithin, known, allKnown, trail, stepsFine, stepsQuick, stepsAgree, standsFor, tableAfter, gluedFine, gluedStep, renamed]
     depends [Tables]
     effects []
 
@@ -97,7 +97,9 @@ fn within(tables: List<List<List<Int>>>, at: Int) -> Bool
     ? "Is there a table with this number?"
     match tables
         [] -> false
-        [_, ..rest] -> Bool.or(at == 0, within(rest, at - 1))
+        [_, ..rest] -> match at == 0
+            true -> true
+            false -> within(rest, at - 1)
 
 verify within
     within([[]], 0) => true
@@ -902,3 +904,228 @@ verify gluedIfKnownSide law always
     when gluedIfKnown(tables, ways, classes, small, deeds, start, past)
     using [gluedIfKnownSide.unknown, gluedIfKnownSide.older, gluedIfKnownSide.fine]
     gluedIfKnownSide(tables, ways, classes, small, deeds, start, event, past, one, all) => true
+
+fn placed(tables: List<List<List<Int>>>, at: Int) -> Bool
+    ? "Looking it up at once finds the same table."
+    match within(tables, at)
+        true -> Vector.get(Vector.fromList(tables), at) == Option.Some(tableAt(tables, at))
+        false -> Vector.get(Vector.fromList(tables), at) == Option.None
+
+verify placed law longer
+    given table: List<List<Int>> = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]
+    given later: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given at: Int = [-1, 0, 1, 2]
+    when placed(later, at - 1)
+    using []
+    placed(List.prepend(table, later), at) => true
+
+verify placed law always
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given at: Int = [-1, 0, 1, 2]
+    because placedEnds(tables, at)
+    using [placedEnds.always, placedEnds.endsHere]
+    placed(tables, at) holds
+
+fn placedEnds(tables: List<List<List<Int>>>, at: Int) -> Bool
+    ? "One after another."
+    match tables
+        [] -> placed(tables, at)
+        [_, ..rest] -> Bool.and(placedEnds(rest, at - 1), placed(tables, at))
+
+verify placedEnds law endsHere
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given at: Int = [-1, 0, 1, 2]
+    when placedEnds(tables, at)
+    using []
+    placed(tables, at) holds
+
+verify placedEnds law always
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given at: Int = [-1, 0, 1, 2]
+    using [placed.longer, placedEnds.endsHere]
+    induction tables
+    placedEnds(tables, at) holds
+
+fn targetsQuick(tables: Vector<List<List<Int>>>, table: List<List<Int>>, targets: List<Int>, deeds: List<Deed>) -> Bool
+    ? "The same check, looking tables up at once."
+    match deeds
+        [] -> true
+        [first, ..rest] -> match targets
+            [] -> false
+            [target, ..others] -> match Vector.get(tables, target) == Option.Some(Tables.passing(table, first.value, first.plan))
+                true -> targetsQuick(tables, table, others, rest)
+                false -> false
+
+verify targetsQuick
+    targetsQuick(Vector.fromList([]), [], [], []) => true
+
+fn stepsQuick(tables: Vector<List<List<Int>>>, left: List<List<List<Int>>>, ways: List<List<Int>>, deeds: List<Deed>) -> Bool
+    ? "For every table."
+    match left
+        [] -> true
+        [first, ..rest] -> match ways
+            [] -> false
+            [targets, ..others] -> match targetsQuick(tables, first, targets, deeds)
+                true -> stepsQuick(tables, rest, others, deeds)
+                false -> false
+
+verify stepsQuick
+    stepsQuick(Vector.fromList([[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]), [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]], [[1], [1]], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]) => true
+    stepsQuick(Vector.fromList([[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]), [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]], [[0], [1]], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]) => false
+
+fn oneFound(tables: List<List<List<Int>>>, at: Int, table: List<List<Int>>) -> Bool
+    ? "Found at once means found."
+    match within(tables, at)
+        true -> match Vector.get(Vector.fromList(tables), at) == Option.Some(table)
+            false -> true
+            true -> tableAt(tables, at) == table
+        false -> Bool.not(Vector.get(Vector.fromList(tables), at) == Option.Some(table))
+
+verify oneFound law always
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given at: Int = [-1, 0, 1, 2]
+    given table: List<List<Int>> = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]
+    because placed(tables, at)
+    using [placed.always]
+    oneFound(tables, at, table) holds
+
+fn targetsAgree(tables: List<List<List<Int>>>, table: List<List<Int>>, targets: List<Int>, deeds: List<Deed>) -> Bool
+    ? "The quick check is as strict."
+    match targetsQuick(Vector.fromList(tables), table, targets, deeds)
+        false -> true
+        true -> targetsFine(tables, table, targets, deeds)
+
+verify targetsAgree law longer
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given table: List<List<Int>> = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]
+    given target: Int = [0, 1]
+    given others: List<Int> = [[], [1], [0]]
+    given one: Deed = [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]
+    given later: List<Deed> = [[], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))], [Deed(value = Option.None, plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]]
+    when targetsAgree(tables, table, others, later)
+    because oneFound(tables, target, Tables.passing(table, one.value, one.plan))
+    using [oneFound.always]
+    targetsAgree(tables, table, List.prepend(target, others), List.prepend(one, later)) => true
+
+verify targetsAgree law oneMore
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given table: List<List<Int>> = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]
+    given target: Int = [0, 1]
+    given others: List<Int> = [[], [1], [0]]
+    given deeds: List<Deed> = [[], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))], [Deed(value = Option.None, plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]]
+    when targetsAgree(tables, table, others, lessDeeds(deeds))
+    using [targetsAgree.longer]
+    induction deeds
+    targetsAgree(tables, table, List.prepend(target, others), deeds) => true
+
+verify targetsAgree law none
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given table: List<List<Int>> = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]
+    given deeds: List<Deed> = [[], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))], [Deed(value = Option.None, plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]]
+    using []
+    induction deeds
+    targetsAgree(tables, table, [], deeds) => true
+
+verify targetsAgree law always
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given table: List<List<Int>> = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]
+    given targets: List<Int> = [[], [1], [0]]
+    given deeds: List<Deed> = [[], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))], [Deed(value = Option.None, plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]]
+    because targetsAgreeEnds(tables, table, targets, deeds)
+    using [targetsAgreeEnds.always, targetsAgreeEnds.endsHere]
+    targetsAgree(tables, table, targets, deeds) holds
+
+fn targetsAgreeEnds(tables: List<List<List<Int>>>, table: List<List<Int>>, targets: List<Int>, deeds: List<Deed>) -> Bool
+    ? "One event after another."
+    match targets
+        [] -> targetsAgree(tables, table, targets, deeds)
+        [_, ..rest] -> Bool.and(targetsAgreeEnds(tables, table, rest, lessDeeds(deeds)), targetsAgree(tables, table, targets, deeds))
+
+verify targetsAgreeEnds law endsHere
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given table: List<List<Int>> = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]
+    given targets: List<Int> = [[], [1], [0]]
+    given deeds: List<Deed> = [[], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))], [Deed(value = Option.None, plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]]
+    when targetsAgreeEnds(tables, table, targets, deeds)
+    using []
+    targetsAgree(tables, table, targets, deeds) holds
+
+verify targetsAgreeEnds law always
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given table: List<List<Int>> = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]
+    given targets: List<Int> = [[], [1], [0]]
+    given deeds: List<Deed> = [[], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))], [Deed(value = Option.None, plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]]
+    using [targetsAgree.oneMore, targetsAgree.none, targetsAgreeEnds.endsHere]
+    induction targets
+    targetsAgreeEnds(tables, table, targets, deeds) holds
+
+fn lessDeeds(deeds: List<Deed>) -> List<Deed>
+    ? "Without the first."
+    match deeds
+        [] -> []
+        [_, ..rest] -> rest
+
+verify lessDeeds
+    lessDeeds([]) => []
+
+fn stepsAgree(tables: List<List<List<Int>>>, left: List<List<List<Int>>>, ways: List<List<Int>>, deeds: List<Deed>) -> Bool
+    ? "For every table."
+    match stepsQuick(Vector.fromList(tables), left, ways, deeds)
+        false -> true
+        true -> stepsFine(tables, left, ways, deeds)
+
+verify stepsAgree law longer
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given table: List<List<Int>> = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]
+    given later: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given way: List<Int> = [[1]]
+    given others: List<List<Int>> = [[], [[1], [1]]]
+    given deeds: List<Deed> = [[], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))], [Deed(value = Option.None, plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]]
+    when stepsAgree(tables, later, lessWays(List.prepend(way, others)), deeds)
+    because targetsAgree(tables, table, way, deeds)
+    using [targetsAgree.always]
+    stepsAgree(tables, List.prepend(table, later), List.prepend(way, others), deeds) => true
+
+verify stepsAgree law oneMore
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given table: List<List<Int>> = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]
+    given later: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given ways: List<List<Int>> = [[], [[1], [1]]]
+    given deeds: List<Deed> = [[], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))], [Deed(value = Option.None, plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]]
+    when stepsAgree(tables, later, lessWays(ways), deeds)
+    using [stepsAgree.longer]
+    induction ways
+    stepsAgree(tables, List.prepend(table, later), ways, deeds) => true
+
+verify stepsAgree law always
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given left: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given ways: List<List<Int>> = [[], [[1], [1]]]
+    given deeds: List<Deed> = [[], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))], [Deed(value = Option.None, plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]]
+    because stepsAgreeEnds(tables, left, ways, deeds)
+    using [stepsAgreeEnds.always, stepsAgreeEnds.endsHere]
+    stepsAgree(tables, left, ways, deeds) holds
+
+fn stepsAgreeEnds(tables: List<List<List<Int>>>, left: List<List<List<Int>>>, ways: List<List<Int>>, deeds: List<Deed>) -> Bool
+    ? "One after another."
+    match left
+        [] -> stepsAgree(tables, left, ways, deeds)
+        [_, ..rest] -> Bool.and(stepsAgreeEnds(tables, rest, lessWays(ways), deeds), stepsAgree(tables, left, ways, deeds))
+
+verify stepsAgreeEnds law endsHere
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given left: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given ways: List<List<Int>> = [[], [[1], [1]]]
+    given deeds: List<Deed> = [[], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))], [Deed(value = Option.None, plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]]
+    when stepsAgreeEnds(tables, left, ways, deeds)
+    using []
+    stepsAgree(tables, left, ways, deeds) holds
+
+verify stepsAgreeEnds law always
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given left: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given ways: List<List<Int>> = [[], [[1], [1]]]
+    given deeds: List<Deed> = [[], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))], [Deed(value = Option.None, plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]]
+    using [stepsAgree.oneMore, stepsAgreeEnds.endsHere]
+    induction left
+    stepsAgreeEnds(tables, left, ways, deeds) holds
