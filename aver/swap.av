@@ -1,0 +1,417 @@
+module Swap
+    intent =
+        "Where a question looks, both sets of tables have the same values. Then the answers are the same, whatever stands elsewhere."
+    exposes [sameMarks, sameLong, sameThere, swapped]
+    depends [Answers, Fair, Lives, Looks, Pasts, Pointed, Product, Sees]
+    effects []
+
+fn sameMarks(one: List<List<Int>>, two: List<List<Int>>) -> List<Bool>
+    ? "Where are the values the same?"
+    match one
+        [] -> []
+        [first, ..rest] -> match two
+            [] -> []
+            [other, ..others] -> List.prepend(first == other, sameMarks(rest, others))
+
+verify sameMarks
+    sameMarks([[1], [2]], [[1], [3]]) => [true, false]
+
+fn sameLong(one: List<List<Int>>, two: List<List<Int>>) -> Bool
+    ? "Are they about equally many things?"
+    match one
+        [] -> match two
+            [] -> true
+            _ -> false
+        [_, ..rest] -> match two
+            [] -> false
+            [_, ..others] -> sameLong(rest, others)
+
+verify sameLong
+    sameLong([[1]], [[2]]) => true
+
+verify sameLong law turned
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 2], [3]], [[1], [5]]]
+    using []
+    induction one
+    sameLong(one, two) == sameLong(two, one) holds
+
+fn lessChoices(choices: List<List<Int>>) -> List<List<Int>>
+    ? "Without the first."
+    match choices
+        [] -> []
+        [_, ..rest] -> rest
+
+verify lessChoices
+    lessChoices([[1]]) => []
+
+fn frontChoices(choices: List<List<Int>>) -> List<Int>
+    ? "What may be taken for the first thing."
+    match choices
+        [] -> []
+        [first, .._] -> first
+
+verify frontChoices
+    frontChoices([[1]]) => [1]
+
+fn nearHere(one: List<List<Int>>, two: List<List<Int>>, line: List<Int>) -> Bool
+    ? "A line of the first set has a neighbour in the second that agrees at every mark."
+    match sameLong(one, two)
+        false -> true
+        true -> match Product.allowed(one, line)
+            false -> true
+            true -> Fair.linked(sameMarks(one, two), line, Product.nearest(two, line))
+
+verify nearHere law longer
+    given here: List<Int> = [[], [1], [1, 2]]
+    given ones: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given there: List<Int> = [[], [1], [1, 2]]
+    given twos: List<List<Int>> = [[], [[1, 2], [3]], [[1], [5]]]
+    given it: Int = [1, 2]
+    given its: List<Int> = [[], [3]]
+    when nearHere(ones, twos, its)
+    because keptValue(here, there, it)
+    using [keptValue.always]
+    nearHere(List.prepend(here, ones), List.prepend(there, twos), List.prepend(it, its)) => true
+
+verify nearHere law oneMoreLine
+    given here: List<Int> = [[], [1], [1, 2]]
+    given ones: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given there: List<Int> = [[], [1], [1, 2]]
+    given twos: List<List<Int>> = [[], [[1, 2], [3]], [[1], [5]]]
+    given line: List<Int> = [[], [1, 3], [1, 4]]
+    when nearHere(ones, twos, Product.after(line))
+    because keptValue(here, there, Product.front(line))
+    using [keptValue.always, nearHere.longer]
+    nearHere(List.prepend(here, ones), List.prepend(there, twos), line) => true
+
+verify nearHere law oneMore
+    given here: List<Int> = [[], [1], [1, 2]]
+    given ones: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 2], [3]], [[1], [5]]]
+    given line: List<Int> = [[], [1, 3], [1, 4]]
+    when nearHere(ones, lessChoices(two), Product.after(line))
+    because keptValue(here, frontChoices(two), Product.front(line))
+    using [keptValue.always, nearHere.oneMoreLine]
+    nearHere(List.prepend(here, ones), two, line) => true
+
+verify nearHere law ofNothing
+    given line: List<Int> = [[], [1, 3], [1, 4]]
+    using []
+    induction line
+    nearHere([], [], line) => true
+
+verify nearHere law fromNothing
+    given two: List<List<Int>> = [[], [[1, 2], [3]], [[1], [5]]]
+    given line: List<Int> = [[], [1, 3], [1, 4]]
+    using [nearHere.ofNothing]
+    induction two
+    nearHere([], two, line) => true
+
+verify nearHere law always
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 2], [3]], [[1], [5]]]
+    given line: List<Int> = [[], [1, 3], [1, 4]]
+    because nearEnds(one, two, line)
+    using [nearEnds.always, nearEnds.endsHere]
+    nearHere(one, two, line) holds
+
+fn keptValue(first: List<Int>, other: List<Int>, value: Int) -> Bool
+    ? "Where both have the same values the neighbour keeps the value."
+    match Bool.and(first == other, Product.holds(first, value))
+        false -> true
+        true -> value == Product.near(other, value)
+
+verify keptValue law always
+    given first: List<Int> = [[], [1], [1, 2]]
+    given other: List<Int> = [[], [1], [1, 2]]
+    given value: Int = [1, 2]
+    using []
+    keptValue(first, other, value) holds
+
+fn nearEnds(one: List<List<Int>>, two: List<List<Int>>, line: List<Int>) -> Bool
+    ? "One thing after another."
+    match one
+        [] -> nearHere(one, two, line)
+        [_, ..more] -> Bool.and(nearEnds(more, lessChoices(two), Product.after(line)), nearHere(one, two, line))
+
+verify nearEnds law endsHere
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 2], [3]], [[1], [5]]]
+    given line: List<Int> = [[], [1, 3], [1, 4]]
+    when nearEnds(one, two, line)
+    using []
+    nearHere(one, two, line) holds
+
+verify nearEnds law always
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 2], [3]], [[1], [5]]]
+    given line: List<Int> = [[], [1, 3], [1, 4]]
+    using [nearHere.oneMore, nearHere.fromNothing, nearEnds.endsHere]
+    induction one
+    nearEnds(one, two, line) holds
+
+fn allAllowed(choices: List<List<Int>>, lines: List<List<Int>>) -> Bool
+    ? "Every line takes only what it may."
+    match lines
+        [] -> true
+        [first, ..rest] -> Bool.and(Product.allowed(choices, first), allAllowed(choices, rest))
+
+verify allAllowed
+    allAllowed([[1]], [[1], [2]]) => false
+
+verify allAllowed law joined
+    given choices: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given lines: List<List<Int>> = [[], [[1, 3]], [[1, 5], [4, 3]]]
+    given more: List<List<Int>> = [[], [[1, 3]], [[1, 5], [4, 3]]]
+    using []
+    induction lines
+    allAllowed(choices, List.concat(lines, more)) => Bool.and(allAllowed(choices, lines), allAllowed(choices, more))
+
+verify allAllowed law onTop
+    given here: List<Int> = [[], [1], [1, 2]]
+    given later: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given it: Int = [1, 2]
+    given lines: List<List<Int>> = [[], [[1, 3]], [[1, 5], [4, 3]]]
+    using []
+    induction lines
+    allAllowed(List.prepend(here, later), Product.onTop(it, lines)) => Bool.or(Looks.none(lines), Bool.and(Product.holds(here, it), allAllowed(later, lines)))
+
+verify allAllowed law each
+    given here: List<Int> = [[], [1], [1, 2]]
+    given later: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given values: List<Int> = [[], [1], [1, 2]]
+    given lines: List<List<Int>> = [[], [[1, 3]], [[1, 5], [4, 3]]]
+    when allHeld(here, values)
+    when allAllowed(later, lines)
+    using [allAllowed.joined, allAllowed.onTop]
+    induction values
+    allAllowed(List.prepend(here, later), Product.each(values, lines)) => true
+
+verify allAllowed law ofTheProduct
+    given choices: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    using [allAllowed.each, allHeld.itself]
+    induction choices
+    allAllowed(choices, Product.product(choices)) => true
+
+fn allHeld(first: List<Int>, values: List<Int>) -> Bool
+    ? "Is each of these one of those?"
+    match values
+        [] -> true
+        [value, ..rest] -> Bool.and(Product.holds(first, value), allHeld(first, rest))
+
+verify allHeld
+    allHeld([1, 2], [2]) => true
+
+verify allHeld law itself
+    given values: List<Int> = [[], [1], [1, 2]]
+    using [heldTop.asGiven]
+    induction values
+    allHeld(values, values) => true
+
+fn heldMore(first: List<Int>, values: List<Int>, more: Int) -> Bool
+    ? "One more to choose from does no harm."
+    match allHeld(first, values)
+        false -> true
+        true -> allHeld(List.prepend(more, first), values)
+
+verify heldMore law always
+    given first: List<Int> = [[], [1], [1, 2]]
+    given values: List<Int> = [[], [1], [1, 2]]
+    given more: Int = [1, 5]
+    using []
+    induction values
+    heldMore(first, values, more) holds
+
+fn heldTop(more: Int, values: List<Int>) -> Bool
+    ? "One more on both sides."
+    match allHeld(values, values)
+        false -> true
+        true -> allHeld(List.prepend(more, values), List.prepend(more, values))
+
+verify heldTop law always
+    given values: List<Int> = [[], [1], [1, 2]]
+    given more: Int = [1, 5]
+    because heldMore(values, values, more)
+    using [heldMore.always]
+    heldTop(more, values) holds
+
+verify heldTop law asGiven
+    given values: List<Int> = [[], [1], [1, 2]]
+    given more: Int = [1, 5]
+    when allHeld(values, values)
+    because heldTop(more, values)
+    using [heldTop.always]
+    allHeld(List.prepend(more, values), List.prepend(more, values)) => true
+
+fn backwards(word: Lives.Word, line: List<Int>, other: List<Int>) -> Bool
+    ? "Two lines that read the same: a yes of the second is a yes of the first."
+    match Lives.foundedWord(word)
+        false -> true
+        true -> Pointed.carried(word, line, other, true)
+
+verify backwards law always
+    given word: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given line: List<Int> = [[], [1, 3], [1, 4]]
+    given other: List<Int> = [[], [1, 3], [1, 4]]
+    using [Pointed.carried.always, Lives.foundedWord.flatReady]
+    backwards(word, line, other) holds
+
+fn oneAnswer(word: Lives.Word, one: List<List<Int>>, two: List<List<Int>>, line: List<Int>) -> Bool
+    ? "A line of the first set says yes when every line of the second does."
+    match Lives.foundedWord(word)
+        false -> true
+        true -> match Fair.fairWord(word, sameMarks(one, two))
+            false -> true
+            true -> match sameLong(one, two)
+                false -> true
+                true -> match Product.full(two)
+                    false -> true
+                    true -> match Product.allowed(one, line)
+                        false -> true
+                        true -> match Lives.every(word, Product.product(two))
+                            false -> true
+                            true -> Lives.flat(word, line)
+
+verify oneAnswer law always
+    given word: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 2], [3]], [[1], [5]]]
+    given line: List<Int> = [[], [1, 3], [1, 4]]
+    because nearHere(one, two, line)
+    because Product.nearestListed(two, line)
+    because Answers.listedHas(Product.product(two), Product.nearest(two, line))
+    because Lives.seen(word, Product.product(two), Product.nearest(two, line))
+    because Pointed.reads(word, sameMarks(one, two), line, Product.nearest(two, line))
+    because backwards(word, line, Product.nearest(two, line))
+    using [nearHere.always, Product.nearestListed.always, Answers.listedHas.always, Lives.seen.always, Pointed.reads.always, backwards.always]
+    oneAnswer(word, one, two, line) holds
+
+verify oneAnswer law given
+    given word: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 2], [3]], [[1], [5]]]
+    given line: List<Int> = [[], [1, 3], [1, 4]]
+    when Lives.foundedWord(word)
+    when Fair.fairWord(word, sameMarks(one, two))
+    when sameLong(one, two)
+    when Product.full(two)
+    when Lives.every(word, Product.product(two))
+    when Product.allowed(one, line)
+    because oneAnswer(word, one, two, line)
+    using [oneAnswer.always]
+    Lives.flat(word, line) => true
+
+fn moreLogic(fine: Bool, may: Bool, others: Bool, yes: Bool, rest: Bool) -> Bool
+    ? "Nothing but true and false: one line more."
+    match Bool.and(Bool.or(Bool.not(Bool.and(fine, may)), yes), Bool.or(Bool.not(Bool.and(fine, others)), rest))
+        false -> true
+        true -> Bool.or(Bool.not(Bool.and(fine, Bool.and(may, others))), Bool.and(yes, rest))
+
+verify moreLogic law always
+    given fine: Bool = [true, false]
+    given may: Bool = [true, false]
+    given others: Bool = [true, false]
+    given yes: Bool = [true, false]
+    given rest: Bool = [true, false]
+    using []
+    moreLogic(fine, may, others, yes, rest) holds
+
+fn ready(word: Lives.Word, one: List<List<Int>>, two: List<List<Int>>) -> Bool
+    ? "The question looks only where both have the same, and the second set is sure."
+    Bool.and(Bool.and(Lives.foundedWord(word), Fair.fairWord(word, sameMarks(one, two))), Bool.and(Bool.and(sameLong(one, two), Product.full(two)), Lives.every(word, Product.product(two))))
+
+fn allAnswers(word: Lives.Word, one: List<List<Int>>, lines: List<List<Int>>) -> Bool
+    ? "When all these lines take what they may, they all say yes."
+    match allAllowed(one, lines)
+        false -> true
+        true -> Lives.every(word, lines)
+
+verify allAnswers law oneMore
+    given word: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 2], [3]], [[1], [5]]]
+    given top: List<Int> = [[1, 3]]
+    given later: List<List<Int>> = [[], [[1, 3]], [[1, 5], [4, 3]]]
+    when Lives.foundedWord(word)
+    when Fair.fairWord(word, sameMarks(one, two))
+    when sameLong(one, two)
+    when Product.full(two)
+    when Lives.every(word, Product.product(two))
+    when allAnswers(word, one, later)
+    because oneAnswer(word, one, two, top)
+    using [oneAnswer.always]
+    allAnswers(word, one, List.prepend(top, later)) => true
+
+verify allAnswers law always
+    given word: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 2], [3]], [[1], [5]]]
+    given lines: List<List<Int>> = [[], [[1, 3]], [[1, 5], [4, 3]]]
+    when Lives.foundedWord(word)
+    when Fair.fairWord(word, sameMarks(one, two))
+    when sameLong(one, two)
+    when Product.full(two)
+    when Lives.every(word, Product.product(two))
+    using [allAnswers.oneMore]
+    induction lines
+    allAnswers(word, one, lines) holds
+
+verify allAnswers law oneWay
+    given word: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 2], [3]], [[1], [5]]]
+    when Lives.foundedWord(word)
+    when Fair.fairWord(word, sameMarks(one, two))
+    when sameLong(one, two)
+    when Product.full(two)
+    when Lives.every(word, Product.product(two))
+    because allAllowed(one, Product.product(one))
+    because allAnswers(word, one, Product.product(one))
+    using [allAllowed.ofTheProduct, allAnswers.always]
+    Lives.every(word, Product.product(one)) => true
+
+fn oneWay(word: Lives.Word, one: List<List<Int>>, two: List<List<Int>>) -> Bool
+    ? "What the second set is sure of, the first one is too."
+    match Lives.foundedWord(word)
+        false -> true
+        true -> match Fair.fairWord(word, sameMarks(one, two))
+            false -> true
+            true -> match sameLong(one, two)
+                false -> true
+                true -> match Product.full(two)
+                    false -> true
+                    true -> match Lives.every(word, Product.product(two))
+                        false -> true
+                        true -> Lives.every(word, Product.product(one))
+
+verify oneWay law always
+    given word: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 2], [3]], [[1], [5]]]
+    using [allAnswers.oneWay]
+    oneWay(word, one, two) holds
+
+fn sameThere(word: Lives.Word, one: List<List<Int>>, two: List<List<Int>>) -> Bool
+    ? "Do both sets have the same everywhere this question looks?"
+    Bool.and(Fair.fairWord(word, sameMarks(one, two)), Fair.fairWord(word, sameMarks(two, one)))
+
+verify sameThere
+    sameThere(Lives.Word.Is(0, 1), [[1], [2]], [[1], [3]]) => true
+    sameThere(Lives.Word.Is(1, 1), [[1], [2]], [[1], [3]]) => false
+
+fn swapped(word: Lives.Word, one: List<List<Int>>, two: List<List<Int>>) -> Bool
+    ? "Then both are sure, or neither."
+    match Bool.and(Bool.and(Lives.foundedWord(word), sameThere(word, one, two)), Bool.and(sameLong(one, two), Bool.and(Product.full(one), Product.full(two))))
+        false -> true
+        true -> Lives.every(word, Product.product(one)) == Lives.every(word, Product.product(two))
+
+verify swapped law always
+    given word: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 2], [3]], [[1], [5]]]
+    because oneWay(word, one, two)
+    because oneWay(word, two, one)
+    because sameLong(one, two) == sameLong(two, one)
+    using [oneWay.always, sameLong.turned]
+    swapped(word, one, two) holds
