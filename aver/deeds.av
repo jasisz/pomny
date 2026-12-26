@@ -2,7 +2,7 @@ module Deeds
     intent =
         "What a program's events do to one thing."
         "When only one person writes it, apart from meetings, everybody who writes it knows all that was written before."
-    exposes [Deed, eventsOf, historyOf]
+    exposes [Deed, eventsOf, historyOf, soleWriter, soleChained]
     depends [Apart, Chain, Endings, Gathering, Hearing, Lines, Meeting, Newest, Orders, Reading, Values]
     effects []
 
@@ -56,8 +56,8 @@ verify tellsHere law always
     given tells: List<Meeting.Tell> = [[], [Meeting.Tell(from = 1, to = 2)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
     given older: List<Orders.Event> = [[]]
     given place: Int = [0, 1]
-    induction tells
     using []
+    induction tells
     tellsHere(tells, older, place) holds
 
 fn written(writes: List<Apart.Write>, place: Int) -> Bool
@@ -77,28 +77,32 @@ fn oneWrites(who: Int, place: Int, writes: List<Apart.Write>, older: List<Orders
         false -> true
         true -> knowing(Endings.daysOf(List.prepend(Orders.Event(step = Newest.Step.Wrote(who), writes = writes), older), place), writer)
 
-verify oneWrites law here
-    given place: Int = [0, 1]
-    given writes: List<Apart.Write> = [[], [Apart.Write(place = 0, value = 7)]]
-    given older: List<Orders.Event> = [[]]
-    given writer: Int = [0, 1]
-    when written(writes, place)
-    because Hearing.afterWriting(Endings.daysOf(older, place), writer, Endings.valueIn(writes, place))
-    because Endings.daysOf(List.prepend(Orders.Event(step = Newest.Step.Wrote(writer), writes = writes), older), place) == List.prepend(Lines.wrote(writer, Endings.valueIn(writes, place)), Endings.daysOf(older, place))
-    using [Hearing.afterWriting.always]
-    oneWrites(writer, place, writes, older, writer) holds
-
-verify oneWrites law elsewhere
+verify oneWrites law always
     given who: Int = [0, 1]
     given place: Int = [0, 1]
     given writes: List<Apart.Write> = [[], [Apart.Write(place = 0, value = 7)]]
     given older: List<Orders.Event> = [[]]
     given writer: Int = [0, 1]
-    when Bool.not(written(writes, place))
-    because Hearing.afterNothing(Endings.daysOf(older, place), writer, Endings.valueIn(writes, place))
-    because Endings.daysOf(List.prepend(Orders.Event(step = Newest.Step.Wrote(who), writes = writes), older), place) == List.prepend(Reading.Day(step = Newest.Step.Idle, value = Endings.valueIn(writes, place)), Endings.daysOf(older, place))
-    using [Hearing.afterNothing.always]
+    because Hearing.stillAll(Newest.Step.Wrote(who), Values.stepsOf(Endings.daysOf(older, place)), writer, Chain.writeDays(Endings.daysOf(older, place)))
+    because Hearing.stillAll(Newest.Step.Idle, Values.stepsOf(Endings.daysOf(older, place)), writer, Chain.writeDays(Endings.daysOf(older, place)))
+    because samePerson(Values.stepsOf(Endings.daysOf(older, place)), who, writer, Chain.writeDays(Endings.daysOf(older, place)))
+    because List.len(Values.stepsOf(Endings.daysOf(older, place))) == List.len(Endings.daysOf(older, place))
+    using [Hearing.stillAll.always, samePerson.always, Values.stepsOf.asLong]
     oneWrites(who, place, writes, older, writer) holds
+
+fn samePerson(history: List<Newest.Step>, who: Int, writer: Int, days: List<Int>) -> Bool
+    ? "The same person knows the same."
+    match Bool.and(who == writer, Chain.knowsAll(history, [writer], days))
+        false -> true
+        true -> Chain.knowsAll(history, [who], days)
+
+verify samePerson law always
+    given history: List<Newest.Step> = [[], [Newest.Step.Wrote(1)]]
+    given who: Int = [0, 1]
+    given writer: Int = [0, 1]
+    given days: List<Int> = [[], [2, 1, 0]]
+    using []
+    samePerson(history, who, writer, days) holds
 
 fn throughTells(tells: List<Meeting.Tell>, older: List<Orders.Event>, place: Int, person: Int, asker: Int) -> Bool
     ? "Then somebody who can ask knows it all as well."
@@ -121,20 +125,6 @@ fn askedInTwo(one: List<Meeting.Tell>, two: List<Meeting.Tell>, group: List<Int>
     ? "First through the newer tells, then through the older ones."
     Meeting.askedAll(List.concat(one, two), group) == Meeting.askedAll(two, Meeting.askedAll(one, group))
 
-fn askedInTwoEnds(one: List<Meeting.Tell>, two: List<Meeting.Tell>, group: List<Int>) -> Bool
-    ? "One tell after another."
-    match one
-        [] -> askedInTwo(one, two, group)
-        [first, ..more] -> Bool.and(askedInTwoEnds(more, two, Newest.asked(group, first.from, first.to)), askedInTwo(one, two, group))
-
-verify askedInTwoEnds law endsHere
-    given one: List<Meeting.Tell> = [[], [Meeting.Tell(from = 1, to = 2)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
-    given two: List<Meeting.Tell> = [[], [Meeting.Tell(from = 1, to = 2)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
-    given group: List<Int> = [[1], [2, 1]]
-    when askedInTwoEnds(one, two, group)
-    using []
-    askedInTwo(one, two, group) holds
-
 verify askedInTwo law oneMore
     given tell: Meeting.Tell = [Meeting.Tell(from = 1, to = 2)]
     given more: List<Meeting.Tell> = [[], [Meeting.Tell(from = 1, to = 2)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
@@ -144,14 +134,6 @@ verify askedInTwo law oneMore
     because askedInTwo(more, two, Newest.asked(group, tell.from, tell.to))
     using [askedInTwoEnds.endsHere]
     askedInTwo(List.prepend(tell, more), two, group) => true
-
-verify askedInTwoEnds law always
-    given one: List<Meeting.Tell> = [[], [Meeting.Tell(from = 1, to = 2)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
-    given two: List<Meeting.Tell> = [[], [Meeting.Tell(from = 1, to = 2)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
-    given group: List<Int> = [[1], [2, 1]]
-    induction one
-    using [askedInTwo.oneMore]
-    askedInTwoEnds(one, two, group) holds
 
 verify askedInTwo law always
     given one: List<Meeting.Tell> = [[], [Meeting.Tell(from = 1, to = 2)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
@@ -168,6 +150,28 @@ verify askedInTwo law spelledOut
     because askedInTwo(one, two, group)
     using [askedInTwo.always]
     Meeting.askedAll(List.concat(one, two), group) => Meeting.askedAll(two, Meeting.askedAll(one, group))
+
+fn askedInTwoEnds(one: List<Meeting.Tell>, two: List<Meeting.Tell>, group: List<Int>) -> Bool
+    ? "One tell after another."
+    match one
+        [] -> askedInTwo(one, two, group)
+        [first, ..more] -> Bool.and(askedInTwoEnds(more, two, Newest.asked(group, first.from, first.to)), askedInTwo(one, two, group))
+
+verify askedInTwoEnds law endsHere
+    given one: List<Meeting.Tell> = [[], [Meeting.Tell(from = 1, to = 2)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given two: List<Meeting.Tell> = [[], [Meeting.Tell(from = 1, to = 2)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given group: List<Int> = [[1], [2, 1]]
+    when askedInTwoEnds(one, two, group)
+    using []
+    askedInTwo(one, two, group) holds
+
+verify askedInTwoEnds law always
+    given one: List<Meeting.Tell> = [[], [Meeting.Tell(from = 1, to = 2)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given two: List<Meeting.Tell> = [[], [Meeting.Tell(from = 1, to = 2)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given group: List<Int> = [[1], [2, 1]]
+    using [askedInTwo.oneMore]
+    induction one
+    askedInTwoEnds(one, two, group) holds
 
 fn zeroAsks(people: Int, person: Int) -> Bool
     ? "At a meeting person 0 can ask everybody."
@@ -244,29 +248,19 @@ fn someoneDid(who: Int, to: Int, writes: List<Apart.Write>, older: List<Orders.E
         false -> true
         true -> knowing(Endings.daysOf(tellsOf(heardBy(who, to), List.prepend(Orders.Event(step = Newest.Step.Wrote(who), writes = writes), older)), place), writer)
 
-verify someoneDid law here
+verify someoneDid law always
     given to: Int = [-1, 0, 1]
-    given writes: List<Apart.Write> = [[], [Apart.Write(place = 0, value = 7)]]
-    given older: List<Orders.Event> = [[]]
-    given place: Int = [0, 1]
-    given writer: Int = [0, 1]
-    when written(writes, place)
-    because oneWrites(writer, place, writes, older, writer)
-    because told(writer, to, List.prepend(Orders.Event(step = Newest.Step.Wrote(writer), writes = writes), older), place, writer)
-    using [oneWrites.here, told.always]
-    someoneDid(writer, to, writes, older, place, writer) holds
-
-verify someoneDid law elsewhere
     given who: Int = [0, 1]
-    given to: Int = [-1, 0, 1]
+    given place: Int = [0, 1]
     given writes: List<Apart.Write> = [[], [Apart.Write(place = 0, value = 7)]]
     given older: List<Orders.Event> = [[]]
-    given place: Int = [0, 1]
     given writer: Int = [0, 1]
-    when Bool.not(written(writes, place))
     because oneWrites(who, place, writes, older, writer)
     because told(who, to, List.prepend(Orders.Event(step = Newest.Step.Wrote(who), writes = writes), older), place, writer)
-    using [oneWrites.elsewhere, told.always]
+    because Hearing.stillAll(Newest.Step.Wrote(who), Values.stepsOf(Endings.daysOf(older, place)), who, Chain.writeDays(Endings.daysOf(older, place)))
+    because samePerson(Values.stepsOf(Endings.daysOf(older, place)), who, writer, Chain.writeDays(Endings.daysOf(older, place)))
+    because List.len(Values.stepsOf(Endings.daysOf(older, place))) == List.len(Endings.daysOf(older, place))
+    using [oneWrites.always, told.always, Hearing.stillAll.always, samePerson.always, Values.stepsOf.asLong]
     someoneDid(who, to, writes, older, place, writer) holds
 
 fn everybody(people: Int, writes: List<Apart.Write>, older: List<Orders.Event>, place: Int, writer: Int) -> Bool
@@ -275,16 +269,18 @@ fn everybody(people: Int, writes: List<Apart.Write>, older: List<Orders.Event>, 
         false -> true
         true -> knowing(Endings.daysOf(tellsOf(Meeting.meeting(people), List.prepend(Orders.Event(step = Newest.Step.Wrote(0), writes = writes), tellsOf(Meeting.meeting(people), older))), place), writer)
 
-verify oneWrites law byTheWriter
-    given place: Int = [0, 1]
+verify everybody law always
+    given people: Int = [2]
     given writes: List<Apart.Write> = [[], [Apart.Write(place = 0, value = 7)]]
     given older: List<Orders.Event> = [[]]
+    given place: Int = [0, 1]
     given writer: Int = [0, 1]
-    because Hearing.stillAll(Newest.Step.Wrote(writer), Values.stepsOf(Endings.daysOf(older, place)), writer, Chain.writeDays(Endings.daysOf(older, place)))
-    because Hearing.stillAll(Newest.Step.Idle, Values.stepsOf(Endings.daysOf(older, place)), writer, Chain.writeDays(Endings.daysOf(older, place)))
-    because List.len(Values.stepsOf(Endings.daysOf(older, place))) == List.len(Endings.daysOf(older, place))
-    using [Hearing.stillAll.always, Values.stepsOf.asLong]
-    oneWrites(writer, place, writes, older, writer) holds
+    because zeroCan(people, writer)
+    because throughTells(Meeting.meeting(people), older, place, writer, 0)
+    because oneWrites(0, place, writes, tellsOf(Meeting.meeting(people), older), 0)
+    because throughTells(Meeting.meeting(people), List.prepend(Orders.Event(step = Newest.Step.Wrote(0), writes = writes), tellsOf(Meeting.meeting(people), older)), place, 0, writer)
+    using [zeroCan.always, throughTells.always, oneWrites.always]
+    everybody(people, writes, older, place, writer) holds
 
 fn zeroCan(people: Int, writer: Int) -> Bool
     ? "Person 0 can ask the writer, and the writer can ask person 0."
@@ -304,6 +300,13 @@ verify zeroCan law another
     using [zeroAsks.another, eachAsks.another]
     zeroCan(people, writer) holds
 
+verify zeroCan law always
+    given people: Int = [0, 1, 2]
+    given writer: Int = [0, 1]
+    because zeroCases(people, writer)
+    using [zeroCases.another]
+    zeroCan(people, writer) holds
+
 fn zeroCases(people: Int, writer: Int) -> Bool
     ? "Person 0 or another."
     match writer == 0
@@ -316,22 +319,70 @@ verify zeroCases law another
     using [zeroCan.theFirst, zeroCan.another]
     zeroCases(people, writer) holds
 
-verify zeroCan law always
-    given people: Int = [0, 1, 2]
-    given writer: Int = [0, 1]
-    because zeroCases(people, writer)
-    using [zeroCases.another]
-    zeroCan(people, writer) holds
+fn oneDeed(people: Int, deed: Deed, older: List<Orders.Event>, place: Int, writer: Int) -> Bool
+    ? "One event of the program."
+    match Bool.and(knowing(Endings.daysOf(older, place), writer), fits(people, deed, place, writer))
+        false -> true
+        true -> knowing(Endings.daysOf(eventsOf(people, deed, older), place), writer)
 
-verify everybody law always
+verify oneDeed law always
     given people: Int = [2]
-    given writes: List<Apart.Write> = [[], [Apart.Write(place = 0, value = 7)]]
+    given deed: Deed = [Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7)]), Deed(who = -1, to = -1, writes = [Apart.Write(place = 0, value = 3)]), Deed(who = 1, to = -1, writes = [Apart.Write(place = 1, value = 3)])]
     given older: List<Orders.Event> = [[]]
     given place: Int = [0, 1]
     given writer: Int = [0, 1]
-    because zeroCan(people, writer)
-    because throughTells(Meeting.meeting(people), older, place, writer, 0)
-    because oneWrites(0, place, writes, tellsOf(Meeting.meeting(people), older), 0)
-    because throughTells(Meeting.meeting(people), List.prepend(Orders.Event(step = Newest.Step.Wrote(0), writes = writes), tellsOf(Meeting.meeting(people), older)), place, 0, writer)
-    using [zeroCan.always, throughTells.always, oneWrites.byTheWriter]
-    everybody(people, writes, older, place, writer) holds
+    because everybody(people, deed.writes, older, place, writer)
+    because someoneDid(deed.who, deed.to, deed.writes, older, place, writer)
+    using [everybody.always, someoneDid.always]
+    oneDeed(people, deed, older, place, writer) holds
+
+fn soleWriter(people: Int, deeds: List<Deed>, place: Int, writer: Int) -> Bool
+    ? "Apart from meetings, does only this person ever write this thing?"
+    match deeds
+        [] -> true
+        [first, ..rest] -> Bool.and(fits(people, first, place, writer), soleWriter(people, rest, place, writer))
+
+verify soleWriter
+    soleWriter(2, [Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7)]), Deed(who = -1, to = -1, writes = [Apart.Write(place = 0, value = 3)])], 0, 0) => true
+    soleWriter(2, [Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7)]), Deed(who = 1, to = -1, writes = [Apart.Write(place = 0, value = 3)])], 0, 0) => false
+
+fn soleKnows(people: Int, deeds: List<Deed>, place: Int, writer: Int) -> Bool
+    ? "Then that person always knows all of it."
+    match soleWriter(people, deeds, place, writer)
+        false -> true
+        true -> knowing(Endings.daysOf(historyOf(people, deeds), place), writer)
+
+verify soleKnows law oneMore
+    given people: Int = [2]
+    given deed: Deed = [Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7)]), Deed(who = -1, to = -1, writes = [Apart.Write(place = 0, value = 3)]), Deed(who = 1, to = -1, writes = [Apart.Write(place = 1, value = 3)])]
+    given rest: List<Deed> = [[], [Deed(who = 0, to = -1, writes = [Apart.Write(place = 0, value = 7)])], [Deed(who = -1, to = -1, writes = [Apart.Write(place = 0, value = 3)]), Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7), Apart.Write(place = 1, value = 2)])], [Deed(who = 1, to = 0, writes = [Apart.Write(place = 0, value = 3)]), Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7)])]]
+    given place: Int = [0, 1]
+    given writer: Int = [0, 1]
+    when soleKnows(people, rest, place, writer)
+    because oneDeed(people, deed, historyOf(people, rest), place, writer)
+    using [oneDeed.always]
+    soleKnows(people, List.prepend(deed, rest), place, writer) => true
+
+verify soleKnows law always
+    given people: Int = [2]
+    given deeds: List<Deed> = [[], [Deed(who = 0, to = -1, writes = [Apart.Write(place = 0, value = 7)])], [Deed(who = -1, to = -1, writes = [Apart.Write(place = 0, value = 3)]), Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7), Apart.Write(place = 1, value = 2)])], [Deed(who = 1, to = 0, writes = [Apart.Write(place = 0, value = 3)]), Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7)])]]
+    given place: Int = [0, 1]
+    given writer: Int = [0, 1]
+    using [soleKnows.oneMore]
+    induction deeds
+    soleKnows(people, deeds, place, writer) holds
+
+fn soleChained(people: Int, deeds: List<Deed>, place: Int, writer: Int) -> Bool
+    ? "So a thing with one writer has one newest value, meetings or not."
+    match soleWriter(people, deeds, place, writer)
+        false -> true
+        true -> Chain.chained(Endings.daysOf(historyOf(people, deeds), place))
+
+verify soleChained law always
+    given people: Int = [2]
+    given deeds: List<Deed> = [[], [Deed(who = 0, to = -1, writes = [Apart.Write(place = 0, value = 7)])], [Deed(who = -1, to = -1, writes = [Apart.Write(place = 0, value = 3)]), Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7), Apart.Write(place = 1, value = 2)])], [Deed(who = 1, to = 0, writes = [Apart.Write(place = 0, value = 3)]), Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7)])]]
+    given place: Int = [0, 1]
+    given writer: Int = [0, 1]
+    because soleKnows(people, deeds, place, writer)
+    using [soleKnows.always]
+    soleChained(people, deeds, place, writer) holds
