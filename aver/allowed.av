@@ -4,7 +4,7 @@ module Allowed
         "Every plan, where everybody stands, and that nobody can argue about what is read as one value."
         "When something is not right, it goes the long way. So nobody has to trust how the plans were made."
     exposes [shortWay, spelled, people]
-    depends [Checks, Deeds, Fair, Groups, Lines, Links, Lives, Tables]
+    depends [Checks, Deeds, Fair, Groups, Lines, Links, Lives, Pointed, Tables]
     effects []
 
 fn people(group: Int, person: Int, count: Int) -> List<Int>
@@ -57,31 +57,35 @@ fn deeds(acts: List<Lives.Act>, tells: List<Int>) -> List<Deeds.Deed>
 verify deeds
     deeds([], []) => []
 
-fn wordsFine(alone: List<Int>, places: List<Int>, words: List<Lives.Word>, disputes: List<List<Int>>) -> Bool
-    ? "Every question and every condition looks only at things that are read right."
-    match words
-        [] -> true
+fn asksFine(alone: List<Int>, places: List<Int>, opens: List<List<Bool>>, asked: List<Lives.Question>, acts: List<Lives.Act>, disputes: List<List<Int>>) -> Bool
+    ? "The questions, then the conditions. A question is answered both with surely and with maybe, a condition only with surely."
+    match asked
         [first, ..rest] -> match disputes
             [] -> false
-            [disputed, ..others] -> match Fair.fairWord(first, Checks.marks(disputed, alone, places))
-                true -> wordsFine(alone, places, rest, others)
+            [disputed, ..others] -> match Bool.and(wordFine(alone, places, opens, first.word, disputed), Pointed.pointed(first.word, true, opens))
+                true -> asksFine(alone, places, opens, rest, acts, others)
                 false -> false
-
-verify wordsFine
-    wordsFine([], [], [], []) => true
-    wordsFine([0], [0, 1], [Lives.Word.Is(0, 1)], [[]]) => true
-    wordsFine([0], [0, 1], [Lives.Word.Is(1, 1)], [[]]) => false
-
-fn wordsOf(asked: List<Lives.Question>, acts: List<Lives.Act>) -> List<Lives.Word>
-    ? "The questions first, then the conditions."
-    match asked
-        [first, ..rest] -> List.prepend(first.word, wordsOf(rest, acts))
         [] -> match acts
-            [] -> []
-            [first, ..rest] -> List.prepend(first.needs, wordsOf([], rest))
+            [] -> true
+            [first, ..rest] -> match disputes
+                [] -> false
+                [disputed, ..others] -> match wordFine(alone, places, opens, first.needs, disputed)
+                    true -> asksFine(alone, places, opens, [], rest, others)
+                    false -> false
 
-verify wordsOf
-    wordsOf([], []) => []
+verify asksFine
+    asksFine([], [], [], [], [], []) => true
+
+fn wordFine(alone: List<Int>, places: List<Int>, opens: List<List<Bool>>, word: Lives.Word, disputed: List<Int>) -> Bool
+    ? "It looks only at things that are read right, and every no can be shown."
+    match Fair.fairWord(word, Checks.marks(disputed, alone, places))
+        false -> false
+        true -> Bool.and(Pointed.pointed(word, false, opens), Pointed.deep(word, opens))
+
+verify wordFine
+    wordFine([0], [0, 1], [[true, false], [true, true]], Lives.Word.Is(0, 1), []) => true
+    wordFine([0], [0, 1], [[true, false], [true, true]], Lives.Word.Is(1, 1), []) => false
+    wordFine([], [0, 1], [[true, false], [false, true]], Lives.Word.Or(Lives.Word.Is(0, 1), Lives.Word.Is(1, 1)), [0, 1]) => false
 
 fn shortWay(program: Lives.Program, tells: List<Int>, plans: List<Tables.Plan>, seats: List<Int>, disputes: List<List<Int>>) -> Bool
     ? "Is everything as the laws need it?"
@@ -89,13 +93,14 @@ fn shortWay(program: Lives.Program, tells: List<Int>, plans: List<Tables.Plan>, 
     all = spelled(Groups.pairs(count), count, [])
     events = deeds(program.acts, tells)
     places = Links.range(0, program.places)
+    alone = Checks.lone(count, events, places)
     match Checks.blankFine(Groups.blank(Groups.pairs(count), []), all)
         false -> false
         true -> match Checks.plansFine(count, all, events, plans)
             false -> false
             true -> match Checks.seatsFine(all, 0, seats, count)
                 false -> false
-                true -> wordsFine(Checks.lone(count, events, places), places, wordsOf(program.asked, program.acts), disputes)
+                true -> asksFine(alone, places, Checks.opensOf(alone, places, places), program.asked, program.acts, disputes)
 
 verify shortWay
     shortWay(Lives.plain(2, 1, [], []), [], [], [0, 2], []) => true
