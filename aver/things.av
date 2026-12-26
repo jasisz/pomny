@@ -3,7 +3,7 @@ module Things
         "One thing that people know about, on its own: every table that can come up for it, and which of them nobody could ever tell apart."
         "Things are made small before they are put together, so the worlds stay few."
     exposes [Thing, Read, make, readsOf, none]
-    depends [Find, Groups, Lives, Parts, Rows, Tables]
+    depends [Find, Glued, Groups, Lives, Parts, Rows, Tables, Trail]
     effects []
 
 record Read
@@ -118,32 +118,57 @@ fn everyValue(word: Lives.Word, places: List<Int>, viewer: Int, done: Map<Read, 
 verify everyValue
     everyValue(Lives.Word.Known(true), [3], 1, {}) => {Read(place = 3, viewer = 1, value = 0, kind = 2) => true}
 
-fn make(program: Lives.Program, place: Int, all: List<Read>, plans: List<Tables.Plan>, seats: List<Int>, blank: List<List<Int>>, most: Int) -> Option<Thing>
+fn make(program: Lives.Program, place: Int, all: List<Read>, plans: List<Tables.Plan>, seats: List<Int>, asks: List<Glued.Ask>, blank: List<List<Int>>, most: Int) -> Option<Thing>
     ? "Every table for this thing, then only those that somebody could still tell apart. Nothing when there are too many."
-    walk = walked([blank], [], 1, marksOf(program.acts, place, plans, []), Walk(tables = [], ways = [], ids = Map.set({}, blank, 0)), most)
+    deeds = marksOf(program.acts, place, plans, [])
+    walk = walked([blank], [], 1, deeds, Walk(tables = [], ways = [], ids = Map.set({}, blank, 0)), most)
     match walk.tables
         [] -> Option.None
-        tables -> Option.Some(small(tables, walk.ways, Find.classes(seenAll(tables, here(all, place, []), Vector.fromList(seats), valuesIn(program.acts, place, {}), []), asWays(walk.ways, []))))
+        tables -> glued(blank, deeds, asks, place, tables, walk.ways, Find.classes(seenAll(tables, here(all, place, []), Vector.fromList(seats), valuesIn(program.acts, place, {}), []), asWays(walk.ways, [])))
 
 verify make
-    make(Lives.plain(1, 1, [], []), 0, [], [], [0], [[0]], 5) => Option.Some(Thing(tables = Vector.fromList([[[0]]]), ways = Vector.fromList([[]])))
+    make(Lives.plain(1, 1, [], []), 0, [], [], [0], [], [[0]], 5) => Option.Some(Thing(tables = Vector.fromList([[[0]]]), ways = Vector.fromList([[]])))
 
-record Effect
-    value: Option<Int>
-    plan: Tables.Plan
+fn glued(start: List<List<Int>>, deeds: List<Trail.Deed>, asks: List<Glued.Ask>, place: Int, tables: List<List<List<Int>>>, ways: List<List<Int>>, classes: List<Int>) -> Option<Thing>
+    ? "The small version, once it is checked. Otherwise every table stays on its own."
+    small = chosen(tables, ways, classes, Vector.fromList(classes), 0, [], [])
+    match Glued.fine(start, deeds, asks, place, tables, ways, classes, List.fromVector(small.tables), List.fromVector(small.ways))
+        true -> Option.Some(small)
+        false -> onItsOwn(start, deeds, asks, place, tables, ways)
 
-fn marksOf(acts: List<Lives.Act>, place: Int, plans: List<Tables.Plan>, done: List<Effect>) -> List<Effect>
+verify glued
+    glued([[0]], [], [Glued.Ask(word = Lives.Word.Is(0, 1), seat = 0, sure = true, disputed = [])], 0, [[[0]], [[1]]], [[], []], [0, 0]) => Option.Some(Thing(tables = Vector.fromList([[[0]], [[1]]]), ways = Vector.fromList([[], []])))
+
+fn onItsOwn(start: List<List<Int>>, deeds: List<Trail.Deed>, asks: List<Glued.Ask>, place: Int, tables: List<List<List<Int>>>, ways: List<List<Int>>) -> Option<Thing>
+    ? "Nothing is glued. This is checked the same way."
+    match Glued.fine(start, deeds, asks, place, tables, ways, numbers(tables, 0, []), tables, ways)
+        true -> Option.Some(Thing(tables = Vector.fromList(tables), ways = Vector.fromList(ways)))
+        false -> Option.None
+
+verify onItsOwn
+    onItsOwn([[0]], [], [], 0, [], []) => Option.None
+
+fn numbers(tables: List<List<List<Int>>>, from: Int, done: List<Int>) -> List<Int>
+    ? "Every table is a class of its own."
+    match tables
+        [] -> List.reverse(done)
+        [_, ..rest] -> numbers(rest, from + 1, List.prepend(from, done))
+
+verify numbers
+    numbers([[], []], 0, []) => [0, 1]
+
+fn marksOf(acts: List<Lives.Act>, place: Int, plans: List<Tables.Plan>, done: List<Trail.Deed>) -> List<Trail.Deed>
     ? "What each event writes here, and who hears."
     match acts
         [] -> List.reverse(done)
         [first, ..rest] -> match plans
             [] -> List.reverse(done)
-            [plan, ..others] -> marksOf(rest, place, others, List.prepend(Effect(value = Groups.writtenIn(first.writes, place), plan = plan), done))
+            [plan, ..others] -> marksOf(rest, place, others, List.prepend(Trail.Deed(value = Groups.writtenIn(first.writes, place), plan = plan), done))
 
 verify marksOf
     marksOf([], 0, [], []) => []
 
-fn walked(wave: List<List<List<Int>>>, later: List<List<List<Int>>>, count: Int, all: List<Effect>, so: Walk, most: Int) -> Walk
+fn walked(wave: List<List<List<Int>>>, later: List<List<List<Int>>>, count: Int, all: List<Trail.Deed>, so: Walk, most: Int) -> Walk
     ? "Table by table, in the order they are met."
     match wave
         [] -> match later
@@ -156,7 +181,7 @@ fn walked(wave: List<List<List<Int>>>, later: List<List<List<Int>>>, count: Int,
 verify walked
     walked([], [], 0, [], Walk(tables = [], ways = [], ids = {}), 5).tables => []
 
-fn met(left: List<Effect>, table: List<List<Int>>, wave: List<List<List<Int>>>, later: List<List<List<Int>>>, ways: List<Int>, all: List<Effect>, count: Int, so: Walk, most: Int) -> Walk
+fn met(left: List<Trail.Deed>, table: List<List<Int>>, wave: List<List<List<Int>>>, later: List<List<List<Int>>>, ways: List<Int>, all: List<Trail.Deed>, count: Int, so: Walk, most: Int) -> Walk
     ? "Those one event away."
     match left
         [] -> walked(wave, later, count, all, Walk.update(so, tables = List.prepend(table, so.tables), ways = List.prepend(List.reverse(ways), so.ways)), most)
@@ -165,7 +190,7 @@ fn met(left: List<Effect>, table: List<List<Int>>, wave: List<List<List<Int>>>, 
 verify met
     met([], [[0]], [], [], [], [], 1, Walk(tables = [], ways = [], ids = {}), 5).tables => [[[0]]]
 
-fn greeted(new: List<List<Int>>, left: List<Effect>, table: List<List<Int>>, wave: List<List<List<Int>>>, later: List<List<List<Int>>>, ways: List<Int>, all: List<Effect>, count: Int, so: Walk, most: Int) -> Walk
+fn greeted(new: List<List<Int>>, left: List<Trail.Deed>, table: List<List<Int>>, wave: List<List<List<Int>>>, later: List<List<List<Int>>>, ways: List<Int>, all: List<Trail.Deed>, count: Int, so: Walk, most: Int) -> Walk
     ? "A new one gets the next number."
     match Map.get(so.ids, new)
         Option.Some(at) -> met(left, table, wave, later, List.prepend(at, ways), all, count, so, most)
@@ -251,13 +276,6 @@ fn numbered(targets: List<Int>, event: Int, done: List<Rows.Way>) -> List<Rows.W
 
 verify numbered
     numbered([], 0, []) => []
-
-fn small(tables: List<List<List<Int>>>, ways: List<List<Int>>, classes: List<Int>) -> Thing
-    ? "One table for each class, the first one met."
-    chosen(tables, ways, classes, Vector.fromList(classes), 0, [], [])
-
-verify small
-    small([[[0]], [[1]]], [[1], [0]], [0, 0]) => Thing(tables = Vector.fromList([[[0]]]), ways = Vector.fromList([[0]]))
 
 fn chosen(tables: List<List<List<Int>>>, ways: List<List<Int>>, classes: List<Int>, at: Vector<Int>, count: Int, first: List<List<List<Int>>>, leads: List<List<Int>>) -> Thing
     ? "Classes are numbered in the order they come up."

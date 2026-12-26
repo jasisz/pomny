@@ -1,0 +1,469 @@
+module Glued
+    intent =
+        "Tables that nobody can tell apart are kept as one. Before that is done, it is checked: every event leads where it should, and every question looks the same."
+    exposes [Ask, asksOf, fine, startsWith, startsAtZero, gluedQuick, looksFine, askAlike, asksAlike, copyLooks, isAsked, cell, numberSame, gluedAgree, tableLooks, oneAsks]
+    depends [Lives, Newest, Product, Spots, Tables, Trail]
+    effects []
+
+record Ask
+    word: Lives.Word
+    seat: Int
+    sure: Bool
+    disputed: List<Int>
+
+fn asksOf(asked: List<Lives.Question>, acts: List<Lives.Act>, seats: Vector<Int>, disputes: List<List<Int>>, done: List<Ask>) -> List<Ask>
+    ? "A question is answered with surely and with maybe, a condition only with surely."
+    match disputes
+        [] -> List.reverse(done)
+        [disputed, ..others] -> match asked
+            [first, ..rest] -> asksOf(rest, acts, seats, others, both(first.word, seatOf(seats, first.who), disputed, done))
+            [] -> match acts
+                [] -> List.reverse(done)
+                [first, ..rest] -> asksOf([], rest, seats, others, List.prepend(Ask(word = first.needs, seat = seatOf(seats, first.who), sure = true, disputed = disputed), done))
+
+verify asksOf
+    asksOf([], [], Vector.fromList([]), [], []) => []
+
+fn seatOf(seats: Vector<Int>, who: Lives.Who) -> Int
+    ? "Which line this person reads."
+    Option.withDefault(Vector.get(seats, Lives.number(who)), -1)
+
+verify seatOf
+    seatOf(Vector.fromList([4]), Lives.Who.Person(0)) => 4
+
+fn both(word: Lives.Word, seat: Int, disputed: List<Int>, done: List<Ask>) -> List<Ask>
+    ? "The same word, both ways."
+    List.prepend(Ask(word = word, seat = seat, sure = false, disputed = disputed), List.prepend(Ask(word = word, seat = seat, sure = true, disputed = disputed), done))
+
+verify both
+    List.len(both(Lives.Word.Known(true), 0, [], [])) => 2
+
+fn fine(start: List<List<Int>>, deeds: List<Trail.Deed>, asks: List<Ask>, place: Int, tables: List<List<List<Int>>>, ways: List<List<Int>>, classes: List<Int>, first: List<List<List<Int>>>, leads: List<List<Int>>) -> Bool
+    ? "May the first table of every class stand for all of it?"
+    match Bool.and(startsWith(tables, start), startsAtZero(classes))
+        false -> false
+        true -> match Trail.stepsQuick(Vector.fromList(tables), tables, ways, deeds)
+            false -> false
+            true -> match gluedQuick(ways, classes, Vector.fromList(classes), Vector.fromList(leads))
+                false -> false
+                true -> looksFine(tables, classes, Vector.fromList(first), asks, place)
+
+verify fine
+    fine([[0]], [], [], 0, [[[0]]], [[]], [0], [[[0]]], [[]]) => true
+    fine([[1]], [], [], 0, [[[0]]], [[]], [0], [[[0]]], [[]]) => false
+
+fn startsWith(tables: List<List<List<Int>>>, start: List<List<Int>>) -> Bool
+    ? "Is this the first table?"
+    match tables
+        [] -> false
+        [first, .._] -> first == start
+
+verify startsWith
+    startsWith([], [[0]]) => false
+
+fn startsAtZero(classes: List<Int>) -> Bool
+    ? "Is the first class number 0?"
+    match classes
+        [] -> false
+        [first, .._] -> first == 0
+
+verify startsAtZero
+    startsAtZero([0, 1]) => true
+
+fn renamedQuick(targets: List<Int>, classes: Vector<Int>) -> List<Int>
+    ? "Where the events lead, in the numbers of the classes."
+    match targets
+        [] -> []
+        [first, ..rest] -> List.prepend(Option.withDefault(Vector.get(classes, first), 0), renamedQuick(rest, classes))
+
+verify renamedQuick
+    renamedQuick([1, 0], Vector.fromList([0, 5])) => [5, 0]
+
+fn gluedQuick(ways: List<List<Int>>, own: List<Int>, classes: Vector<Int>, leads: Vector<List<Int>>) -> Bool
+    ? "Does every table lead where its class does?"
+    match ways
+        [] -> true
+        [first, ..rest] -> match own
+            [] -> false
+            [one, ..others] -> match Option.withDefault(Vector.get(leads, one), []) == renamedQuick(first, classes)
+                true -> gluedQuick(rest, others, classes, leads)
+                false -> false
+
+verify gluedQuick
+    gluedQuick([[1], [0]], [0, 0], Vector.fromList([0, 0]), Vector.fromList([[0]])) => true
+    gluedQuick([[1], [0]], [0, 1], Vector.fromList([0, 1]), Vector.fromList([[0], [0]])) => false
+
+fn looksFine(tables: List<List<List<Int>>>, classes: List<Int>, first: Vector<List<List<Int>>>, asks: List<Ask>, place: Int) -> Bool
+    ? "Does every table look like its class to everybody who asks?"
+    match tables
+        [] -> true
+        [table, ..rest] -> match classes
+            [] -> false
+            [one, ..others] -> match copyFine(Vector.fromList(table), one, first, asks, place)
+                true -> looksFine(rest, others, first, asks, place)
+                false -> false
+
+verify looksFine
+    looksFine([[[0]], [[1]]], [0, 0], Vector.fromList([[[0]]]), [Ask(word = Lives.Word.Is(0, 1), seat = 0, sure = true, disputed = [])], 0) => false
+    looksFine([[[0]], [[1]]], [0, 0], Vector.fromList([[[0]]]), [Ask(word = Lives.Word.Is(0, 2), seat = 0, sure = true, disputed = [])], 0) => true
+
+fn copyFine(table: Vector<List<Int>>, one: Int, first: Vector<List<List<Int>>>, asks: List<Ask>, place: Int) -> Bool
+    ? "One table and the one that stands for it."
+    match Vector.get(first, one)
+        Option.None -> false
+        Option.Some(copy) -> asksAlike(asks, place, table, Vector.fromList(copy))
+
+verify copyFine
+    copyFine(Vector.fromList([]), 0, Vector.fromList([]), [], 0) => false
+
+fn asksAlike(asks: List<Ask>, place: Int, table: Vector<List<Int>>, copy: Vector<List<Int>>) -> Bool
+    ? "Every question, one after another."
+    match asks
+        [] -> true
+        [first, ..rest] -> match askAlike(first, place, table, copy)
+            true -> asksAlike(rest, place, table, copy)
+            false -> false
+
+verify asksAlike
+    asksAlike([], 0, Vector.fromList([]), Vector.fromList([])) => true
+
+fn askAlike(ask: Ask, place: Int, table: Vector<List<Int>>, copy: Vector<List<Int>>) -> Bool
+    ? "One question about one thing."
+    Spots.alikeAt(ask.word, ask.sure, place, cell(table, ask, place), cell(copy, ask, place))
+
+verify askAlike
+    askAlike(Ask(word = Lives.Word.Is(0, 1), seat = 0, sure = false, disputed = [0]), 0, Vector.fromList([[0, 1]]), Vector.fromList([[2, 1]])) => true
+
+fn cell(table: Vector<List<Int>>, ask: Ask, place: Int) -> List<Int>
+    ? "What may be taken from this table here."
+    Product.choice(Tables.taken(table, ask.seat), Newest.isIn(ask.disputed, place))
+
+verify cell
+    cell(Vector.fromList([[3, 4]]), Ask(word = Lives.Word.Known(true), seat = 0, sure = true, disputed = []), 0) => [3]
+
+fn numberSame(classes: List<Int>, at: Int) -> Bool
+    ? "Looked up at once or one by one, it is the same number."
+    Option.withDefault(Vector.get(Vector.fromList(classes), at), 0) == Trail.number(classes, at)
+
+verify numberSame law longer
+    given one: Int = [0, 1]
+    given later: List<Int> = [[], [0, 1], [0, 0]]
+    given at: Int = [-1, 0, 1, 2]
+    when numberSame(later, at - 1)
+    using []
+    numberSame(List.prepend(one, later), at) => true
+
+verify numberSame law always
+    given classes: List<Int> = [[], [0, 1], [0, 0]]
+    given at: Int = [-1, 0, 1, 2]
+    because numberSameEnds(classes, at)
+    using [numberSameEnds.always, numberSameEnds.endsHere]
+    numberSame(classes, at) holds
+
+fn numberSameEnds(classes: List<Int>, at: Int) -> Bool
+    ? "One after another."
+    match classes
+        [] -> numberSame(classes, at)
+        [_, ..rest] -> Bool.and(numberSameEnds(rest, at - 1), numberSame(classes, at))
+
+verify numberSameEnds law endsHere
+    given classes: List<Int> = [[], [0, 1], [0, 0]]
+    given at: Int = [-1, 0, 1, 2]
+    when numberSameEnds(classes, at)
+    using []
+    numberSame(classes, at) holds
+
+verify numberSameEnds law always
+    given classes: List<Int> = [[], [0, 1], [0, 0]]
+    given at: Int = [-1, 0, 1, 2]
+    using [numberSame.longer, numberSameEnds.endsHere]
+    induction classes
+    numberSameEnds(classes, at) holds
+
+fn leadSame(leads: List<List<Int>>, at: Int) -> Bool
+    ? "And the same row."
+    Option.withDefault(Vector.get(Vector.fromList(leads), at), []) == Trail.wayAt(leads, at)
+
+verify leadSame law longer
+    given one: List<Int> = [[0], [1]]
+    given later: List<List<Int>> = [[], [[1], [1]], [[1], [0]]]
+    given at: Int = [-1, 0, 1, 2]
+    when leadSame(later, at - 1)
+    using []
+    leadSame(List.prepend(one, later), at) => true
+
+verify leadSame law always
+    given leads: List<List<Int>> = [[], [[1], [1]], [[1], [0]]]
+    given at: Int = [-1, 0, 1, 2]
+    because leadSameEnds(leads, at)
+    using [leadSameEnds.always, leadSameEnds.endsHere]
+    leadSame(leads, at) holds
+
+fn leadSameEnds(leads: List<List<Int>>, at: Int) -> Bool
+    ? "One after another."
+    match leads
+        [] -> leadSame(leads, at)
+        [_, ..rest] -> Bool.and(leadSameEnds(rest, at - 1), leadSame(leads, at))
+
+verify leadSameEnds law endsHere
+    given leads: List<List<Int>> = [[], [[1], [1]], [[1], [0]]]
+    given at: Int = [-1, 0, 1, 2]
+    when leadSameEnds(leads, at)
+    using []
+    leadSame(leads, at) holds
+
+verify leadSameEnds law always
+    given leads: List<List<Int>> = [[], [[1], [1]], [[1], [0]]]
+    given at: Int = [-1, 0, 1, 2]
+    using [leadSame.longer, leadSameEnds.endsHere]
+    induction leads
+    leadSameEnds(leads, at) holds
+
+fn renamedSame(targets: List<Int>, classes: List<Int>) -> Bool
+    ? "And the same targets."
+    renamedQuick(targets, Vector.fromList(classes)) == Trail.renamed(targets, classes)
+
+verify renamedSame law longer
+    given one: Int = [0, 1]
+    given later: List<Int> = [[], [1], [0, 1]]
+    given classes: List<Int> = [[], [0, 1], [0, 0]]
+    when renamedSame(later, classes)
+    because numberSame(classes, one)
+    using [numberSame.always]
+    renamedSame(List.prepend(one, later), classes) => true
+
+verify renamedSame law always
+    given targets: List<Int> = [[], [1], [0, 1]]
+    given classes: List<Int> = [[], [0, 1], [0, 0]]
+    using [renamedSame.longer]
+    induction targets
+    renamedSame(targets, classes) holds
+
+fn rowSame(targets: List<Int>, one: Int, classes: List<Int>, leads: List<List<Int>>) -> Bool
+    ? "One row, checked quickly, is right."
+    match Option.withDefault(Vector.get(Vector.fromList(leads), one), []) == renamedQuick(targets, Vector.fromList(classes))
+        false -> true
+        true -> Trail.wayAt(leads, one) == Trail.renamed(targets, classes)
+
+verify rowSame law always
+    given targets: List<Int> = [[], [1], [0, 1]]
+    given one: Int = [0, 1]
+    given classes: List<Int> = [[], [0, 1], [0, 0]]
+    given leads: List<List<Int>> = [[], [[1], [1]], [[1], [0]]]
+    because leadSame(leads, one)
+    because renamedSame(targets, classes)
+    because threeSame(Option.withDefault(Vector.get(Vector.fromList(leads), one), []), Trail.wayAt(leads, one), renamedQuick(targets, Vector.fromList(classes)), Trail.renamed(targets, classes))
+    using [leadSame.always, renamedSame.always, threeSame.always]
+    rowSame(targets, one, classes, leads) holds
+
+fn threeSame(first: List<Int>, second: List<Int>, third: List<Int>, last: List<Int>) -> Bool
+    ? "Equal to the same."
+    match Bool.and(first == second, third == last)
+        false -> true
+        true -> match first == third
+            false -> true
+            true -> second == last
+
+verify threeSame law always
+    given first: List<Int> = [[], [1]]
+    given second: List<Int> = [[], [1]]
+    given third: List<Int> = [[], [1]]
+    given last: List<Int> = [[], [1]]
+    using []
+    threeSame(first, second, third, last) holds
+
+fn gluedAgree(ways: List<List<Int>>, own: List<Int>, classes: List<Int>, leads: List<List<Int>>) -> Bool
+    ? "The quick check of the rows is as strict."
+    match gluedQuick(ways, own, Vector.fromList(classes), Vector.fromList(leads))
+        false -> true
+        true -> Trail.gluedFine(ways, own, classes, leads)
+
+verify gluedAgree law both
+    given targets: List<Int> = [[], [1], [0, 1]]
+    given later: List<List<Int>> = [[], [[1], [1]], [[1], [0]]]
+    given one: Int = [0, 1]
+    given others: List<Int> = [[], [0, 1], [0, 0]]
+    given classes: List<Int> = [[], [0, 1], [0, 0]]
+    given leads: List<List<Int>> = [[], [[1], [1]], [[1], [0]]]
+    when gluedAgree(later, lessOwn(List.prepend(one, others)), classes, leads)
+    because rowSame(targets, one, classes, leads)
+    using [rowSame.always]
+    gluedAgree(List.prepend(targets, later), List.prepend(one, others), classes, leads) => true
+
+verify gluedAgree law longer
+    given targets: List<Int> = [[], [1], [0, 1]]
+    given later: List<List<Int>> = [[], [[1], [1]], [[1], [0]]]
+    given own: List<Int> = [[], [0, 1], [0, 0]]
+    given classes: List<Int> = [[], [0, 1], [0, 0]]
+    given leads: List<List<Int>> = [[], [[1], [1]], [[1], [0]]]
+    when gluedAgree(later, lessOwn(own), classes, leads)
+    using [gluedAgree.both]
+    induction own
+    gluedAgree(List.prepend(targets, later), own, classes, leads) => true
+
+verify gluedAgree law always
+    given ways: List<List<Int>> = [[], [[1], [1]], [[1], [0]]]
+    given own: List<Int> = [[], [0, 1], [0, 0]]
+    given classes: List<Int> = [[], [0, 1], [0, 0]]
+    given leads: List<List<Int>> = [[], [[1], [1]], [[1], [0]]]
+    because gluedAgreeEnds(ways, own, classes, leads)
+    using [gluedAgreeEnds.always, gluedAgreeEnds.endsHere]
+    gluedAgree(ways, own, classes, leads) holds
+
+fn lessOwn(own: List<Int>) -> List<Int>
+    ? "Without the first."
+    match own
+        [] -> []
+        [_, ..rest] -> rest
+
+verify lessOwn
+    lessOwn([1, 2]) => [2]
+
+fn gluedAgreeEnds(ways: List<List<Int>>, own: List<Int>, classes: List<Int>, leads: List<List<Int>>) -> Bool
+    ? "One after another."
+    match ways
+        [] -> gluedAgree(ways, own, classes, leads)
+        [_, ..rest] -> Bool.and(gluedAgreeEnds(rest, lessOwn(own), classes, leads), gluedAgree(ways, own, classes, leads))
+
+verify gluedAgreeEnds law endsHere
+    given ways: List<List<Int>> = [[], [[1], [1]], [[1], [0]]]
+    given own: List<Int> = [[], [0, 1], [0, 0]]
+    given classes: List<Int> = [[], [0, 1], [0, 0]]
+    given leads: List<List<Int>> = [[], [[1], [1]], [[1], [0]]]
+    when gluedAgreeEnds(ways, own, classes, leads)
+    using []
+    gluedAgree(ways, own, classes, leads) holds
+
+verify gluedAgreeEnds law always
+    given ways: List<List<Int>> = [[], [[1], [1]], [[1], [0]]]
+    given own: List<Int> = [[], [0, 1], [0, 0]]
+    given classes: List<Int> = [[], [0, 1], [0, 0]]
+    given leads: List<List<Int>> = [[], [[1], [1]], [[1], [0]]]
+    using [gluedAgree.longer, gluedAgreeEnds.endsHere]
+    induction ways
+    gluedAgreeEnds(ways, own, classes, leads) holds
+
+fn copyLooks(table: List<List<Int>>, one: Int, first: List<List<List<Int>>>, asks: List<Ask>, place: Int) -> Bool
+    ? "There is such a copy, and it looks the same to everybody who asks."
+    Bool.and(Trail.within(first, one), asksAlike(asks, place, Vector.fromList(table), Vector.fromList(Trail.tableAt(first, one))))
+
+fn tableLooks(tables: List<List<List<Int>>>, classes: List<Int>, first: List<List<List<Int>>>, asks: List<Ask>, place: Int, at: Int) -> Bool
+    ? "When every table was looked at, so was this one."
+    match looksFine(tables, classes, Vector.fromList(first), asks, place)
+        false -> true
+        true -> match Trail.within(tables, at)
+            false -> true
+            true -> copyLooks(Trail.tableAt(tables, at), Trail.number(classes, at), first, asks, place)
+
+verify tableLooks law both
+    given table: List<List<Int>> = [[[0]], [[1]]]
+    given later: List<List<List<Int>>> = [[], [[[0]], [[2]]], [[[0]], [[1]]]]
+    given one: Int = [0, 1]
+    given others: List<Int> = [[], [0, 1], [0, 0]]
+    given first: List<List<List<Int>>> = [[], [[[0]]], [[[0]], [[1]]]]
+    given asks: List<Ask> = [[], [Ask(word = Lives.Word.Is(0, 1), seat = 0, sure = true, disputed = [])]]
+    given place: Int = [0]
+    given at: Int = [-1, 0, 1, 2]
+    when tableLooks(later, lessOwn(List.prepend(one, others)), first, asks, place, at - 1)
+    because found(table, one, first, asks, place)
+    using [found.always]
+    tableLooks(List.prepend(table, later), List.prepend(one, others), first, asks, place, at) => true
+
+verify tableLooks law longer
+    given table: List<List<Int>> = [[[0]], [[1]]]
+    given later: List<List<List<Int>>> = [[], [[[0]], [[2]]], [[[0]], [[1]]]]
+    given classes: List<Int> = [[], [0, 1], [0, 0]]
+    given first: List<List<List<Int>>> = [[], [[[0]]], [[[0]], [[1]]]]
+    given asks: List<Ask> = [[], [Ask(word = Lives.Word.Is(0, 1), seat = 0, sure = true, disputed = [])]]
+    given place: Int = [0]
+    given at: Int = [-1, 0, 1, 2]
+    when tableLooks(later, lessOwn(classes), first, asks, place, at - 1)
+    using [tableLooks.both]
+    induction classes
+    tableLooks(List.prepend(table, later), classes, first, asks, place, at) => true
+
+verify tableLooks law always
+    given tables: List<List<List<Int>>> = [[], [[[0]], [[2]]], [[[0]], [[1]]]]
+    given classes: List<Int> = [[], [0, 1], [0, 0]]
+    given first: List<List<List<Int>>> = [[], [[[0]]], [[[0]], [[1]]]]
+    given asks: List<Ask> = [[], [Ask(word = Lives.Word.Is(0, 1), seat = 0, sure = true, disputed = [])]]
+    given place: Int = [0]
+    given at: Int = [-1, 0, 1, 2]
+    because tableLooksEnds(tables, classes, first, asks, place, at)
+    using [tableLooksEnds.always, tableLooksEnds.endsHere]
+    tableLooks(tables, classes, first, asks, place, at) holds
+
+fn found(table: List<List<Int>>, one: Int, first: List<List<List<Int>>>, asks: List<Ask>, place: Int) -> Bool
+    ? "What the check saw of one table."
+    match copyFine(Vector.fromList(table), one, Vector.fromList(first), asks, place)
+        false -> true
+        true -> match Trail.within(first, one)
+            true -> copyLooks(table, one, first, asks, place)
+            false -> false
+
+verify found law always
+    given table: List<List<Int>> = [[[0]], [[1]]]
+    given one: Int = [-1, 0, 1]
+    given first: List<List<List<Int>>> = [[], [[[0]]], [[[0]], [[1]]]]
+    given asks: List<Ask> = [[], [Ask(word = Lives.Word.Is(0, 1), seat = 0, sure = true, disputed = [])]]
+    given place: Int = [0]
+    because Trail.placed(first, one)
+    using [Trail.placed.always]
+    found(table, one, first, asks, place) holds
+
+fn tableLooksEnds(tables: List<List<List<Int>>>, classes: List<Int>, first: List<List<List<Int>>>, asks: List<Ask>, place: Int, at: Int) -> Bool
+    ? "One after another."
+    match tables
+        [] -> tableLooks(tables, classes, first, asks, place, at)
+        [_, ..rest] -> Bool.and(tableLooksEnds(rest, lessOwn(classes), first, asks, place, at - 1), tableLooks(tables, classes, first, asks, place, at))
+
+verify tableLooksEnds law endsHere
+    given tables: List<List<List<Int>>> = [[], [[[0]], [[2]]], [[[0]], [[1]]]]
+    given classes: List<Int> = [[], [0, 1], [0, 0]]
+    given first: List<List<List<Int>>> = [[], [[[0]]], [[[0]], [[1]]]]
+    given asks: List<Ask> = [[], [Ask(word = Lives.Word.Is(0, 1), seat = 0, sure = true, disputed = [])]]
+    given place: Int = [0]
+    given at: Int = [-1, 0, 1, 2]
+    when tableLooksEnds(tables, classes, first, asks, place, at)
+    using []
+    tableLooks(tables, classes, first, asks, place, at) holds
+
+verify tableLooksEnds law always
+    given tables: List<List<List<Int>>> = [[], [[[0]], [[2]]], [[[0]], [[1]]]]
+    given classes: List<Int> = [[], [0, 1], [0, 0]]
+    given first: List<List<List<Int>>> = [[], [[[0]]], [[[0]], [[1]]]]
+    given asks: List<Ask> = [[], [Ask(word = Lives.Word.Is(0, 1), seat = 0, sure = true, disputed = [])]]
+    given place: Int = [0]
+    given at: Int = [-1, 0, 1, 2]
+    using [tableLooks.longer, tableLooksEnds.endsHere]
+    induction tables
+    tableLooksEnds(tables, classes, first, asks, place, at) holds
+
+fn oneAsks(asks: List<Ask>, ask: Ask, place: Int, table: Vector<List<Int>>, copy: Vector<List<Int>>) -> Bool
+    ? "What holds for every question holds for this one."
+    match asksAlike(asks, place, table, copy)
+        false -> true
+        true -> match isAsked(asks, ask)
+            false -> true
+            true -> askAlike(ask, place, table, copy)
+
+verify oneAsks law always
+    given asks: List<Ask> = [[], [Ask(word = Lives.Word.Is(0, 1), seat = 0, sure = true, disputed = [])]]
+    given ask: Ask = [Ask(word = Lives.Word.Is(0, 1), seat = 0, sure = true, disputed = [])]
+    given place: Int = [0]
+    given table: Vector<List<Int>> = [Vector.fromList([[0]]), Vector.fromList([[1]])]
+    given copy: Vector<List<Int>> = [Vector.fromList([[0]])]
+    using []
+    induction asks
+    oneAsks(asks, ask, place, table, copy) holds
+
+fn isAsked(asks: List<Ask>, ask: Ask) -> Bool
+    ? "Is this one of the questions?"
+    match asks
+        [] -> false
+        [first, ..rest] -> match first == ask
+            true -> true
+            false -> isAsked(rest, ask)
+
+verify isAsked
+    isAsked([], Ask(word = Lives.Word.Known(true), seat = 0, sure = true, disputed = [])) => false
