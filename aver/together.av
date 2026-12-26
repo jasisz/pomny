@@ -1,0 +1,196 @@
+module Together
+    intent =
+        "A question about several things at once, when at most one of them was written by more than one person."
+        "Then the open one can have any value from its table, and all the others have the only one they can."
+        "So the lines made from the tables are exactly the endings of all possible orders."
+    exposes [closed, allClosed, line, sameLine, everyOrder, everyLine]
+    depends [Apart, Endings, Newest, Orders, Reading, Single]
+    effects []
+
+fn first(all: List<Int>) -> Int
+    ? "The first value, 0 when there is none."
+    match all
+        [] -> 0
+        [one, .._] -> one
+
+verify first
+    first([7]) => 7
+
+fn onlyOne(all: List<Int>, value: Int) -> Bool
+    ? "What stands in a list of one is its first."
+    match Bool.and(Single.atMostOne(all), Newest.isIn(all, value))
+        false -> true
+        true -> value == first(all)
+
+verify onlyOne law always
+    given all: List<Int> = [[], [1], [1, 2]]
+    given value: Int = [1, 2]
+    using []
+    onlyOne(all, value) holds
+
+fn hasWriter(history: List<Reading.Day>) -> Int
+    ? "Whoever wrote here last."
+    match history
+        [] -> 0
+        [day, ..rest] -> match day.step
+            Newest.Step.Wrote(person) -> person
+            _ -> hasWriter(rest)
+
+verify hasWriter
+    hasWriter([]) => 0
+
+fn closed(history: List<Orders.Event>, place: Int) -> Bool
+    ? "Did only one person write this thing?"
+    Single.onlyBy(Endings.daysOf(history, place), hasWriter(Endings.daysOf(history, place)))
+
+verify closed
+    closed([], 0) => true
+
+fn line(history: List<Orders.Event>, group: List<Int>, open: Int, value: Int, place: Int) -> Int
+    ? "The open thing has this value, the others the only one they can."
+    match place == open
+        true -> value
+        false -> first(Reading.reads(Endings.daysOf(history, place), group, []))
+
+verify line
+    line([], [1], 0, 7, 0) => 7
+
+fn oneWay(history: List<Orders.Event>, group: List<Int>, order: List<Int>, place: Int) -> Bool
+    ? "A thing with one writer ends the same in every possible order."
+    match Bool.and(Orders.legal(Orders.steps(history), group, order), closed(history, place))
+        false -> true
+        true -> Endings.worth(history, order, place) == first(Reading.reads(Endings.daysOf(history, place), group, []))
+
+verify oneWay law always
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Told(1, 2), writes = []), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given group: List<Int> = [[1], [2, 1]]
+    given order: List<Int> = [[], [2, 0], [1, 0], [0, 2], [0, 1], [0]]
+    given place: Int = [0, 1]
+    because Endings.endsInTable(history, group, order, place)
+    because Single.oneValue(Endings.daysOf(history, place), group, [], hasWriter(Endings.daysOf(history, place)))
+    because onlyOne(Reading.reads(Endings.daysOf(history, place), group, []), Endings.worth(history, order, place))
+    using [Endings.endsInTable.always, Single.oneValue.always, onlyOne.always]
+    oneWay(history, group, order, place) holds
+
+fn allClosed(history: List<Orders.Event>, open: Int, places: List<Int>) -> Bool
+    ? "At most this one is open."
+    match places
+        [] -> true
+        [place, ..rest] -> Bool.and(Bool.or(place == open, closed(history, place)), allClosed(history, open, rest))
+
+verify allClosed
+    allClosed([], 0, [0, 1]) => true
+    allClosed([Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], 0, [0, 1]) => true
+    allClosed([Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], 1, [0, 1]) => false
+
+fn sameLine(history: List<Orders.Event>, group: List<Int>, order: List<Int>, open: Int, value: Int, places: List<Int>) -> Bool
+    ? "Does this order end like this line, as far as these things go?"
+    match places
+        [] -> true
+        [place, ..rest] -> Bool.and(Endings.worth(history, order, place) == line(history, group, open, value, place), sameLine(history, group, order, open, value, rest))
+
+verify sameLine
+    sameLine([], [1], [], 0, 0, [0, 1]) => true
+
+fn everyOrder(history: List<Orders.Event>, group: List<Int>, order: List<Int>, open: Int, value: Int, places: List<Int>) -> Bool
+    ? "Every possible order that leaves the open thing with this value ends like the line with it."
+    match Bool.and(Orders.legal(Orders.steps(history), group, order), Bool.and(allClosed(history, open, places), Endings.worth(history, order, open) == value))
+        false -> true
+        true -> sameLine(history, group, order, open, value, places)
+
+verify everyOrder law oneMore
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Told(1, 2), writes = []), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given group: List<Int> = [[1], [2, 1]]
+    given order: List<Int> = [[], [2, 0], [1, 0], [0, 2], [0, 1], [0]]
+    given open: Int = [0, 1]
+    given value: Int = [0, 7, 8]
+    given place: Int = [0, 1]
+    given rest: List<Int> = [[], [1]]
+    when everyOrder(history, group, order, open, value, rest)
+    because onePlace(history, group, order, open, value, place)
+    using [onePlace.always]
+    everyOrder(history, group, order, open, value, List.prepend(place, rest)) => true
+
+verify everyOrder law always
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Told(1, 2), writes = []), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given group: List<Int> = [[1], [2, 1]]
+    given order: List<Int> = [[], [2, 0], [1, 0], [0, 2], [0, 1], [0]]
+    given open: Int = [0, 1]
+    given value: Int = [0, 7, 8]
+    given places: List<Int> = [[], [0, 1]]
+    using [everyOrder.oneMore]
+    induction places
+    everyOrder(history, group, order, open, value, places) holds
+
+fn onePlace(history: List<Orders.Event>, group: List<Int>, order: List<Int>, open: Int, value: Int, place: Int) -> Bool
+    ? "One thing of the line."
+    match Bool.and(Orders.legal(Orders.steps(history), group, order), Bool.and(Bool.or(place == open, closed(history, place)), Endings.worth(history, order, open) == value))
+        false -> true
+        true -> Endings.worth(history, order, place) == line(history, group, open, value, place)
+
+verify onePlace law theOpenOne
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Told(1, 2), writes = []), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given group: List<Int> = [[1], [2, 1]]
+    given order: List<Int> = [[], [2, 0], [1, 0], [0, 2], [0, 1], [0]]
+    given open: Int = [0, 1]
+    given value: Int = [0, 7, 8]
+    using []
+    onePlace(history, group, order, open, value, open) holds
+
+verify onePlace law aClosedOne
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Told(1, 2), writes = []), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given group: List<Int> = [[1], [2, 1]]
+    given order: List<Int> = [[], [2, 0], [1, 0], [0, 2], [0, 1], [0]]
+    given open: Int = [0, 1]
+    given value: Int = [0, 7, 8]
+    given place: Int = [0, 1]
+    when Bool.not(place == open)
+    because oneWay(history, group, order, place)
+    using [oneWay.always]
+    onePlace(history, group, order, open, value, place) holds
+
+verify onePlace law always
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Told(1, 2), writes = []), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given group: List<Int> = [[1], [2, 1]]
+    given order: List<Int> = [[], [2, 0], [1, 0], [0, 2], [0, 1], [0]]
+    given open: Int = [0, 1]
+    given value: Int = [0, 7, 8]
+    given place: Int = [0, 1]
+    because placeCases(history, group, order, open, value, place)
+    using [placeCases.always]
+    onePlace(history, group, order, open, value, place) holds
+
+fn placeCases(history: List<Orders.Event>, group: List<Int>, order: List<Int>, open: Int, value: Int, place: Int) -> Bool
+    ? "The open one or another."
+    match place == open
+        true -> onePlace(history, group, order, open, value, place)
+        false -> onePlace(history, group, order, open, value, place)
+
+verify placeCases law always
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Told(1, 2), writes = []), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given group: List<Int> = [[1], [2, 1]]
+    given order: List<Int> = [[], [2, 0], [1, 0], [0, 2], [0, 1], [0]]
+    given open: Int = [0, 1]
+    given value: Int = [0, 7, 8]
+    given place: Int = [0, 1]
+    because oneWay(history, group, order, place)
+    using [oneWay.always, onePlace.theOpenOne, onePlace.aClosedOne]
+    placeCases(history, group, order, open, value, place) holds
+
+fn everyLine(history: List<Orders.Event>, group: List<Int>, open: Int, value: Int, places: List<Int>) -> Bool
+    ? "And every line with a value from the table is how some possible order ends."
+    match Bool.and(allClosed(history, open, places), Newest.isIn(Reading.reads(Endings.daysOf(history, open), group, []), value))
+        false -> true
+        true -> Bool.and(Orders.legal(Orders.steps(history), group, Endings.orderFor(history, group, open, value)), sameLine(history, group, Endings.orderFor(history, group, open, value), open, value, places))
+
+verify everyLine law always
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Told(1, 2), writes = []), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given group: List<Int> = [[1], [2, 1]]
+    given open: Int = [0, 1]
+    given value: Int = [0, 7, 8]
+    given places: List<Int> = [[], [0, 1]]
+    because Endings.alwaysPossible(history, group, open, value)
+    because Endings.comesLast(history, group, open, value)
+    because everyOrder(history, group, Endings.orderFor(history, group, open, value), open, value, places)
+    using [Endings.alwaysPossible.always, Endings.comesLast.always, everyOrder.always]
+    everyLine(history, group, open, value, places) holds
