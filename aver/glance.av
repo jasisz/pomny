@@ -1,0 +1,719 @@
+module Glance
+    intent =
+        "When every look a question takes gives the same in two sets of tables, its answers are the same."
+        "This is why the engine may make one table of many: nobody can ask for the difference."
+    exposes [glance, told, fit]
+    depends [Lives, Looks, Product, Sees, Swap]
+    effects []
+
+fn sameLook(place: Int, value: Int, sure: Bool, one: List<List<Int>>, two: List<List<Int>>) -> Bool
+    ? "One look: is it surely this, or is it maybe this."
+    match sure
+        true -> Looks.allAre(Looks.choiceAt(one, place), value) == Looks.allAre(Looks.choiceAt(two, place), value)
+        false -> Product.holds(Looks.choiceAt(one, place), value) == Product.holds(Looks.choiceAt(two, place), value)
+
+verify sameLook
+    sameLook(0, 1, true, [[1, 2]], [[1, 3]]) => true
+    sameLook(0, 1, true, [[1, 2]], [[1]]) => false
+
+fn glance(word: Lives.Word, sure: Bool, one: List<List<Int>>, two: List<List<Int>>) -> Bool
+    ? "Are all the looks of this question the same?"
+    match word
+        Lives.Word.Is(place, value) -> sameLook(place, value, sure, one, two)
+        Lives.Word.Not(inner) -> match sure
+            true -> glance(inner, false, one, two)
+            false -> glance(inner, true, one, two)
+        Lives.Word.And(first, second) -> match sure
+            true -> Bool.and(glance(first, true, one, two), glance(second, true, one, two))
+            false -> match Sees.still(first)
+                true -> glance(second, false, one, two)
+                false -> match Sees.still(second)
+                    true -> glance(first, false, one, two)
+                    false -> Swap.sameThere(word, one, two)
+        Lives.Word.Or(first, second) -> match sure
+            false -> Bool.and(glance(first, false, one, two), glance(second, false, one, two))
+            true -> match Sees.still(first)
+                true -> glance(second, true, one, two)
+                false -> match Sees.still(second)
+                    true -> glance(first, true, one, two)
+                    false -> Swap.sameThere(word, one, two)
+        Lives.Word.Known(_) -> true
+        Lives.Word.Line(_) -> true
+        Lives.Word.Surely(_) -> Swap.sameThere(word, one, two)
+        Lives.Word.Maybe(_) -> Swap.sameThere(word, one, two)
+        Lives.Word.Fix(_, _, _) -> Swap.sameThere(word, one, two)
+
+verify glance
+    glance(Lives.Word.Is(0, 1), true, [[1, 2]], [[1, 3]]) => true
+    glance(Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Is(1, 1)), false, [[1, 2], [1]], [[1, 3], [1]]) => false
+
+fn sameAnswer(word: Lives.Word, sure: Bool, one: List<List<Int>>, two: List<List<Int>>) -> Bool
+    ? "Is it as sure, or as possible, in both?"
+    match sure
+        true -> Lives.every(word, Product.product(one)) == Lives.every(word, Product.product(two))
+        false -> Sees.someYes(word, Product.product(one)) == Sees.someYes(word, Product.product(two))
+
+verify sameAnswer law wholeSure
+    given word: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 5], [3]], [[1], [5]]]
+    when Lives.foundedWord(word)
+    when Swap.sameThere(word, one, two)
+    when Swap.sameLong(one, two)
+    when Product.full(one)
+    when Product.full(two)
+    because Lives.every(word, Product.product(one)) == Lives.every(word, Product.product(two))
+    using [Swap.swapped.given]
+    sameAnswer(word, true, one, two) => true
+
+verify sameAnswer law wholeMaybe
+    given word: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 5], [3]], [[1], [5]]]
+    when Lives.foundedWord(word)
+    when Swap.sameThere(word, one, two)
+    when Swap.sameLong(one, two)
+    when Product.full(one)
+    when Product.full(two)
+    because Lives.foundedWord(Lives.Word.Not(word))
+    because Swap.sameThere(Lives.Word.Not(word), one, two)
+    because Lives.every(Lives.Word.Not(word), Product.product(one)) == Lives.every(Lives.Word.Not(word), Product.product(two))
+    because Lives.every(Lives.Word.Not(word), Product.product(one)) == Bool.not(Sees.someYes(word, Product.product(one)))
+    because Lives.every(Lives.Word.Not(word), Product.product(two)) == Bool.not(Sees.someYes(word, Product.product(two)))
+    because notSame(Sees.someYes(word, Product.product(one)), Sees.someYes(word, Product.product(two)))
+    using [Swap.swapped.given, Sees.someYes.everyNot, notSame.always]
+    sameAnswer(word, false, one, two) => true
+
+verify sameAnswer law everyKnown
+    given answer: Bool = [true, false]
+    given lines: List<List<Int>> = [[], [[1, 3]]]
+    using [Lives.flat.knownAnswer]
+    induction lines
+    Lives.every(Lives.Word.Known(answer), lines) => Bool.or(Looks.none(lines), answer)
+
+verify sameAnswer law someKnown
+    given answer: Bool = [true, false]
+    given lines: List<List<Int>> = [[], [[1, 3]]]
+    using [Lives.flat.knownAnswer]
+    induction lines
+    Sees.someYes(Lives.Word.Known(answer), lines) => Bool.and(Bool.not(Looks.none(lines)), answer)
+
+verify sameAnswer law everyLine
+    given number: Int = [0]
+    given lines: List<List<Int>> = [[], [[1, 3]]]
+    using [Sees.still.valueIs]
+    induction lines
+    Lives.every(Lives.Word.Line(number), lines) => Looks.none(lines)
+
+verify sameAnswer law someOfLine
+    given number: Int = [0]
+    given lines: List<List<Int>> = [[], [[1, 3]]]
+    using [Sees.still.valueIs]
+    induction lines
+    Sees.someYes(Lives.Word.Line(number), lines) => false
+
+fn told(word: Lives.Word, sure: Bool, one: List<List<Int>>, two: List<List<Int>>) -> Bool
+    ? "The same looks, the same answer."
+    match Lives.foundedWord(word)
+        false -> true
+        true -> match glance(word, sure, one, two)
+            false -> true
+            true -> sameAnswer(word, sure, one, two)
+
+verify told law notSure
+    given inner: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 5], [3]], [[1], [5]]]
+    when told(inner, false, one, two)
+    using [Sees.someYes.everyNot]
+    told(Lives.Word.Not(inner), true, one, two) => true
+
+verify told law notMaybe
+    given inner: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 5], [3]], [[1], [5]]]
+    when told(inner, true, one, two)
+    using [Sees.someYes.ofANot]
+    told(Lives.Word.Not(inner), false, one, two) => true
+
+verify told law andSure
+    given first: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given second: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 5], [3]], [[1], [5]]]
+    when told(first, true, one, two)
+    when told(second, true, one, two)
+    using [Sees.someYes.everyAnd]
+    told(Lives.Word.And(first, second), true, one, two) => true
+
+verify told law orMaybe
+    given first: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given second: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 5], [3]], [[1], [5]]]
+    when told(first, false, one, two)
+    when told(second, false, one, two)
+    using [Sees.someYes.ofAnOr]
+    told(Lives.Word.Or(first, second), false, one, two) => true
+
+verify told law andMaybeLeft
+    given first: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given second: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 5], [3]], [[1], [5]]]
+    when Sees.still(first)
+    when told(second, false, one, two)
+    using [Sees.still.andLeft]
+    told(Lives.Word.And(first, second), false, one, two) => true
+
+verify told law andMaybeRight
+    given first: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given second: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 5], [3]], [[1], [5]]]
+    when Bool.not(Sees.still(first))
+    when Sees.still(second)
+    when told(first, false, one, two)
+    using [Sees.still.andRight]
+    told(Lives.Word.And(first, second), false, one, two) => true
+
+verify told law andMaybeWhole
+    given first: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given second: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 5], [3]], [[1], [5]]]
+    when Swap.sameLong(one, two)
+    when Product.full(one)
+    when Product.full(two)
+    when Bool.not(Sees.still(first))
+    when Bool.not(Sees.still(second))
+    because takenWhole(Lives.Word.And(first, second), false, one, two)
+    using [takenWhole.always]
+    told(Lives.Word.And(first, second), false, one, two) => true
+
+verify told law andMaybe
+    given first: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given second: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 5], [3]], [[1], [5]]]
+    when Swap.sameLong(one, two)
+    when Product.full(one)
+    when Product.full(two)
+    when told(first, false, one, two)
+    when told(second, false, one, two)
+    because andMaybeSide(first, second, Sees.still(first), Sees.still(second), one, two)
+    because pick(Sees.still(first), Sees.still(first), Sees.still(second), Sees.still(second), told(Lives.Word.And(first, second), false, one, two)) == told(Lives.Word.And(first, second), false, one, two)
+    using [andMaybeSide.always, pick.itself]
+    told(Lives.Word.And(first, second), false, one, two) => true
+
+verify told law orSureLeft
+    given first: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given second: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 5], [3]], [[1], [5]]]
+    when Sees.still(first)
+    when told(second, true, one, two)
+    using [Sees.still.orLeft]
+    told(Lives.Word.Or(first, second), true, one, two) => true
+
+verify told law orSureRight
+    given first: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given second: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 5], [3]], [[1], [5]]]
+    when Bool.not(Sees.still(first))
+    when Sees.still(second)
+    when told(first, true, one, two)
+    using [Sees.still.orRight]
+    told(Lives.Word.Or(first, second), true, one, two) => true
+
+verify told law orSureWhole
+    given first: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given second: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 5], [3]], [[1], [5]]]
+    when Swap.sameLong(one, two)
+    when Product.full(one)
+    when Product.full(two)
+    when Bool.not(Sees.still(first))
+    when Bool.not(Sees.still(second))
+    because takenWhole(Lives.Word.Or(first, second), true, one, two)
+    using [takenWhole.always]
+    told(Lives.Word.Or(first, second), true, one, two) => true
+
+verify told law orSure
+    given first: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given second: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 5], [3]], [[1], [5]]]
+    when Swap.sameLong(one, two)
+    when Product.full(one)
+    when Product.full(two)
+    when told(first, true, one, two)
+    when told(second, true, one, two)
+    because orSureSide(first, second, Sees.still(first), Sees.still(second), one, two)
+    because pick(Sees.still(first), Sees.still(first), Sees.still(second), Sees.still(second), told(Lives.Word.Or(first, second), true, one, two)) == told(Lives.Word.Or(first, second), true, one, two)
+    using [orSureSide.always, pick.itself]
+    told(Lives.Word.Or(first, second), true, one, two) => true
+
+fn fit(one: List<List<Int>>, two: List<List<Int>>) -> Bool
+    ? "Two sets about equally many things, with something to take everywhere."
+    Bool.and(Swap.sameLong(one, two), Bool.and(Product.full(one), Product.full(two)))
+
+fn bothTold(word: Lives.Word, one: List<List<Int>>, two: List<List<Int>>) -> Bool
+    ? "For surely and for maybe."
+    Bool.and(told(word, true, one, two), told(word, false, one, two))
+
+verify bothTold law ofNot
+    given inner: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 5], [3]], [[1], [5]]]
+    when Swap.sameLong(one, two)
+    when Product.full(one)
+    when Product.full(two)
+    when bothTold(inner, one, two)
+    because told(inner, true, one, two)
+    because told(inner, false, one, two)
+    using [told.notSure, told.notMaybe]
+    bothTold(Lives.Word.Not(inner), one, two) => true
+
+verify bothTold law ofAnd
+    given first: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given second: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 5], [3]], [[1], [5]]]
+    when Swap.sameLong(one, two)
+    when Product.full(one)
+    when Product.full(two)
+    when bothTold(first, one, two)
+    when bothTold(second, one, two)
+    because told(first, true, one, two)
+    because told(first, false, one, two)
+    because told(second, true, one, two)
+    because told(second, false, one, two)
+    using [told.andSure, told.andMaybe]
+    bothTold(Lives.Word.And(first, second), one, two) => true
+
+verify bothTold law ofOr
+    given first: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given second: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 5], [3]], [[1], [5]]]
+    when Swap.sameLong(one, two)
+    when Product.full(one)
+    when Product.full(two)
+    when bothTold(first, one, two)
+    when bothTold(second, one, two)
+    because told(first, true, one, two)
+    because told(first, false, one, two)
+    because told(second, true, one, two)
+    because told(second, false, one, two)
+    using [told.orSure, told.orMaybe]
+    bothTold(Lives.Word.Or(first, second), one, two) => true
+
+verify bothTold law ofIs
+    given place: Int = [0, 1]
+    given value: Int = [1, 3]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 5], [3]], [[1], [5]]]
+    when Swap.sameLong(one, two)
+    when Product.full(one)
+    when Product.full(two)
+    because Looks.lookEvery(one, place, value)
+    because Looks.lookEvery(two, place, value)
+    because Looks.lookSome(one, place, value)
+    because Looks.lookSome(two, place, value)
+    using [Looks.lookEvery.always, Looks.lookSome.always, Sees.someYes.everyIs, Sees.someYes.ofAnIs]
+    bothTold(Lives.Word.Is(place, value), one, two) => true
+
+verify bothTold law ofKnown
+    given answer: Bool = [true, false]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 5], [3]], [[1], [5]]]
+    when Swap.sameLong(one, two)
+    when Product.full(one)
+    when Product.full(two)
+    because Looks.someLine(one)
+    because Looks.someLine(two)
+    using [Looks.someLine.always, sameAnswer.everyKnown, sameAnswer.someKnown]
+    bothTold(Lives.Word.Known(answer), one, two) => true
+
+verify bothTold law ofLine
+    given number: Int = [0]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 5], [3]], [[1], [5]]]
+    when Swap.sameLong(one, two)
+    when Product.full(one)
+    when Product.full(two)
+    because Looks.someLine(one)
+    because Looks.someLine(two)
+    using [Looks.someLine.always, sameAnswer.everyLine, sameAnswer.someOfLine]
+    bothTold(Lives.Word.Line(number), one, two) => true
+
+verify bothTold law ofSurely
+    given inner: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 5], [3]], [[1], [5]]]
+    when Swap.sameLong(one, two)
+    when Product.full(one)
+    when Product.full(two)
+    because takenWhole(Lives.Word.Surely(inner), true, one, two)
+    because takenWhole(Lives.Word.Surely(inner), false, one, two)
+    using [takenWhole.always]
+    bothTold(Lives.Word.Surely(inner), one, two) => true
+
+verify bothTold law ofMaybe
+    given inner: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 5], [3]], [[1], [5]]]
+    when Swap.sameLong(one, two)
+    when Product.full(one)
+    when Product.full(two)
+    because takenWhole(Lives.Word.Maybe(inner), true, one, two)
+    because takenWhole(Lives.Word.Maybe(inner), false, one, two)
+    using [takenWhole.always]
+    bothTold(Lives.Word.Maybe(inner), one, two) => true
+
+verify bothTold law ofFix
+    given root: Int = [0]
+    given lines: Vector<Lives.Word> = [Vector.fromList([Lives.Word.Is(0, 7)])]
+    given asks: Bool = [false]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 5], [3]], [[1], [5]]]
+    when Swap.sameLong(one, two)
+    when Product.full(one)
+    when Product.full(two)
+    because takenWhole(Lives.Word.Fix(root, lines, asks), true, one, two)
+    because takenWhole(Lives.Word.Fix(root, lines, asks), false, one, two)
+    using [takenWhole.always]
+    bothTold(Lives.Word.Fix(root, lines, asks), one, two) => true
+
+verify bothTold law always
+    given word: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 5], [3]], [[1], [5]]]
+    when Swap.sameLong(one, two)
+    when Product.full(one)
+    when Product.full(two)
+    because bothToldAll(word, one, two)
+    because Bool.or(Bool.not(bothToldAll(word, one, two)), bothTold(word, one, two))
+    using [bothToldAll.always, bothToldAll.endsHere]
+    bothTold(word, one, two) => true
+
+fn notSame(first: Bool, second: Bool) -> Bool
+    ? "When the opposites are the same, so are they."
+    Bool.or(Bool.not(Bool.not(first) == Bool.not(second)), first == second)
+
+verify notSame law always
+    given first: Bool = [true, false]
+    given second: Bool = [true, false]
+    using []
+    notSame(first, second) holds
+
+fn takenWhole(word: Lives.Word, sure: Bool, one: List<List<Int>>, two: List<List<Int>>) -> Bool
+    ? "Where both are the same the whole question can be taken at once."
+    match Lives.foundedWord(word)
+        false -> true
+        true -> match Swap.sameThere(word, one, two)
+            false -> true
+            true -> sameAnswer(word, sure, one, two)
+
+verify takenWhole law always
+    given word: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given sure: Bool = [true, false]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 5], [3]], [[1], [5]]]
+    when Swap.sameLong(one, two)
+    when Product.full(one)
+    when Product.full(two)
+    using [sameAnswer.wholeSure, sameAnswer.wholeMaybe]
+    takenWhole(word, sure, one, two) holds
+
+fn pick(left: Bool, first: Bool, right: Bool, second: Bool, claim: Bool) -> Bool
+    ? "The claim, when both flags say what is so."
+    match left
+        true -> match first
+            false -> true
+            true -> claim
+        false -> match first
+            true -> true
+            false -> match right
+                true -> match second
+                    false -> true
+                    true -> claim
+                false -> match second
+                    true -> true
+                    false -> claim
+
+verify pick law itself
+    given left: Bool = [true, false]
+    given right: Bool = [true, false]
+    given claim: Bool = [true, false]
+    using []
+    pick(left, left, right, right, claim) => claim
+
+fn andMaybeSide(first: Lives.Word, second: Lives.Word, left: Bool, right: Bool, one: List<List<Int>>, two: List<List<Int>>) -> Bool
+    ? "One side settled, the other, or neither."
+    pick(left, Sees.still(first), right, Sees.still(second), told(Lives.Word.And(first, second), false, one, two))
+
+verify andMaybeSide law theLeft
+    given first: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given second: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given right: Bool = [true, false]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 5], [3]], [[1], [5]]]
+    when Swap.sameLong(one, two)
+    when Product.full(one)
+    when Product.full(two)
+    when told(first, false, one, two)
+    when told(second, false, one, two)
+    using [told.andMaybeLeft]
+    andMaybeSide(first, second, true, right, one, two) => true
+
+verify andMaybeSide law theRight
+    given first: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given second: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 5], [3]], [[1], [5]]]
+    when Swap.sameLong(one, two)
+    when Product.full(one)
+    when Product.full(two)
+    when told(first, false, one, two)
+    when told(second, false, one, two)
+    using [told.andMaybeRight]
+    andMaybeSide(first, second, false, true, one, two) => true
+
+verify andMaybeSide law neither
+    given first: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given second: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 5], [3]], [[1], [5]]]
+    when Swap.sameLong(one, two)
+    when Product.full(one)
+    when Product.full(two)
+    when told(first, false, one, two)
+    when told(second, false, one, two)
+    using [told.andMaybeWhole]
+    andMaybeSide(first, second, false, false, one, two) => true
+
+verify andMaybeSide law always
+    given first: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given second: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given left: Bool = [true, false]
+    given right: Bool = [true, false]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 5], [3]], [[1], [5]]]
+    when Swap.sameLong(one, two)
+    when Product.full(one)
+    when Product.full(two)
+    when told(first, false, one, two)
+    when told(second, false, one, two)
+    using [andMaybeSide.theLeft, andMaybeSide.theRight, andMaybeSide.neither]
+    andMaybeSide(first, second, left, right, one, two) => true
+
+fn orSureSide(first: Lives.Word, second: Lives.Word, left: Bool, right: Bool, one: List<List<Int>>, two: List<List<Int>>) -> Bool
+    ? "One side settled, the other, or neither."
+    pick(left, Sees.still(first), right, Sees.still(second), told(Lives.Word.Or(first, second), true, one, two))
+
+verify orSureSide law theLeft
+    given first: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given second: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given right: Bool = [true, false]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 5], [3]], [[1], [5]]]
+    when Swap.sameLong(one, two)
+    when Product.full(one)
+    when Product.full(two)
+    when told(first, true, one, two)
+    when told(second, true, one, two)
+    using [told.orSureLeft]
+    orSureSide(first, second, true, right, one, two) => true
+
+verify orSureSide law theRight
+    given first: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given second: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 5], [3]], [[1], [5]]]
+    when Swap.sameLong(one, two)
+    when Product.full(one)
+    when Product.full(two)
+    when told(first, true, one, two)
+    when told(second, true, one, two)
+    using [told.orSureRight]
+    orSureSide(first, second, false, true, one, two) => true
+
+verify orSureSide law neither
+    given first: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given second: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 5], [3]], [[1], [5]]]
+    when Swap.sameLong(one, two)
+    when Product.full(one)
+    when Product.full(two)
+    when told(first, true, one, two)
+    when told(second, true, one, two)
+    using [told.orSureWhole]
+    orSureSide(first, second, false, false, one, two) => true
+
+verify orSureSide law always
+    given first: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given second: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given left: Bool = [true, false]
+    given right: Bool = [true, false]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 5], [3]], [[1], [5]]]
+    when Swap.sameLong(one, two)
+    when Product.full(one)
+    when Product.full(two)
+    when told(first, true, one, two)
+    when told(second, true, one, two)
+    using [orSureSide.theLeft, orSureSide.theRight, orSureSide.neither]
+    orSureSide(first, second, left, right, one, two) => true
+
+fn bothToldAll(word: Lives.Word, one: List<List<Int>>, two: List<List<Int>>) -> Bool
+    ? "In every part."
+    match word
+        Lives.Word.Not(inner) -> Bool.and(bothToldAll(inner, one, two), bothTold(word, one, two))
+        Lives.Word.And(left, right) -> Bool.and(Bool.and(bothToldAll(left, one, two), bothToldAll(right, one, two)), bothTold(word, one, two))
+        Lives.Word.Or(left, right) -> Bool.and(Bool.and(bothToldAll(left, one, two), bothToldAll(right, one, two)), bothTold(word, one, two))
+        Lives.Word.Is(_, _) -> bothTold(word, one, two)
+        Lives.Word.Known(_) -> bothTold(word, one, two)
+        Lives.Word.Surely(_) -> bothTold(word, one, two)
+        Lives.Word.Maybe(_) -> bothTold(word, one, two)
+        Lives.Word.Fix(_, _, _) -> bothTold(word, one, two)
+        Lives.Word.Line(_) -> bothTold(word, one, two)
+
+verify bothToldAll law endsHere
+    given word: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 5], [3]], [[1], [5]]]
+    when Swap.sameLong(one, two)
+    when Product.full(one)
+    when Product.full(two)
+    using []
+    induction word
+    Bool.or(Bool.not(bothToldAll(word, one, two)), bothTold(word, one, two)) => true
+
+verify bothToldAll law allNot
+    given inner: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 5], [3]], [[1], [5]]]
+    when Swap.sameLong(one, two)
+    when Product.full(one)
+    when Product.full(two)
+    when bothToldAll(inner, one, two)
+    because Bool.or(Bool.not(bothToldAll(inner, one, two)), bothTold(inner, one, two))
+    because bothTold(inner, one, two)
+    because bothTold(Lives.Word.Not(inner), one, two)
+    using [bothToldAll.endsHere, bothTold.ofNot]
+    bothToldAll(Lives.Word.Not(inner), one, two) => true
+
+verify bothToldAll law allAnd
+    given left: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given right: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 5], [3]], [[1], [5]]]
+    when Swap.sameLong(one, two)
+    when Product.full(one)
+    when Product.full(two)
+    when bothToldAll(left, one, two)
+    when bothToldAll(right, one, two)
+    because Bool.or(Bool.not(bothToldAll(left, one, two)), bothTold(left, one, two))
+    because bothTold(left, one, two)
+    because Bool.or(Bool.not(bothToldAll(right, one, two)), bothTold(right, one, two))
+    because bothTold(right, one, two)
+    because bothTold(Lives.Word.And(left, right), one, two)
+    using [bothToldAll.endsHere, bothTold.ofAnd]
+    bothToldAll(Lives.Word.And(left, right), one, two) => true
+
+verify bothToldAll law allOr
+    given left: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given right: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 5], [3]], [[1], [5]]]
+    when Swap.sameLong(one, two)
+    when Product.full(one)
+    when Product.full(two)
+    when bothToldAll(left, one, two)
+    when bothToldAll(right, one, two)
+    because Bool.or(Bool.not(bothToldAll(left, one, two)), bothTold(left, one, two))
+    because bothTold(left, one, two)
+    because Bool.or(Bool.not(bothToldAll(right, one, two)), bothTold(right, one, two))
+    because bothTold(right, one, two)
+    because bothTold(Lives.Word.Or(left, right), one, two)
+    using [bothToldAll.endsHere, bothTold.ofOr]
+    bothToldAll(Lives.Word.Or(left, right), one, two) => true
+
+verify bothToldAll law allIs
+    given place: Int = [0, 1]
+    given value: Int = [0, 7]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 5], [3]], [[1], [5]]]
+    when Swap.sameLong(one, two)
+    when Product.full(one)
+    when Product.full(two)
+    using [bothTold.ofIs]
+    bothToldAll(Lives.Word.Is(place, value), one, two) => true
+
+verify bothToldAll law allKnown
+    given answer: Bool = [true, false]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 5], [3]], [[1], [5]]]
+    when Swap.sameLong(one, two)
+    when Product.full(one)
+    when Product.full(two)
+    using [bothTold.ofKnown]
+    bothToldAll(Lives.Word.Known(answer), one, two) => true
+
+verify bothToldAll law allSurely
+    given inner: Lives.Word = [Lives.Word.Is(0, 7)]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 5], [3]], [[1], [5]]]
+    when Swap.sameLong(one, two)
+    when Product.full(one)
+    when Product.full(two)
+    using [bothTold.ofSurely]
+    bothToldAll(Lives.Word.Surely(inner), one, two) => true
+
+verify bothToldAll law allMaybe
+    given inner: Lives.Word = [Lives.Word.Is(0, 7)]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 5], [3]], [[1], [5]]]
+    when Swap.sameLong(one, two)
+    when Product.full(one)
+    when Product.full(two)
+    using [bothTold.ofMaybe]
+    bothToldAll(Lives.Word.Maybe(inner), one, two) => true
+
+verify bothToldAll law allFix
+    given root: Int = [0]
+    given lines: Vector<Lives.Word> = [Vector.fromList([Lives.Word.Is(0, 7)])]
+    given asks: Bool = [false]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 5], [3]], [[1], [5]]]
+    when Swap.sameLong(one, two)
+    when Product.full(one)
+    when Product.full(two)
+    using [bothTold.ofFix]
+    bothToldAll(Lives.Word.Fix(root, lines, asks), one, two) => true
+
+verify bothToldAll law allLine
+    given number: Int = [0]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 5], [3]], [[1], [5]]]
+    when Swap.sameLong(one, two)
+    when Product.full(one)
+    when Product.full(two)
+    using [bothTold.ofLine]
+    bothToldAll(Lives.Word.Line(number), one, two) => true
+
+verify bothToldAll law always
+    given word: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 5], [3]], [[1], [5]]]
+    when Swap.sameLong(one, two)
+    when Product.full(one)
+    when Product.full(two)
+    using [bothToldAll.allNot, bothToldAll.allAnd, bothToldAll.allOr, bothToldAll.allIs, bothToldAll.allKnown, bothToldAll.allSurely, bothToldAll.allMaybe, bothToldAll.allFix, bothToldAll.allLine]
+    induction word
+    bothToldAll(word, one, two) => true
