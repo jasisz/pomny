@@ -1,0 +1,296 @@
+module Reading
+    intent =
+        "What one group knows and another does not, as values, read back from the whole history."
+        "The engine never does this. It keeps a table, and the laws say the table holds exactly these values."
+    exposes [Day, reads, samePair]
+    depends [Alike, Newest, Tables]
+    effects []
+
+record Day
+    step: Newest.Step
+    value: Int
+
+fn put(new: Bool, value: Int, old: List<Int>) -> List<Int>
+    ? "The value goes in when it is new here."
+    match new
+        true -> Tables.with(value, old)
+        false -> old
+
+verify put
+    put(true, 1, [2]) => [1, 2]
+
+fn fresh(step: Newest.Step, some: List<Int>, others: List<Int>) -> Bool
+    ? "Written by one of the first group, unknown to the second."
+    Bool.and(Newest.wrote(step, some), Bool.not(Newest.wrote(step, others)))
+
+verify fresh
+    fresh(Newest.Step.Wrote(1), [1], []) => true
+
+fn reads(history: List<Day>, some: List<Int>, others: List<Int>) -> List<Int>
+    ? "Everybody knows the 0 from before the first day."
+    match history
+        [] -> match others
+            [] -> [0]
+            _ -> []
+        [first, ..rest] -> put(fresh(first.step, some, others), first.value, reads(rest, Newest.before(first.step, some), Newest.left(first.step, some, others)))
+
+verify reads
+    reads([Day(step = Newest.Step.Wrote(1), value = 7)], [1], []) => [7]
+    reads([Day(step = Newest.Step.Wrote(1), value = 7)], [2], []) => [0]
+    reads([Day(step = Newest.Step.Wrote(2), value = 8), Day(step = Newest.Step.Wrote(1), value = 7)], [1, 2], []) => [7, 8]
+
+fn samePair(some: List<Int>, others: List<Int>, some2: List<Int>, others2: List<Int>) -> Bool
+    ? "The same second group, and the same people in both together. Whoever is in both does not matter in the first."
+    Bool.and(Alike.alike(others, others2), Alike.alike(List.concat(others, some), List.concat(others2, some2)))
+
+verify samePair
+    samePair([1, 2], [2], [1], [2]) => true
+    samePair([1], [2], [2], [1]) => false
+
+fn earlier(step: Newest.Step, some: List<Int>, others: List<Int>, some2: List<Int>, others2: List<Int>) -> Bool
+    ? "Are the two pairs to ask one event earlier the same again?"
+    samePair(Newest.before(step, some), Newest.left(step, some, others), Newest.before(step, some2), Newest.left(step, some2, others2))
+
+fn sameTold(from: Int, to: Int, some: List<Int>, others: List<Int>, some2: List<Int>, others2: List<Int>) -> Bool
+    ? "After somebody told somebody."
+    match samePair(some, others, some2, others2)
+        false -> true
+        true -> earlier(Newest.Step.Told(from, to), some, others, some2, others2)
+
+verify sameTold law always
+    given from: Int = [1, 2]
+    given to: Int = [1, 2]
+    given some: List<Int> = [[], [1], [2, 1]]
+    given others: List<Int> = [[], [2]]
+    given some2: List<Int> = [[], [1, 1], [1, 2]]
+    given others2: List<Int> = [[], [2, 2]]
+    because Alike.sameAsked(others, others2, from, to)
+    because Alike.sameAsked(List.concat(others, some), List.concat(others2, some2), from, to)
+    using [Alike.sameAsked.always, Newest.asked.joined]
+    sameTold(from, to, some, others, some2, others2) holds
+
+fn sameWrote(person: Int, some: List<Int>, others: List<Int>, some2: List<Int>, others2: List<Int>) -> Bool
+    ? "After somebody wrote."
+    match samePair(some, others, some2, others2)
+        false -> true
+        true -> earlier(Newest.Step.Wrote(person), some, others, some2, others2)
+
+fn freshLogic(mine: Bool, theirs: Bool, mine2: Bool, theirs2: Bool) -> Bool
+    ? "Nothing but true and false: when both second groups agree, and both groups together agree, so do the new values."
+    match Bool.and(theirs == theirs2, Bool.or(theirs, mine) == Bool.or(theirs2, mine2))
+        false -> true
+        true -> Bool.and(mine, Bool.not(theirs)) == Bool.and(mine2, Bool.not(theirs2))
+
+verify freshLogic law always
+    given mine: Bool = [true, false]
+    given theirs: Bool = [true, false]
+    given mine2: Bool = [true, false]
+    given theirs2: Bool = [true, false]
+    freshLogic(mine, theirs, mine2, theirs2) holds
+
+fn grownLogic(mine: Bool, theirs: Bool, mine2: Bool, theirs2: Bool) -> Bool
+    ? "And either both or neither of the first groups has the writer, or the writer was in the second ones anyway."
+    match Bool.and(theirs == theirs2, Bool.or(theirs, mine) == Bool.or(theirs2, mine2))
+        false -> true
+        true -> Bool.or(mine == mine2, Bool.and(theirs, theirs2))
+
+verify grownLogic law always
+    given mine: Bool = [true, false]
+    given theirs: Bool = [true, false]
+    given mine2: Bool = [true, false]
+    given theirs2: Bool = [true, false]
+    grownLogic(mine, theirs, mine2, theirs2) holds
+
+fn grownTogether(more: Bool, person: Int, one: List<Int>, two: List<Int>) -> Bool
+    ? "One more in the first part is one more in both together."
+    List.concat(Newest.grown(more, person, one), two) == Newest.grown(more, person, List.concat(one, two))
+
+verify grownTogether law always
+    given more: Bool = [true, false]
+    given person: Int = [1, 2]
+    given one: List<Int> = [[], [1], [2, 1]]
+    given two: List<Int> = [[], [1, 2], [2]]
+    using []
+    grownTogether(more, person, one, two) holds
+
+verify grownTogether law asEqual
+    given more: Bool = [true, false]
+    given person: Int = [1, 2]
+    given one: List<Int> = [[], [1], [2, 1]]
+    given two: List<Int> = [[], [1, 2], [2]]
+    using []
+    List.concat(Newest.grown(more, person, one), two) => Newest.grown(more, person, List.concat(one, two))
+
+verify sameWrote law always
+    given person: Int = [1, 2]
+    given some: List<Int> = [[], [1], [2, 1]]
+    given others: List<Int> = [[], [2]]
+    given some2: List<Int> = [[], [1, 1], [1, 2]]
+    given others2: List<Int> = [[], [2, 2]]
+    because Alike.agreed(others, others2, person)
+    because Alike.agreed(List.concat(others, some), List.concat(others2, some2), person)
+    because grownLogic(Newest.isIn(some, person), Newest.isIn(others, person), Newest.isIn(some2, person), Newest.isIn(others2, person))
+    because Alike.grownAlike(Newest.isIn(some, person), Newest.isIn(some2, person), person, others, others2)
+    because Alike.grownAlike(Newest.isIn(some, person), Newest.isIn(some2, person), person, List.concat(others, some), List.concat(others2, some2))
+    using [Alike.agreed.always, grownLogic.always, Alike.grownAlike.always, Newest.isIn.joined, grownTogether.asEqual]
+    sameWrote(person, some, others, some2, others2) holds
+
+fn sameFreshWrote(person: Int, some: List<Int>, others: List<Int>, some2: List<Int>, others2: List<Int>) -> Bool
+    ? "Both say the same about what is new."
+    match samePair(some, others, some2, others2)
+        false -> true
+        true -> fresh(Newest.Step.Wrote(person), some, others) == fresh(Newest.Step.Wrote(person), some2, others2)
+
+verify sameFreshWrote law always
+    given person: Int = [1, 2]
+    given some: List<Int> = [[], [1], [2, 1]]
+    given others: List<Int> = [[], [2]]
+    given some2: List<Int> = [[], [1, 1], [1, 2]]
+    given others2: List<Int> = [[], [2, 2]]
+    because Alike.agreed(others, others2, person)
+    because Alike.agreed(List.concat(others, some), List.concat(others2, some2), person)
+    because freshLogic(Newest.isIn(some, person), Newest.isIn(others, person), Newest.isIn(some2, person), Newest.isIn(others2, person))
+    using [Alike.agreed.always, freshLogic.always, Newest.isIn.joined]
+    sameFreshWrote(person, some, others, some2, others2) holds
+
+fn sameEarlier(step: Newest.Step, some: List<Int>, others: List<Int>, some2: List<Int>, others2: List<Int>) -> Bool
+    ? "One event earlier the pairs are the same again."
+    match samePair(some, others, some2, others2)
+        false -> true
+        true -> earlier(step, some, others, some2, others2)
+
+verify sameEarlier law wrote
+    given person: Int = [1, 2]
+    given some: List<Int> = [[], [1], [2, 1]]
+    given others: List<Int> = [[], [2]]
+    given some2: List<Int> = [[], [1, 1], [1, 2]]
+    given others2: List<Int> = [[], [2, 2]]
+    because sameWrote(person, some, others, some2, others2)
+    using [sameWrote.always]
+    sameEarlier(Newest.Step.Wrote(person), some, others, some2, others2) holds
+
+verify sameEarlier law told
+    given from: Int = [1, 2]
+    given to: Int = [1, 2]
+    given some: List<Int> = [[], [1], [2, 1]]
+    given others: List<Int> = [[], [2]]
+    given some2: List<Int> = [[], [1, 1], [1, 2]]
+    given others2: List<Int> = [[], [2, 2]]
+    because sameTold(from, to, some, others, some2, others2)
+    using [sameTold.always]
+    sameEarlier(Newest.Step.Told(from, to), some, others, some2, others2) holds
+
+verify sameEarlier law always
+    given step: Newest.Step = [Newest.Step.Wrote(1), Newest.Step.Told(1, 2)]
+    given some: List<Int> = [[], [1], [2, 1]]
+    given others: List<Int> = [[], [2]]
+    given some2: List<Int> = [[], [1, 1], [1, 2]]
+    given others2: List<Int> = [[], [2, 2]]
+    using [sameEarlier.wrote, sameEarlier.told]
+    sameEarlier(step, some, others, some2, others2) holds
+
+fn sameNew(step: Newest.Step, some: List<Int>, others: List<Int>, some2: List<Int>, others2: List<Int>) -> Bool
+    ? "The same is new in both."
+    match samePair(some, others, some2, others2)
+        false -> true
+        true -> fresh(step, some, others) == fresh(step, some2, others2)
+
+verify sameNew law wrote
+    given person: Int = [1, 2]
+    given some: List<Int> = [[], [1], [2, 1]]
+    given others: List<Int> = [[], [2]]
+    given some2: List<Int> = [[], [1, 1], [1, 2]]
+    given others2: List<Int> = [[], [2, 2]]
+    because sameFreshWrote(person, some, others, some2, others2)
+    using [sameFreshWrote.always]
+    sameNew(Newest.Step.Wrote(person), some, others, some2, others2) holds
+
+verify sameNew law told
+    given from: Int = [1, 2]
+    given to: Int = [1, 2]
+    given some: List<Int> = [[], [1], [2, 1]]
+    given others: List<Int> = [[], [2]]
+    given some2: List<Int> = [[], [1, 1], [1, 2]]
+    given others2: List<Int> = [[], [2, 2]]
+    using []
+    sameNew(Newest.Step.Told(from, to), some, others, some2, others2) holds
+
+verify sameNew law always
+    given step: Newest.Step = [Newest.Step.Wrote(1), Newest.Step.Told(1, 2)]
+    given some: List<Int> = [[], [1], [2, 1]]
+    given others: List<Int> = [[], [2]]
+    given some2: List<Int> = [[], [1, 1], [1, 2]]
+    given others2: List<Int> = [[], [2, 2]]
+    using [sameNew.wrote, sameNew.told]
+    sameNew(step, some, others, some2, others2) holds
+
+fn sameReads(history: List<Day>, some: List<Int>, others: List<Int>, some2: List<Int>, others2: List<Int>) -> Bool
+    ? "The same pair of groups in another spelling reads the same."
+    match samePair(some, others, some2, others2)
+        false -> true
+        true -> reads(history, some, others) == reads(history, some2, others2)
+
+fn sameEnds(history: List<Day>, some: List<Int>, others: List<Int>, some2: List<Int>, others2: List<Int>) -> Bool
+    ? "At every point on the way."
+    match history
+        [] -> sameReads(history, some, others, some2, others2)
+        [first, ..rest] -> Bool.and(sameEnds(rest, Newest.before(first.step, some), Newest.left(first.step, some, others), Newest.before(first.step, some2), Newest.left(first.step, some2, others2)), sameReads(history, some, others, some2, others2))
+
+verify sameEnds law endsHere
+    given history: List<Day> = [[], [Day(step = Newest.Step.Wrote(1), value = 7)], [Day(step = Newest.Step.Told(1, 2), value = 0), Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given some: List<Int> = [[], [1], [2, 1]]
+    given others: List<Int> = [[], [2]]
+    given some2: List<Int> = [[], [1, 1], [1, 2]]
+    given others2: List<Int> = [[], [2, 2]]
+    when sameEnds(history, some, others, some2, others2)
+    using []
+    sameReads(history, some, others, some2, others2) holds
+
+fn sameHere(first: Day, rest: List<Day>, some: List<Int>, others: List<Int>, some2: List<Int>, others2: List<Int>) -> Bool
+    ? "One more event."
+    sameReads(List.prepend(first, rest), some, others, some2, others2)
+
+verify sameHere law asGiven
+    given first: Day = [Day(step = Newest.Step.Wrote(2), value = 8), Day(step = Newest.Step.Told(1, 2), value = 0)]
+    given rest: List<Day> = [[], [Day(step = Newest.Step.Wrote(1), value = 7)], [Day(step = Newest.Step.Told(1, 2), value = 0), Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given some: List<Int> = [[], [1], [2, 1]]
+    given others: List<Int> = [[], [2]]
+    given some2: List<Int> = [[], [1, 1], [1, 2]]
+    given others2: List<Int> = [[], [2, 2]]
+    when sameEnds(rest, Newest.before(first.step, some), Newest.left(first.step, some, others), Newest.before(first.step, some2), Newest.left(first.step, some2, others2))
+    because sameReads(rest, Newest.before(first.step, some), Newest.left(first.step, some, others), Newest.before(first.step, some2), Newest.left(first.step, some2, others2))
+    because sameEarlier(first.step, some, others, some2, others2)
+    because sameNew(first.step, some, others, some2, others2)
+    using [sameEnds.endsHere, sameEarlier.always, sameNew.always]
+    sameReads(List.prepend(first, rest), some, others, some2, others2) => true
+
+verify sameEnds law always
+    given history: List<Day> = [[], [Day(step = Newest.Step.Wrote(1), value = 7)], [Day(step = Newest.Step.Told(1, 2), value = 0), Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given some: List<Int> = [[], [1], [2, 1]]
+    given others: List<Int> = [[], [2]]
+    given some2: List<Int> = [[], [1, 1], [1, 2]]
+    given others2: List<Int> = [[], [2, 2]]
+    induction history
+    using [sameHere.asGiven]
+    sameEnds(history, some, others, some2, others2) holds
+
+verify sameReads law always
+    given history: List<Day> = [[], [Day(step = Newest.Step.Wrote(1), value = 7)], [Day(step = Newest.Step.Told(1, 2), value = 0), Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given some: List<Int> = [[], [1], [2, 1]]
+    given others: List<Int> = [[], [2]]
+    given some2: List<Int> = [[], [1, 1], [1, 2]]
+    given others2: List<Int> = [[], [2, 2]]
+    because sameEnds(history, some, others, some2, others2)
+    using [sameEnds.always, sameEnds.endsHere]
+    sameReads(history, some, others, some2, others2) holds
+
+verify reads law anySpelling
+    given history: List<Day> = [[], [Day(step = Newest.Step.Wrote(1), value = 7)], [Day(step = Newest.Step.Told(1, 2), value = 0), Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given some: List<Int> = [[], [1], [2, 1]]
+    given others: List<Int> = [[], [2]]
+    given some2: List<Int> = [[], [1, 1], [1, 2]]
+    given others2: List<Int> = [[], [2, 2]]
+    when samePair(some, others, some2, others2)
+    because sameReads(history, some, others, some2, others2)
+    using [sameReads.always]
+    reads(history, some, others) == reads(history, some2, others2) holds

@@ -3,13 +3,9 @@ module Groups
         "What a few people know about one thing, without any news: only what future meetings can still bring out."
         "For every two groups with nobody in common: the latest values the first group knows together and the second does not."
         "Every event turns such a table into the next one, so nobody has to remember who said what and when."
-    exposes [Plan, pairs, blank, planFor, passing, writtenIn, known, simple, contested]
-    depends [Apart, Lives, Parts]
+    exposes [pairs, blank, planFor, writtenIn, known, simple, contested]
+    depends [Apart, Lives, Parts, Tables]
     effects []
-
-record Plan
-    own: List<Tuple<Bool, Int>>
-    pass: List<Int>
 
 fn bit(person: Int) -> Int
     ? "Groups are numbers: 1 is the first person, 2 the second, 3 both."
@@ -77,16 +73,16 @@ fn index(all: List<Tuple<Int, Int>>, at: Int, done: Map<Tuple<Int, Int>, Int>) -
 verify index
     index([(1, 0)], 0, {}) => {(1, 0) => 0}
 
-fn planFor(people: Int, who: Lives.Who, to: Int) -> Plan
+fn planFor(people: Int, who: Lives.Who, to: Int) -> Tables.Plan
     ? "What this kind of event does to every pair. To: who hears about it, -1 when nobody does."
     all = pairs(people)
     at = index(all, 0, {})
     match who
-        Lives.Who.Person(person) -> Plan(own = writtenBy(all, person, at, []), pass = heardFrom(all, person, to, at, []))
-        Lives.Who.Together -> Plan(own = writtenByAll(all, []), pass = sharedBy(all, Option.withDefault(Map.get(at, (bit(people) - 1, 0)), -1), []))
+        Lives.Who.Person(person) -> Tables.Plan(own = writtenBy(all, person, at, []), pass = heardFrom(all, person, to, at, []))
+        Lives.Who.Together -> Tables.Plan(own = writtenByAll(all, []), pass = sharedBy(all, Option.withDefault(Map.get(at, (bit(people) - 1, 0)), -1), []))
 
 verify planFor
-    planFor(1, Lives.Who.Person(0), -1) => Plan(own = [(true, -1)], pass = [])
+    planFor(1, Lives.Who.Person(0), -1) => Tables.Plan(own = [(true, -1)], pass = [])
     planFor(2, Lives.Who.Person(0), 1).pass => [0, -1, 4, 3, 4]
     planFor(2, Lives.Who.Together, -1).pass => [4, -1, 4, -1, 4]
 
@@ -162,74 +158,6 @@ fn writtenIn(writes: List<Apart.Write>, place: Int) -> Option<Int>
 
 verify writtenIn
     writtenIn([Apart.Write(place = 0, value = 7)], 0) => Option.Some(7)
-
-fn passing(table: List<List<Int>>, value: Option<Int>, plan: Plan) -> List<List<Int>>
-    ? "One thing after one event."
-    passed(put(table, value, plan.own), plan.pass)
-
-verify passing
-    passing([[], [], [], [], []], Option.Some(7), planFor(2, Lives.Who.Person(0), -1)) => [[7], [7], [], [], [7]]
-    passing([[7], [7], [], [], [7]], Option.None, planFor(2, Lives.Who.Person(0), 1)) => [[7], [], [7], [], [7]]
-    passing([[7], [], [7], [], [7]], Option.Some(8), planFor(2, Lives.Who.Person(1), -1)) => [[7], [], [8], [8], [8]]
-
-fn put(table: List<List<Int>>, value: Option<Int>, own: List<Tuple<Bool, Int>>) -> List<List<Int>>
-    ? "One thing, when the event wrote something about it."
-    match value
-        Option.None -> table
-        Option.Some(new) -> putAll(own, new, Vector.fromList(table), [])
-
-verify put
-    put([[1]], Option.None, []) => [[1]]
-
-fn putAll(own: List<Tuple<Bool, Int>>, new: Int, old: Vector<List<Int>>, done: List<List<Int>>) -> List<List<Int>>
-    ? "Pair by pair."
-    match own
-        [] -> List.reverse(done)
-        [(mine, from), ..rest] -> match mine
-            true -> putAll(rest, new, old, List.prepend(with(new, taken(old, from)), done))
-            false -> putAll(rest, new, old, List.prepend(taken(old, from), done))
-
-verify putAll
-    putAll([(true, 0)], 3, Vector.fromList([[5]]), []) => [[3, 5]]
-
-fn taken(old: Vector<List<Int>>, from: Int) -> List<Int>
-    ? "What stood there, nothing for -1."
-    Option.withDefault(Vector.get(old, from), [])
-
-verify taken
-    taken(Vector.fromList([[5]]), -1) => []
-
-fn with(new: Int, all: List<Int>) -> List<Int>
-    ? "In order, nothing twice."
-    match all
-        [] -> [new]
-        [first, ..rest] -> match first == new
-            true -> all
-            false -> match new < first
-                true -> List.prepend(new, all)
-                false -> List.prepend(first, with(new, rest))
-
-verify with
-    with(2, [1, 3]) => [1, 2, 3]
-    with(1, [1]) => [1]
-
-fn passed(table: List<List<Int>>, pass: List<Int>) -> List<List<Int>>
-    ? "When somebody heard."
-    match pass
-        [] -> table
-        _ -> passedAll(pass, Vector.fromList(table), [])
-
-verify passed
-    passed([[1]], []) => [[1]]
-
-fn passedAll(pass: List<Int>, old: Vector<List<Int>>, done: List<List<Int>>) -> List<List<Int>>
-    ? "Pair by pair."
-    match pass
-        [] -> List.reverse(done)
-        [first, ..rest] -> passedAll(rest, old, List.prepend(taken(old, first), done))
-
-verify passedAll
-    passedAll([-1, 0], Vector.fromList([[4]]), []) => [[], [4]]
 
 fn known(tables: List<List<List<Int>>>, at: Int, disputed: List<Int>, place: Int, done: List<List<Int>>) -> List<List<Int>>
     ? "Everything that may be written, for whoever stands at this pair with nobody. Of what is not in dispute here one value is read."
@@ -394,7 +322,7 @@ fn writersIn(writes: List<Apart.Write>, person: Int, done: Map<Int, List<Int>>) 
     ? "Place by place."
     match writes
         [] -> done
-        [first, ..rest] -> writersIn(rest, person, Map.set(done, first.place, with(person, Option.withDefault(Map.get(done, first.place), []))))
+        [first, ..rest] -> writersIn(rest, person, Map.set(done, first.place, Tables.with(person, Option.withDefault(Map.get(done, first.place), []))))
 
 verify writersIn
     writersIn([Apart.Write(place = 3, value = 1)], 1, {3 => [0]}) => {3 => [0, 1]}

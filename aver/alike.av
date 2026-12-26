@@ -1,0 +1,196 @@
+module Alike
+    intent =
+        "A group written down in another way is still the same group."
+        "What two groups know depends only on who is in them, so the numbers in the engine and the lists in the laws can stand for each other."
+    exposes [within, alike, agreed, sameAsked, grownAlike]
+    depends [Newest]
+    effects []
+
+fn within(one: List<Int>, two: List<Int>) -> Bool
+    ? "Is everybody from the first group in the second?"
+    match one
+        [] -> true
+        [first, ..rest] -> Bool.and(Newest.isIn(two, first), within(rest, two))
+
+verify within
+    within([1], [2, 1]) => true
+    within([3], [2, 1]) => false
+
+fn alike(one: List<Int>, two: List<Int>) -> Bool
+    ? "The same people."
+    Bool.and(within(one, two), within(two, one))
+
+verify alike
+    alike([1, 2], [2, 1, 1]) => true
+
+fn found(one: List<Int>, two: List<Int>, person: Int) -> Bool
+    ? "Whoever is in the smaller group is in the bigger one."
+    match Bool.and(within(one, two), Newest.isIn(one, person))
+        false -> true
+        true -> Newest.isIn(two, person)
+
+verify found law always
+    given one: List<Int> = [[], [1], [2, 1]]
+    given two: List<Int> = [[], [1, 2], [2]]
+    given person: Int = [1, 2, 3]
+    induction one
+    using []
+    found(one, two, person) holds
+
+fn agreed(one: List<Int>, two: List<Int>, person: Int) -> Bool
+    ? "Both groups say the same about everybody."
+    match alike(one, two)
+        false -> true
+        true -> Newest.isIn(one, person) == Newest.isIn(two, person)
+
+verify agreed law always
+    given one: List<Int> = [[], [1], [2, 1]]
+    given two: List<Int> = [[], [1, 2], [2]]
+    given person: Int = [1, 2, 3]
+    because found(one, two, person)
+    because found(two, one, person)
+    using [found.always]
+    agreed(one, two, person) holds
+
+fn wider(one: List<Int>, two: List<Int>, more: Int) -> Bool
+    ? "One more person in the bigger group does no harm."
+    match within(one, two)
+        false -> true
+        true -> within(one, List.prepend(more, two))
+
+verify wider law always
+    given one: List<Int> = [[], [1], [2, 1]]
+    given two: List<Int> = [[], [1, 2], [2]]
+    given more: Int = [1, 5]
+    induction one
+    using []
+    wider(one, two, more) holds
+
+fn askedIn(group: List<Int>, from: Int, to: Int, person: Int) -> Bool
+    ? "Who is there after asking the teller too."
+    Newest.isIn(Newest.asked(group, from, to), person) == Bool.or(Newest.isIn(group, person), Bool.and(from == person, Newest.isIn(group, to)))
+
+verify askedIn law always
+    given group: List<Int> = [[], [1], [2, 1]]
+    given from: Int = [1, 2]
+    given to: Int = [1, 2]
+    given person: Int = [1, 2, 3]
+    induction group
+    using []
+    askedIn(group, from, to, person) holds
+
+verify askedIn law spelledOut
+    given group: List<Int> = [[], [1], [2, 1]]
+    given from: Int = [1, 2]
+    given to: Int = [1, 2]
+    given person: Int = [1, 2, 3]
+    because askedIn(group, from, to, person)
+    using [askedIn.always]
+    Newest.isIn(Newest.asked(group, from, to), person) => Bool.or(Newest.isIn(group, person), Bool.and(from == person, Newest.isIn(group, to)))
+
+fn heardToo(one: List<Int>, two: List<Int>, from: Int, to: Int) -> Bool
+    ? "Asking the teller keeps the smaller group inside."
+    match within(one, two)
+        false -> true
+        true -> within(Newest.asked(one, from, to), Newest.asked(two, from, to))
+
+verify heardToo law always
+    given one: List<Int> = [[], [1], [2, 1]]
+    given two: List<Int> = [[], [1, 2], [2]]
+    given from: Int = [1, 2]
+    given to: Int = [1, 2]
+    induction one
+    using [askedIn.spelledOut]
+    heardToo(one, two, from, to) holds
+
+fn bothMore(one: List<Int>, two: List<Int>, more: Int) -> Bool
+    ? "The same person joins both groups."
+    match alike(one, two)
+        false -> true
+        true -> alike(List.prepend(more, one), List.prepend(more, two))
+
+verify bothMore law always
+    given one: List<Int> = [[], [1], [2, 1]]
+    given two: List<Int> = [[], [1, 2], [2]]
+    given more: Int = [1, 5]
+    because wider(one, two, more)
+    because wider(two, one, more)
+    using [wider.always]
+    bothMore(one, two, more) holds
+
+fn already(one: List<Int>, two: List<Int>, person: Int) -> Bool
+    ? "Somebody who was there anyway joins only one of them."
+    match Bool.and(alike(one, two), Newest.isIn(two, person))
+        false -> true
+        true -> alike(List.prepend(person, one), two)
+
+verify already law always
+    given one: List<Int> = [[], [1], [2, 1]]
+    given two: List<Int> = [[], [1, 2], [2]]
+    given person: Int = [1, 2]
+    because wider(two, one, person)
+    using [wider.always]
+    already(one, two, person) holds
+
+fn sameAsked(one: List<Int>, two: List<Int>, from: Int, to: Int) -> Bool
+    ? "Two spellings of one group stay one group after asking the teller too."
+    match alike(one, two)
+        false -> true
+        true -> alike(Newest.asked(one, from, to), Newest.asked(two, from, to))
+
+verify sameAsked law always
+    given one: List<Int> = [[], [1], [2, 1]]
+    given two: List<Int> = [[], [1, 2], [2]]
+    given from: Int = [1, 2]
+    given to: Int = [1, 2]
+    because heardToo(one, two, from, to)
+    because heardToo(two, one, from, to)
+    using [heardToo.always]
+    sameAsked(one, two, from, to) holds
+
+fn grownAlike(first: Bool, second: Bool, person: Int, one: List<Int>, two: List<Int>) -> Bool
+    ? "One more on each side, or on one side only if the person was there anyway."
+    match Bool.and(alike(one, two), Bool.or(first == second, Bool.and(Newest.isIn(one, person), Newest.isIn(two, person))))
+        false -> true
+        true -> alike(Newest.grown(first, person, one), Newest.grown(second, person, two))
+
+verify grownAlike law both
+    given person: Int = [1, 2]
+    given one: List<Int> = [[], [1], [2, 1]]
+    given two: List<Int> = [[], [1, 2], [2]]
+    because bothMore(one, two, person)
+    using [bothMore.always, already.always]
+    grownAlike(true, true, person, one, two) holds
+
+verify grownAlike law onlyFirst
+    given person: Int = [1, 2]
+    given one: List<Int> = [[], [1], [2, 1]]
+    given two: List<Int> = [[], [1, 2], [2]]
+    because already(one, two, person)
+    using [bothMore.always, already.always]
+    grownAlike(true, false, person, one, two) holds
+
+verify grownAlike law onlySecond
+    given person: Int = [1, 2]
+    given one: List<Int> = [[], [1], [2, 1]]
+    given two: List<Int> = [[], [1, 2], [2]]
+    because already(two, one, person)
+    using [bothMore.always, already.always]
+    grownAlike(false, true, person, one, two) holds
+
+verify grownAlike law neither
+    given person: Int = [1, 2]
+    given one: List<Int> = [[], [1], [2, 1]]
+    given two: List<Int> = [[], [1, 2], [2]]
+    because alike(one, two) == alike(one, two)
+    using [bothMore.always, already.always]
+    grownAlike(false, false, person, one, two) holds
+
+verify grownAlike law always
+    given first: Bool = [true, false]
+    given second: Bool = [true, false]
+    given person: Int = [1, 2]
+    given one: List<Int> = [[], [1], [2, 1]]
+    given two: List<Int> = [[], [1, 2], [2]]
+    using [grownAlike.both, grownAlike.onlyFirst, grownAlike.onlySecond, grownAlike.neither]
+    grownAlike(first, second, person, one, two) holds

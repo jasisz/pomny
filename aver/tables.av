@@ -1,0 +1,78 @@
+module Tables
+    intent =
+        "One table for one thing: a line for every two groups, with what the first knows and the second does not."
+        "An event turns the whole table into the next one. Which line comes from which is said once, in a plan."
+    exposes [Plan, passing, with]
+    effects []
+
+record Plan
+    own: List<Tuple<Bool, Int>>
+    pass: List<Int>
+
+fn passing(table: List<List<Int>>, value: Option<Int>, plan: Plan) -> List<List<Int>>
+    ? "One thing after one event."
+    passed(put(table, value, plan.own), plan.pass)
+
+verify passing
+    passing([[], [], [], [], []], Option.Some(7), Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [])) => [[7], [7], [], [], [7]]
+    passing([[7], [7], [], [], [7]], Option.None, Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [0, -1, 4, 3, 4])) => [[7], [], [7], [], [7]]
+    passing([[7], [], [7], [], [7]], Option.Some(8), Plan(own = [(false, 0), (false, 1), (true, -1), (true, -1), (true, 1)], pass = [])) => [[7], [], [8], [8], [8]]
+
+fn put(table: List<List<Int>>, value: Option<Int>, own: List<Tuple<Bool, Int>>) -> List<List<Int>>
+    ? "One thing, when the event wrote something about it."
+    match value
+        Option.None -> table
+        Option.Some(new) -> putAll(own, new, Vector.fromList(table), [])
+
+verify put
+    put([[1]], Option.None, []) => [[1]]
+
+fn putAll(own: List<Tuple<Bool, Int>>, new: Int, old: Vector<List<Int>>, done: List<List<Int>>) -> List<List<Int>>
+    ? "Pair by pair."
+    match own
+        [] -> List.reverse(done)
+        [(mine, from), ..rest] -> match mine
+            true -> putAll(rest, new, old, List.prepend(with(new, taken(old, from)), done))
+            false -> putAll(rest, new, old, List.prepend(taken(old, from), done))
+
+verify putAll
+    putAll([(true, 0)], 3, Vector.fromList([[5]]), []) => [[3, 5]]
+
+fn taken(old: Vector<List<Int>>, from: Int) -> List<Int>
+    ? "What stood there, nothing for -1."
+    Option.withDefault(Vector.get(old, from), [])
+
+verify taken
+    taken(Vector.fromList([[5]]), -1) => []
+
+fn with(new: Int, all: List<Int>) -> List<Int>
+    ? "In order, nothing twice."
+    match all
+        [] -> [new]
+        [first, ..rest] -> match first == new
+            true -> all
+            false -> match new < first
+                true -> List.prepend(new, all)
+                false -> List.prepend(first, with(new, rest))
+
+verify with
+    with(2, [1, 3]) => [1, 2, 3]
+    with(1, [1]) => [1]
+
+fn passed(table: List<List<Int>>, pass: List<Int>) -> List<List<Int>>
+    ? "When somebody heard."
+    match pass
+        [] -> table
+        _ -> passedAll(pass, Vector.fromList(table), [])
+
+verify passed
+    passed([[1]], []) => [[1]]
+
+fn passedAll(pass: List<Int>, old: Vector<List<Int>>, done: List<List<Int>>) -> List<List<Int>>
+    ? "Pair by pair."
+    match pass
+        [] -> List.reverse(done)
+        [first, ..rest] -> passedAll(rest, old, List.prepend(taken(old, first), done))
+
+verify passedAll
+    passedAll([-1, 0], Vector.fromList([[4]]), []) => [[], [4]]
