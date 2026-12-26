@@ -1,0 +1,337 @@
+module Deeds
+    intent =
+        "What a program's events do to one thing."
+        "When only one person writes it, apart from meetings, everybody who writes it knows all that was written before."
+    exposes [Deed, eventsOf, historyOf]
+    depends [Apart, Chain, Endings, Gathering, Hearing, Lines, Meeting, Newest, Orders, Reading, Values]
+    effects []
+
+record Deed
+    who: Int
+    to: Int
+    writes: List<Apart.Write>
+
+fn tellsOf(tells: List<Meeting.Tell>, older: List<Orders.Event>) -> List<Orders.Event>
+    ? "Telling writes nothing."
+    match tells
+        [] -> older
+        [first, ..rest] -> List.prepend(Orders.Event(step = Newest.Step.Told(first.from, first.to), writes = []), tellsOf(rest, older))
+
+verify tellsOf
+    List.len(tellsOf(Meeting.meeting(2), [])) => 2
+
+fn heardBy(who: Int, to: Int) -> List<Meeting.Tell>
+    ? "Whoever hears about it, if anybody."
+    match to < 0
+        true -> []
+        false -> [Meeting.Tell(from = who, to = to)]
+
+verify heardBy
+    heardBy(0, 1) => [Meeting.Tell(from = 0, to = 1)]
+    heardBy(0, -1) => []
+
+fn eventsOf(people: Int, deed: Deed, older: List<Orders.Event>) -> List<Orders.Event>
+    ? "One event of a program. -1 stands for everybody: they meet, it is written, and they meet again."
+    match deed.who < 0
+        true -> tellsOf(Meeting.meeting(people), List.prepend(Orders.Event(step = Newest.Step.Wrote(0), writes = deed.writes), tellsOf(Meeting.meeting(people), older)))
+        false -> tellsOf(heardBy(deed.who, deed.to), List.prepend(Orders.Event(step = Newest.Step.Wrote(deed.who), writes = deed.writes), older))
+
+verify eventsOf
+    List.len(eventsOf(2, Deed(who = 0, to = 1, writes = []), [])) => 2
+
+fn historyOf(people: Int, deeds: List<Deed>) -> List<Orders.Event>
+    ? "All of them, the newest first."
+    match deeds
+        [] -> []
+        [first, ..rest] -> eventsOf(people, first, historyOf(people, rest))
+
+verify historyOf
+    historyOf(2, []) => []
+
+fn tellsHere(tells: List<Meeting.Tell>, older: List<Orders.Event>, place: Int) -> Bool
+    ? "Seen from one thing they are only tells."
+    Endings.daysOf(tellsOf(tells, older), place) == Meeting.days(tells, Endings.daysOf(older, place))
+
+verify tellsHere law always
+    given tells: List<Meeting.Tell> = [[], [Meeting.Tell(from = 1, to = 2)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given older: List<Orders.Event> = [[]]
+    given place: Int = [0, 1]
+    induction tells
+    using []
+    tellsHere(tells, older, place) holds
+
+fn written(writes: List<Apart.Write>, place: Int) -> Bool
+    ? "Does it write here?"
+    Apart.some(Apart.find(writes, place))
+
+verify written
+    written([Apart.Write(place = 0, value = 7)], 0) => true
+
+fn knowing(days: List<Reading.Day>, writer: Int) -> Bool
+    ? "The writer knows it all, and the chain holds."
+    Bool.and(Chain.informed(days, [writer]), Chain.chained(days))
+
+fn oneWrites(who: Int, place: Int, writes: List<Apart.Write>, older: List<Orders.Event>, writer: Int) -> Bool
+    ? "Somebody does something."
+    match Bool.and(knowing(Endings.daysOf(older, place), writer), Bool.or(who == writer, Bool.not(written(writes, place))))
+        false -> true
+        true -> knowing(Endings.daysOf(List.prepend(Orders.Event(step = Newest.Step.Wrote(who), writes = writes), older), place), writer)
+
+verify oneWrites law here
+    given place: Int = [0, 1]
+    given writes: List<Apart.Write> = [[], [Apart.Write(place = 0, value = 7)]]
+    given older: List<Orders.Event> = [[]]
+    given writer: Int = [0, 1]
+    when written(writes, place)
+    because Hearing.afterWriting(Endings.daysOf(older, place), writer, Endings.valueIn(writes, place))
+    because Endings.daysOf(List.prepend(Orders.Event(step = Newest.Step.Wrote(writer), writes = writes), older), place) == List.prepend(Lines.wrote(writer, Endings.valueIn(writes, place)), Endings.daysOf(older, place))
+    using [Hearing.afterWriting.always]
+    oneWrites(writer, place, writes, older, writer) holds
+
+verify oneWrites law elsewhere
+    given who: Int = [0, 1]
+    given place: Int = [0, 1]
+    given writes: List<Apart.Write> = [[], [Apart.Write(place = 0, value = 7)]]
+    given older: List<Orders.Event> = [[]]
+    given writer: Int = [0, 1]
+    when Bool.not(written(writes, place))
+    because Hearing.afterNothing(Endings.daysOf(older, place), writer, Endings.valueIn(writes, place))
+    because Endings.daysOf(List.prepend(Orders.Event(step = Newest.Step.Wrote(who), writes = writes), older), place) == List.prepend(Reading.Day(step = Newest.Step.Idle, value = Endings.valueIn(writes, place)), Endings.daysOf(older, place))
+    using [Hearing.afterNothing.always]
+    oneWrites(who, place, writes, older, writer) holds
+
+fn throughTells(tells: List<Meeting.Tell>, older: List<Orders.Event>, place: Int, person: Int, asker: Int) -> Bool
+    ? "Then somebody who can ask knows it all as well."
+    match Bool.and(knowing(Endings.daysOf(older, place), person), Newest.isIn(Meeting.askedAll(tells, [asker]), person))
+        false -> true
+        true -> knowing(Endings.daysOf(tellsOf(tells, older), place), asker)
+
+verify throughTells law always
+    given tells: List<Meeting.Tell> = [[], [Meeting.Tell(from = 1, to = 2)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given older: List<Orders.Event> = [[]]
+    given place: Int = [0, 1]
+    given person: Int = [1, 2]
+    given asker: Int = [0, 1]
+    because tellsHere(tells, older, place)
+    because Hearing.afterTells(tells, Endings.daysOf(older, place), person, asker)
+    using [tellsHere.always, Hearing.afterTells.always]
+    throughTells(tells, older, place, person, asker) holds
+
+fn askedInTwo(one: List<Meeting.Tell>, two: List<Meeting.Tell>, group: List<Int>) -> Bool
+    ? "First through the newer tells, then through the older ones."
+    Meeting.askedAll(List.concat(one, two), group) == Meeting.askedAll(two, Meeting.askedAll(one, group))
+
+fn askedInTwoEnds(one: List<Meeting.Tell>, two: List<Meeting.Tell>, group: List<Int>) -> Bool
+    ? "One tell after another."
+    match one
+        [] -> askedInTwo(one, two, group)
+        [first, ..more] -> Bool.and(askedInTwoEnds(more, two, Newest.asked(group, first.from, first.to)), askedInTwo(one, two, group))
+
+verify askedInTwoEnds law endsHere
+    given one: List<Meeting.Tell> = [[], [Meeting.Tell(from = 1, to = 2)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given two: List<Meeting.Tell> = [[], [Meeting.Tell(from = 1, to = 2)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given group: List<Int> = [[1], [2, 1]]
+    when askedInTwoEnds(one, two, group)
+    using []
+    askedInTwo(one, two, group) holds
+
+verify askedInTwo law oneMore
+    given tell: Meeting.Tell = [Meeting.Tell(from = 1, to = 2)]
+    given more: List<Meeting.Tell> = [[], [Meeting.Tell(from = 1, to = 2)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given two: List<Meeting.Tell> = [[], [Meeting.Tell(from = 1, to = 2)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given group: List<Int> = [[1], [2, 1]]
+    when askedInTwoEnds(more, two, Newest.asked(group, tell.from, tell.to))
+    because askedInTwo(more, two, Newest.asked(group, tell.from, tell.to))
+    using [askedInTwoEnds.endsHere]
+    askedInTwo(List.prepend(tell, more), two, group) => true
+
+verify askedInTwoEnds law always
+    given one: List<Meeting.Tell> = [[], [Meeting.Tell(from = 1, to = 2)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given two: List<Meeting.Tell> = [[], [Meeting.Tell(from = 1, to = 2)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given group: List<Int> = [[1], [2, 1]]
+    induction one
+    using [askedInTwo.oneMore]
+    askedInTwoEnds(one, two, group) holds
+
+verify askedInTwo law always
+    given one: List<Meeting.Tell> = [[], [Meeting.Tell(from = 1, to = 2)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given two: List<Meeting.Tell> = [[], [Meeting.Tell(from = 1, to = 2)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given group: List<Int> = [[1], [2, 1]]
+    because askedInTwoEnds(one, two, group)
+    using [askedInTwoEnds.always, askedInTwoEnds.endsHere]
+    askedInTwo(one, two, group) holds
+
+verify askedInTwo law spelledOut
+    given one: List<Meeting.Tell> = [[], [Meeting.Tell(from = 1, to = 2)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given two: List<Meeting.Tell> = [[], [Meeting.Tell(from = 1, to = 2)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given group: List<Int> = [[1], [2, 1]]
+    because askedInTwo(one, two, group)
+    using [askedInTwo.always]
+    Meeting.askedAll(List.concat(one, two), group) => Meeting.askedAll(two, Meeting.askedAll(one, group))
+
+fn zeroAsks(people: Int, person: Int) -> Bool
+    ? "At a meeting person 0 can ask everybody."
+    match Bool.and(0 <= person, person < people)
+        false -> true
+        true -> Newest.isIn(Meeting.askedAll(Meeting.meeting(people), [0]), person)
+
+verify zeroAsks law itself
+    given people: Int = [0, 1, 2, 3]
+    because Gathering.stay(Meeting.fromZero(people - 1), [0], 0)
+    because Newest.isIn(Meeting.askedAll(Meeting.fromZero(people - 1), [0]), 0)
+    because Gathering.stay(Meeting.toZero(people - 1), Meeting.askedAll(Meeting.fromZero(people - 1), [0]), 0)
+    because Newest.isIn(Meeting.askedAll(Meeting.toZero(people - 1), Meeting.askedAll(Meeting.fromZero(people - 1), [0])), 0)
+    using [askedInTwo.spelledOut, Gathering.stay.always]
+    Newest.isIn(Meeting.askedAll(Meeting.meeting(people), [0]), 0) => true
+
+verify zeroAsks law another
+    given people: Int = [0, 1, 2, 3]
+    given person: Int = [0, 1, 2]
+    when 0 < person
+    when person < people
+    because Gathering.stay(Meeting.fromZero(people - 1), [0], 0)
+    because Newest.isIn(Meeting.askedAll(Meeting.fromZero(people - 1), [0]), 0)
+    because Gathering.gathered(people - 1, Meeting.askedAll(Meeting.fromZero(people - 1), [0]), person)
+    because Newest.isIn(Meeting.askedAll(Meeting.toZero(people - 1), Meeting.askedAll(Meeting.fromZero(people - 1), [0])), person)
+    using [askedInTwo.spelledOut, Gathering.stay.always, Gathering.gathered.always]
+    Newest.isIn(Meeting.askedAll(Meeting.meeting(people), [0]), person) => true
+
+fn eachAsks(people: Int, person: Int) -> Bool
+    ? "And everybody can ask person 0."
+    match Bool.and(0 <= person, person < people)
+        false -> true
+        true -> Newest.isIn(Meeting.askedAll(Meeting.meeting(people), [person]), 0)
+
+verify eachAsks law another
+    given people: Int = [0, 1, 2, 3]
+    given person: Int = [0, 1, 2]
+    when 0 < person
+    when person < people
+    because Gathering.scattered(people - 1, [person], person)
+    because Newest.isIn(Meeting.askedAll(Meeting.fromZero(people - 1), [person]), 0)
+    because Gathering.stay(Meeting.toZero(people - 1), Meeting.askedAll(Meeting.fromZero(people - 1), [person]), 0)
+    because Newest.isIn(Meeting.askedAll(Meeting.toZero(people - 1), Meeting.askedAll(Meeting.fromZero(people - 1), [person])), 0)
+    using [askedInTwo.spelledOut, Gathering.stay.always, Gathering.scattered.always]
+    Newest.isIn(Meeting.askedAll(Meeting.meeting(people), [person]), 0) => true
+
+fn fits(people: Int, deed: Deed, place: Int, writer: Int) -> Bool
+    ? "A meeting, or somebody who leaves this thing alone, or the writer."
+    Bool.and(Bool.and(0 <= writer, writer < people), Bool.or(deed.who < 0, Bool.or(Bool.not(written(deed.writes, place)), deed.who == writer)))
+
+verify fits
+    fits(2, Deed(who = 0, to = -1, writes = [Apart.Write(place = 0, value = 7)]), 0, 1) => false
+
+fn told(who: Int, to: Int, older: List<Orders.Event>, place: Int, writer: Int) -> Bool
+    ? "Telling somebody about it takes nothing away."
+    match knowing(Endings.daysOf(older, place), writer)
+        false -> true
+        true -> knowing(Endings.daysOf(tellsOf(heardBy(who, to), older), place), writer)
+
+verify told law always
+    given who: Int = [0, 1]
+    given to: Int = [-1, 0, 1]
+    given older: List<Orders.Event> = [[]]
+    given place: Int = [0, 1]
+    given writer: Int = [0, 1]
+    because Gathering.stay(heardBy(who, to), [writer], writer)
+    because throughTells(heardBy(who, to), older, place, writer, writer)
+    using [Gathering.stay.always, throughTells.always]
+    told(who, to, older, place, writer) holds
+
+fn someoneDid(who: Int, to: Int, writes: List<Apart.Write>, older: List<Orders.Event>, place: Int, writer: Int) -> Bool
+    ? "Somebody did something and maybe told somebody."
+    match Bool.and(knowing(Endings.daysOf(older, place), writer), Bool.or(Bool.not(written(writes, place)), who == writer))
+        false -> true
+        true -> knowing(Endings.daysOf(tellsOf(heardBy(who, to), List.prepend(Orders.Event(step = Newest.Step.Wrote(who), writes = writes), older)), place), writer)
+
+verify someoneDid law here
+    given to: Int = [-1, 0, 1]
+    given writes: List<Apart.Write> = [[], [Apart.Write(place = 0, value = 7)]]
+    given older: List<Orders.Event> = [[]]
+    given place: Int = [0, 1]
+    given writer: Int = [0, 1]
+    when written(writes, place)
+    because oneWrites(writer, place, writes, older, writer)
+    because told(writer, to, List.prepend(Orders.Event(step = Newest.Step.Wrote(writer), writes = writes), older), place, writer)
+    using [oneWrites.here, told.always]
+    someoneDid(writer, to, writes, older, place, writer) holds
+
+verify someoneDid law elsewhere
+    given who: Int = [0, 1]
+    given to: Int = [-1, 0, 1]
+    given writes: List<Apart.Write> = [[], [Apart.Write(place = 0, value = 7)]]
+    given older: List<Orders.Event> = [[]]
+    given place: Int = [0, 1]
+    given writer: Int = [0, 1]
+    when Bool.not(written(writes, place))
+    because oneWrites(who, place, writes, older, writer)
+    because told(who, to, List.prepend(Orders.Event(step = Newest.Step.Wrote(who), writes = writes), older), place, writer)
+    using [oneWrites.elsewhere, told.always]
+    someoneDid(who, to, writes, older, place, writer) holds
+
+fn everybody(people: Int, writes: List<Apart.Write>, older: List<Orders.Event>, place: Int, writer: Int) -> Bool
+    ? "They meet, it is written, they meet again."
+    match Bool.and(knowing(Endings.daysOf(older, place), writer), Bool.and(0 <= writer, writer < people))
+        false -> true
+        true -> knowing(Endings.daysOf(tellsOf(Meeting.meeting(people), List.prepend(Orders.Event(step = Newest.Step.Wrote(0), writes = writes), tellsOf(Meeting.meeting(people), older))), place), writer)
+
+verify oneWrites law byTheWriter
+    given place: Int = [0, 1]
+    given writes: List<Apart.Write> = [[], [Apart.Write(place = 0, value = 7)]]
+    given older: List<Orders.Event> = [[]]
+    given writer: Int = [0, 1]
+    because Hearing.stillAll(Newest.Step.Wrote(writer), Values.stepsOf(Endings.daysOf(older, place)), writer, Chain.writeDays(Endings.daysOf(older, place)))
+    because Hearing.stillAll(Newest.Step.Idle, Values.stepsOf(Endings.daysOf(older, place)), writer, Chain.writeDays(Endings.daysOf(older, place)))
+    because List.len(Values.stepsOf(Endings.daysOf(older, place))) == List.len(Endings.daysOf(older, place))
+    using [Hearing.stillAll.always, Values.stepsOf.asLong]
+    oneWrites(writer, place, writes, older, writer) holds
+
+fn zeroCan(people: Int, writer: Int) -> Bool
+    ? "Person 0 can ask the writer, and the writer can ask person 0."
+    match Bool.and(0 <= writer, writer < people)
+        false -> true
+        true -> Bool.and(Newest.isIn(Meeting.askedAll(Meeting.meeting(people), [0]), writer), Newest.isIn(Meeting.askedAll(Meeting.meeting(people), [writer]), 0))
+
+verify zeroCan law theFirst
+    given people: Int = [0, 1, 2]
+    using [zeroAsks.itself]
+    zeroCan(people, 0) holds
+
+verify zeroCan law another
+    given people: Int = [0, 1, 2]
+    given writer: Int = [0, 1]
+    when 0 < writer
+    using [zeroAsks.another, eachAsks.another]
+    zeroCan(people, writer) holds
+
+fn zeroCases(people: Int, writer: Int) -> Bool
+    ? "Person 0 or another."
+    match writer == 0
+        true -> zeroCan(people, 0)
+        false -> zeroCan(people, writer)
+
+verify zeroCases law another
+    given people: Int = [0, 1, 2]
+    given writer: Int = [0, 1]
+    using [zeroCan.theFirst, zeroCan.another]
+    zeroCases(people, writer) holds
+
+verify zeroCan law always
+    given people: Int = [0, 1, 2]
+    given writer: Int = [0, 1]
+    because zeroCases(people, writer)
+    using [zeroCases.another]
+    zeroCan(people, writer) holds
+
+verify everybody law always
+    given people: Int = [2]
+    given writes: List<Apart.Write> = [[], [Apart.Write(place = 0, value = 7)]]
+    given older: List<Orders.Event> = [[]]
+    given place: Int = [0, 1]
+    given writer: Int = [0, 1]
+    because zeroCan(people, writer)
+    because throughTells(Meeting.meeting(people), older, place, writer, 0)
+    because oneWrites(0, place, writes, tellsOf(Meeting.meeting(people), older), 0)
+    because throughTells(Meeting.meeting(people), List.prepend(Orders.Event(step = Newest.Step.Wrote(0), writes = writes), tellsOf(Meeting.meeting(people), older)), place, 0, writer)
+    using [zeroCan.always, throughTells.always, oneWrites.byTheWriter]
+    everybody(people, writes, older, place, writer) holds
