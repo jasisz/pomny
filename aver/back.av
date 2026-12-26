@@ -1,0 +1,313 @@
+module Back
+    intent =
+        "Every line of the engine is how things really can have ended, as far as a question with one open thing can see."
+    exposes [inside, realLine, orderBehind]
+    depends [Apart, Closing, Endings, Newest, Orders, Product, Reading, Single, Together]
+    effects []
+
+fn inside(places: List<Int>, spot: Int) -> Bool
+    ? "Is there a thing at this position?"
+    match places
+        [] -> false
+        [_, ..rest] -> Bool.or(spot == 0, inside(rest, spot - 1))
+
+verify inside
+    inside([5, 6], 1) => true
+    inside([5, 6], 2) => false
+
+verify inside law notBelow
+    given places: List<Int> = [[], [0, 1]]
+    given spot: Int = [-1, 0, 1, 2]
+    when spot < 0
+    using []
+    induction places
+    inside(places, spot) => false
+
+fn worthAt(history: List<Orders.Event>, order: List<Int>, places: List<Int>, spot: Int) -> Bool
+    ? "The store has at each position what that thing is worth."
+    match inside(places, spot)
+        false -> Closing.at(Closing.storeOn(history, order, places), spot) == 0
+        true -> Closing.at(Closing.storeOn(history, order, places), spot) == Endings.worth(history, order, Closing.at(places, spot))
+
+verify worthAt law oneMore
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Told(1, 2), writes = []), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given order: List<Int> = [[], [2, 0], [1, 0], [0, 2], [0, 1], [0]]
+    given place: Int = [0, 1]
+    given rest: List<Int> = [[], [1]]
+    given spot: Int = [-1, 0, 1, 2]
+    when worthAtEnds(history, order, rest, spot - 1)
+    because worthAt(history, order, rest, spot - 1)
+    because inside(rest, -1) == false
+    using [worthAtEnds.endsHere, inside.notBelow]
+    worthAt(history, order, List.prepend(place, rest), spot) => true
+
+verify worthAt law always
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Told(1, 2), writes = []), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given order: List<Int> = [[], [2, 0], [1, 0], [0, 2], [0, 1], [0]]
+    given places: List<Int> = [[], [0, 1]]
+    given spot: Int = [-1, 0, 1, 2]
+    because worthAtEnds(history, order, places, spot)
+    using [worthAtEnds.always, worthAtEnds.endsHere]
+    worthAt(history, order, places, spot) holds
+
+fn worthAtEnds(history: List<Orders.Event>, order: List<Int>, places: List<Int>, spot: Int) -> Bool
+    ? "At every point on the way."
+    match places
+        [] -> worthAt(history, order, places, spot)
+        [_, ..rest] -> Bool.and(worthAtEnds(history, order, rest, spot - 1), worthAt(history, order, places, spot))
+
+verify worthAtEnds law endsHere
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Told(1, 2), writes = []), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given order: List<Int> = [[], [2, 0], [1, 0], [0, 2], [0, 1], [0]]
+    given places: List<Int> = [[], [0, 1]]
+    given spot: Int = [-1, 0, 1, 2]
+    when worthAtEnds(history, order, places, spot)
+    using []
+    worthAt(history, order, places, spot) holds
+
+verify worthAtEnds law always
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Told(1, 2), writes = []), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given order: List<Int> = [[], [2, 0], [1, 0], [0, 2], [0, 1], [0]]
+    given places: List<Int> = [[], [0, 1]]
+    given spot: Int = [-1, 0, 1, 2]
+    using [worthAt.oneMore]
+    induction places
+    worthAtEnds(history, order, places, spot) holds
+
+fn mayTake(history: List<Orders.Event>, group: List<Int>, disputed: List<Int>, place: Int, value: Int) -> Bool
+    ? "May the engine take this value for this thing?"
+    Product.holds(Product.choice(Reading.reads(Endings.daysOf(history, place), group, []), Newest.isIn(disputed, place)), value)
+
+verify mayTake
+    mayTake([], [1], [], 0, 0) => true
+
+fn tookAt(history: List<Orders.Event>, group: List<Int>, disputed: List<Int>, places: List<Int>, line: List<Int>, spot: Int) -> Bool
+    ? "The line has an allowed value at each position, and nothing beyond."
+    match Product.allowed(Closing.choicesOn(history, group, disputed, places), line)
+        false -> true
+        true -> match inside(places, spot)
+            false -> Closing.at(line, spot) == 0
+            true -> mayTake(history, group, disputed, Closing.at(places, spot), Closing.at(line, spot))
+
+verify tookAt law fromNothing
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Told(1, 2), writes = []), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given group: List<Int> = [[1], [2, 1]]
+    given disputed: List<Int> = [[], [0], [1, 0]]
+    given line: List<Int> = [[], [7, 0], [8, 3], [7, 3]]
+    given spot: Int = [-1, 0, 1, 2]
+    using []
+    induction line
+    tookAt(history, group, disputed, [], line, spot) => true
+
+verify tookAt law oneMore
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Told(1, 2), writes = []), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given group: List<Int> = [[1], [2, 1]]
+    given disputed: List<Int> = [[], [0], [1, 0]]
+    given place: Int = [0, 1]
+    given rest: List<Int> = [[], [1]]
+    given line: List<Int> = [[], [7, 0], [8, 3], [7, 3]]
+    given spot: Int = [-1, 0, 1, 2]
+    when tookAtEnds(history, group, disputed, rest, Product.after(line), spot - 1)
+    because tookAt(history, group, disputed, rest, Product.after(line), spot - 1)
+    because tookFirst(history, group, disputed, place, rest, line, spot)
+    using [tookAtEnds.endsHere, tookFirst.always]
+    tookAt(history, group, disputed, List.prepend(place, rest), line, spot) => true
+
+verify tookAt law always
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Told(1, 2), writes = []), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given group: List<Int> = [[1], [2, 1]]
+    given disputed: List<Int> = [[], [0], [1, 0]]
+    given places: List<Int> = [[], [0, 1]]
+    given line: List<Int> = [[], [7, 0], [8, 3], [7, 3]]
+    given spot: Int = [-1, 0, 1, 2]
+    because tookAtEnds(history, group, disputed, places, line, spot)
+    using [tookAtEnds.always, tookAtEnds.endsHere]
+    tookAt(history, group, disputed, places, line, spot) holds
+
+fn tookFirst(history: List<Orders.Event>, group: List<Int>, disputed: List<Int>, place: Int, rest: List<Int>, line: List<Int>, spot: Int) -> Bool
+    ? "One more thing."
+    match tookAt(history, group, disputed, rest, Product.after(line), spot - 1)
+        false -> true
+        true -> tookAt(history, group, disputed, List.prepend(place, rest), line, spot)
+
+verify tookFirst law here
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Told(1, 2), writes = []), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given group: List<Int> = [[1], [2, 1]]
+    given disputed: List<Int> = [[], [0], [1, 0]]
+    given place: Int = [0, 1]
+    given rest: List<Int> = [[], [1]]
+    given value: Int = [0, 7]
+    given others: List<Int> = [[], [3]]
+    using []
+    tookFirst(history, group, disputed, place, rest, List.prepend(value, others), 0) holds
+
+verify tookFirst law longer
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Told(1, 2), writes = []), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given group: List<Int> = [[1], [2, 1]]
+    given disputed: List<Int> = [[], [0], [1, 0]]
+    given place: Int = [0, 1]
+    given rest: List<Int> = [[], [1]]
+    given value: Int = [0, 7]
+    given others: List<Int> = [[], [3]]
+    given spot: Int = [-1, 0, 1, 2]
+    because tookCases(history, group, disputed, place, rest, value, others, spot)
+    using [tookCases.always]
+    tookFirst(history, group, disputed, place, rest, List.prepend(value, others), spot) holds
+
+verify tookFirst law always
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Told(1, 2), writes = []), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given group: List<Int> = [[1], [2, 1]]
+    given disputed: List<Int> = [[], [0], [1, 0]]
+    given place: Int = [0, 1]
+    given rest: List<Int> = [[], [1]]
+    given line: List<Int> = [[], [7, 0], [8, 3], [7, 3]]
+    given spot: Int = [-1, 0, 1, 2]
+    using [tookFirst.longer]
+    induction line
+    tookFirst(history, group, disputed, place, rest, line, spot) holds
+
+fn tookCases(history: List<Orders.Event>, group: List<Int>, disputed: List<Int>, place: Int, rest: List<Int>, value: Int, others: List<Int>, spot: Int) -> Bool
+    ? "Here or further on."
+    match spot == 0
+        true -> tookFirst(history, group, disputed, place, rest, List.prepend(value, others), spot)
+        false -> tookFirst(history, group, disputed, place, rest, List.prepend(value, others), spot)
+
+verify tookCases law always
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Told(1, 2), writes = []), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given group: List<Int> = [[1], [2, 1]]
+    given disputed: List<Int> = [[], [0], [1, 0]]
+    given place: Int = [0, 1]
+    given rest: List<Int> = [[], [1]]
+    given value: Int = [0, 7]
+    given others: List<Int> = [[], [3]]
+    given spot: Int = [-1, 0, 1, 2]
+    using [tookFirst.here]
+    tookCases(history, group, disputed, place, rest, value, others, spot) holds
+
+fn tookAtEnds(history: List<Orders.Event>, group: List<Int>, disputed: List<Int>, places: List<Int>, line: List<Int>, spot: Int) -> Bool
+    ? "At every point on the way."
+    match places
+        [] -> tookAt(history, group, disputed, places, line, spot)
+        [_, ..rest] -> Bool.and(tookAtEnds(history, group, disputed, rest, Product.after(line), spot - 1), tookAt(history, group, disputed, places, line, spot))
+
+verify tookAtEnds law endsHere
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Told(1, 2), writes = []), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given group: List<Int> = [[1], [2, 1]]
+    given disputed: List<Int> = [[], [0], [1, 0]]
+    given places: List<Int> = [[], [0, 1]]
+    given line: List<Int> = [[], [7, 0], [8, 3], [7, 3]]
+    given spot: Int = [-1, 0, 1, 2]
+    when tookAtEnds(history, group, disputed, places, line, spot)
+    using []
+    tookAt(history, group, disputed, places, line, spot) holds
+
+verify tookAtEnds law always
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Told(1, 2), writes = []), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given group: List<Int> = [[1], [2, 1]]
+    given disputed: List<Int> = [[], [0], [1, 0]]
+    given places: List<Int> = [[], [0, 1]]
+    given line: List<Int> = [[], [7, 0], [8, 3], [7, 3]]
+    given spot: Int = [-1, 0, 1, 2]
+    using [tookAt.oneMore, tookAt.fromNothing]
+    induction places
+    tookAtEnds(history, group, disputed, places, line, spot) holds
+
+fn inChoice(values: List<Int>, all: Bool, value: Int) -> Bool
+    ? "What may be taken is in the table, when the table has anything."
+    match Bool.and(Product.holds(Product.choice(values, all), value), Bool.not(Single.empty(values)))
+        false -> true
+        true -> Newest.isIn(values, value)
+
+verify inChoice law always
+    given values: List<Int> = [[], [1], [1, 2]]
+    given all: Bool = [true, false]
+    given value: Int = [0, 1, 2, 3]
+    because Closing.sameHolds(values, value)
+    using [Closing.sameHolds.always]
+    inChoice(values, all, value) holds
+
+fn notEmpty(all: List<Int>, value: Int) -> Bool
+    ? "A list with something in it is not empty."
+    Bool.not(Bool.and(Single.empty(all), Newest.isIn(all, value)))
+
+verify notEmpty law always
+    given all: List<Int> = [[], [1]]
+    given value: Int = [1]
+    using []
+    induction all
+    notEmpty(all, value) holds
+
+fn neverEmpty(history: List<Orders.Event>, group: List<Int>, place: Int) -> Bool
+    ? "A table always has something."
+    Bool.not(Single.empty(Reading.reads(Endings.daysOf(history, place), group, [])))
+
+verify neverEmpty law always
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Told(1, 2), writes = []), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given group: List<Int> = [[1], [2, 1]]
+    given place: Int = [0, 1]
+    because Endings.alwaysPossible(history, group, place, 0)
+    because Endings.endsInTable(history, group, Endings.orderFor(history, group, place, 0), place)
+    because notEmpty(Reading.reads(Endings.daysOf(history, place), group, []), Endings.worth(history, Endings.orderFor(history, group, place, 0), place))
+    using [Endings.alwaysPossible.always, Endings.endsInTable.always, notEmpty.always]
+    neverEmpty(history, group, place) holds
+
+fn fromLine(history: List<Orders.Event>, group: List<Int>, disputed: List<Int>, places: List<Int>, line: List<Int>, spot: Int) -> Bool
+    ? "So every value in the line stands in its table."
+    match Bool.and(Product.allowed(Closing.choicesOn(history, group, disputed, places), line), inside(places, spot))
+        false -> true
+        true -> Newest.isIn(Reading.reads(Endings.daysOf(history, Closing.at(places, spot)), group, []), Closing.at(line, spot))
+
+verify fromLine law always
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Told(1, 2), writes = []), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given group: List<Int> = [[1], [2, 1]]
+    given disputed: List<Int> = [[], [0], [1, 0]]
+    given places: List<Int> = [[], [0, 1]]
+    given line: List<Int> = [[], [7, 0], [8, 3], [7, 3]]
+    given spot: Int = [-1, 0, 1, 2]
+    because tookAt(history, group, disputed, places, line, spot)
+    because neverEmpty(history, group, Closing.at(places, spot))
+    because inChoice(Reading.reads(Endings.daysOf(history, Closing.at(places, spot)), group, []), Newest.isIn(disputed, Closing.at(places, spot)), Closing.at(line, spot))
+    using [tookAt.always, neverEmpty.always, inChoice.always]
+    fromLine(history, group, disputed, places, line, spot) holds
+
+fn orderBehind(history: List<Orders.Event>, group: List<Int>, places: List<Int>, line: List<Int>, open: Int) -> List<Int>
+    ? "The order that ends with what this line has at the open position."
+    Endings.orderFor(history, group, Closing.at(places, open), Closing.at(line, open))
+
+verify orderBehind
+    orderBehind([], [1], [0], [0], 0) => []
+
+fn sameThere(history: List<Orders.Event>, group: List<Int>, disputed: List<Int>, places: List<Int>, line: List<Int>, open: Int, spot: Int) -> Bool
+    ? "It ends like the line at the open position, and wherever only one person writes."
+    match Bool.and(Bool.and(Product.allowed(Closing.choicesOn(history, group, disputed, places), line), Bool.and(inside(places, open), inside(places, spot))), Bool.or(spot == open, Together.closed(history, Closing.at(places, spot))))
+        false -> true
+        true -> Endings.worth(history, orderBehind(history, group, places, line, open), Closing.at(places, spot)) == Closing.at(line, spot)
+
+verify sameThere law theOpenOne
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Told(1, 2), writes = []), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given group: List<Int> = [[1], [2, 1]]
+    given disputed: List<Int> = [[], [0], [1, 0]]
+    given places: List<Int> = [[], [0, 1]]
+    given line: List<Int> = [[], [7, 0], [8, 3], [7, 3]]
+    given open: Int = [0, 1]
+    because fromLine(history, group, disputed, places, line, open)
+    because Endings.comesLast(history, group, Closing.at(places, open), Closing.at(line, open))
+    using [fromLine.always, Endings.comesLast.always]
+    sameThere(history, group, disputed, places, line, open, open) holds
+
+verify sameThere law aClosedOne
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Told(1, 2), writes = []), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given group: List<Int> = [[1], [2, 1]]
+    given disputed: List<Int> = [[], [0], [1, 0]]
+    given places: List<Int> = [[], [0, 1]]
+    given line: List<Int> = [[], [7, 0], [8, 3], [7, 3]]
+    given open: Int = [0, 1]
+    given spot: Int = [-1, 0, 1, 2]
+    when Bool.not(spot == open)
+    because fromLine(history, group, disputed, places, line, spot)
+    because Endings.alwaysPossible(history, group, Closing.at(places, open), Closing.at(line, open))
+    because Together.oneWay(history, group, orderBehind(history, group, places, line, open), Closing.at(places, spot))
+    because Single.oneValue(Endings.daysOf(history, Closing.at(places, spot)), group, [], Together.hasWriter(Endings.daysOf(history, Closing.at(places, spot))))
+    because Together.onlyOne(Reading.reads(Endings.daysOf(history, Closing.at(places, spot)), group, []), Closing.at(line, spot))
+    using [fromLine.always, Endings.alwaysPossible.always, Together.oneWay.always, Single.oneValue.always, Together.onlyOne.always]
+    sameThere(history, group, disputed, places, line, open, spot) holds
