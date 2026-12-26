@@ -1,27 +1,108 @@
 module Answers
     intent =
-        "What the engine answers from its lines is right for every possible order."
-    exposes [listedHas]
-    depends [Lives, Pasts, Product]
+        "What the engine answers from its lines is right."
+        "A yes is a yes in every order things can have happened in. And for every no there is such an order, and we can say which."
+        "This is about questions whose own surely and maybe are already settled."
+    exposes [yesIsRight, noIsRight]
+    depends [Apart, Back, Closing, Endings, Fair, Links, Lives, Newest, Orders, Pasts, Product]
     effects []
 
 fn sameIs(one: List<Int>, two: List<Int>) -> Bool
     ? "The same line is the same list."
-    match Product.same(one, two)
-        false -> true
-        true -> one == two
+    Bool.or(Bool.not(Product.same(one, two)), one == two)
+
+fn sameIsEnds(one: List<Int>, two: List<Int>) -> Bool
+    ? "At every point on the way."
+    match one
+        [] -> sameIs(one, two)
+        [_, ..more] -> Bool.and(sameIsEnds(more, Product.after(two)), sameIs(one, two))
+
+verify sameIsEnds law endsHere
+    given one: List<Int> = [[], [1], [1, 2]]
+    given two: List<Int> = [[], [1], [1, 2]]
+    when sameIsEnds(one, two)
+    using []
+    sameIs(one, two) holds
 
 verify sameIs law oneMore
-    given first: Int = [1, 2]
-    given rest: List<Int> = [[], [3]]
-    given other: Int = [1, 2]
-    given others: List<Int> = [[], [3]]
-    when sameIs(rest, others)
-    using []
-    sameIs(List.prepend(first, rest), List.prepend(other, others)) => true
+    given top: Int = [1, 2]
+    given more: List<Int> = [[], [2]]
+    given two: List<Int> = [[], [1], [1, 2]]
+    when sameIsEnds(more, Product.after(two))
+    because sameIs(more, Product.after(two))
+    induction two
+    using [sameIsEnds.endsHere]
+    sameIs(List.prepend(top, more), two) => true
+
+verify sameIsEnds law always
+    given one: List<Int> = [[], [1], [1, 2]]
+    given two: List<Int> = [[], [1], [1, 2]]
+    induction one
+    using [sameIs.oneMore]
+    sameIsEnds(one, two) holds
+
+verify sameIs law always
+    given one: List<Int> = [[], [1], [1, 2]]
+    given two: List<Int> = [[], [1], [1, 2]]
+    because sameIsEnds(one, two)
+    using [sameIsEnds.always, sameIsEnds.endsHere]
+    sameIs(one, two) holds
 
 fn listedHas(lines: List<List<Int>>, one: List<Int>) -> Bool
-    ? "On our list is in the list."
+    ? "On our list is on the list of pasts."
     match Product.listed(lines, one)
         false -> true
         true -> Pasts.has(lines, one)
+
+verify listedHas law oneMore
+    given top: List<Int> = [[], [1]]
+    given more: List<List<Int>> = [[], [[2]]]
+    given one: List<Int> = [[], [1], [2]]
+    when listedHas(more, one)
+    because sameIs(top, one)
+    using [sameIs.always]
+    listedHas(List.prepend(top, more), one) => true
+
+verify listedHas law always
+    given lines: List<List<Int>> = [[], [[1], [2]]]
+    given one: List<Int> = [[], [1], [2]]
+    induction lines
+    using [listedHas.oneMore]
+    listedHas(lines, one) holds
+
+fn yesIsRight(word: Lives.Word, history: List<Orders.Event>, group: List<Int>, order: List<Int>, disputed: List<Int>, count: Int) -> Bool
+    ? "When the engine says yes, it is so in every order it can have happened in."
+    match Bool.and(Bool.and(Lives.flatReady(word), Fair.fairWord(word, Links.fairMarks(history, disputed, Links.range(0, count)))), Bool.and(Lives.every(word, Closing.linesFor(history, group, disputed, Links.range(0, count))), Orders.legal(Orders.steps(history), group, order)))
+        false -> true
+        true -> Lives.flat(word, Closing.storeOn(history, order, Links.range(0, count)))
+
+verify yesIsRight law always
+    given word: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 7), Lives.Word.Not(Lives.Word.Is(0, 7))]
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Told(1, 2), writes = []), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given group: List<Int> = [[1], [2, 1]]
+    given order: List<Int> = [[], [0, 1], [0]]
+    given disputed: List<Int> = [[], [0]]
+    given count: Int = [0, 2]
+    because Closing.fullOn(history, group, disputed, Links.range(0, count))
+    because Product.nearestListed(Closing.choicesOn(history, group, disputed, Links.range(0, count)), Closing.storeOn(history, order, Links.range(0, count)))
+    because listedHas(Closing.linesFor(history, group, disputed, Links.range(0, count)), Product.nearest(Closing.choicesOn(history, group, disputed, Links.range(0, count)), Closing.storeOn(history, order, Links.range(0, count))))
+    because Lives.seen(word, Closing.linesFor(history, group, disputed, Links.range(0, count)), Product.nearest(Closing.choicesOn(history, group, disputed, Links.range(0, count)), Closing.storeOn(history, order, Links.range(0, count))))
+    because Links.nearLinked(history, group, order, disputed, Links.range(0, count))
+    using [Closing.fullOn.always, Product.nearestListed.always, listedHas.always, Lives.seen.always, Links.nearLinked.always, Fair.fairWord.readsTheSame, Lives.flat.sameStores]
+    yesIsRight(word, history, group, order, disputed, count) holds
+
+fn noIsRight(word: Lives.Word, history: List<Orders.Event>, group: List<Int>, disputed: List<Int>, count: Int, line: List<Int>, open: Int) -> Bool
+    ? "When one line says no, there is an order it can have happened in that says no too."
+    match Bool.and(Bool.and(Lives.flatReady(word), Fair.fairWord(word, Links.openMarks(history, open, Links.range(0, count)))), Bool.and(Product.listed(Closing.linesFor(history, group, disputed, Links.range(0, count)), line), Newest.isIn(Links.range(0, count), open)))
+        false -> true
+        true -> Bool.and(Orders.legal(Orders.steps(history), group, behind(history, group, line, open)), Lives.flat(word, Closing.storeOn(history, behind(history, group, line, open), Links.range(0, count))) == Lives.flat(word, line))
+
+fn behind(history: List<Orders.Event>, group: List<Int>, line: List<Int>, open: Int) -> List<Int>
+    ? "That order."
+    Endings.orderFor(history, group, open, Closing.at(line, open))
+
+fn valueThere(history: List<Orders.Event>, group: List<Int>, disputed: List<Int>, count: Int, line: List<Int>, open: Int) -> Bool
+    ? "It ends with the open value of the line."
+    match Bool.and(Product.allowed(Closing.choicesOn(history, group, disputed, Links.range(0, count)), line), Newest.isIn(Links.range(0, count), open))
+        false -> true
+        true -> Endings.worth(history, behind(history, group, line, open), open) == Closing.at(line, open)
