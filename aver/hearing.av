@@ -1,0 +1,227 @@
+module Hearing
+    intent =
+        "Whoever hears from somebody who knew it all knows it all. After a meeting everybody does."
+    exposes [afterWriting, afterNothing, afterTells]
+    depends [Chain, Lines, Meeting, Newest, Reading, Saw, Single, Values]
+    effects []
+
+fn moreKnown(step: Newest.Step, rest: List<Newest.Step>, person: Int, day: Int) -> Bool
+    ? "Nobody forgets."
+    match Newest.knows(rest, [person], day)
+        false -> true
+        true -> Newest.knows(List.prepend(step, rest), [person], day)
+
+verify moreKnown law told
+    given from: Int = [1, 2]
+    given to: Int = [1, 2]
+    given rest: List<Newest.Step> = [[], [Newest.Step.Wrote(1)]]
+    given person: Int = [1, 2]
+    given day: Int = [0, 1, 2]
+    because Single.staysIn([person], from, to, person)
+    because Saw.member(rest, person, Newest.asked([person], from, to), day)
+    using [Single.staysIn.always, Saw.member.always]
+    moreKnown(Newest.Step.Told(from, to), rest, person, day) holds
+
+verify moreKnown law wrote
+    given writer: Int = [1, 2]
+    given rest: List<Newest.Step> = [[], [Newest.Step.Wrote(1)]]
+    given person: Int = [1, 2]
+    given day: Int = [0, 1, 2]
+    using []
+    moreKnown(Newest.Step.Wrote(writer), rest, person, day) holds
+
+verify moreKnown law idle
+    given rest: List<Newest.Step> = [[], [Newest.Step.Wrote(1)]]
+    given person: Int = [1, 2]
+    given day: Int = [0, 1, 2]
+    using []
+    moreKnown(Newest.Step.Idle, rest, person, day) holds
+
+fn moreKinds(step: Newest.Step, rest: List<Newest.Step>, person: Int, day: Int) -> Bool
+    ? "One kind of event at a time."
+    match step
+        Newest.Step.Wrote(writer) -> moreKnown(Newest.Step.Wrote(writer), rest, person, day)
+        Newest.Step.Told(from, to) -> moreKnown(Newest.Step.Told(from, to), rest, person, day)
+        Newest.Step.Idle -> moreKnown(Newest.Step.Idle, rest, person, day)
+
+verify moreKinds law always
+    given step: Newest.Step = [Newest.Step.Wrote(1), Newest.Step.Told(1, 2)]
+    given rest: List<Newest.Step> = [[], [Newest.Step.Wrote(1)]]
+    given person: Int = [1, 2]
+    given day: Int = [0, 1, 2]
+    using [moreKnown.told, moreKnown.wrote, moreKnown.idle]
+    moreKinds(step, rest, person, day) holds
+
+fn stillAll(step: Newest.Step, rest: List<Newest.Step>, person: Int, days: List<Int>) -> Bool
+    ? "So whoever knew all of these still does."
+    match Chain.knowsAll(rest, [person], days)
+        false -> true
+        true -> Chain.knowsAll(List.prepend(step, rest), [person], days)
+
+verify stillAll law oneMore
+    given step: Newest.Step = [Newest.Step.Wrote(1), Newest.Step.Told(1, 2)]
+    given rest: List<Newest.Step> = [[], [Newest.Step.Wrote(1)]]
+    given person: Int = [1, 2]
+    given one: Int = [0, 1]
+    given more: List<Int> = [[], [2, 1, 0]]
+    when stillAll(step, rest, person, more)
+    because moreKinds(step, rest, person, one)
+    using [moreKinds.always]
+    stillAll(step, rest, person, List.prepend(one, more)) => true
+
+verify stillAll law always
+    given step: Newest.Step = [Newest.Step.Wrote(1), Newest.Step.Told(1, 2)]
+    given rest: List<Newest.Step> = [[], [Newest.Step.Wrote(1)]]
+    given person: Int = [1, 2]
+    given days: List<Int> = [[], [2, 1, 0]]
+    induction days
+    using [stillAll.oneMore]
+    stillAll(step, rest, person, days) holds
+
+fn afterWriting(rest: List<Reading.Day>, person: Int, value: Int) -> Bool
+    ? "Whoever knew it all and writes knows it all again, and the chain goes on."
+    match Bool.and(Chain.informed(rest, [person]), Chain.chained(rest))
+        false -> true
+        true -> Bool.and(Chain.informed(List.prepend(Lines.wrote(person, value), rest), [person]), Chain.chained(List.prepend(Lines.wrote(person, value), rest)))
+
+verify afterWriting law always
+    given rest: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(1), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 7), Reading.Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given person: Int = [1, 2]
+    given value: Int = [0, 7, 8]
+    because stillAll(Newest.Step.Wrote(person), Values.stepsOf(rest), person, Chain.writeDays(rest))
+    using [stillAll.always, Values.stepsOf.asLong]
+    afterWriting(rest, person, value) holds
+
+fn afterNothing(rest: List<Reading.Day>, person: Int, value: Int) -> Bool
+    ? "When something else happens nothing changes."
+    match Bool.and(Chain.informed(rest, [person]), Chain.chained(rest))
+        false -> true
+        true -> Bool.and(Chain.informed(List.prepend(Reading.Day(step = Newest.Step.Idle, value = value), rest), [person]), Chain.chained(List.prepend(Reading.Day(step = Newest.Step.Idle, value = value), rest)))
+
+verify afterNothing law always
+    given rest: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(1), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 7), Reading.Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given person: Int = [1, 2]
+    given value: Int = [0, 7, 8]
+    because stillAll(Newest.Step.Idle, Values.stepsOf(rest), person, Chain.writeDays(rest))
+    using [stillAll.always]
+    afterNothing(rest, person, value) holds
+
+fn heardFrom(rest: List<Newest.Step>, tells: List<Meeting.Tell>, person: Int, asker: Int, day: Int) -> Bool
+    ? "Whoever may ask somebody knows what that one knew."
+    match Bool.and(Newest.isIn(Meeting.askedAll(tells, [asker]), person), Newest.knows(rest, [person], day))
+        false -> true
+        true -> Newest.knows(rest, Meeting.askedAll(tells, [asker]), day)
+
+verify heardFrom law always
+    given rest: List<Newest.Step> = [[], [Newest.Step.Wrote(1)]]
+    given tells: List<Meeting.Tell> = [[], [Meeting.Tell(from = 1, to = 2)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given person: Int = [1, 2]
+    given asker: Int = [0, 1, 2]
+    given day: Int = [0, 1, 2]
+    because Saw.member(rest, person, Meeting.askedAll(tells, [asker]), day)
+    using [Saw.member.always]
+    heardFrom(rest, tells, person, asker, day) holds
+
+fn throughTells(tells: List<Meeting.Tell>, rest: List<Reading.Day>, group: List<Int>, day: Int) -> Bool
+    ? "What a group knows after many tells is what the asked ones knew before."
+    Newest.knows(Values.stepsOf(Meeting.days(tells, rest)), group, day) == Newest.knows(Values.stepsOf(rest), Meeting.askedAll(tells, group), day)
+
+fn throughEnds(tells: List<Meeting.Tell>, rest: List<Reading.Day>, group: List<Int>, day: Int) -> Bool
+    ? "One tell after another."
+    match tells
+        [] -> throughTells(tells, rest, group, day)
+        [first, ..more] -> Bool.and(throughEnds(more, rest, Newest.asked(group, first.from, first.to), day), throughTells(tells, rest, group, day))
+
+verify throughEnds law endsHere
+    given tells: List<Meeting.Tell> = [[], [Meeting.Tell(from = 1, to = 2)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given rest: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(1), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 7), Reading.Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given group: List<Int> = [[1], [2, 1]]
+    given day: Int = [0, 1, 2]
+    when throughEnds(tells, rest, group, day)
+    using []
+    throughTells(tells, rest, group, day) holds
+
+verify throughTells law oneMore
+    given one: Meeting.Tell = [Meeting.Tell(from = 1, to = 2)]
+    given more: List<Meeting.Tell> = [[], [Meeting.Tell(from = 1, to = 2)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given rest: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(1), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 7), Reading.Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given group: List<Int> = [[1], [2, 1]]
+    given day: Int = [0, 1, 2]
+    when throughEnds(more, rest, Newest.asked(group, one.from, one.to), day)
+    because throughTells(more, rest, Newest.asked(group, one.from, one.to), day)
+    using [throughEnds.endsHere]
+    throughTells(List.prepend(one, more), rest, group, day) => true
+
+verify throughEnds law always
+    given tells: List<Meeting.Tell> = [[], [Meeting.Tell(from = 1, to = 2)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given rest: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(1), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 7), Reading.Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given group: List<Int> = [[1], [2, 1]]
+    given day: Int = [0, 1, 2]
+    induction tells
+    using [throughTells.oneMore]
+    throughEnds(tells, rest, group, day) holds
+
+verify throughTells law always
+    given tells: List<Meeting.Tell> = [[], [Meeting.Tell(from = 1, to = 2)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given rest: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(1), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 7), Reading.Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given group: List<Int> = [[1], [2, 1]]
+    given day: Int = [0, 1, 2]
+    because throughEnds(tells, rest, group, day)
+    using [throughEnds.always, throughEnds.endsHere]
+    throughTells(tells, rest, group, day) holds
+
+fn sameDays(tells: List<Meeting.Tell>, rest: List<Reading.Day>) -> Bool
+    ? "Telling writes nothing."
+    Bool.and(Chain.writeDays(Meeting.days(tells, rest)) == Chain.writeDays(rest), Chain.chained(Meeting.days(tells, rest)) == Chain.chained(rest))
+
+verify sameDays law always
+    given tells: List<Meeting.Tell> = [[], [Meeting.Tell(from = 1, to = 2)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given rest: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(1), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 7), Reading.Day(step = Newest.Step.Wrote(1), value = 7)]]
+    induction tells
+    using []
+    sameDays(tells, rest) holds
+
+fn allThrough(tells: List<Meeting.Tell>, rest: List<Reading.Day>, person: Int, asker: Int, days: List<Int>) -> Bool
+    ? "The same for a list of days."
+    match Bool.and(Newest.isIn(Meeting.askedAll(tells, [asker]), person), Chain.knowsAll(Values.stepsOf(rest), [person], days))
+        false -> true
+        true -> Chain.knowsAll(Values.stepsOf(Meeting.days(tells, rest)), [asker], days)
+
+verify allThrough law oneMore
+    given tells: List<Meeting.Tell> = [[], [Meeting.Tell(from = 1, to = 2)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given rest: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(1), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 7), Reading.Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given person: Int = [1, 2]
+    given asker: Int = [0, 1, 2]
+    given one: Int = [0, 1]
+    given more: List<Int> = [[], [2, 1, 0]]
+    when allThrough(tells, rest, person, asker, more)
+    because throughTells(tells, rest, [asker], one)
+    because heardFrom(Values.stepsOf(rest), tells, person, asker, one)
+    using [throughTells.always, heardFrom.always]
+    allThrough(tells, rest, person, asker, List.prepend(one, more)) => true
+
+verify allThrough law always
+    given tells: List<Meeting.Tell> = [[], [Meeting.Tell(from = 1, to = 2)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given rest: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(1), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 7), Reading.Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given person: Int = [1, 2]
+    given asker: Int = [0, 1, 2]
+    given days: List<Int> = [[], [2, 1, 0]]
+    induction days
+    using [allThrough.oneMore]
+    allThrough(tells, rest, person, asker, days) holds
+
+fn afterTells(tells: List<Meeting.Tell>, rest: List<Reading.Day>, person: Int, asker: Int) -> Bool
+    ? "Whoever could ask, through all these tells, somebody who knew it all, knows it all."
+    match Bool.and(Newest.isIn(Meeting.askedAll(tells, [asker]), person), Bool.and(Chain.informed(rest, [person]), Chain.chained(rest)))
+        false -> true
+        true -> Bool.and(Chain.informed(Meeting.days(tells, rest), [asker]), Chain.chained(Meeting.days(tells, rest)))
+
+verify afterTells law always
+    given tells: List<Meeting.Tell> = [[], [Meeting.Tell(from = 1, to = 2)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given rest: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(1), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 7), Reading.Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given person: Int = [1, 2]
+    given asker: Int = [0, 1, 2]
+    because allThrough(tells, rest, person, asker, Chain.writeDays(rest))
+    because sameDays(tells, rest)
+    using [allThrough.always, sameDays.always]
+    afterTells(tells, rest, person, asker) holds
