@@ -5,17 +5,17 @@ module Running
     depends [Apart, Deeds, Endings, Lines, Meeting, Newest, Orders, Reading, Tables]
     effects []
 
-fn twice(people: Int) -> List<Meeting.Tell>
+fn metRight(all: List<Lines.Pair>, tells: List<Meeting.Tell>, plan: Tables.Plan) -> Bool
     ? "They meet before it is written and after."
-    List.concat(Meeting.meeting(people), Meeting.meeting(people))
+    Bool.and(filled(plan.pass), Bool.and(Meeting.sharedRight(all, all, List.concat(tells, tells), plan.pass), Meeting.writtenRight(all, all, tells, plan.own, plan.pass)))
 
-verify twice
-    List.len(twice(2)) => 4
+verify metRight
+    metRight([], [], Tables.Plan(own = [], pass = [])) => false
 
 fn planRight(people: Int, all: List<Lines.Pair>, who: Int, to: Int, plan: Tables.Plan) -> Bool
     ? "Is this the plan for this kind of event?"
     match who < 0
-        true -> Bool.and(Meeting.sharedRight(all, all, twice(people), plan.pass), Meeting.writtenRight(all, all, Meeting.meeting(people), plan.own, plan.pass))
+        true -> metRight(all, Meeting.meeting(people), plan)
         false -> Bool.and(Lines.wroteRight(all, all, who, plan.own), passRight(all, who, to, plan.pass))
 
 fn filled(pass: List<Int>) -> Bool
@@ -191,3 +191,78 @@ verify viaDay law always
     because two(Lines.table(older, all), Lines.table(List.prepend(dayFor(who, value, plain), older), all), Lines.table(Meeting.days(Deeds.heardBy(who, to), List.prepend(dayFor(who, value, plain), older)), all), value, plan)
     using [afterOwn.always, afterPass.always, two.always]
     viaDay(all, who, to, plan, older, value, plain) holds
+
+fn oneBetween(one: List<Meeting.Tell>, next: List<Meeting.Tell>, older: List<Reading.Day>, plain: Int, some: List<Int>, others: List<Int>) -> Bool
+    ? "Between two rounds of telling, something about another thing changes nothing."
+    Reading.reads(Meeting.days(one, List.prepend(idle(plain), Meeting.days(next, older))), some, others) == Reading.reads(Meeting.days(List.concat(one, next), older), some, others)
+
+verify oneBetween law always
+    given one: List<Meeting.Tell> = [[], [Meeting.Tell(from = 1, to = 2)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given next: List<Meeting.Tell> = [[], [Meeting.Tell(from = 1, to = 2)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given older: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(0), value = 7)]]
+    given plain: Int = [0]
+    given some: List<Int> = [[1], [0, 1]]
+    given others: List<Int> = [[], [1]]
+    because Meeting.before(one, List.prepend(idle(plain), Meeting.days(next, older)), some, others)
+    because Meeting.before(next, older, Meeting.askedAll(one, some), Meeting.askedAll(one, others))
+    because Meeting.before(List.concat(one, next), older, some, others)
+    because Deeds.askedInTwo(one, next, some)
+    because Deeds.askedInTwo(one, next, others)
+    using [Meeting.before.always, Deeds.askedInTwo.always]
+    oneBetween(one, next, older, plain, some, others) holds
+
+fn between(one: List<Meeting.Tell>, next: List<Meeting.Tell>, older: List<Reading.Day>, plain: Int, pairs: List<Lines.Pair>) -> Bool
+    ? "In no line."
+    Lines.table(Meeting.days(one, List.prepend(idle(plain), Meeting.days(next, older))), pairs) == Lines.table(Meeting.days(List.concat(one, next), older), pairs)
+
+verify between law oneMore
+    given one: List<Meeting.Tell> = [[], [Meeting.Tell(from = 1, to = 2)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given next: List<Meeting.Tell> = [[], [Meeting.Tell(from = 1, to = 2)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given older: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(0), value = 7)]]
+    given plain: Int = [0]
+    given pair: Lines.Pair = [Lines.Pair(some = [1], others = [])]
+    given more: List<Lines.Pair> = [[], [Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])]]
+    when between(one, next, older, plain, more)
+    because oneBetween(one, next, older, plain, pair.some, pair.others)
+    using [oneBetween.always]
+    between(one, next, older, plain, List.prepend(pair, more)) => true
+
+verify between law always
+    given one: List<Meeting.Tell> = [[], [Meeting.Tell(from = 1, to = 2)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given next: List<Meeting.Tell> = [[], [Meeting.Tell(from = 1, to = 2)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given older: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(0), value = 7)]]
+    given plain: Int = [0]
+    given pairs: List<Lines.Pair> = [[], [Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])]]
+    induction pairs
+    using [between.oneMore]
+    between(one, next, older, plain, pairs) holds
+
+fn viaMeeting(all: List<Lines.Pair>, tells: List<Meeting.Tell>, plan: Tables.Plan, older: List<Reading.Day>, value: Option<Int>, plain: Int) -> Bool
+    ? "The event of a meeting."
+    match metRight(all, tells, plan)
+        false -> true
+        true -> Tables.passing(Lines.table(older, all), value, plan) == Lines.table(Meeting.days(tells, List.prepend(dayFor(0, value, plain), Meeting.days(tells, older))), all)
+
+verify viaMeeting law something
+    given all: List<Lines.Pair> = [[Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])]]
+    given tells: List<Meeting.Tell> = [[], [Meeting.Tell(from = 1, to = 2)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given plan: Tables.Plan = [Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []), Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [0, -1, 4, 3, 4]), Tables.Plan(own = [(true, -1), (false, -1), (true, -1), (false, -1), (true, -1)], pass = [4, -1, 4, -1, 4])]
+    given older: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(0), value = 7)]]
+    given new: Int = [7]
+    given plain: Int = [0]
+    because Meeting.meetingWorks(older, all, all, tells, new, plan.own, plan.pass)
+    because passedTo(Tables.putAll(plan.own, new, Vector.fromList(Lines.table(older, all))), plan.pass, Lines.table(Meeting.wroteThere(tells, older, new), all))
+    using [Meeting.meetingWorks.always, passedTo.always]
+    viaMeeting(all, tells, plan, older, Option.Some(new), plain) holds
+
+verify viaMeeting law nothing
+    given all: List<Lines.Pair> = [[Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])]]
+    given tells: List<Meeting.Tell> = [[], [Meeting.Tell(from = 1, to = 2)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given plan: Tables.Plan = [Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []), Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [0, -1, 4, 3, 4]), Tables.Plan(own = [(true, -1), (false, -1), (true, -1), (false, -1), (true, -1)], pass = [4, -1, 4, -1, 4])]
+    given older: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(0), value = 7)]]
+    given plain: Int = [0]
+    because Meeting.sharingWorks(older, all, all, List.concat(tells, tells), plan.pass)
+    because passedTo(Lines.table(older, all), plan.pass, Lines.table(Meeting.days(List.concat(tells, tells), older), all))
+    because between(tells, tells, older, plain, all)
+    using [Meeting.sharingWorks.always, passedTo.always, between.always]
+    viaMeeting(all, tells, plan, older, Option.None, plain) holds
