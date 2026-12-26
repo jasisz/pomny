@@ -3,7 +3,7 @@ module Groups
         "What a few people know about one thing, without any news: only what future meetings can still bring out."
         "For every two groups with nobody in common: the latest values the first group knows together and the second does not."
         "Every event turns such a table into the next one, so nobody has to remember who said what and when."
-    exposes [Plan, pairs, blank, planFor, moved, known, simple, contested]
+    exposes [Plan, pairs, blank, planFor, passing, writtenIn, known, simple, contested]
     depends [Apart, Lives, Parts]
     effects []
 
@@ -50,13 +50,16 @@ verify pairsFrom
     pairsFrom(2, 0, 2, []) => []
 
 fn blank(all: List<Tuple<Int, Int>>, done: List<List<Int>>) -> List<List<Int>>
-    ? "Nobody wrote anything."
+    ? "Nobody wrote anything, and everybody knows that: 0 is there from the beginning."
     match all
-        [] -> done
-        [_, ..rest] -> blank(rest, List.prepend(noValues(), done))
+        [] -> List.reverse(done)
+        [(_, others), ..rest] -> match others == 0
+            true -> blank(rest, List.prepend([0], done))
+            false -> blank(rest, List.prepend(noValues(), done))
 
 verify blank
-    blank(pairs(1), []) => [[]]
+    blank(pairs(1), []) => [[0]]
+    blank(pairs(2), []) => [[0], [], [0], [], [0]]
 
 fn noValues() -> List<Int>
     ? "Nothing known."
@@ -153,16 +156,21 @@ fn sharedBy(all: List<Tuple<Int, Int>>, whole: Int, done: List<Int>) -> List<Int
 verify sharedBy
     sharedBy([(1, 0), (1, 2)], 4, []) => [4, -1]
 
-fn moved(tables: List<List<List<Int>>>, writes: List<Apart.Write>, plan: Plan, place: Int, done: List<List<List<Int>>>) -> List<List<List<Int>>>
-    ? "All the things after one event."
-    match tables
-        [] -> List.reverse(done)
-        [first, ..rest] -> moved(rest, writes, plan, place + 1, List.prepend(passed(put(first, Apart.find(writes, place), plan.own), plan.pass), done))
+fn writtenIn(writes: List<Apart.Write>, place: Int) -> Option<Int>
+    ? "What an event wrote here."
+    Apart.find(writes, place)
 
-verify moved
-    moved([[[], [], [], [], []]], [Apart.Write(place = 0, value = 7)], planFor(2, Lives.Who.Person(0), -1), 0, []) => [[[7], [7], [], [], [7]]]
-    moved([[[7], [7], [], [], [7]]], [], planFor(2, Lives.Who.Person(0), 1), 0, []) => [[[7], [], [7], [], [7]]]
-    moved([[[7], [], [7], [], [7]]], [Apart.Write(place = 0, value = 8)], planFor(2, Lives.Who.Person(1), -1), 0, []) => [[[7], [], [8], [8], [8]]]
+verify writtenIn
+    writtenIn([Apart.Write(place = 0, value = 7)], 0) => Option.Some(7)
+
+fn passing(table: List<List<Int>>, value: Option<Int>, plan: Plan) -> List<List<Int>>
+    ? "One thing after one event."
+    passed(put(table, value, plan.own), plan.pass)
+
+verify passing
+    passing([[], [], [], [], []], Option.Some(7), planFor(2, Lives.Who.Person(0), -1)) => [[7], [7], [], [], [7]]
+    passing([[7], [7], [], [], [7]], Option.None, planFor(2, Lives.Who.Person(0), 1)) => [[7], [], [7], [], [7]]
+    passing([[7], [], [7], [], [7]], Option.Some(8), planFor(2, Lives.Who.Person(1), -1)) => [[7], [], [8], [8], [8]]
 
 fn put(table: List<List<Int>>, value: Option<Int>, own: List<Tuple<Bool, Int>>) -> List<List<Int>>
     ? "One thing, when the event wrote something about it."
@@ -223,15 +231,15 @@ fn passedAll(pass: List<Int>, old: Vector<List<Int>>, done: List<List<Int>>) -> 
 verify passedAll
     passedAll([-1, 0], Vector.fromList([[4]]), []) => [[], [4]]
 
-fn known(tables: List<List<List<Int>>>, at: Int, disputed: Int, place: Int, done: List<List<Int>>) -> List<List<Int>>
-    ? "Everything that may be written, for whoever stands at this pair with nobody. Only one thing can be in dispute, of the others one value is read."
+fn known(tables: List<List<List<Int>>>, at: Int, disputed: List<Int>, place: Int, done: List<List<Int>>) -> List<List<Int>>
+    ? "Everything that may be written, for whoever stands at this pair with nobody. Of what is not in dispute here one value is read."
     match tables
         [] -> turned(done, [])
-        [first, ..rest] -> known(rest, at, disputed, place + 1, spread(taken(Vector.fromList(first), at), place == disputed, start(done), []))
+        [first, ..rest] -> known(rest, at, disputed, place + 1, spread(taken(Vector.fromList(first), at), List.contains(disputed, place), start(done), []))
 
 verify known
-    known([[[1]], [[2, 3]]], 0, 1, 0, []) => [[1, 2], [1, 3]]
-    known([[[]], [[2, 3]]], 0, -1, 0, []) => [[0, 2]]
+    known([[[1]], [[2, 3]]], 0, [1], 0, []) => [[1, 2], [1, 3]]
+    known([[[]], [[2, 3]]], 0, [], 0, []) => [[0, 2]]
 
 fn start(done: List<List<Int>>) -> List<List<Int>>
     ? "One empty line to begin with."
@@ -275,7 +283,7 @@ verify turned
     turned([[1, 2]], []) => [[2, 1]]
 
 fn simple(program: Lives.Program) -> Bool
-    ? "Does every question and every condition look at no more than one thing that more than one person writes about? Then a table for each thing says everything."
+    ? "Does every surely and every maybe look at no more than one thing that more than one person writes about? Then a table for each thing says everything."
     both = contestedPlaces(writers(program.acts, {}))
     Bool.and(askedSimple(program.asked, both), actsSimple(program.acts, both))
 
@@ -286,7 +294,7 @@ fn askedSimple(asked: List<Lives.Question>, both: List<Int>) -> Bool
     ? "Question by question."
     match asked
         [] -> true
-        [first, ..rest] -> match List.len(among(Parts.placesOf(first.word, []), both, [])) <= 1
+        [first, ..rest] -> match Bool.and(sure(first.word, both), possibly(first.word, both))
             true -> askedSimple(rest, both)
             false -> false
 
@@ -298,7 +306,7 @@ fn actsSimple(acts: List<Lives.Act>, both: List<Int>) -> Bool
     ? "Condition by condition."
     match acts
         [] -> true
-        [first, ..rest] -> match List.len(among(Parts.placesOf(first.needs, []), both, [])) <= 1
+        [first, ..rest] -> match sure(first.needs, both)
             true -> actsSimple(rest, both)
             false -> false
 
@@ -316,14 +324,60 @@ fn among(places: List<Int>, both: List<Int>, done: List<Int>) -> List<Int>
 verify among
     among([1, 1, 2], [1], []) => [1]
 
-fn contested(program: Lives.Program, word: Lives.Word) -> Int
-    ? "The one thing in this word that more than one person writes about, -1 when there is none."
-    match among(Parts.placesOf(word, []), contestedPlaces(writers(program.acts, {})), [])
-        [first, .._] -> first
-        [] -> -1
+fn sure(word: Lives.Word, both: List<Int>) -> Bool
+    ? "Can it be told from one thing at a time if this holds for sure? Both sides of an and can be looked at apart."
+    match word
+        Lives.Word.And(one, two) -> Bool.and(sure(one, both), sure(two, both))
+        Lives.Word.Not(inner) -> possibly(inner, both)
+        _ -> Bool.and(insideFine(word, both), List.len(loose(word, both, [])) <= 1)
+
+verify sure
+    sure(Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Is(1, 1)), [0, 1]) => true
+    sure(Lives.Word.Or(Lives.Word.Is(0, 1), Lives.Word.Is(1, 1)), [0, 1]) => false
+    sure(Lives.Word.Or(Lives.Word.Surely(Lives.Word.Is(0, 1)), Lives.Word.Is(1, 1)), [0, 1]) => true
+
+fn possibly(word: Lives.Word, both: List<Int>) -> Bool
+    ? "The same for whether it can hold. Here both sides of an or can be looked at apart."
+    match word
+        Lives.Word.Or(one, two) -> Bool.and(possibly(one, both), possibly(two, both))
+        Lives.Word.Not(inner) -> sure(inner, both)
+        _ -> Bool.and(insideFine(word, both), List.len(loose(word, both, [])) <= 1)
+
+verify possibly
+    possibly(Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Is(1, 1)), [0, 1]) => false
+
+fn insideFine(word: Lives.Word, both: List<Int>) -> Bool
+    ? "Every surely and maybe inside is settled on its own first."
+    match word
+        Lives.Word.Not(inner) -> insideFine(inner, both)
+        Lives.Word.And(one, two) -> Bool.and(insideFine(one, both), insideFine(two, both))
+        Lives.Word.Or(one, two) -> Bool.and(insideFine(one, both), insideFine(two, both))
+        Lives.Word.Surely(inner) -> sure(inner, both)
+        Lives.Word.Maybe(inner) -> possibly(inner, both)
+        _ -> true
+
+verify insideFine
+    insideFine(Lives.Word.Surely(Lives.Word.Or(Lives.Word.Is(0, 1), Lives.Word.Is(1, 1))), [0, 1]) => false
+
+fn loose(word: Lives.Word, both: List<Int>, done: List<Int>) -> List<Int>
+    ? "What is in dispute outside of any surely and maybe."
+    match word
+        Lives.Word.Not(inner) -> loose(inner, both, done)
+        Lives.Word.And(one, two) -> loose(one, both, loose(two, both, done))
+        Lives.Word.Or(one, two) -> loose(one, both, loose(two, both, done))
+        Lives.Word.Surely(_) -> done
+        Lives.Word.Maybe(_) -> done
+        _ -> among(Parts.placesOf(word, []), both, done)
+
+verify loose
+    loose(Lives.Word.Or(Lives.Word.Surely(Lives.Word.Is(0, 1)), Lives.Word.Is(1, 1)), [0, 1], []) => [1]
+
+fn contested(program: Lives.Program, word: Lives.Word) -> List<Int>
+    ? "The things in this word that more than one person writes about."
+    among(Parts.placesOf(word, []), contestedPlaces(writers(program.acts, {})), [])
 
 verify contested
-    contested(Lives.plain(2, 1, [], []), Lives.Word.Is(0, 1)) => -1
+    contested(Lives.plain(2, 1, [], []), Lives.Word.Is(0, 1)) => []
 
 fn writers(acts: List<Lives.Act>, done: Map<Int, List<Int>>) -> Map<Int, List<Int>>
     ? "Who writes where. A meeting comes after everything, so it is in dispute with nobody."

@@ -1,0 +1,291 @@
+module Things
+    intent =
+        "One thing that people know about, on its own: every table that can come up for it, and which of them nobody could ever tell apart."
+        "Things are made small before they are put together, so the worlds stay few."
+    exposes [Thing, Read, make, readsOf, none]
+    depends [Find, Groups, Lives, Parts, Rows]
+    effects []
+
+record Read
+    place: Int
+    viewer: Int
+    value: Int
+    kind: Int
+
+record Thing
+    tables: Vector<List<List<Int>>>
+    ways: Vector<List<Int>>
+
+record Walk
+    tables: List<List<List<Int>>>
+    ways: List<List<Int>>
+    ids: Map<List<List<Int>>, Int>
+
+fn none() -> Thing
+    ? "Nothing to know."
+    Thing(tables = Vector.fromList([]), ways = Vector.fromList([]))
+
+verify none
+    Vector.len(none().tables) => 0
+
+fn readsOf(program: Lives.Program) -> List<Read>
+    ? "Who looks at what, and how: 0 is it surely this, 1 is it maybe this, 2 every value that could be there."
+    needReads(program.acts, askedReads(program.asked, {}))
+
+verify readsOf
+    readsOf(Lives.plain(1, 1, [], [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Surely(Lives.Word.Is(0, 1)))])) => [Read(place = 0, viewer = 0, value = 1, kind = 0)]
+
+fn askedReads(asked: List<Lives.Question>, done: Map<Read, Bool>) -> Map<Read, Bool>
+    ? "A question wants to know both, surely and maybe."
+    match asked
+        [] -> done
+        [first, ..rest] -> askedReads(rest, reads(first.word, Lives.number(first.who), true, reads(first.word, Lives.number(first.who), false, done)))
+
+verify askedReads
+    askedReads([], {}) => {}
+
+fn needReads(acts: List<Lives.Act>, done: Map<Read, Bool>) -> List<Read>
+    ? "A condition must hold for sure."
+    match acts
+        [] -> Map.keys(done)
+        [first, ..rest] -> needReads(rest, reads(first.needs, Lives.number(first.who), true, done))
+
+verify needReads
+    needReads([], {}) => []
+
+fn reads(word: Lives.Word, viewer: Int, sure: Bool, done: Map<Read, Bool>) -> Map<Read, Bool>
+    ? "Down to single values where the two sides can be looked at apart."
+    match word
+        Lives.Word.Is(place, value) -> looks(place, value, viewer, sure, done)
+        Lives.Word.Not(inner) -> reads(inner, viewer, Bool.not(sure), done)
+        Lives.Word.Surely(inner) -> reads(inner, viewer, true, done)
+        Lives.Word.Maybe(inner) -> reads(inner, viewer, false, done)
+        Lives.Word.And(one, two) -> pair(one, two, word, viewer, sure, Bool.or(sure, onlyOne(one, two)), done)
+        Lives.Word.Or(one, two) -> pair(one, two, word, viewer, sure, Bool.or(Bool.not(sure), onlyOne(one, two)), done)
+        _ -> everyValue(word, Parts.placesOf(word, []), viewer, done)
+
+verify reads
+    reads(Lives.Word.Not(Lives.Word.Is(0, 1)), 2, true, {}) => {Read(place = 0, viewer = 2, value = 1, kind = 1) => true}
+
+fn looks(place: Int, value: Int, viewer: Int, sure: Bool, done: Map<Read, Bool>) -> Map<Read, Bool>
+    ? "One value. A place below 0 is no place."
+    match place < 0
+        true -> done
+        false -> match sure
+            true -> Map.set(done, Read(place = place, viewer = viewer, value = value, kind = 0), true)
+            false -> Map.set(done, Read(place = place, viewer = viewer, value = value, kind = 1), true)
+
+verify looks
+    looks(-1, 1, 0, true, {}) => {}
+
+fn onlyOne(one: Lives.Word, two: Lives.Word) -> Bool
+    ? "Is one side settled before the other is looked at?"
+    Bool.or(Bool.not(bare(one)), Bool.not(bare(two)))
+
+verify onlyOne
+    onlyOne(Lives.Word.Surely(Lives.Word.Is(0, 1)), Lives.Word.Is(1, 1)) => true
+
+fn bare(word: Lives.Word) -> Bool
+    ? "Is there a value outside of any surely and maybe?"
+    match word
+        Lives.Word.Is(_, _) -> true
+        Lives.Word.Not(inner) -> bare(inner)
+        Lives.Word.And(one, two) -> Bool.or(bare(one), bare(two))
+        Lives.Word.Or(one, two) -> Bool.or(bare(one), bare(two))
+        Lives.Word.Surely(_) -> false
+        Lives.Word.Maybe(_) -> false
+        Lives.Word.Known(_) -> false
+        _ -> true
+
+verify bare
+    bare(Lives.Word.Surely(Lives.Word.Is(0, 1))) => false
+
+fn pair(one: Lives.Word, two: Lives.Word, word: Lives.Word, viewer: Int, sure: Bool, separately: Bool, done: Map<Read, Bool>) -> Map<Read, Bool>
+    ? "Each side alone, or everything both of them look at."
+    match separately
+        true -> reads(two, viewer, sure, reads(one, viewer, sure, done))
+        false -> everyValue(word, Parts.placesOf(word, []), viewer, done)
+
+verify pair
+    Map.len(pair(Lives.Word.Is(0, 1), Lives.Word.Is(1, 1), Lives.Word.Or(Lives.Word.Is(0, 1), Lives.Word.Is(1, 1)), 0, true, false, {})) => 2
+
+fn everyValue(word: Lives.Word, places: List<Int>, viewer: Int, done: Map<Read, Bool>) -> Map<Read, Bool>
+    ? "To be safe, all of it."
+    match places
+        [] -> done
+        [first, ..rest] -> everyValue(word, rest, viewer, Map.set(done, Read(place = first, viewer = viewer, value = 0, kind = 2), true))
+
+verify everyValue
+    everyValue(Lives.Word.Known(true), [3], 1, {}) => {Read(place = 3, viewer = 1, value = 0, kind = 2) => true}
+
+fn make(program: Lives.Program, place: Int, all: List<Read>, plans: List<Groups.Plan>, seats: List<Int>, blank: List<List<Int>>, most: Int) -> Option<Thing>
+    ? "Every table for this thing, then only those that somebody could still tell apart. Nothing when there are too many."
+    walk = walked([blank], [], 1, marksOf(program.acts, place, plans, []), Walk(tables = [], ways = [], ids = Map.set({}, blank, 0)), most)
+    match walk.tables
+        [] -> Option.None
+        tables -> Option.Some(small(tables, walk.ways, Find.classes(seenAll(tables, here(all, place, []), Vector.fromList(seats), valuesIn(program.acts, place, {}), []), asWays(walk.ways, []))))
+
+verify make
+    make(Lives.plain(1, 1, [], []), 0, [], [], [0], [[0]], 5) => Option.Some(Thing(tables = Vector.fromList([[[0]]]), ways = Vector.fromList([[]])))
+
+record Effect
+    value: Option<Int>
+    plan: Groups.Plan
+
+fn marksOf(acts: List<Lives.Act>, place: Int, plans: List<Groups.Plan>, done: List<Effect>) -> List<Effect>
+    ? "What each event writes here, and who hears."
+    match acts
+        [] -> List.reverse(done)
+        [first, ..rest] -> match plans
+            [] -> List.reverse(done)
+            [plan, ..others] -> marksOf(rest, place, others, List.prepend(Effect(value = Groups.writtenIn(first.writes, place), plan = plan), done))
+
+verify marksOf
+    marksOf([], 0, [], []) => []
+
+fn walked(wave: List<List<List<Int>>>, later: List<List<List<Int>>>, count: Int, all: List<Effect>, so: Walk, most: Int) -> Walk
+    ? "Table by table, in the order they are met."
+    match wave
+        [] -> match later
+            [] -> Walk.update(so, tables = List.reverse(so.tables), ways = List.reverse(so.ways))
+            more -> walked(List.reverse(more), [], count, all, so, most)
+        [first, ..rest] -> match count > most
+            true -> Walk(tables = [], ways = [], ids = {})
+            false -> met(all, first, rest, later, [], all, count, so, most)
+
+verify walked
+    walked([], [], 0, [], Walk(tables = [], ways = [], ids = {}), 5).tables => []
+
+fn met(left: List<Effect>, table: List<List<Int>>, wave: List<List<List<Int>>>, later: List<List<List<Int>>>, ways: List<Int>, all: List<Effect>, count: Int, so: Walk, most: Int) -> Walk
+    ? "Those one event away."
+    match left
+        [] -> walked(wave, later, count, all, Walk.update(so, tables = List.prepend(table, so.tables), ways = List.prepend(List.reverse(ways), so.ways)), most)
+        [first, ..rest] -> greeted(Groups.passing(table, first.value, first.plan), rest, table, wave, later, ways, all, count, so, most)
+
+verify met
+    met([], [[0]], [], [], [], [], 1, Walk(tables = [], ways = [], ids = {}), 5).tables => [[[0]]]
+
+fn greeted(new: List<List<Int>>, left: List<Effect>, table: List<List<Int>>, wave: List<List<List<Int>>>, later: List<List<List<Int>>>, ways: List<Int>, all: List<Effect>, count: Int, so: Walk, most: Int) -> Walk
+    ? "A new one gets the next number."
+    match Map.get(so.ids, new)
+        Option.Some(at) -> met(left, table, wave, later, List.prepend(at, ways), all, count, so, most)
+        Option.None -> met(left, table, wave, List.prepend(new, later), List.prepend(count, ways), all, count + 1, Walk.update(so, ids = Map.set(so.ids, new, count)), most)
+
+verify greeted
+    greeted([[1]], [], [[0]], [], [], [], [], 1, Walk(tables = [], ways = [], ids = {[[1]] => 0}), 5).ways => [[0]]
+
+fn here(all: List<Read>, place: Int, done: List<Read>) -> List<Read>
+    ? "Only about this thing."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> match first.place == place
+            true -> here(rest, place, List.prepend(first, done))
+            false -> here(rest, place, done)
+
+verify here
+    here([], 0, []) => []
+
+fn valuesIn(acts: List<Lives.Act>, place: Int, done: Map<Int, Bool>) -> List<Int>
+    ? "Everything that can be written here, and 0 for nothing."
+    match acts
+        [] -> Map.keys(Map.set(done, 0, true))
+        [first, ..rest] -> match Groups.writtenIn(first.writes, place)
+            Option.Some(value) -> valuesIn(rest, place, Map.set(done, value, true))
+            Option.None -> valuesIn(rest, place, done)
+
+verify valuesIn
+    valuesIn([], 0, {}) => [0]
+
+fn seenAll(tables: List<List<List<Int>>>, all: List<Read>, seats: Vector<Int>, values: List<Int>, done: List<List<Bool>>) -> List<List<Bool>>
+    ? "What can be told from each table."
+    match tables
+        [] -> List.reverse(done)
+        [first, ..rest] -> seenAll(rest, all, seats, values, List.prepend(seen(all, Vector.fromList(first), seats, values, []), done))
+
+verify seenAll
+    seenAll([], [], Vector.fromList([]), [], []) => []
+
+fn seen(all: List<Read>, table: Vector<List<Int>>, seats: Vector<Int>, values: List<Int>, done: List<Bool>) -> List<Bool>
+    ? "One look after another."
+    match all
+        [] -> done
+        [first, ..rest] -> seen(rest, table, seats, values, look(first, Option.withDefault(Vector.get(table, Option.withDefault(Vector.get(seats, first.viewer), -1)), []), values, done))
+
+verify seen
+    seen([Read(place = 0, viewer = 0, value = 1, kind = 1)], Vector.fromList([[0, 1]]), Vector.fromList([0]), [], []) => [true]
+
+fn look(one: Read, known: List<Int>, values: List<Int>, done: List<Bool>) -> List<Bool>
+    ? "Surely, maybe, or each value on its own."
+    match one.kind
+        0 -> List.prepend(known == [one.value], done)
+        1 -> List.prepend(List.contains(known, one.value), done)
+        _ -> each(values, known, done)
+
+verify look
+    look(Read(place = 0, viewer = 0, value = 1, kind = 0), [0, 1], [], []) => [false]
+    look(Read(place = 0, viewer = 0, value = 0, kind = 2), [1], [0, 1], []) => [true, false]
+
+fn each(values: List<Int>, known: List<Int>, done: List<Bool>) -> List<Bool>
+    ? "Could it be this?"
+    match values
+        [] -> done
+        [first, ..rest] -> each(rest, known, List.prepend(List.contains(known, first), done))
+
+verify each
+    each([1], [1], []) => [true]
+
+fn asWays(all: List<List<Int>>, done: List<List<Rows.Way>>) -> List<List<Rows.Way>>
+    ? "As the gluing wants them."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> asWays(rest, List.prepend(numbered(first, 0, []), done))
+
+verify asWays
+    asWays([[2]], []) => [[Rows.Way(event = 0, target = 2)]]
+
+fn numbered(targets: List<Int>, event: Int, done: List<Rows.Way>) -> List<Rows.Way>
+    ? "Event by event."
+    match targets
+        [] -> List.reverse(done)
+        [first, ..rest] -> numbered(rest, event + 1, List.prepend(Rows.Way(event = event, target = first), done))
+
+verify numbered
+    numbered([], 0, []) => []
+
+fn small(tables: List<List<List<Int>>>, ways: List<List<Int>>, classes: List<Int>) -> Thing
+    ? "One table for each class, the first one met."
+    chosen(tables, ways, classes, Vector.fromList(classes), 0, [], [])
+
+verify small
+    small([[[0]], [[1]]], [[1], [0]], [0, 0]) => Thing(tables = Vector.fromList([[[0]]]), ways = Vector.fromList([[0]]))
+
+fn chosen(tables: List<List<List<Int>>>, ways: List<List<Int>>, classes: List<Int>, at: Vector<Int>, count: Int, first: List<List<List<Int>>>, leads: List<List<Int>>) -> Thing
+    ? "Classes are numbered in the order they come up."
+    match tables
+        [] -> Thing(tables = Vector.fromList(List.reverse(first)), ways = Vector.fromList(List.reverse(leads)))
+        [table, ..rest] -> match classes
+            [] -> none()
+            [one, ..others] -> match one == count
+                true -> chosen(rest, List.drop(ways, 1), others, at, count + 1, List.prepend(table, first), List.prepend(toClasses(List.take(ways, 1), at), leads))
+                false -> chosen(rest, List.drop(ways, 1), others, at, count, first, leads)
+
+verify chosen
+    chosen([], [], [], Vector.fromList([]), 0, [], []) => none()
+
+fn toClasses(ways: List<List<Int>>, at: Vector<Int>) -> List<Int>
+    ? "Where the events of the first one lead."
+    match ways
+        [] -> []
+        [first, .._] -> classOf(first, at, [])
+
+verify toClasses
+    toClasses([[1]], Vector.fromList([0, 5])) => [5]
+
+fn classOf(targets: List<Int>, at: Vector<Int>, done: List<Int>) -> List<Int>
+    ? "Target by target."
+    match targets
+        [] -> List.reverse(done)
+        [first, ..rest] -> classOf(rest, at, List.prepend(Option.withDefault(Vector.get(at, first), 0), done))
+
+verify classOf
+    classOf([], Vector.fromList([]), []) => []
