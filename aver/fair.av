@@ -1,0 +1,167 @@
+module Fair
+    intent =
+        "A fair question looks only at things that are marked."
+        "Two lines with the same values at every mark get the same answer to it."
+    exposes [fairWord, fairWords, marked, linked]
+    depends [Lives]
+    effects []
+
+fn marked(fair: List<Bool>, place: Int) -> Bool
+    ? "Is this thing marked? Where there is nothing, nothing can be wrong."
+    match fair
+        [] -> true
+        [first, ..rest] -> match place == 0
+            true -> first
+            false -> marked(rest, place - 1)
+
+verify marked
+    marked([true, false], 1) => false
+    marked([true, false], 2) => true
+
+fn fairWord(word: Lives.Word, fair: List<Bool>) -> Bool
+    ? "Only marked things, everywhere in the question."
+    match word
+        Lives.Word.Is(place, _) -> marked(fair, place)
+        Lives.Word.Not(inner) -> fairWord(inner, fair)
+        Lives.Word.And(one, two) -> Bool.and(fairWord(one, fair), fairWord(two, fair))
+        Lives.Word.Or(one, two) -> Bool.and(fairWord(one, fair), fairWord(two, fair))
+        Lives.Word.Surely(inner) -> fairWord(inner, fair)
+        Lives.Word.Maybe(inner) -> fairWord(inner, fair)
+        Lives.Word.Known(_) -> true
+        Lives.Word.Fix(_, lines, _) -> fairWords(List.fromVector(lines), fair)
+        Lives.Word.Line(_) -> true
+
+fn fairWords(words: List<Lives.Word>, fair: List<Bool>) -> Bool
+    ? "In every line."
+    match words
+        [] -> true
+        [first, ..rest] -> Bool.and(fairWord(first, fair), fairWords(rest, fair))
+
+verify fairWord
+    fairWord(Lives.Word.Is(0, 1), [true]) => true
+    fairWord(Lives.Word.Is(0, 1), [false]) => false
+
+verify fairWords
+    fairWords([], []) => true
+
+verify fairWord law ends
+    given word: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 7), Lives.Word.Not(Lives.Word.Is(1, 3)), Lives.Word.Fix(0, Vector.fromList([Lives.Word.Is(0, 1)]), false)]
+    given fair: List<Bool> = [[], [true, false], [false, true]]
+    using [Lives.wordMass.positive, Lives.wordsMass.nonnegative]
+    shrinks
+        Lives.wordMass(word)
+        0
+        0
+
+verify fairWords law ends
+    given words: List<Lives.Word> = [[], [Lives.Word.Is(0, 7)]]
+    given fair: List<Bool> = [[], [true, false], [false, true]]
+    using [Lives.wordMass.positive, Lives.wordsMass.nonnegative]
+    shrinks
+        Lives.wordsMass(words) + 1
+        List.len(words)
+        0
+
+fn linked(fair: List<Bool>, one: List<Int>, two: List<Int>) -> Bool
+    ? "The same values at every mark, and equally long lines."
+    match fair
+        [] -> Bool.and(one == [], two == [])
+        [mark, ..marks] -> match one
+            [] -> false
+            [first, ..rest] -> match two
+                [] -> false
+                [other, ..others] -> Bool.and(Bool.or(Bool.not(mark), first == other), linked(marks, rest, others))
+
+verify linked
+    linked([true, false], [1, 2], [1, 3]) => true
+    linked([true, false], [1, 2], [2, 2]) => false
+
+fn linkedAt(fair: List<Bool>, one: List<Int>, two: List<Int>, place: Int) -> Bool
+    ? "So at a marked place they are the same."
+    match Bool.and(linked(fair, one, two), marked(fair, place))
+        false -> true
+        true -> Lives.at(one, place) == Lives.at(two, place)
+
+fn further(all: List<Int>) -> List<Int>
+    ? "Without the first."
+    match all
+        [] -> []
+        [_, ..others] -> others
+
+verify further
+    further([1, 2]) => [2]
+
+fn linkedAtEnds(fair: List<Bool>, one: List<Int>, two: List<Int>, place: Int) -> Bool
+    ? "At every point on the way."
+    match fair
+        [] -> linkedAt(fair, one, two, place)
+        [_, ..marks] -> Bool.and(linkedAtEnds(marks, further(one), further(two), place - 1), linkedAt(fair, one, two, place))
+
+verify linkedAtEnds law endsHere
+    given fair: List<Bool> = [[], [true, false], [false, true]]
+    given one: List<Int> = [[], [7, 3], [7, 4]]
+    given two: List<Int> = [[], [7, 3], [6, 3]]
+    given place: Int = [-1, 0, 1, 2]
+    when linkedAtEnds(fair, one, two, place)
+    using []
+    linkedAt(fair, one, two, place) holds
+
+verify linkedAt law oneMore
+    given mark: Bool = [true, false]
+    given marks: List<Bool> = [[], [true, false], [false, true]]
+    given one: List<Int> = [[], [7, 3], [7, 4]]
+    given two: List<Int> = [[], [7, 3], [6, 3]]
+    given place: Int = [-1, 0, 1, 2]
+    when linkedAtEnds(marks, further(one), further(two), place - 1)
+    because linkedAt(marks, further(one), further(two), place - 1)
+    using [linkedAtEnds.endsHere]
+    linkedAt(List.prepend(mark, marks), one, two, place) => true
+
+verify linkedAtEnds law always
+    given fair: List<Bool> = [[], [true, false], [false, true]]
+    given one: List<Int> = [[], [7, 3], [7, 4]]
+    given two: List<Int> = [[], [7, 3], [6, 3]]
+    given place: Int = [-1, 0, 1, 2]
+    induction fair
+    using [linkedAt.oneMore]
+    linkedAtEnds(fair, one, two, place) holds
+
+verify linkedAt law always
+    given fair: List<Bool> = [[], [true, false], [false, true]]
+    given one: List<Int> = [[], [7, 3], [7, 4]]
+    given two: List<Int> = [[], [7, 3], [6, 3]]
+    given place: Int = [-1, 0, 1, 2]
+    because linkedAtEnds(fair, one, two, place)
+    using [linkedAtEnds.always, linkedAtEnds.endsHere]
+    linkedAt(fair, one, two, place) holds
+
+verify marked law sameValue
+    given fair: List<Bool> = [[], [true, false], [false, true]]
+    given one: List<Int> = [[], [7, 3], [7, 4]]
+    given two: List<Int> = [[], [7, 3], [6, 3]]
+    given place: Int = [-1, 0, 1, 2]
+    when linked(fair, one, two)
+    when marked(fair, place)
+    because linkedAt(fair, one, two, place)
+    using [linkedAt.always]
+    Lives.at(one, place) == Lives.at(two, place) holds
+
+verify fairWord law readsTheSame
+    given word: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 7), Lives.Word.Not(Lives.Word.Is(1, 3)), Lives.Word.Fix(0, Vector.fromList([Lives.Word.Is(0, 1)]), false)]
+    given fair: List<Bool> = [[], [true, false], [false, true]]
+    given one: List<Int> = [[], [7, 3], [7, 4]]
+    given two: List<Int> = [[], [7, 3], [6, 3]]
+    when linked(fair, one, two)
+    when fairWord(word, fair)
+    using [marked.sameValue, fairWords.readTheSame, Lives.sameReads.isPlace, Lives.sameReads.notPart, Lives.sameReads.andParts, Lives.sameReads.orParts, Lives.sameReads.fixLines, Lives.wordMass.positive, Lives.wordsMass.nonnegative]
+    Lives.sameReads(word, one, two) => true
+
+verify fairWords law readTheSame
+    given words: List<Lives.Word> = [[], [Lives.Word.Is(0, 7)]]
+    given fair: List<Bool> = [[], [true, false], [false, true]]
+    given one: List<Int> = [[], [7, 3], [7, 4]]
+    given two: List<Int> = [[], [7, 3], [6, 3]]
+    when linked(fair, one, two)
+    when fairWords(words, fair)
+    using [fairWord.readsTheSame, Lives.wordMass.positive, Lives.wordsMass.nonnegative]
+    Lives.sameReadsAll(words, one, two) => true
