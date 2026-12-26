@@ -1,0 +1,128 @@
+module Same
+    intent =
+        "Every surely and maybe inside a question is settled the same way in two sets of tables with the same looks."
+    exposes [there, agrees]
+    depends [Fair, Glance, Lives, Pointed, Product, Sees, Swap]
+    effects []
+
+fn there(word: Lives.Word, marks: List<Bool>, others: List<Bool>) -> Bool
+    ? "Does it look only where both are the same, whichever set comes first?"
+    match word
+        Lives.Word.Is(place, _) -> Bool.and(Fair.marked(marks, place), Fair.marked(others, place))
+        Lives.Word.Not(inner) -> there(inner, marks, others)
+        Lives.Word.And(first, second) -> Bool.and(there(first, marks, others), there(second, marks, others))
+        Lives.Word.Or(first, second) -> Bool.and(there(first, marks, others), there(second, marks, others))
+        Lives.Word.Surely(inner) -> there(inner, marks, others)
+        Lives.Word.Maybe(inner) -> there(inner, marks, others)
+        Lives.Word.Known(_) -> true
+        Lives.Word.Fix(_, lines, _) -> allThere(List.fromVector(lines), marks, others)
+        Lives.Word.Line(_) -> true
+
+verify there
+    there(Lives.Word.Is(0, 1), [true], [true]) => true
+
+verify there law ends
+    given word: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.Surely(Lives.Word.Is(1, 3)), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given marks: List<Bool> = [[], [true, false]]
+    given others: List<Bool> = [[], [true, false]]
+    using [Lives.wordMass.positive, Lives.wordsMass.nonnegative]
+    shrinks
+        Lives.wordMass(word)
+        0
+        0
+
+verify there law isFair
+    given word: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.Surely(Lives.Word.Is(1, 3)), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given marks: List<Bool> = [[], [true, false]]
+    given others: List<Bool> = [[], [true, false]]
+    when there(word, marks, others)
+    using [allThere.areFair, Lives.wordMass.positive, Lives.wordsMass.nonnegative]
+    Bool.and(Fair.fairWord(word, marks), Fair.fairWord(word, others)) => true
+
+fn allThere(words: List<Lives.Word>, marks: List<Bool>, others: List<Bool>) -> Bool
+    ? "In every line."
+    match words
+        [] -> true
+        [first, ..rest] -> Bool.and(there(first, marks, others), allThere(rest, marks, others))
+
+verify allThere
+    allThere([], [], []) => true
+
+verify allThere law ends
+    given words: List<Lives.Word> = [[], [Lives.Word.Is(0, 1), Lives.Word.Maybe(Lives.Word.Is(1, 3))]]
+    given marks: List<Bool> = [[], [true, false]]
+    given others: List<Bool> = [[], [true, false]]
+    using [Lives.wordMass.positive, Lives.wordsMass.nonnegative]
+    shrinks
+        Lives.wordsMass(words) + 1
+        List.len(words)
+        0
+
+verify allThere law areFair
+    given words: List<Lives.Word> = [[], [Lives.Word.Is(0, 1), Lives.Word.Maybe(Lives.Word.Is(1, 3))]]
+    given marks: List<Bool> = [[], [true, false]]
+    given others: List<Bool> = [[], [true, false]]
+    when allThere(words, marks, others)
+    using [there.isFair, Lives.wordMass.positive, Lives.wordsMass.nonnegative]
+    Bool.and(Fair.fairWords(words, marks), Fair.fairWords(words, others)) => true
+
+fn agrees(word: Lives.Word, one: List<List<Int>>, two: List<List<Int>>) -> Bool
+    ? "Is every surely and maybe inside settled the same way?"
+    match word
+        Lives.Word.Is(_, _) -> true
+        Lives.Word.Not(inner) -> agrees(inner, one, two)
+        Lives.Word.And(first, second) -> Bool.and(agrees(first, one, two), agrees(second, one, two))
+        Lives.Word.Or(first, second) -> Bool.and(agrees(first, one, two), agrees(second, one, two))
+        Lives.Word.Surely(inner) -> Lives.every(Lives.settle(inner, Product.product(one)), Product.product(one)) == Lives.every(Lives.settle(inner, Product.product(two)), Product.product(two))
+        Lives.Word.Maybe(inner) -> Lives.every(Lives.Word.Not(Lives.settle(inner, Product.product(one))), Product.product(one)) == Lives.every(Lives.Word.Not(Lives.settle(inner, Product.product(two))), Product.product(two))
+        Lives.Word.Known(_) -> true
+        Lives.Word.Fix(_, lines, _) -> allAgree(List.fromVector(lines), one, two)
+        Lives.Word.Line(_) -> true
+
+verify agrees
+    agrees(Lives.Word.Surely(Lives.Word.Is(0, 1)), [[1]], [[2]]) => false
+
+verify agrees law ends
+    given word: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.Surely(Lives.Word.Is(1, 3)), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 2], [3]], [[1], [5]]]
+    using [Lives.wordMass.positive, Lives.wordsMass.nonnegative]
+    shrinks
+        Lives.wordMass(word)
+        0
+        0
+
+verify agrees law settledSame
+    given word: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.Surely(Lives.Word.Is(1, 3)), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 2], [3]], [[1], [5]]]
+    when agrees(word, one, two)
+    using [allAgree.settledSame, Lives.settledFrom.asList, Lives.wordMass.positive, Lives.wordsMass.nonnegative]
+    Lives.settle(word, Product.product(one)) => Lives.settle(word, Product.product(two))
+
+fn allAgree(words: List<Lives.Word>, one: List<List<Int>>, two: List<List<Int>>) -> Bool
+    ? "In every line."
+    match words
+        [] -> true
+        [first, ..rest] -> Bool.and(agrees(first, one, two), allAgree(rest, one, two))
+
+verify allAgree
+    allAgree([], [], []) => true
+
+verify allAgree law ends
+    given words: List<Lives.Word> = [[], [Lives.Word.Is(0, 1), Lives.Word.Maybe(Lives.Word.Is(1, 3))]]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 2], [3]], [[1], [5]]]
+    using [Lives.wordMass.positive, Lives.wordsMass.nonnegative]
+    shrinks
+        Lives.wordsMass(words) + 1
+        List.len(words)
+        0
+
+verify allAgree law settledSame
+    given words: List<Lives.Word> = [[], [Lives.Word.Is(0, 1), Lives.Word.Maybe(Lives.Word.Is(1, 3))]]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given two: List<List<Int>> = [[], [[1, 2], [3]], [[1], [5]]]
+    when allAgree(words, one, two)
+    using [agrees.settledSame, Lives.wordMass.positive, Lives.wordsMass.nonnegative]
+    Lives.settledList(words, Product.product(one)) => Lives.settledList(words, Product.product(two))
