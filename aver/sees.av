@@ -1,0 +1,365 @@
+module Sees
+    intent =
+        "How the answer to a whole question comes from single looks."
+    exposes [someYes, still, plain]
+    depends [Lives, Looks]
+    effects []
+
+fn someYes(word: Lives.Word, lines: List<List<Int>>) -> Bool
+    ? "Does some line say yes?"
+    match lines
+        [] -> false
+        [first, ..rest] -> Bool.or(Lives.flat(word, first), someYes(word, rest))
+
+verify someYes
+    someYes(Lives.Word.Is(0, 1), [[4], [1]]) => true
+
+verify someYes law ofANot
+    given inner: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given lines: List<List<Int>> = [[], [[1, 3]], [[1, 5], [4, 3]]]
+    when Lives.foundedWord(inner)
+    using [Lives.flat.notAnswer]
+    induction lines
+    someYes(Lives.Word.Not(inner), lines) => Bool.not(Lives.every(inner, lines))
+
+verify someYes law everyNot
+    given inner: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given lines: List<List<Int>> = [[], [[1, 3]], [[1, 5], [4, 3]]]
+    when Lives.foundedWord(inner)
+    using [Lives.flat.notAnswer]
+    induction lines
+    Lives.every(Lives.Word.Not(inner), lines) => Bool.not(someYes(inner, lines))
+
+verify someYes law everyAnd
+    given one: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given two: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given lines: List<List<Int>> = [[], [[1, 3]], [[1, 5], [4, 3]]]
+    when Lives.foundedWord(one)
+    when Lives.foundedWord(two)
+    using [Lives.flat.andAnswer]
+    induction lines
+    Lives.every(Lives.Word.And(one, two), lines) => Bool.and(Lives.every(one, lines), Lives.every(two, lines))
+
+verify someYes law ofAnOr
+    given one: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given two: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given lines: List<List<Int>> = [[], [[1, 3]], [[1, 5], [4, 3]]]
+    when Lives.foundedWord(one)
+    when Lives.foundedWord(two)
+    using [Lives.flat.orAnswer]
+    induction lines
+    someYes(Lives.Word.Or(one, two), lines) => Bool.or(someYes(one, lines), someYes(two, lines))
+
+verify someYes law everyIs
+    given place: Int = [0, 1]
+    given value: Int = [1, 3]
+    given lines: List<List<Int>> = [[], [[1, 3]], [[1, 5], [4, 3]]]
+    using [Lives.flat.isAnswer]
+    induction lines
+    Lives.every(Lives.Word.Is(place, value), lines) => Looks.everyAt(place, value, lines)
+
+verify someYes law ofAnIs
+    given place: Int = [0, 1]
+    given value: Int = [1, 3]
+    given lines: List<List<Int>> = [[], [[1, 3]], [[1, 5], [4, 3]]]
+    using [Lives.flat.isAnswer]
+    induction lines
+    someYes(Lives.Word.Is(place, value), lines) => Looks.someAt(place, value, lines)
+
+fn still(word: Lives.Word) -> Bool
+    ? "Does it say the same whatever the line? Then it looks at nothing."
+    match word
+        Lives.Word.Not(inner) -> still(inner)
+        Lives.Word.And(one, two) -> Bool.and(still(one), still(two))
+        Lives.Word.Or(one, two) -> Bool.and(still(one), still(two))
+        Lives.Word.Known(_) -> true
+        Lives.Word.Line(_) -> true
+        Lives.Word.Is(_, _) -> false
+        Lives.Word.Surely(_) -> false
+        Lives.Word.Maybe(_) -> false
+        Lives.Word.Fix(_, _, _) -> false
+
+verify still
+    still(Lives.Word.Not(Lives.Word.Known(true))) => true
+    still(Lives.Word.Is(0, 1)) => false
+
+verify still law readsNothing
+    given word: Lives.Word = [Lives.Word.Known(false), Lives.Word.Not(Lives.Word.Known(false))]
+    given one: List<Int> = [[], [1]]
+    given two: List<Int> = [[], [2]]
+    when still(word)
+    using []
+    induction word
+    Lives.sameReads(word, one, two) => true
+
+verify still law valueIs
+    given word: Lives.Word = [Lives.Word.Known(false), Lives.Word.Not(Lives.Word.Known(false))]
+    given line: List<Int> = [[], [1]]
+    when Lives.foundedWord(word)
+    when still(word)
+    because valued(word, line)
+    using [valued.always]
+    Lives.flat(word, line) => plain(word)
+
+verify still law orRightMore
+    given one: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given two: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given top: List<Int> = [[1, 3]]
+    given more: List<List<Int>> = [[], [[1, 3]], [[1, 5], [4, 3]]]
+    when Lives.foundedWord(one)
+    when Lives.foundedWord(two)
+    when still(two)
+    when Lives.every(Lives.Word.Or(one, two), more) == Bool.or(Lives.every(one, more), plain(two))
+    because Lives.flat(two, top) == plain(two)
+    because Lives.flat(Lives.Word.Or(one, two), top) == Bool.or(Lives.flat(one, top), Lives.flat(two, top))
+    because orRightStep(Lives.flat(one, top), Lives.every(one, more), Lives.every(Lives.Word.Or(one, two), more), plain(two))
+    using [Lives.flat.orAnswer, still.valueIs, orRightStep.always]
+    Lives.every(Lives.Word.Or(one, two), List.prepend(top, more)) => Bool.or(Lives.every(one, List.prepend(top, more)), plain(two))
+
+verify still law orRight
+    given one: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given two: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given lines: List<List<Int>> = [[], [[1, 3]], [[1, 5], [4, 3]]]
+    when Lives.foundedWord(one)
+    when Lives.foundedWord(two)
+    when still(two)
+    using [still.orRightMore]
+    induction lines
+    Lives.every(Lives.Word.Or(one, two), lines) => Bool.or(Lives.every(one, lines), plain(two))
+
+verify still law orLeft
+    given one: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given two: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given lines: List<List<Int>> = [[], [[1, 3]], [[1, 5], [4, 3]]]
+    when Lives.foundedWord(one)
+    when Lives.foundedWord(two)
+    when still(one)
+    using [Lives.flat.orAnswer, still.valueIs]
+    induction lines
+    Lives.every(Lives.Word.Or(one, two), lines) => Bool.or(Lives.every(two, lines), plain(one))
+
+verify still law andRightMore
+    given one: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given two: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given top: List<Int> = [[1, 3]]
+    given more: List<List<Int>> = [[], [[1, 3]], [[1, 5], [4, 3]]]
+    when Lives.foundedWord(one)
+    when Lives.foundedWord(two)
+    when still(two)
+    when someYes(Lives.Word.And(one, two), more) == Bool.and(someYes(one, more), plain(two))
+    because Lives.flat(two, top) == plain(two)
+    because Lives.flat(Lives.Word.And(one, two), top) == Bool.and(Lives.flat(one, top), Lives.flat(two, top))
+    because andRightStep(Lives.flat(one, top), someYes(one, more), someYes(Lives.Word.And(one, two), more), plain(two))
+    using [Lives.flat.andAnswer, still.valueIs, andRightStep.always]
+    someYes(Lives.Word.And(one, two), List.prepend(top, more)) => Bool.and(someYes(one, List.prepend(top, more)), plain(two))
+
+verify still law andRight
+    given one: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given two: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given lines: List<List<Int>> = [[], [[1, 3]], [[1, 5], [4, 3]]]
+    when Lives.foundedWord(one)
+    when Lives.foundedWord(two)
+    when still(two)
+    using [still.andRightMore]
+    induction lines
+    someYes(Lives.Word.And(one, two), lines) => Bool.and(someYes(one, lines), plain(two))
+
+verify still law andLeft
+    given one: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given two: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given lines: List<List<Int>> = [[], [[1, 3]], [[1, 5], [4, 3]]]
+    when Lives.foundedWord(one)
+    when Lives.foundedWord(two)
+    when still(one)
+    using [Lives.flat.andAnswer, still.valueIs]
+    induction lines
+    someYes(Lives.Word.And(one, two), lines) => Bool.and(someYes(two, lines), plain(one))
+
+fn plain(word: Lives.Word) -> Bool
+    ? "The answer of such a part."
+    match word
+        Lives.Word.Not(inner) -> Bool.not(plain(inner))
+        Lives.Word.And(one, two) -> Bool.and(plain(one), plain(two))
+        Lives.Word.Or(one, two) -> Bool.or(plain(one), plain(two))
+        Lives.Word.Known(answer) -> answer
+        Lives.Word.Line(_) -> false
+        Lives.Word.Is(_, _) -> false
+        Lives.Word.Surely(_) -> false
+        Lives.Word.Maybe(_) -> false
+        Lives.Word.Fix(_, _, _) -> false
+
+verify plain
+    plain(Lives.Word.Not(Lives.Word.Known(true))) => false
+
+fn valued(word: Lives.Word, line: List<Int>) -> Bool
+    ? "Whatever the line, that is the answer."
+    match Lives.foundedWord(word)
+        false -> true
+        true -> match still(word)
+            false -> true
+            true -> Lives.flat(word, line) == plain(word)
+
+verify valued law ofNot
+    given inner: Lives.Word = [Lives.Word.Known(false), Lives.Word.Not(Lives.Word.Known(false))]
+    given line: List<Int> = [[], [1]]
+    when valued(inner, line)
+    using [Lives.flat.notAnswer]
+    valued(Lives.Word.Not(inner), line) => true
+
+verify valued law ofAnd
+    given one: Lives.Word = [Lives.Word.Known(false), Lives.Word.Not(Lives.Word.Known(false))]
+    given two: Lives.Word = [Lives.Word.Known(false), Lives.Word.Not(Lives.Word.Known(false))]
+    given line: List<Int> = [[], [1]]
+    when valued(one, line)
+    when valued(two, line)
+    using [Lives.flat.andAnswer]
+    valued(Lives.Word.And(one, two), line) => true
+
+verify valued law ofOr
+    given one: Lives.Word = [Lives.Word.Known(false), Lives.Word.Not(Lives.Word.Known(false))]
+    given two: Lives.Word = [Lives.Word.Known(false), Lives.Word.Not(Lives.Word.Known(false))]
+    given line: List<Int> = [[], [1]]
+    when valued(one, line)
+    when valued(two, line)
+    using [Lives.flat.orAnswer]
+    valued(Lives.Word.Or(one, two), line) => true
+
+verify valued law always
+    given word: Lives.Word = [Lives.Word.Known(false), Lives.Word.Not(Lives.Word.Known(false))]
+    given line: List<Int> = [[], [1]]
+    because valuedAll(word, line)
+    because Bool.or(Bool.not(valuedAll(word, line)), valued(word, line))
+    using [valuedAll.always, valuedAll.endsHere]
+    valued(word, line) => true
+
+fn valuedAll(word: Lives.Word, line: List<Int>) -> Bool
+    ? "In every part."
+    match word
+        Lives.Word.Not(inner) -> Bool.and(valuedAll(inner, line), valued(word, line))
+        Lives.Word.And(one, two) -> Bool.and(Bool.and(valuedAll(one, line), valuedAll(two, line)), valued(word, line))
+        Lives.Word.Or(one, two) -> Bool.and(Bool.and(valuedAll(one, line), valuedAll(two, line)), valued(word, line))
+        Lives.Word.Is(_, _) -> valued(word, line)
+        Lives.Word.Known(_) -> valued(word, line)
+        Lives.Word.Surely(_) -> valued(word, line)
+        Lives.Word.Maybe(_) -> valued(word, line)
+        Lives.Word.Fix(_, _, _) -> valued(word, line)
+        Lives.Word.Line(_) -> valued(word, line)
+
+verify valuedAll law endsHere
+    given word: Lives.Word = [Lives.Word.Known(false), Lives.Word.Not(Lives.Word.Known(false))]
+    given line: List<Int> = [[], [1]]
+    using []
+    induction word
+    Bool.or(Bool.not(valuedAll(word, line)), valued(word, line)) => true
+
+verify valuedAll law allNot
+    given inner: Lives.Word = [Lives.Word.Known(false), Lives.Word.Not(Lives.Word.Known(false))]
+    given line: List<Int> = [[], [1]]
+    when valuedAll(inner, line)
+    because Bool.or(Bool.not(valuedAll(inner, line)), valued(inner, line))
+    because valued(inner, line)
+    because valued(Lives.Word.Not(inner), line)
+    using [valuedAll.endsHere, valued.ofNot]
+    valuedAll(Lives.Word.Not(inner), line) => true
+
+verify valuedAll law allAnd
+    given one: Lives.Word = [Lives.Word.Known(false), Lives.Word.Not(Lives.Word.Known(false))]
+    given two: Lives.Word = [Lives.Word.Known(false), Lives.Word.Not(Lives.Word.Known(false))]
+    given line: List<Int> = [[], [1]]
+    when valuedAll(one, line)
+    when valuedAll(two, line)
+    because Bool.or(Bool.not(valuedAll(one, line)), valued(one, line))
+    because valued(one, line)
+    because Bool.or(Bool.not(valuedAll(two, line)), valued(two, line))
+    because valued(two, line)
+    because valued(Lives.Word.And(one, two), line)
+    using [valuedAll.endsHere, valued.ofAnd]
+    valuedAll(Lives.Word.And(one, two), line) => true
+
+verify valuedAll law allOr
+    given one: Lives.Word = [Lives.Word.Known(false), Lives.Word.Not(Lives.Word.Known(false))]
+    given two: Lives.Word = [Lives.Word.Known(false), Lives.Word.Not(Lives.Word.Known(false))]
+    given line: List<Int> = [[], [1]]
+    when valuedAll(one, line)
+    when valuedAll(two, line)
+    because Bool.or(Bool.not(valuedAll(one, line)), valued(one, line))
+    because valued(one, line)
+    because Bool.or(Bool.not(valuedAll(two, line)), valued(two, line))
+    because valued(two, line)
+    because valued(Lives.Word.Or(one, two), line)
+    using [valuedAll.endsHere, valued.ofOr]
+    valuedAll(Lives.Word.Or(one, two), line) => true
+
+verify valuedAll law allIs
+    given place: Int = [0, 1]
+    given value: Int = [0, 7]
+    given line: List<Int> = [[], [1]]
+    using [Lives.flat.knownAnswer]
+    valuedAll(Lives.Word.Is(place, value), line) => true
+
+verify valuedAll law allKnown
+    given answer: Bool = [true, false]
+    given line: List<Int> = [[], [1]]
+    using [Lives.flat.knownAnswer]
+    valuedAll(Lives.Word.Known(answer), line) => true
+
+verify valuedAll law allSurely
+    given inner: Lives.Word = [Lives.Word.Is(0, 7)]
+    given line: List<Int> = [[], [1]]
+    using [Lives.flat.knownAnswer]
+    valuedAll(Lives.Word.Surely(inner), line) => true
+
+verify valuedAll law allMaybe
+    given inner: Lives.Word = [Lives.Word.Is(0, 7)]
+    given line: List<Int> = [[], [1]]
+    using [Lives.flat.knownAnswer]
+    valuedAll(Lives.Word.Maybe(inner), line) => true
+
+verify valuedAll law allFix
+    given root: Int = [0]
+    given lines: Vector<Lives.Word> = [Vector.fromList([Lives.Word.Is(0, 7)])]
+    given asks: Bool = [false]
+    given line: List<Int> = [[], [1]]
+    using [Lives.flat.knownAnswer]
+    valuedAll(Lives.Word.Fix(root, lines, asks), line) => true
+
+verify valuedAll law allLine
+    given number: Int = [0]
+    given line: List<Int> = [[], [1]]
+    using [Lives.flat.knownAnswer]
+    valuedAll(Lives.Word.Line(number), line) => true
+
+verify valuedAll law always
+    given word: Lives.Word = [Lives.Word.Known(false), Lives.Word.Not(Lives.Word.Known(false))]
+    given line: List<Int> = [[], [1]]
+    using [valuedAll.allNot, valuedAll.allAnd, valuedAll.allOr, valuedAll.allIs, valuedAll.allKnown, valuedAll.allSurely, valuedAll.allMaybe, valuedAll.allFix, valuedAll.allLine]
+    induction word
+    valuedAll(word, line) => true
+
+fn orRightStep(first: Bool, rest: Bool, whole: Bool, fixed: Bool) -> Bool
+    ? "Nothing but true and false."
+    match whole == Bool.or(rest, fixed)
+        false -> true
+        true -> Bool.and(Bool.or(first, fixed), whole) == Bool.or(Bool.and(first, rest), fixed)
+
+verify orRightStep law always
+    given first: Bool = [true, false]
+    given rest: Bool = [true, false]
+    given whole: Bool = [true, false]
+    given fixed: Bool = [true, false]
+    using []
+    orRightStep(first, rest, whole, fixed) holds
+
+fn andRightStep(first: Bool, rest: Bool, whole: Bool, fixed: Bool) -> Bool
+    ? "Nothing but true and false."
+    match whole == Bool.and(rest, fixed)
+        false -> true
+        true -> Bool.or(Bool.and(first, fixed), whole) == Bool.and(Bool.or(first, rest), fixed)
+
+verify andRightStep law always
+    given first: Bool = [true, false]
+    given rest: Bool = [true, false]
+    given whole: Bool = [true, false]
+    given fixed: Bool = [true, false]
+    using []
+    andRightStep(first, rest, whole, fixed) holds
