@@ -1,0 +1,92 @@
+module Engine
+    intent =
+        "The list the engine reads its answers from is the list the laws are about."
+    exposes [tablesOf, sameFrom]
+    depends [Apart, Closing, Endings, Lines, Links, Newest, Orders, Reading, Tables]
+    effects []
+
+fn tablesOf(history: List<Orders.Event>, pairs: List<Lines.Pair>, places: List<Int>) -> List<List<List<Int>>>
+    ? "The engine's tables, as the whole history says they are."
+    match places
+        [] -> []
+        [place, ..more] -> List.prepend(Lines.table(Endings.daysOf(history, place), pairs), tablesOf(history, pairs, more))
+
+verify tablesOf
+    tablesOf([], [Lines.Pair(some = [0], others = [])], [0, 1]) => [[[0]], [[0]]]
+
+fn oneTable(history: List<Orders.Event>, pairs: List<Lines.Pair>, at: Int, group: List<Int>, place: Int) -> Bool
+    ? "One thing."
+    match Lines.pick(pairs, at) == Option.Some(Lines.Pair(some = group, others = []))
+        false -> true
+        true -> Tables.taken(Vector.fromList(Lines.table(Endings.daysOf(history, place), pairs)), at) == Reading.reads(Endings.daysOf(history, place), group, [])
+
+verify oneTable law always
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Wrote(0), writes = [Apart.Write(place = 0, value = 7)])]]
+    given pairs: List<Lines.Pair> = [[], [Lines.Pair(some = [0], others = []), Lines.Pair(some = [1], others = [])]]
+    given at: Int = [0, 1]
+    given group: List<Int> = [[0], [1]]
+    given place: Int = [0, 1]
+    using [Lines.nth.byVector, Lines.nth.ofTable]
+    oneTable(history, pairs, at, group, place) holds
+
+fn sameFrom(history: List<Orders.Event>, pairs: List<Lines.Pair>, at: Int, group: List<Int>, disputed: List<Int>, from: Int, count: Int) -> Bool
+    ? "The engine may take exactly what the laws say it may, for every thing."
+    match Lines.pick(pairs, at) == Option.Some(Lines.Pair(some = group, others = []))
+        false -> true
+        true -> Tables.choices(tablesOf(history, pairs, Links.range(from, count)), at, disputed, from) == Closing.choicesOn(history, group, disputed, Links.range(from, count))
+
+fn sameFromEnds(history: List<Orders.Event>, pairs: List<Lines.Pair>, at: Int, group: List<Int>, disputed: List<Int>, from: Int, count: Int) -> Bool
+    ? "At every point on the way."
+    match count <= 0
+        true -> sameFrom(history, pairs, at, group, disputed, from, count)
+        false -> Bool.and(sameFromEnds(history, pairs, at, group, disputed, from + 1, count - 1), sameFrom(history, pairs, at, group, disputed, from, count))
+
+verify sameFromEnds law endsHere
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Wrote(0), writes = [Apart.Write(place = 0, value = 7)])]]
+    given pairs: List<Lines.Pair> = [[], [Lines.Pair(some = [0], others = []), Lines.Pair(some = [1], others = [])]]
+    given at: Int = [0, 1]
+    given group: List<Int> = [[0], [1]]
+    given disputed: List<Int> = [[], [0]]
+    given from: Int = [0, 1]
+    given count: Int = [0, 1, 2]
+    when sameFromEnds(history, pairs, at, group, disputed, from, count)
+    using []
+    sameFrom(history, pairs, at, group, disputed, from, count) holds
+
+verify sameFrom law oneMore
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Wrote(0), writes = [Apart.Write(place = 0, value = 7)])]]
+    given pairs: List<Lines.Pair> = [[], [Lines.Pair(some = [0], others = []), Lines.Pair(some = [1], others = [])]]
+    given at: Int = [0, 1]
+    given group: List<Int> = [[0], [1]]
+    given disputed: List<Int> = [[], [0]]
+    given from: Int = [0, 1]
+    given count: Int = [0, 1, 2]
+    when count > 0
+    when sameFromEnds(history, pairs, at, group, disputed, from + 1, count - 1)
+    because sameFrom(history, pairs, at, group, disputed, from + 1, count - 1)
+    because oneTable(history, pairs, at, group, from)
+    using [sameFromEnds.endsHere, oneTable.always]
+    sameFrom(history, pairs, at, group, disputed, from, count) => true
+
+verify sameFromEnds law always
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Wrote(0), writes = [Apart.Write(place = 0, value = 7)])]]
+    given pairs: List<Lines.Pair> = [[], [Lines.Pair(some = [0], others = []), Lines.Pair(some = [1], others = [])]]
+    given at: Int = [0, 1]
+    given group: List<Int> = [[0], [1]]
+    given disputed: List<Int> = [[], [0]]
+    given from: Int = [0, 1]
+    given count: Int = [0, 1, 2]
+    using [sameFrom.oneMore]
+    sameFromEnds(history, pairs, at, group, disputed, from, count) holds
+
+verify sameFrom law always
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Wrote(0), writes = [Apart.Write(place = 0, value = 7)])]]
+    given pairs: List<Lines.Pair> = [[], [Lines.Pair(some = [0], others = []), Lines.Pair(some = [1], others = [])]]
+    given at: Int = [0, 1]
+    given group: List<Int> = [[0], [1]]
+    given disputed: List<Int> = [[], [0]]
+    given from: Int = [0, 1]
+    given count: Int = [0, 1, 2]
+    because sameFromEnds(history, pairs, at, group, disputed, from, count)
+    using [sameFromEnds.always, sameFromEnds.endsHere]
+    sameFrom(history, pairs, at, group, disputed, from, count) holds
