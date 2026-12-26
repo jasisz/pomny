@@ -1,0 +1,904 @@
+module Trail
+    intent =
+        "The engine walks from table to table by number. When every step was checked, the number always stands for the right table."
+    exposes [Deed, tableAt, wayAt, number, within, wayWithin, known, allKnown, trail, stepsFine, standsFor, tableAfter, gluedFine, gluedStep, renamed]
+    depends [Tables]
+    effects []
+
+record Deed
+    value: Option<Int>
+    plan: Tables.Plan
+
+fn tableAt(tables: List<List<List<Int>>>, at: Int) -> List<List<Int>>
+    ? "The table with this number."
+    match tables
+        [] -> []
+        [first, ..rest] -> match at == 0
+            true -> first
+            false -> tableAt(rest, at - 1)
+
+verify tableAt
+    tableAt([[[1]], [[2]]], 1) => [[2]]
+
+fn wayAt(ways: List<List<Int>>, at: Int) -> List<Int>
+    ? "Where its events lead."
+    match ways
+        [] -> []
+        [first, ..rest] -> match at == 0
+            true -> first
+            false -> wayAt(rest, at - 1)
+
+verify wayAt
+    wayAt([[1], [2]], 1) => [2]
+
+fn number(targets: List<Int>, event: Int) -> Int
+    ? "Where this event leads, 0 when nothing is said."
+    match targets
+        [] -> 0
+        [first, ..rest] -> match event == 0
+            true -> first
+            false -> number(rest, event - 1)
+
+verify number
+    number([4, 5], 1) => 5
+
+fn deedAt(deeds: List<Deed>, event: Int) -> Option<Deed>
+    ? "What this event does."
+    match deeds
+        [] -> Option.None
+        [first, ..rest] -> match event == 0
+            true -> Option.Some(first)
+            false -> deedAt(rest, event - 1)
+
+verify deedAt
+    deedAt([], 0) => Option.None
+
+fn done(table: List<List<Int>>, deed: Option<Deed>) -> List<List<Int>>
+    ? "The next table. What is no event does nothing."
+    match deed
+        Option.Some(one) -> Tables.passing(table, one.value, one.plan)
+        Option.None -> table
+
+verify done
+    done([[1]], Option.None) => [[1]]
+
+fn tableAfter(start: List<List<Int>>, deeds: List<Deed>, past: List<Int>) -> List<List<Int>>
+    ? "The table after a whole history, the newest event first."
+    match past
+        [] -> start
+        [event, ..older] -> done(tableAfter(start, deeds, older), deedAt(deeds, event))
+
+verify tableAfter
+    tableAfter([[0], [], [0], [], [0]], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))], [0]) => [[1], [1], [0], [], [1]]
+
+fn trail(ways: List<List<Int>>, past: List<Int>) -> Int
+    ? "The number the engine stands at. No table here, only numbers."
+    match past
+        [] -> 0
+        [event, ..older] -> number(wayAt(ways, trail(ways, older)), event)
+
+verify trail
+    trail([[1], [1]], [0, 0]) => 1
+
+fn targetsFine(tables: List<List<List<Int>>>, table: List<List<Int>>, targets: List<Int>, deeds: List<Deed>) -> Bool
+    ? "Does every event of this table lead to the right one?"
+    match deeds
+        [] -> true
+        [first, ..rest] -> match targets
+            [] -> false
+            [target, ..others] -> match Bool.and(within(tables, target), tableAt(tables, target) == Tables.passing(table, first.value, first.plan))
+                true -> targetsFine(tables, table, others, rest)
+                false -> false
+
+verify targetsFine
+    targetsFine([], [], [], []) => true
+
+fn within(tables: List<List<List<Int>>>, at: Int) -> Bool
+    ? "Is there a table with this number?"
+    match tables
+        [] -> false
+        [_, ..rest] -> Bool.or(at == 0, within(rest, at - 1))
+
+verify within
+    within([[]], 0) => true
+    within([[]], 1) => false
+
+fn stepsFine(tables: List<List<List<Int>>>, left: List<List<List<Int>>>, ways: List<List<Int>>, deeds: List<Deed>) -> Bool
+    ? "And of every table?"
+    match left
+        [] -> true
+        [first, ..rest] -> match ways
+            [] -> false
+            [targets, ..others] -> match targetsFine(tables, first, targets, deeds)
+                true -> stepsFine(tables, rest, others, deeds)
+                false -> false
+
+verify stepsFine
+    stepsFine([[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]], [[1], [1]], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]) => true
+    stepsFine([[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]], [[0], [1]], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]) => false
+
+fn known(deeds: List<Deed>, event: Int) -> Bool
+    ? "Is this one of the events?"
+    match deeds
+        [] -> false
+        [_, ..rest] -> Bool.or(event == 0, known(rest, event - 1))
+
+verify known
+    known([], 0) => false
+
+fn less(targets: List<Int>) -> List<Int>
+    ? "Without the first."
+    match targets
+        [] -> []
+        [_, ..rest] -> rest
+
+verify less
+    less([1, 2]) => [2]
+
+fn oneEvent(tables: List<List<List<Int>>>, table: List<List<Int>>, targets: List<Int>, deeds: List<Deed>, event: Int) -> Bool
+    ? "Then this event does."
+    match targetsFine(tables, table, targets, deeds)
+        false -> true
+        true -> match known(deeds, event)
+            false -> true
+            true -> Bool.and(within(tables, number(targets, event)), tableAt(tables, number(targets, event)) == done(table, deedAt(deeds, event)))
+
+verify oneEvent law longer
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given table: List<List<Int>> = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]
+    given target: Int = [0, 1]
+    given others: List<Int> = [[], [1], [0]]
+    given one: Deed = [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]
+    given later: List<Deed> = [[], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))], [Deed(value = Option.None, plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]]
+    given event: Int = [-1, 0, 1]
+    when oneEvent(tables, table, others, later, event - 1)
+    using []
+    oneEvent(tables, table, List.prepend(target, others), List.prepend(one, later), event) => true
+
+verify oneEvent law oneMore
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given table: List<List<Int>> = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]
+    given targets: List<Int> = [[], [1], [0]]
+    given one: Deed = [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]
+    given later: List<Deed> = [[], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))], [Deed(value = Option.None, plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]]
+    given event: Int = [-1, 0, 1]
+    when oneEvent(tables, table, less(targets), later, event - 1)
+    using [oneEvent.longer]
+    induction targets
+    oneEvent(tables, table, targets, List.prepend(one, later), event) => true
+
+verify oneEvent law always
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given table: List<List<Int>> = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]
+    given targets: List<Int> = [[], [1], [0]]
+    given deeds: List<Deed> = [[], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))], [Deed(value = Option.None, plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]]
+    given event: Int = [-1, 0, 1]
+    because oneEventEnds(tables, table, targets, deeds, event)
+    using [oneEventEnds.always, oneEventEnds.endsHere]
+    oneEvent(tables, table, targets, deeds, event) holds
+
+fn oneEventEnds(tables: List<List<List<Int>>>, table: List<List<Int>>, targets: List<Int>, deeds: List<Deed>, event: Int) -> Bool
+    ? "One event after another."
+    match deeds
+        [] -> oneEvent(tables, table, targets, deeds, event)
+        [_, ..rest] -> Bool.and(oneEventEnds(tables, table, less(targets), rest, event - 1), oneEvent(tables, table, targets, deeds, event))
+
+verify oneEventEnds law endsHere
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given table: List<List<Int>> = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]
+    given targets: List<Int> = [[], [1], [0]]
+    given deeds: List<Deed> = [[], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))], [Deed(value = Option.None, plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]]
+    given event: Int = [-1, 0, 1]
+    when oneEventEnds(tables, table, targets, deeds, event)
+    using []
+    oneEvent(tables, table, targets, deeds, event) holds
+
+verify oneEventEnds law always
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given table: List<List<Int>> = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]
+    given targets: List<Int> = [[], [1], [0]]
+    given deeds: List<Deed> = [[], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))], [Deed(value = Option.None, plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]]
+    given event: Int = [-1, 0, 1]
+    using [oneEvent.oneMore, oneEventEnds.endsHere]
+    induction deeds
+    oneEventEnds(tables, table, targets, deeds, event) holds
+
+fn rowFine(tables: List<List<List<Int>>>, left: List<List<List<Int>>>, ways: List<List<Int>>, deeds: List<Deed>, at: Int) -> Bool
+    ? "When every table was checked, so was this one."
+    match stepsFine(tables, left, ways, deeds)
+        false -> true
+        true -> match within(left, at)
+            false -> true
+            true -> targetsFine(tables, tableAt(left, at), wayAt(ways, at), deeds)
+
+verify rowFine law longer
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given table: List<List<Int>> = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]
+    given later: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given way: List<Int> = [[1]]
+    given others: List<List<Int>> = [[], [[1], [1]]]
+    given deeds: List<Deed> = [[], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))], [Deed(value = Option.None, plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]]
+    given at: Int = [-1, 0, 1, 2]
+    when rowFine(tables, later, others, deeds, at - 1)
+    using []
+    rowFine(tables, List.prepend(table, later), List.prepend(way, others), deeds, at) => true
+
+verify rowFine law oneMore
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given table: List<List<Int>> = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]
+    given later: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given ways: List<List<Int>> = [[], [[1], [1]]]
+    given deeds: List<Deed> = [[], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))], [Deed(value = Option.None, plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]]
+    given at: Int = [-1, 0, 1, 2]
+    when rowFine(tables, later, lessWays(ways), deeds, at - 1)
+    using [rowFine.longer]
+    induction ways
+    rowFine(tables, List.prepend(table, later), ways, deeds, at) => true
+
+verify rowFine law always
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given left: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given ways: List<List<Int>> = [[], [[1], [1]]]
+    given deeds: List<Deed> = [[], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))], [Deed(value = Option.None, plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]]
+    given at: Int = [-1, 0, 1, 2]
+    because rowFineEnds(tables, left, ways, deeds, at)
+    using [rowFineEnds.always, rowFineEnds.endsHere]
+    rowFine(tables, left, ways, deeds, at) holds
+
+fn lessWays(ways: List<List<Int>>) -> List<List<Int>>
+    ? "Without the first."
+    match ways
+        [] -> []
+        [_, ..rest] -> rest
+
+verify lessWays
+    lessWays([[1]]) => []
+
+fn below(left: List<List<List<Int>>>) -> Bool
+    ? "There is nothing before the first."
+    Bool.not(within(left, -1))
+
+fn rowFineEnds(tables: List<List<List<Int>>>, left: List<List<List<Int>>>, ways: List<List<Int>>, deeds: List<Deed>, at: Int) -> Bool
+    ? "One after another."
+    match left
+        [] -> rowFine(tables, left, ways, deeds, at)
+        [_, ..rest] -> Bool.and(rowFineEnds(tables, rest, lessWays(ways), deeds, at - 1), rowFine(tables, left, ways, deeds, at))
+
+verify rowFineEnds law endsHere
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given left: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given ways: List<List<Int>> = [[], [[1], [1]]]
+    given deeds: List<Deed> = [[], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))], [Deed(value = Option.None, plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]]
+    given at: Int = [-1, 0, 1, 2]
+    when rowFineEnds(tables, left, ways, deeds, at)
+    using []
+    rowFine(tables, left, ways, deeds, at) holds
+
+verify rowFineEnds law always
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given left: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given ways: List<List<Int>> = [[], [[1], [1]]]
+    given deeds: List<Deed> = [[], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))], [Deed(value = Option.None, plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]]
+    given at: Int = [-1, 0, 1, 2]
+    using [rowFine.oneMore, rowFineEnds.endsHere]
+    induction left
+    rowFineEnds(tables, left, ways, deeds, at) holds
+
+fn allKnown(deeds: List<Deed>, past: List<Int>) -> Bool
+    ? "Only events of the program."
+    match past
+        [] -> true
+        [first, ..rest] -> Bool.and(known(deeds, first), allKnown(deeds, rest))
+
+verify allKnown
+    allKnown([], [0]) => false
+
+fn sameDone(one: List<List<Int>>, two: List<List<Int>>, deed: Option<Deed>) -> Bool
+    ? "The same table goes to the same table."
+    match one == two
+        false -> true
+        true -> done(one, deed) == done(two, deed)
+
+verify sameDone law always
+    given one: List<List<Int>> = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]
+    given two: List<List<Int>> = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]
+    given deed: Option<Deed> = [Option.None, Option.Some(Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [])))]
+    using []
+    sameDone(one, two, deed) holds
+
+fn standsFor(tables: List<List<List<Int>>>, ways: List<List<Int>>, deeds: List<Deed>, start: List<List<Int>>, past: List<Int>) -> Bool
+    ? "There is such a number, and it is that of the right table."
+    Bool.and(within(tables, trail(ways, past)), tableAt(tables, trail(ways, past)) == tableAfter(start, deeds, past))
+
+verify standsFor law oneMore
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given ways: List<List<Int>> = [[], [[1], [1]]]
+    given deeds: List<Deed> = [[], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))], [Deed(value = Option.None, plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]]
+    given start: List<List<Int>> = [[[0], [], [0], [], [0]]]
+    given event: Int = [-1, 0, 1]
+    given past: List<Int> = [[], [0], [0, 0], [3]]
+    when stepsFine(tables, tables, ways, deeds)
+    when known(deeds, event)
+    when standsFor(tables, ways, deeds, start, past)
+    because rowFine(tables, tables, ways, deeds, trail(ways, past))
+    because targetsFine(tables, tableAt(tables, trail(ways, past)), wayAt(ways, trail(ways, past)), deeds)
+    because oneEvent(tables, tableAt(tables, trail(ways, past)), wayAt(ways, trail(ways, past)), deeds, event)
+    because sameDone(tableAt(tables, trail(ways, past)), tableAfter(start, deeds, past), deedAt(deeds, event))
+    because tableAt(tables, number(wayAt(ways, trail(ways, past)), event)) == done(tableAt(tables, trail(ways, past)), deedAt(deeds, event))
+    because done(tableAt(tables, trail(ways, past)), deedAt(deeds, event)) == done(tableAfter(start, deeds, past), deedAt(deeds, event))
+    using [rowFine.always, oneEvent.always, sameDone.always]
+    standsFor(tables, ways, deeds, start, List.prepend(event, past)) => true
+
+verify standsFor law fromNothing
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given ways: List<List<Int>> = [[], [[1], [1]]]
+    given deeds: List<Deed> = [[], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))], [Deed(value = Option.None, plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]]
+    given start: List<List<Int>> = [[[0], [], [0], [], [0]]]
+    when within(tables, 0)
+    when tableAt(tables, 0) == start
+    using []
+    standsFor(tables, ways, deeds, start, []) => true
+
+verify standsFor law always
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given ways: List<List<Int>> = [[], [[1], [1]]]
+    given deeds: List<Deed> = [[], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))], [Deed(value = Option.None, plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]]
+    given start: List<List<Int>> = [[[0], [], [0], [], [0]]]
+    given past: List<Int> = [[], [0], [0, 0], [3]]
+    when stepsFine(tables, tables, ways, deeds)
+    when within(tables, 0)
+    when tableAt(tables, 0) == start
+    when allKnown(deeds, past)
+    because standsFor(tables, ways, deeds, start, [])
+    because standsIfKnown(tables, ways, deeds, start, past)
+    using [standsFor.fromNothing, standsIfKnown.always]
+    standsFor(tables, ways, deeds, start, past) => true
+
+fn both(left: Bool, first: Bool, right: Bool, second: Bool, claim: Bool) -> Bool
+    ? "The claim, when both flags say what is so."
+    match left
+        false -> match first
+            true -> true
+            false -> claim
+        true -> match first
+            false -> true
+            true -> match right
+                false -> match second
+                    true -> true
+                    false -> claim
+                true -> match second
+                    false -> true
+                    true -> claim
+
+verify both law itself
+    given left: Bool = [true, false]
+    given right: Bool = [true, false]
+    given claim: Bool = [true, false]
+    using []
+    both(left, left, right, right, claim) => claim
+
+fn standsIfKnown(tables: List<List<List<Int>>>, ways: List<List<Int>>, deeds: List<Deed>, start: List<List<Int>>, past: List<Int>) -> Bool
+    ? "For every history made of the program's events."
+    match allKnown(deeds, past)
+        false -> true
+        true -> standsFor(tables, ways, deeds, start, past)
+
+verify standsIfKnown law knownOne
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given ways: List<List<Int>> = [[], [[1], [1]]]
+    given deeds: List<Deed> = [[], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))], [Deed(value = Option.None, plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]]
+    given start: List<List<Int>> = [[[0], [], [0], [], [0]]]
+    given event: Int = [-1, 0, 1]
+    given past: List<Int> = [[], [0], [0, 0], [3]]
+    when stepsFine(tables, tables, ways, deeds)
+    when known(deeds, event)
+    when allKnown(deeds, past)
+    when standsFor(tables, ways, deeds, start, past)
+    because standsFor(tables, ways, deeds, start, List.prepend(event, past))
+    using [standsFor.oneMore]
+    standsIfKnown(tables, ways, deeds, start, List.prepend(event, past)) => true
+
+verify standsIfKnown law oneMore
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given ways: List<List<Int>> = [[], [[1], [1]]]
+    given deeds: List<Deed> = [[], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))], [Deed(value = Option.None, plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]]
+    given start: List<List<Int>> = [[[0], [], [0], [], [0]]]
+    given event: Int = [-1, 0, 1]
+    given past: List<Int> = [[], [0], [0, 0], [3]]
+    when stepsFine(tables, tables, ways, deeds)
+    when standsIfKnown(tables, ways, deeds, start, past)
+    because standsIfKnownSide(tables, ways, deeds, start, event, past, known(deeds, event), allKnown(deeds, past))
+    because both(known(deeds, event), known(deeds, event), allKnown(deeds, past), allKnown(deeds, past), standsIfKnown(tables, ways, deeds, start, List.prepend(event, past))) == standsIfKnown(tables, ways, deeds, start, List.prepend(event, past))
+    using [standsIfKnownSide.always, both.itself]
+    standsIfKnown(tables, ways, deeds, start, List.prepend(event, past)) => true
+
+verify standsIfKnown law always
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given ways: List<List<Int>> = [[], [[1], [1]]]
+    given deeds: List<Deed> = [[], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))], [Deed(value = Option.None, plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]]
+    given start: List<List<Int>> = [[[0], [], [0], [], [0]]]
+    given past: List<Int> = [[], [0], [0, 0], [3]]
+    when stepsFine(tables, tables, ways, deeds)
+    when standsFor(tables, ways, deeds, start, [])
+    using [standsIfKnown.oneMore]
+    induction past
+    standsIfKnown(tables, ways, deeds, start, past) => true
+
+fn standsIfKnownSide(tables: List<List<List<Int>>>, ways: List<List<Int>>, deeds: List<Deed>, start: List<List<Int>>, event: Int, past: List<Int>, one: Bool, all: Bool) -> Bool
+    ? "One event more, known or not."
+    both(one, known(deeds, event), all, allKnown(deeds, past), standsIfKnown(tables, ways, deeds, start, List.prepend(event, past)))
+
+verify standsIfKnownSide law unknown
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given ways: List<List<Int>> = [[], [[1], [1]]]
+    given deeds: List<Deed> = [[], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))], [Deed(value = Option.None, plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]]
+    given start: List<List<Int>> = [[[0], [], [0], [], [0]]]
+    given event: Int = [-1, 0, 1]
+    given past: List<Int> = [[], [0], [0, 0], [3]]
+    given all: Bool = [true, false]
+    when stepsFine(tables, tables, ways, deeds)
+    when standsIfKnown(tables, ways, deeds, start, past)
+    using []
+    standsIfKnownSide(tables, ways, deeds, start, event, past, false, all) => true
+
+verify standsIfKnownSide law older
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given ways: List<List<Int>> = [[], [[1], [1]]]
+    given deeds: List<Deed> = [[], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))], [Deed(value = Option.None, plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]]
+    given start: List<List<Int>> = [[[0], [], [0], [], [0]]]
+    given event: Int = [-1, 0, 1]
+    given past: List<Int> = [[], [0], [0, 0], [3]]
+    when stepsFine(tables, tables, ways, deeds)
+    when standsIfKnown(tables, ways, deeds, start, past)
+    using []
+    standsIfKnownSide(tables, ways, deeds, start, event, past, true, false) => true
+
+verify standsIfKnownSide law fine
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given ways: List<List<Int>> = [[], [[1], [1]]]
+    given deeds: List<Deed> = [[], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))], [Deed(value = Option.None, plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]]
+    given start: List<List<Int>> = [[[0], [], [0], [], [0]]]
+    given event: Int = [-1, 0, 1]
+    given past: List<Int> = [[], [0], [0, 0], [3]]
+    when stepsFine(tables, tables, ways, deeds)
+    when standsIfKnown(tables, ways, deeds, start, past)
+    using [standsIfKnown.knownOne]
+    standsIfKnownSide(tables, ways, deeds, start, event, past, true, true) => true
+
+verify standsIfKnownSide law always
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given ways: List<List<Int>> = [[], [[1], [1]]]
+    given deeds: List<Deed> = [[], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))], [Deed(value = Option.None, plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]]
+    given start: List<List<Int>> = [[[0], [], [0], [], [0]]]
+    given event: Int = [-1, 0, 1]
+    given past: List<Int> = [[], [0], [0, 0], [3]]
+    given one: Bool = [true, false]
+    given all: Bool = [true, false]
+    when stepsFine(tables, tables, ways, deeds)
+    when standsIfKnown(tables, ways, deeds, start, past)
+    using [standsIfKnownSide.unknown, standsIfKnownSide.older, standsIfKnownSide.fine]
+    standsIfKnownSide(tables, ways, deeds, start, event, past, one, all) => true
+
+fn renamed(targets: List<Int>, classes: List<Int>) -> List<Int>
+    ? "Where the events lead, in the numbers of the small tables."
+    match targets
+        [] -> []
+        [first, ..rest] -> List.prepend(number(classes, first), renamed(rest, classes))
+
+verify renamed
+    renamed([1, 0], [0, 5]) => [5, 0]
+
+fn gluedFine(ways: List<List<Int>>, own: List<Int>, classes: List<Int>, small: List<List<Int>>) -> Bool
+    ? "Does every table lead where its small one does?"
+    match ways
+        [] -> true
+        [first, ..rest] -> match own
+            [] -> false
+            [one, ..others] -> match wayAt(small, one) == renamed(first, classes)
+                true -> gluedFine(rest, others, classes, small)
+                false -> false
+
+verify gluedFine
+    gluedFine([[1], [0]], [0, 0], [0, 0], [[0]]) => true
+    gluedFine([[1], [0]], [0, 1], [0, 1], [[0], [0]]) => false
+
+fn renamedAt(targets: List<Int>, classes: List<Int>, event: Int) -> Bool
+    ? "One event, in the new numbers."
+    match number(classes, 0) == 0
+        false -> true
+        true -> number(renamed(targets, classes), event) == number(classes, number(targets, event))
+
+verify renamedAt law oneMore
+    given target: Int = [0, 1]
+    given others: List<Int> = [[], [1], [0]]
+    given classes: List<Int> = [[], [0, 1], [0, 0]]
+    given event: Int = [-1, 0, 1]
+    when renamedAt(others, classes, event - 1)
+    using []
+    renamedAt(List.prepend(target, others), classes, event) => true
+
+verify renamedAt law always
+    given targets: List<Int> = [[], [1], [0]]
+    given classes: List<Int> = [[], [0, 1], [0, 0]]
+    given event: Int = [-1, 0, 1]
+    because renamedAtEnds(targets, classes, event)
+    using [renamedAtEnds.always, renamedAtEnds.endsHere]
+    renamedAt(targets, classes, event) holds
+
+fn renamedAtEnds(targets: List<Int>, classes: List<Int>, event: Int) -> Bool
+    ? "One after another."
+    match targets
+        [] -> renamedAt(targets, classes, event)
+        [_, ..rest] -> Bool.and(renamedAtEnds(rest, classes, event - 1), renamedAt(targets, classes, event))
+
+verify renamedAtEnds law endsHere
+    given targets: List<Int> = [[], [1], [0]]
+    given classes: List<Int> = [[], [0, 1], [0, 0]]
+    given event: Int = [-1, 0, 1]
+    when renamedAtEnds(targets, classes, event)
+    using []
+    renamedAt(targets, classes, event) holds
+
+verify renamedAtEnds law always
+    given targets: List<Int> = [[], [1], [0]]
+    given classes: List<Int> = [[], [0, 1], [0, 0]]
+    given event: Int = [-1, 0, 1]
+    using [renamedAt.oneMore, renamedAtEnds.endsHere]
+    induction targets
+    renamedAtEnds(targets, classes, event) holds
+
+fn wayWithin(ways: List<List<Int>>, at: Int) -> Bool
+    ? "Is there such a row?"
+    match ways
+        [] -> false
+        [_, ..rest] -> Bool.or(at == 0, wayWithin(rest, at - 1))
+
+verify wayWithin
+    wayWithin([[]], 0) => true
+
+fn gluedRow(ways: List<List<Int>>, own: List<Int>, classes: List<Int>, small: List<List<Int>>, at: Int) -> Bool
+    ? "When every row was checked, so was this one."
+    match gluedFine(ways, own, classes, small)
+        false -> true
+        true -> match wayWithin(ways, at)
+            false -> true
+            true -> wayAt(small, number(own, at)) == renamed(wayAt(ways, at), classes)
+
+verify gluedRow law longer
+    given way: List<Int> = [[1]]
+    given later: List<List<Int>> = [[], [[1], [1]]]
+    given one: Int = [0, 1]
+    given others: List<Int> = [[], [0, 1], [0, 0]]
+    given classes: List<Int> = [[], [0, 1], [0, 0]]
+    given small: List<List<Int>> = [[], [[1], [1]], [[0]]]
+    given at: Int = [-1, 0, 1, 2]
+    when gluedRow(later, others, classes, small, at - 1)
+    using []
+    gluedRow(List.prepend(way, later), List.prepend(one, others), classes, small, at) => true
+
+verify gluedRow law oneMore
+    given way: List<Int> = [[1]]
+    given later: List<List<Int>> = [[], [[1], [1]]]
+    given own: List<Int> = [[], [0, 1], [0, 0]]
+    given classes: List<Int> = [[], [0, 1], [0, 0]]
+    given small: List<List<Int>> = [[], [[1], [1]], [[0]]]
+    given at: Int = [-1, 0, 1, 2]
+    when gluedRow(later, less(own), classes, small, at - 1)
+    using [gluedRow.longer]
+    induction own
+    gluedRow(List.prepend(way, later), own, classes, small, at) => true
+
+verify gluedRow law always
+    given ways: List<List<Int>> = [[], [[1], [1]]]
+    given own: List<Int> = [[], [0, 1], [0, 0]]
+    given classes: List<Int> = [[], [0, 1], [0, 0]]
+    given small: List<List<Int>> = [[], [[1], [1]], [[0]]]
+    given at: Int = [-1, 0, 1, 2]
+    because gluedRowEnds(ways, own, classes, small, at)
+    using [gluedRowEnds.always, gluedRowEnds.endsHere]
+    gluedRow(ways, own, classes, small, at) holds
+
+fn gluedRowEnds(ways: List<List<Int>>, own: List<Int>, classes: List<Int>, small: List<List<Int>>, at: Int) -> Bool
+    ? "One after another."
+    match ways
+        [] -> gluedRow(ways, own, classes, small, at)
+        [_, ..rest] -> Bool.and(gluedRowEnds(rest, less(own), classes, small, at - 1), gluedRow(ways, own, classes, small, at))
+
+verify gluedRowEnds law endsHere
+    given ways: List<List<Int>> = [[], [[1], [1]]]
+    given own: List<Int> = [[], [0, 1], [0, 0]]
+    given classes: List<Int> = [[], [0, 1], [0, 0]]
+    given small: List<List<Int>> = [[], [[1], [1]], [[0]]]
+    given at: Int = [-1, 0, 1, 2]
+    when gluedRowEnds(ways, own, classes, small, at)
+    using []
+    gluedRow(ways, own, classes, small, at) holds
+
+verify gluedRowEnds law always
+    given ways: List<List<Int>> = [[], [[1], [1]]]
+    given own: List<Int> = [[], [0, 1], [0, 0]]
+    given classes: List<Int> = [[], [0, 1], [0, 0]]
+    given small: List<List<Int>> = [[], [[1], [1]], [[0]]]
+    given at: Int = [-1, 0, 1, 2]
+    using [gluedRow.oneMore, gluedRowEnds.endsHere]
+    induction ways
+    gluedRowEnds(ways, own, classes, small, at) holds
+
+fn gluedStep(ways: List<List<Int>>, classes: List<Int>, small: List<List<Int>>, past: List<Int>) -> Bool
+    ? "The small number is that of the big one."
+    trail(small, past) == number(classes, trail(ways, past))
+
+verify gluedStep law oneMore
+    given ways: List<List<Int>> = [[], [[1], [1]]]
+    given classes: List<Int> = [[], [0, 1], [0, 0]]
+    given small: List<List<Int>> = [[], [[1], [1]], [[0]]]
+    given event: Int = [-1, 0, 1]
+    given past: List<Int> = [[], [0], [0, 0], [3]]
+    when gluedFine(ways, classes, classes, small)
+    when number(classes, 0) == 0
+    when wayWithin(ways, trail(ways, past))
+    when gluedStep(ways, classes, small, past)
+    because gluedRow(ways, classes, classes, small, trail(ways, past))
+    because wayAt(small, number(classes, trail(ways, past))) == renamed(wayAt(ways, trail(ways, past)), classes)
+    because sameNumber(small, trail(small, past), number(classes, trail(ways, past)), event)
+    because renamedAt(wayAt(ways, trail(ways, past)), classes, event)
+    because number(renamed(wayAt(ways, trail(ways, past)), classes), event) == number(classes, number(wayAt(ways, trail(ways, past)), event))
+    using [gluedRow.always, sameNumber.always, renamedAt.always]
+    gluedStep(ways, classes, small, List.prepend(event, past)) => true
+
+verify gluedStep law fromNothing
+    given ways: List<List<Int>> = [[], [[1], [1]]]
+    given classes: List<Int> = [[], [0, 1], [0, 0]]
+    given small: List<List<Int>> = [[], [[1], [1]], [[0]]]
+    when number(classes, 0) == 0
+    using []
+    gluedStep(ways, classes, small, []) => true
+
+verify gluedStep law always
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given ways: List<List<Int>> = [[], [[1], [1]]]
+    given classes: List<Int> = [[], [0, 1], [0, 0]]
+    given small: List<List<Int>> = [[], [[1], [1]], [[0]]]
+    given deeds: List<Deed> = [[], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))], [Deed(value = Option.None, plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]]
+    given start: List<List<Int>> = [[[0], [], [0], [], [0]]]
+    given past: List<Int> = [[], [0], [0, 0], [3]]
+    when stepsFine(tables, tables, ways, deeds)
+    when within(tables, 0)
+    when tableAt(tables, 0) == start
+    when gluedFine(ways, classes, classes, small)
+    when number(classes, 0) == 0
+    when allKnown(deeds, past)
+    because gluedStep(ways, classes, small, [])
+    because gluedIfKnown(tables, ways, classes, small, deeds, start, past)
+    using [gluedStep.fromNothing, gluedIfKnown.always]
+    gluedStep(ways, classes, small, past) => true
+
+fn sameNumber(small: List<List<Int>>, one: Int, two: Int, event: Int) -> Bool
+    ? "The same row leads to the same place."
+    match one == two
+        false -> true
+        true -> number(wayAt(small, one), event) == number(wayAt(small, two), event)
+
+verify sameNumber law always
+    given small: List<List<Int>> = [[], [[1], [1]], [[0]]]
+    given one: Int = [0, 1]
+    given two: Int = [0, 1]
+    given event: Int = [-1, 0, 1]
+    using []
+    sameNumber(small, one, two, event) holds
+
+fn rowsBeside(left: List<List<List<Int>>>, ways: List<List<Int>>, tables: List<List<List<Int>>>, deeds: List<Deed>, at: Int) -> Bool
+    ? "Where there is a table there is a row."
+    match stepsFine(tables, left, ways, deeds)
+        false -> true
+        true -> match within(left, at)
+            false -> true
+            true -> wayWithin(ways, at)
+
+verify rowsBeside law longer
+    given table: List<List<Int>> = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]
+    given later: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given way: List<Int> = [[1]]
+    given others: List<List<Int>> = [[], [[1], [1]]]
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given deeds: List<Deed> = [[], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))], [Deed(value = Option.None, plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]]
+    given at: Int = [-1, 0, 1, 2]
+    when rowsBeside(later, others, tables, deeds, at - 1)
+    using []
+    rowsBeside(List.prepend(table, later), List.prepend(way, others), tables, deeds, at) => true
+
+verify rowsBeside law oneMore
+    given table: List<List<Int>> = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]
+    given later: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given ways: List<List<Int>> = [[], [[1], [1]]]
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given deeds: List<Deed> = [[], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))], [Deed(value = Option.None, plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]]
+    given at: Int = [-1, 0, 1, 2]
+    when rowsBeside(later, lessWays(ways), tables, deeds, at - 1)
+    using [rowsBeside.longer]
+    induction ways
+    rowsBeside(List.prepend(table, later), ways, tables, deeds, at) => true
+
+verify rowsBeside law always
+    given left: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given ways: List<List<Int>> = [[], [[1], [1]]]
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given deeds: List<Deed> = [[], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))], [Deed(value = Option.None, plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]]
+    given at: Int = [-1, 0, 1, 2]
+    because rowsBesideEnds(left, ways, tables, deeds, at)
+    using [rowsBesideEnds.always, rowsBesideEnds.endsHere]
+    rowsBeside(left, ways, tables, deeds, at) holds
+
+fn rowsBesideEnds(left: List<List<List<Int>>>, ways: List<List<Int>>, tables: List<List<List<Int>>>, deeds: List<Deed>, at: Int) -> Bool
+    ? "One after another."
+    match left
+        [] -> rowsBeside(left, ways, tables, deeds, at)
+        [_, ..rest] -> Bool.and(rowsBesideEnds(rest, lessWays(ways), tables, deeds, at - 1), rowsBeside(left, ways, tables, deeds, at))
+
+verify rowsBesideEnds law endsHere
+    given left: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given ways: List<List<Int>> = [[], [[1], [1]]]
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given deeds: List<Deed> = [[], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))], [Deed(value = Option.None, plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]]
+    given at: Int = [-1, 0, 1, 2]
+    when rowsBesideEnds(left, ways, tables, deeds, at)
+    using []
+    rowsBeside(left, ways, tables, deeds, at) holds
+
+verify rowsBesideEnds law always
+    given left: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given ways: List<List<Int>> = [[], [[1], [1]]]
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given deeds: List<Deed> = [[], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))], [Deed(value = Option.None, plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]]
+    given at: Int = [-1, 0, 1, 2]
+    using [rowsBeside.oneMore, rowsBesideEnds.endsHere]
+    induction left
+    rowsBesideEnds(left, ways, tables, deeds, at) holds
+
+fn gluedIfKnown(tables: List<List<List<Int>>>, ways: List<List<Int>>, classes: List<Int>, small: List<List<Int>>, deeds: List<Deed>, start: List<List<Int>>, past: List<Int>) -> Bool
+    ? "For every history made of the program's events."
+    match allKnown(deeds, past)
+        false -> true
+        true -> gluedStep(ways, classes, small, past)
+
+verify gluedIfKnown law knownOne
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given ways: List<List<Int>> = [[], [[1], [1]]]
+    given classes: List<Int> = [[], [0, 1], [0, 0]]
+    given small: List<List<Int>> = [[], [[1], [1]], [[0]]]
+    given deeds: List<Deed> = [[], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))], [Deed(value = Option.None, plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]]
+    given start: List<List<Int>> = [[[0], [], [0], [], [0]]]
+    given event: Int = [-1, 0, 1]
+    given past: List<Int> = [[], [0], [0, 0], [3]]
+    when stepsFine(tables, tables, ways, deeds)
+    when within(tables, 0)
+    when tableAt(tables, 0) == start
+    when gluedFine(ways, classes, classes, small)
+    when number(classes, 0) == 0
+    when known(deeds, event)
+    when allKnown(deeds, past)
+    when gluedStep(ways, classes, small, past)
+    because standsFor(tables, ways, deeds, start, past)
+    because within(tables, trail(ways, past))
+    because rowsBeside(tables, ways, tables, deeds, trail(ways, past))
+    because wayWithin(ways, trail(ways, past))
+    because gluedStep(ways, classes, small, List.prepend(event, past))
+    using [standsFor.always, rowsBeside.always, gluedStep.oneMore]
+    gluedIfKnown(tables, ways, classes, small, deeds, start, List.prepend(event, past)) => true
+
+verify gluedIfKnown law oneMore
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given ways: List<List<Int>> = [[], [[1], [1]]]
+    given classes: List<Int> = [[], [0, 1], [0, 0]]
+    given small: List<List<Int>> = [[], [[1], [1]], [[0]]]
+    given deeds: List<Deed> = [[], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))], [Deed(value = Option.None, plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]]
+    given start: List<List<Int>> = [[[0], [], [0], [], [0]]]
+    given event: Int = [-1, 0, 1]
+    given past: List<Int> = [[], [0], [0, 0], [3]]
+    when stepsFine(tables, tables, ways, deeds)
+    when within(tables, 0)
+    when tableAt(tables, 0) == start
+    when gluedFine(ways, classes, classes, small)
+    when number(classes, 0) == 0
+    when gluedIfKnown(tables, ways, classes, small, deeds, start, past)
+    because gluedIfKnownSide(tables, ways, classes, small, deeds, start, event, past, known(deeds, event), allKnown(deeds, past))
+    because both(known(deeds, event), known(deeds, event), allKnown(deeds, past), allKnown(deeds, past), gluedIfKnown(tables, ways, classes, small, deeds, start, List.prepend(event, past))) == gluedIfKnown(tables, ways, classes, small, deeds, start, List.prepend(event, past))
+    using [gluedIfKnownSide.always, both.itself]
+    gluedIfKnown(tables, ways, classes, small, deeds, start, List.prepend(event, past)) => true
+
+verify gluedIfKnown law always
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given ways: List<List<Int>> = [[], [[1], [1]]]
+    given classes: List<Int> = [[], [0, 1], [0, 0]]
+    given small: List<List<Int>> = [[], [[1], [1]], [[0]]]
+    given deeds: List<Deed> = [[], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))], [Deed(value = Option.None, plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]]
+    given start: List<List<Int>> = [[[0], [], [0], [], [0]]]
+    given past: List<Int> = [[], [0], [0, 0], [3]]
+    when stepsFine(tables, tables, ways, deeds)
+    when within(tables, 0)
+    when tableAt(tables, 0) == start
+    when gluedFine(ways, classes, classes, small)
+    when number(classes, 0) == 0
+    when gluedIfKnown(tables, ways, classes, small, deeds, start, [])
+    using [gluedIfKnown.oneMore]
+    induction past
+    gluedIfKnown(tables, ways, classes, small, deeds, start, past) => true
+
+fn gluedIfKnownSide(tables: List<List<List<Int>>>, ways: List<List<Int>>, classes: List<Int>, small: List<List<Int>>, deeds: List<Deed>, start: List<List<Int>>, event: Int, past: List<Int>, one: Bool, all: Bool) -> Bool
+    ? "One event more, known or not."
+    both(one, known(deeds, event), all, allKnown(deeds, past), gluedIfKnown(tables, ways, classes, small, deeds, start, List.prepend(event, past)))
+
+verify gluedIfKnownSide law unknown
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given ways: List<List<Int>> = [[], [[1], [1]]]
+    given classes: List<Int> = [[], [0, 1], [0, 0]]
+    given small: List<List<Int>> = [[], [[1], [1]], [[0]]]
+    given deeds: List<Deed> = [[], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))], [Deed(value = Option.None, plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]]
+    given start: List<List<Int>> = [[[0], [], [0], [], [0]]]
+    given event: Int = [-1, 0, 1]
+    given past: List<Int> = [[], [0], [0, 0], [3]]
+    given all: Bool = [true, false]
+    when stepsFine(tables, tables, ways, deeds)
+    when within(tables, 0)
+    when tableAt(tables, 0) == start
+    when gluedFine(ways, classes, classes, small)
+    when number(classes, 0) == 0
+    when gluedIfKnown(tables, ways, classes, small, deeds, start, past)
+    using []
+    gluedIfKnownSide(tables, ways, classes, small, deeds, start, event, past, false, all) => true
+
+verify gluedIfKnownSide law older
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given ways: List<List<Int>> = [[], [[1], [1]]]
+    given classes: List<Int> = [[], [0, 1], [0, 0]]
+    given small: List<List<Int>> = [[], [[1], [1]], [[0]]]
+    given deeds: List<Deed> = [[], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))], [Deed(value = Option.None, plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]]
+    given start: List<List<Int>> = [[[0], [], [0], [], [0]]]
+    given event: Int = [-1, 0, 1]
+    given past: List<Int> = [[], [0], [0, 0], [3]]
+    when stepsFine(tables, tables, ways, deeds)
+    when within(tables, 0)
+    when tableAt(tables, 0) == start
+    when gluedFine(ways, classes, classes, small)
+    when number(classes, 0) == 0
+    when gluedIfKnown(tables, ways, classes, small, deeds, start, past)
+    using []
+    gluedIfKnownSide(tables, ways, classes, small, deeds, start, event, past, true, false) => true
+
+verify gluedIfKnownSide law fine
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given ways: List<List<Int>> = [[], [[1], [1]]]
+    given classes: List<Int> = [[], [0, 1], [0, 0]]
+    given small: List<List<Int>> = [[], [[1], [1]], [[0]]]
+    given deeds: List<Deed> = [[], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))], [Deed(value = Option.None, plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]]
+    given start: List<List<Int>> = [[[0], [], [0], [], [0]]]
+    given event: Int = [-1, 0, 1]
+    given past: List<Int> = [[], [0], [0, 0], [3]]
+    when stepsFine(tables, tables, ways, deeds)
+    when within(tables, 0)
+    when tableAt(tables, 0) == start
+    when gluedFine(ways, classes, classes, small)
+    when number(classes, 0) == 0
+    when gluedIfKnown(tables, ways, classes, small, deeds, start, past)
+    using [gluedIfKnown.knownOne]
+    gluedIfKnownSide(tables, ways, classes, small, deeds, start, event, past, true, true) => true
+
+verify gluedIfKnownSide law always
+    given tables: List<List<List<Int>>> = [[], [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]]
+    given ways: List<List<Int>> = [[], [[1], [1]]]
+    given classes: List<Int> = [[], [0, 1], [0, 0]]
+    given small: List<List<Int>> = [[], [[1], [1]], [[0]]]
+    given deeds: List<Deed> = [[], [Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))], [Deed(value = Option.None, plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []))]]
+    given start: List<List<Int>> = [[[0], [], [0], [], [0]]]
+    given event: Int = [-1, 0, 1]
+    given past: List<Int> = [[], [0], [0, 0], [3]]
+    given one: Bool = [true, false]
+    given all: Bool = [true, false]
+    when stepsFine(tables, tables, ways, deeds)
+    when within(tables, 0)
+    when tableAt(tables, 0) == start
+    when gluedFine(ways, classes, classes, small)
+    when number(classes, 0) == 0
+    when gluedIfKnown(tables, ways, classes, small, deeds, start, past)
+    using [gluedIfKnownSide.unknown, gluedIfKnownSide.older, gluedIfKnownSide.fine]
+    gluedIfKnownSide(tables, ways, classes, small, deeds, start, event, past, one, all) => true
