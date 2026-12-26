@@ -1,0 +1,214 @@
+module Asks
+    intent =
+        "Everything that is ever asked, as the check of the small tables wants it."
+    exposes [asksOf, needsOf, askListed, needListed]
+    depends [Glued, Lives, Seated]
+    effects []
+
+fn asksOf(asked: List<Lives.Question>, acts: List<Lives.Act>, seats: List<Int>, disputes: List<List<Int>>) -> List<Glued.Ask>
+    ? "A question is answered with surely and with maybe, a condition only with surely."
+    match asked
+        [] -> needsOf(acts, seats, disputes)
+        [first, ..rest] -> match disputes
+            [] -> []
+            [disputed, ..others] -> twoAsks(first.word, Seated.seatAt(seats, Lives.number(first.who)), disputed, asksOf(rest, acts, seats, others))
+
+verify asksOf
+    asksOf([], [], [], []) => []
+    List.len(asksOf([Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))], [], [0], [[]])) => 2
+
+fn twoAsks(word: Lives.Word, seat: Int, disputed: List<Int>, rest: List<Glued.Ask>) -> List<Glued.Ask>
+    ? "The same word, both ways."
+    List.prepend(Glued.Ask(word = word, seat = seat, sure = true, disputed = disputed), List.prepend(Glued.Ask(word = word, seat = seat, sure = false, disputed = disputed), rest))
+
+verify twoAsks
+    List.len(twoAsks(Lives.Word.Known(true), 0, [], [])) => 2
+
+fn needsOf(acts: List<Lives.Act>, seats: List<Int>, disputes: List<List<Int>>) -> List<Glued.Ask>
+    ? "The conditions."
+    match acts
+        [] -> []
+        [first, ..rest] -> match disputes
+            [] -> []
+            [disputed, ..others] -> List.prepend(Glued.Ask(word = first.needs, seat = Seated.seatAt(seats, Lives.number(first.who)), sure = true, disputed = disputed), needsOf(rest, seats, others))
+
+verify needsOf
+    needsOf([], [], []) => []
+
+fn askListed(asked: List<Lives.Question>, acts: List<Lives.Act>, seats: List<Int>, disputes: List<List<Int>>, sure: Bool, at: Int) -> Bool
+    ? "Every question is on the list, both ways."
+    match Bool.and(Seated.isAsked(asked, at), Seated.isDispute(disputes, at))
+        false -> true
+        true -> Glued.isAsked(asksOf(asked, acts, seats, disputes), Glued.Ask(word = Seated.wordAt(asked, at), seat = Seated.seatAt(seats, Seated.viewerAt(asked, at)), sure = sure, disputed = Seated.disputeAt(disputes, at)))
+
+verify askListed law none
+    given acts: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given seats: List<Int> = [[0, 2]]
+    given disputes: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given sure: Bool = [true, false]
+    given at: Int = [-1, 0, 1, 5]
+    using []
+    askListed([], acts, seats, disputes, sure, at) => true
+
+verify askListed law both
+    given one: Lives.Question = [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]
+    given later: List<Lives.Question> = [[], [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1)), Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]]
+    given acts: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given seats: List<Int> = [[0, 2]]
+    given disputed: List<Int> = [[]]
+    given others: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given sure: Bool = [true, false]
+    given at: Int = [-1, 0, 1, 5]
+    when askListed(later, acts, seats, Seated.lessDisputes(List.prepend(disputed, others)), sure, at - 1)
+    because onTop(one.word, Seated.seatAt(seats, Lives.number(one.who)), disputed, asksOf(later, acts, seats, others), sure)
+    because under(one.word, Seated.seatAt(seats, Lives.number(one.who)), disputed, asksOf(later, acts, seats, others), Glued.Ask(word = Seated.wordAt(later, at - 1), seat = Seated.seatAt(seats, Seated.viewerAt(later, at - 1)), sure = sure, disputed = Seated.disputeAt(others, at - 1)))
+    using [onTop.always, under.always]
+    askListed(List.prepend(one, later), acts, seats, List.prepend(disputed, others), sure, at) => true
+
+verify askListed law longer
+    given one: Lives.Question = [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]
+    given later: List<Lives.Question> = [[], [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1)), Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]]
+    given acts: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given seats: List<Int> = [[0, 2]]
+    given disputes: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given sure: Bool = [true, false]
+    given at: Int = [-1, 0, 1, 5]
+    when askListed(later, acts, seats, Seated.lessDisputes(disputes), sure, at - 1)
+    using [askListed.both]
+    induction disputes
+    askListed(List.prepend(one, later), acts, seats, disputes, sure, at) => true
+
+verify askListed law always
+    given asked: List<Lives.Question> = [[], [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1)), Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]]
+    given acts: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given seats: List<Int> = [[0, 2]]
+    given disputes: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given sure: Bool = [true, false]
+    given at: Int = [-1, 0, 1, 5]
+    because askListedEnds(asked, acts, seats, disputes, sure, at)
+    using [askListedEnds.always, askListedEnds.endsHere]
+    askListed(asked, acts, seats, disputes, sure, at) holds
+
+fn onTop(word: Lives.Word, seat: Int, disputed: List<Int>, rest: List<Glued.Ask>, sure: Bool) -> Bool
+    ? "The first question, both ways."
+    Glued.isAsked(twoAsks(word, seat, disputed, rest), Glued.Ask(word = word, seat = seat, sure = sure, disputed = disputed))
+
+verify onTop law always
+    given word: Lives.Word = [Lives.Word.Is(0, 1)]
+    given seat: Int = [0]
+    given disputed: List<Int> = [[]]
+    given rest: List<Glued.Ask> = [[]]
+    given sure: Bool = [true, false]
+    using []
+    onTop(word, seat, disputed, rest, sure) holds
+
+fn under(word: Lives.Word, seat: Int, disputed: List<Int>, rest: List<Glued.Ask>, ask: Glued.Ask) -> Bool
+    ? "What is further down is on the list too."
+    match Glued.isAsked(rest, ask)
+        false -> true
+        true -> Glued.isAsked(twoAsks(word, seat, disputed, rest), ask)
+
+verify under law always
+    given word: Lives.Word = [Lives.Word.Is(0, 1)]
+    given seat: Int = [0]
+    given disputed: List<Int> = [[]]
+    given rest: List<Glued.Ask> = [[], [Glued.Ask(word = Lives.Word.Is(0, 1), seat = 0, sure = true, disputed = [])]]
+    given ask: Glued.Ask = [Glued.Ask(word = Lives.Word.Is(0, 1), seat = 0, sure = true, disputed = [])]
+    using []
+    under(word, seat, disputed, rest, ask) holds
+
+fn askListedEnds(asked: List<Lives.Question>, acts: List<Lives.Act>, seats: List<Int>, disputes: List<List<Int>>, sure: Bool, at: Int) -> Bool
+    ? "One after another."
+    match asked
+        [] -> askListed(asked, acts, seats, disputes, sure, at)
+        [_, ..rest] -> Bool.and(askListedEnds(rest, acts, seats, Seated.lessDisputes(disputes), sure, at - 1), askListed(asked, acts, seats, disputes, sure, at))
+
+verify askListedEnds law endsHere
+    given asked: List<Lives.Question> = [[], [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1)), Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]]
+    given acts: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given seats: List<Int> = [[0, 2]]
+    given disputes: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given sure: Bool = [true, false]
+    given at: Int = [-1, 0, 1, 5]
+    when askListedEnds(asked, acts, seats, disputes, sure, at)
+    using []
+    askListed(asked, acts, seats, disputes, sure, at) holds
+
+verify askListedEnds law always
+    given asked: List<Lives.Question> = [[], [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1)), Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]]
+    given acts: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given seats: List<Int> = [[0, 2]]
+    given disputes: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given sure: Bool = [true, false]
+    given at: Int = [-1, 0, 1, 5]
+    using [askListed.longer, askListed.none, askListedEnds.endsHere]
+    induction asked
+    askListedEnds(asked, acts, seats, disputes, sure, at) holds
+
+fn needListed(acts: List<Lives.Act>, seats: List<Int>, disputes: List<List<Int>>, at: Int) -> Bool
+    ? "Every condition is on the list."
+    match Bool.and(Seated.isAct(acts, at), Seated.isDispute(disputes, at))
+        false -> true
+        true -> Glued.isAsked(needsOf(acts, seats, disputes), Glued.Ask(word = Seated.needsAt(acts, at), seat = Seated.seatAt(seats, Seated.actorAt(acts, at)), sure = true, disputed = Seated.disputeAt(disputes, at)))
+
+verify needListed law none
+    given seats: List<Int> = [[0, 2]]
+    given disputes: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given at: Int = [-1, 0, 1, 5]
+    using []
+    needListed([], seats, disputes, at) => true
+
+verify needListed law both
+    given one: Lives.Act = [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]
+    given later: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given seats: List<Int> = [[0, 2]]
+    given disputed: List<Int> = [[]]
+    given others: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given at: Int = [-1, 0, 1, 5]
+    when needListed(later, seats, Seated.lessDisputes(List.prepend(disputed, others)), at - 1)
+    using []
+    needListed(List.prepend(one, later), seats, List.prepend(disputed, others), at) => true
+
+verify needListed law longer
+    given one: Lives.Act = [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]
+    given later: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given seats: List<Int> = [[0, 2]]
+    given disputes: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given at: Int = [-1, 0, 1, 5]
+    when needListed(later, seats, Seated.lessDisputes(disputes), at - 1)
+    using [needListed.both]
+    induction disputes
+    needListed(List.prepend(one, later), seats, disputes, at) => true
+
+verify needListed law always
+    given acts: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given seats: List<Int> = [[0, 2]]
+    given disputes: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given at: Int = [-1, 0, 1, 5]
+    because needListedEnds(acts, seats, disputes, at)
+    using [needListedEnds.always, needListedEnds.endsHere]
+    needListed(acts, seats, disputes, at) holds
+
+fn needListedEnds(acts: List<Lives.Act>, seats: List<Int>, disputes: List<List<Int>>, at: Int) -> Bool
+    ? "One after another."
+    match acts
+        [] -> needListed(acts, seats, disputes, at)
+        [_, ..rest] -> Bool.and(needListedEnds(rest, seats, Seated.lessDisputes(disputes), at - 1), needListed(acts, seats, disputes, at))
+
+verify needListedEnds law endsHere
+    given acts: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given seats: List<Int> = [[0, 2]]
+    given disputes: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given at: Int = [-1, 0, 1, 5]
+    when needListedEnds(acts, seats, disputes, at)
+    using []
+    needListed(acts, seats, disputes, at) holds
+
+verify needListedEnds law always
+    given acts: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given seats: List<Int> = [[0, 2]]
+    given disputes: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given at: Int = [-1, 0, 1, 5]
+    using [needListed.longer, needListed.none, needListedEnds.endsHere]
+    induction acts
+    needListedEnds(acts, seats, disputes, at) holds

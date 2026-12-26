@@ -1,0 +1,371 @@
+module Seated
+    intent =
+        "When the whole list was checked, every question on it was, and everybody reads their own line."
+    exposes [isAsked, isAct, isDispute, actorAt, lessDisputes, wordAt, viewerAt, needsAt, disputeAt, right, asksRight, actsRight, seatAt, isSeat, seatRight]
+    depends [Asking, Checks, Fair, Lines, Lives, Pointed]
+    effects []
+
+fn wordAt(asked: List<Lives.Question>, at: Int) -> Lives.Word
+    ? "What this question asks. No question asks for nothing."
+    match asked
+        [] -> Lives.Word.Known(true)
+        [first, ..rest] -> match at == 0
+            true -> first.word
+            false -> wordAt(rest, at - 1)
+
+verify wordAt
+    wordAt([], 0) => Lives.Word.Known(true)
+
+fn viewerAt(asked: List<Lives.Question>, at: Int) -> Int
+    ? "Who asks it."
+    match asked
+        [] -> -1
+        [first, ..rest] -> match at == 0
+            true -> Lives.number(first.who)
+            false -> viewerAt(rest, at - 1)
+
+verify viewerAt
+    viewerAt([], 0) => -1
+
+fn needsAt(acts: List<Lives.Act>, at: Int) -> Lives.Word
+    ? "What this event needs."
+    match acts
+        [] -> Lives.Word.Known(true)
+        [first, ..rest] -> match at == 0
+            true -> first.needs
+            false -> needsAt(rest, at - 1)
+
+verify needsAt
+    needsAt([], 0) => Lives.Word.Known(true)
+
+fn disputeAt(disputes: List<List<Int>>, at: Int) -> List<Int>
+    ? "What can be in dispute in it."
+    match disputes
+        [] -> []
+        [first, ..rest] -> match at == 0
+            true -> first
+            false -> disputeAt(rest, at - 1)
+
+verify disputeAt
+    disputeAt([[1], [2]], 1) => [2]
+
+fn right(alone: List<Int>, places: List<Int>, opens: List<List<Bool>>, word: Lives.Word, disputed: List<Int>) -> Bool
+    ? "The conditions of the laws, for one word."
+    Bool.and(Fair.fairWord(word, Checks.marks(disputed, alone, places)), Bool.and(Pointed.pointed(word, false, opens), Pointed.deep(word, opens)))
+
+fn rightHere(alone: List<Int>, places: List<Int>, opens: List<List<Bool>>, word: Lives.Word, disputed: List<Int>) -> Bool
+    ? "The engine asks for just that."
+    match Asking.wordFine(alone, places, opens, word, disputed)
+        false -> true
+        true -> right(alone, places, opens, word, disputed)
+
+verify rightHere law always
+    given alone: List<Int> = [[0]]
+    given places: List<Int> = [[0, 1]]
+    given opens: List<List<Bool>> = [[[true, false], [true, true]]]
+    given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.Is(1, 1)]
+    given disputed: List<Int> = [[], [1]]
+    using []
+    rightHere(alone, places, opens, word, disputed) holds
+
+fn asksRight(alone: List<Int>, places: List<Int>, opens: List<List<Bool>>, asked: List<Lives.Question>, acts: List<Lives.Act>, disputes: List<List<Int>>, at: Int) -> Bool
+    ? "Every question is right, asked with surely and with maybe."
+    match Asking.asksFine(alone, places, opens, asked, acts, disputes)
+        false -> true
+        true -> match isAsked(asked, at)
+            false -> true
+            true -> Bool.and(isDispute(disputes, at), Bool.and(right(alone, places, opens, wordAt(asked, at), disputeAt(disputes, at)), Pointed.pointed(wordAt(asked, at), true, opens)))
+
+verify asksRight law none
+    given alone: List<Int> = [[0]]
+    given places: List<Int> = [[0, 1]]
+    given opens: List<List<Bool>> = [[[true, false], [true, true]]]
+    given acts: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given disputes: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given at: Int = [-1, 0, 1, 5]
+    using []
+    asksRight(alone, places, opens, [], acts, disputes, at) => true
+
+verify asksRight law both
+    given alone: List<Int> = [[0]]
+    given places: List<Int> = [[0, 1]]
+    given opens: List<List<Bool>> = [[[true, false], [true, true]]]
+    given one: Lives.Question = [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]
+    given later: List<Lives.Question> = [[], [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1)), Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]]
+    given acts: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given disputed: List<Int> = [[]]
+    given others: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given at: Int = [-1, 0, 1, 5]
+    when asksRight(alone, places, opens, later, acts, lessDisputes(List.prepend(disputed, others)), at - 1)
+    because rightHere(alone, places, opens, one.word, disputed)
+    using [rightHere.always]
+    asksRight(alone, places, opens, List.prepend(one, later), acts, List.prepend(disputed, others), at) => true
+
+verify asksRight law longer
+    given alone: List<Int> = [[0]]
+    given places: List<Int> = [[0, 1]]
+    given opens: List<List<Bool>> = [[[true, false], [true, true]]]
+    given one: Lives.Question = [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]
+    given later: List<Lives.Question> = [[], [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1)), Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]]
+    given acts: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given disputes: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given at: Int = [-1, 0, 1, 5]
+    when asksRight(alone, places, opens, later, acts, lessDisputes(disputes), at - 1)
+    using [asksRight.both]
+    induction disputes
+    asksRight(alone, places, opens, List.prepend(one, later), acts, disputes, at) => true
+
+verify asksRight law always
+    given alone: List<Int> = [[0]]
+    given places: List<Int> = [[0, 1]]
+    given opens: List<List<Bool>> = [[[true, false], [true, true]]]
+    given asked: List<Lives.Question> = [[], [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1)), Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]]
+    given acts: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given disputes: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given at: Int = [-1, 0, 1, 5]
+    because asksRightEnds(alone, places, opens, asked, acts, disputes, at)
+    using [asksRightEnds.always, asksRightEnds.endsHere]
+    asksRight(alone, places, opens, asked, acts, disputes, at) holds
+
+fn lessDisputes(disputes: List<List<Int>>) -> List<List<Int>>
+    ? "Without the first."
+    match disputes
+        [] -> []
+        [_, ..rest] -> rest
+
+verify lessDisputes
+    lessDisputes([]) => []
+
+fn isAsked(asked: List<Lives.Question>, at: Int) -> Bool
+    ? "Is there such a question?"
+    match asked
+        [] -> false
+        [_, ..rest] -> match at == 0
+            true -> true
+            false -> isAsked(rest, at - 1)
+
+verify isAsked
+    isAsked([], 0) => false
+
+fn isDispute(disputes: List<List<Int>>, at: Int) -> Bool
+    ? "Is there such an entry?"
+    match disputes
+        [] -> false
+        [_, ..rest] -> match at == 0
+            true -> true
+            false -> isDispute(rest, at - 1)
+
+verify isDispute
+    isDispute([], 0) => false
+
+fn actorAt(acts: List<Lives.Act>, at: Int) -> Int
+    ? "Who does it."
+    match acts
+        [] -> -1
+        [first, ..rest] -> match at == 0
+            true -> Lives.number(first.who)
+            false -> actorAt(rest, at - 1)
+
+verify actorAt
+    actorAt([], 0) => -1
+
+fn isAct(acts: List<Lives.Act>, at: Int) -> Bool
+    ? "Is there such an event?"
+    match acts
+        [] -> false
+        [_, ..rest] -> match at == 0
+            true -> true
+            false -> isAct(rest, at - 1)
+
+verify isAct
+    isAct([], 0) => false
+
+fn asksRightEnds(alone: List<Int>, places: List<Int>, opens: List<List<Bool>>, asked: List<Lives.Question>, acts: List<Lives.Act>, disputes: List<List<Int>>, at: Int) -> Bool
+    ? "One after another."
+    match asked
+        [] -> asksRight(alone, places, opens, asked, acts, disputes, at)
+        [_, ..rest] -> Bool.and(asksRightEnds(alone, places, opens, rest, acts, lessDisputes(disputes), at - 1), asksRight(alone, places, opens, asked, acts, disputes, at))
+
+verify asksRightEnds law endsHere
+    given alone: List<Int> = [[0]]
+    given places: List<Int> = [[0, 1]]
+    given opens: List<List<Bool>> = [[[true, false], [true, true]]]
+    given asked: List<Lives.Question> = [[], [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1)), Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]]
+    given acts: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given disputes: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given at: Int = [-1, 0, 1, 5]
+    when asksRightEnds(alone, places, opens, asked, acts, disputes, at)
+    using []
+    asksRight(alone, places, opens, asked, acts, disputes, at) holds
+
+verify asksRightEnds law always
+    given alone: List<Int> = [[0]]
+    given places: List<Int> = [[0, 1]]
+    given opens: List<List<Bool>> = [[[true, false], [true, true]]]
+    given asked: List<Lives.Question> = [[], [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1)), Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]]
+    given acts: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given disputes: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given at: Int = [-1, 0, 1, 5]
+    using [asksRight.longer, asksRight.none, asksRightEnds.endsHere]
+    induction asked
+    asksRightEnds(alone, places, opens, asked, acts, disputes, at) holds
+
+fn actsRight(alone: List<Int>, places: List<Int>, opens: List<List<Bool>>, acts: List<Lives.Act>, disputes: List<List<Int>>, at: Int) -> Bool
+    ? "Every condition is right."
+    match Asking.actsFine(alone, places, opens, acts, disputes)
+        false -> true
+        true -> match isAct(acts, at)
+            false -> true
+            true -> Bool.and(isDispute(disputes, at), right(alone, places, opens, needsAt(acts, at), disputeAt(disputes, at)))
+
+verify actsRight law none
+    given alone: List<Int> = [[0]]
+    given places: List<Int> = [[0, 1]]
+    given opens: List<List<Bool>> = [[[true, false], [true, true]]]
+    given disputes: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given at: Int = [-1, 0, 1, 5]
+    using []
+    actsRight(alone, places, opens, [], disputes, at) => true
+
+verify actsRight law both
+    given alone: List<Int> = [[0]]
+    given places: List<Int> = [[0, 1]]
+    given opens: List<List<Bool>> = [[[true, false], [true, true]]]
+    given one: Lives.Act = [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]
+    given later: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given disputed: List<Int> = [[]]
+    given others: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given at: Int = [-1, 0, 1, 5]
+    when actsRight(alone, places, opens, later, lessDisputes(List.prepend(disputed, others)), at - 1)
+    because rightHere(alone, places, opens, one.needs, disputed)
+    using [rightHere.always]
+    actsRight(alone, places, opens, List.prepend(one, later), List.prepend(disputed, others), at) => true
+
+verify actsRight law longer
+    given alone: List<Int> = [[0]]
+    given places: List<Int> = [[0, 1]]
+    given opens: List<List<Bool>> = [[[true, false], [true, true]]]
+    given one: Lives.Act = [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]
+    given later: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given disputes: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given at: Int = [-1, 0, 1, 5]
+    when actsRight(alone, places, opens, later, lessDisputes(disputes), at - 1)
+    using [actsRight.both]
+    induction disputes
+    actsRight(alone, places, opens, List.prepend(one, later), disputes, at) => true
+
+verify actsRight law always
+    given alone: List<Int> = [[0]]
+    given places: List<Int> = [[0, 1]]
+    given opens: List<List<Bool>> = [[[true, false], [true, true]]]
+    given acts: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given disputes: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given at: Int = [-1, 0, 1, 5]
+    because actsRightEnds(alone, places, opens, acts, disputes, at)
+    using [actsRightEnds.always, actsRightEnds.endsHere]
+    actsRight(alone, places, opens, acts, disputes, at) holds
+
+fn actsRightEnds(alone: List<Int>, places: List<Int>, opens: List<List<Bool>>, acts: List<Lives.Act>, disputes: List<List<Int>>, at: Int) -> Bool
+    ? "One after another."
+    match acts
+        [] -> actsRight(alone, places, opens, acts, disputes, at)
+        [_, ..rest] -> Bool.and(actsRightEnds(alone, places, opens, rest, lessDisputes(disputes), at - 1), actsRight(alone, places, opens, acts, disputes, at))
+
+verify actsRightEnds law endsHere
+    given alone: List<Int> = [[0]]
+    given places: List<Int> = [[0, 1]]
+    given opens: List<List<Bool>> = [[[true, false], [true, true]]]
+    given acts: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given disputes: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given at: Int = [-1, 0, 1, 5]
+    when actsRightEnds(alone, places, opens, acts, disputes, at)
+    using []
+    actsRight(alone, places, opens, acts, disputes, at) holds
+
+verify actsRightEnds law always
+    given alone: List<Int> = [[0]]
+    given places: List<Int> = [[0, 1]]
+    given opens: List<List<Bool>> = [[[true, false], [true, true]]]
+    given acts: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given disputes: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given at: Int = [-1, 0, 1, 5]
+    using [actsRight.longer, actsRight.none, actsRightEnds.endsHere]
+    induction acts
+    actsRightEnds(alone, places, opens, acts, disputes, at) holds
+
+fn seatAt(seats: List<Int>, at: Int) -> Int
+    ? "The line this person reads, -1 for nobody."
+    match seats
+        [] -> -1
+        [first, ..rest] -> match at == 0
+            true -> first
+            false -> seatAt(rest, at - 1)
+
+verify seatAt
+    seatAt([0, 2], 1) => 2
+
+fn isSeat(seats: List<Int>, at: Int) -> Bool
+    ? "Is there such a person?"
+    match seats
+        [] -> false
+        [_, ..rest] -> match at == 0
+            true -> true
+            false -> isSeat(rest, at - 1)
+
+verify isSeat
+    isSeat([0], 1) => false
+
+fn seatRight(all: List<Lines.Pair>, person: Int, seats: List<Int>, count: Int, at: Int) -> Bool
+    ? "They read what they know themselves, with nobody else."
+    match Checks.seatsFine(all, person, seats, count)
+        false -> true
+        true -> match isSeat(seats, at)
+            false -> true
+            true -> Lines.pick(all, seatAt(seats, at)) == Option.Some(Lines.Pair(some = [person + at], others = []))
+
+verify seatRight law longer
+    given all: List<Lines.Pair> = [[Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = [])]]
+    given person: Int = [0, 1]
+    given count: Int = [2]
+    given one: Int = [0, 2]
+    given later: List<Int> = [[], [0, 2]]
+    given at: Int = [-1, 0, 1, 5]
+    when seatRight(all, person + 1, later, count, at - 1)
+    using []
+    seatRight(all, person, List.prepend(one, later), count, at) => true
+
+verify seatRight law always
+    given all: List<Lines.Pair> = [[Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = [])]]
+    given person: Int = [0, 1]
+    given count: Int = [2]
+    given seats: List<Int> = [[], [0, 2]]
+    given at: Int = [-1, 0, 1, 5]
+    because seatRightEnds(all, person, seats, count, at)
+    using [seatRightEnds.always, seatRightEnds.endsHere]
+    seatRight(all, person, seats, count, at) holds
+
+fn seatRightEnds(all: List<Lines.Pair>, person: Int, seats: List<Int>, count: Int, at: Int) -> Bool
+    ? "One after another."
+    match seats
+        [] -> seatRight(all, person, seats, count, at)
+        [_, ..rest] -> Bool.and(seatRightEnds(all, person + 1, rest, count, at - 1), seatRight(all, person, seats, count, at))
+
+verify seatRightEnds law endsHere
+    given all: List<Lines.Pair> = [[Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = [])]]
+    given person: Int = [0, 1]
+    given count: Int = [2]
+    given seats: List<Int> = [[], [0, 2]]
+    given at: Int = [-1, 0, 1, 5]
+    when seatRightEnds(all, person, seats, count, at)
+    using []
+    seatRight(all, person, seats, count, at) holds
+
+verify seatRightEnds law always
+    given all: List<Lines.Pair> = [[Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = [])]]
+    given person: Int = [0, 1]
+    given count: Int = [2]
+    given seats: List<Int> = [[], [0, 2]]
+    given at: Int = [-1, 0, 1, 5]
+    using [seatRight.longer, seatRightEnds.endsHere]
+    induction seats
+    seatRightEnds(all, person, seats, count, at) holds
