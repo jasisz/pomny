@@ -2,7 +2,7 @@ module Pointed
     intent =
         "When a question is not surely so, which part of it is to blame?"
         "Every part looks at one open thing at most, so there is an order of events that part can show."
-    exposes [loosely, anyOpen, pointed, settledPointed]
+    exposes [loosely, anyOpen, pointed, settledPointed, aim, aimBoth, numberBoth, tied, storeAt, numbered, says, deep]
     depends [Fair, Lives]
     effects []
 
@@ -113,6 +113,14 @@ fn settledPointed(word: Lives.Word, want: Bool, opens: List<List<Bool>>) -> Bool
 
 verify settledPointed
     settledPointed(Lives.Word.Known(true), false, [[]]) => true
+
+verify settledPointed law ofAWhole
+    given word: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 7), Lives.Word.And(Lives.Word.Is(0, 7), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given want: Bool = [true, false]
+    given opens: List<List<Bool>> = [[], [[true, false], [false, true]], [[true, true]]]
+    using []
+    induction word
+    Bool.or(settledPointed(word, want, opens) == anyFair(word, opens), Bool.not(whole(word))) => true
 
 fn fitting(word: Lives.Word, opens: List<List<Bool>>) -> Int
     ? "The number of an open thing that would do for this part, -1 when there is none."
@@ -293,8 +301,18 @@ fn lessStores(stores: List<List<Int>>) -> List<List<Int>>
 verify lessStores
     lessStores([[1]]) => []
 
+fn numbered(at: Int, opens: List<List<Bool>>) -> Bool
+    ? "Is this the number of one of them?"
+    match opens
+        [] -> false
+        [_, ..rest] -> Bool.or(at == 0, numbered(at - 1, rest))
+
+verify numbered
+    numbered(1, [[], []]) => true
+    numbered(-1, [[], []]) => false
+
 fn below(word: Lives.Word, opens: List<List<Bool>>) -> Bool
-    ? "Numbers start at 0."
+    ? "What fits is one of them."
     Bool.or(Bool.not(anyFair(word, opens)), fitting(word, opens) >= 0)
 
 verify below law always
@@ -376,6 +394,15 @@ fn aim(word: Lives.Word, want: Bool, line: List<Int>, opens: List<List<Bool>>) -
 
 verify aim
     aim(Lives.Word.And(Lives.Word.Is(0, 7), Lives.Word.Is(1, 4)), false, [7, 3], [[true, false], [false, true]]) => 1
+
+verify aim law ofAWhole
+    given word: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 7), Lives.Word.And(Lives.Word.Is(0, 7), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given want: Bool = [true, false]
+    given opens: List<List<Bool>> = [[], [[true, false], [false, true]], [[true, true]]]
+    given line: List<Int> = [[7, 3]]
+    using []
+    induction word
+    Bool.or(aim(word, want, line, opens) == fitting(word, opens), Bool.not(whole(word))) => true
 
 fn fitAny(word: Lives.Word, want: Bool, opens: List<List<Bool>>, line: List<Int>, stores: List<List<Int>>) -> Bool
     ? "For a question that is well made."
@@ -550,3 +577,169 @@ verify aimAll law always
     using [aimAll.endsHere, aimBoth.ofANot, aimBoth.ofAnAnd, aimBoth.ofAnOr, aimBoth.ofAWhole]
     induction word
     aimAll(word, line, opens, stores) => true
+
+fn fitNumbered(word: Lives.Word, opens: List<List<Bool>>) -> Bool
+    ? "What fits is one of them."
+    Bool.or(Bool.not(anyFair(word, opens)), numbered(fitting(word, opens), opens))
+
+verify fitNumbered law always
+    given word: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 7), Lives.Word.And(Lives.Word.Is(0, 7), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given opens: List<List<Bool>> = [[], [[true, false], [false, true]], [[true, true]]]
+    using []
+    induction opens
+    fitNumbered(word, opens) holds
+
+fn numberOne(word: Lives.Word, want: Bool, line: List<Int>, opens: List<List<Bool>>) -> Bool
+    ? "And so is what is aimed at."
+    match settledPointed(word, want, opens)
+        false -> true
+        true -> numbered(aim(word, want, line, opens), opens)
+
+verify numberOne law ofAWhole
+    given word: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 7), Lives.Word.And(Lives.Word.Is(0, 7), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given want: Bool = [true, false]
+    given opens: List<List<Bool>> = [[], [[true, false], [false, true]], [[true, true]]]
+    given line: List<Int> = [[7, 3]]
+    when whole(word)
+    because fitNumbered(word, opens)
+    because wholeIs(word, want, line, opens)
+    because wholeNumber(settledPointed(word, want, opens), anyFair(word, opens), aim(word, want, line, opens), fitting(word, opens), opens)
+    using [fitNumbered.always, wholeIs.always, wholeNumber.always]
+    numberOne(word, want, line, opens) => true
+
+fn numberBoth(word: Lives.Word, line: List<Int>, opens: List<List<Bool>>) -> Bool
+    ? "For a yes and for a no."
+    Bool.and(numberOne(word, true, line, opens), numberOne(word, false, line, opens))
+
+verify numberBoth law ofANot
+    given inner: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 7), Lives.Word.And(Lives.Word.Is(0, 7), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given opens: List<List<Bool>> = [[], [[true, false], [false, true]], [[true, true]]]
+    given line: List<Int> = [[7, 3]]
+    when numberBoth(inner, line, opens)
+    using []
+    numberBoth(Lives.Word.Not(inner), line, opens) => true
+
+verify numberBoth law ofAnAnd
+    given one: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 7), Lives.Word.And(Lives.Word.Is(0, 7), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given two: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 7), Lives.Word.And(Lives.Word.Is(0, 7), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given opens: List<List<Bool>> = [[], [[true, false], [false, true]], [[true, true]]]
+    given line: List<Int> = [[7, 3]]
+    when numberBoth(one, line, opens)
+    when numberBoth(two, line, opens)
+    because fitNumbered(Lives.Word.And(one, two), opens)
+    using [fitNumbered.always]
+    numberBoth(Lives.Word.And(one, two), line, opens) => true
+
+verify numberBoth law ofAnOr
+    given one: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 7), Lives.Word.And(Lives.Word.Is(0, 7), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given two: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 7), Lives.Word.And(Lives.Word.Is(0, 7), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given opens: List<List<Bool>> = [[], [[true, false], [false, true]], [[true, true]]]
+    given line: List<Int> = [[7, 3]]
+    when numberBoth(one, line, opens)
+    when numberBoth(two, line, opens)
+    because fitNumbered(Lives.Word.Or(one, two), opens)
+    using [fitNumbered.always]
+    numberBoth(Lives.Word.Or(one, two), line, opens) => true
+
+verify numberBoth law ofAWhole
+    given word: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 7), Lives.Word.And(Lives.Word.Is(0, 7), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given opens: List<List<Bool>> = [[], [[true, false], [false, true]], [[true, true]]]
+    given line: List<Int> = [[7, 3]]
+    when whole(word)
+    using [numberOne.ofAWhole]
+    numberBoth(word, line, opens) => true
+
+verify numberBoth law always
+    given word: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 7), Lives.Word.And(Lives.Word.Is(0, 7), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given opens: List<List<Bool>> = [[], [[true, false], [false, true]], [[true, true]]]
+    given line: List<Int> = [[7, 3]]
+    because numberAll(word, line, opens)
+    because Bool.or(Bool.not(numberAll(word, line, opens)), numberBoth(word, line, opens))
+    using [numberAll.always, numberAll.endsHere]
+    numberBoth(word, line, opens) => true
+
+fn wholeIs(word: Lives.Word, want: Bool, line: List<Int>, opens: List<List<Bool>>) -> Bool
+    ? "What is not looked into is simply fitted."
+    match whole(word)
+        false -> true
+        true -> Bool.and(settledPointed(word, want, opens) == anyFair(word, opens), aim(word, want, line, opens) == fitting(word, opens))
+
+verify wholeIs law always
+    given word: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 7), Lives.Word.And(Lives.Word.Is(0, 7), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given want: Bool = [true, false]
+    given opens: List<List<Bool>> = [[], [[true, false], [false, true]], [[true, true]]]
+    given line: List<Int> = [[7, 3]]
+    because Bool.or(aim(word, want, line, opens) == fitting(word, opens), Bool.not(whole(word)))
+    because Bool.or(settledPointed(word, want, opens) == anyFair(word, opens), Bool.not(whole(word)))
+    using [aim.ofAWhole, settledPointed.ofAWhole]
+    wholeIs(word, want, line, opens) holds
+
+fn wholeNumber(sure: Bool, any: Bool, aimed: Int, fit: Int, opens: List<List<Bool>>) -> Bool
+    ? "Put together, with nothing of the question left in it."
+    match Bool.and(Bool.and(sure == any, aimed == fit), Bool.or(Bool.not(any), numbered(fit, opens)))
+        false -> true
+        true -> Bool.or(Bool.not(sure), numbered(aimed, opens))
+
+verify wholeNumber law always
+    given sure: Bool = [true, false]
+    given any: Bool = [true, false]
+    given aimed: Int = [0, 1]
+    given fit: Int = [0, 1]
+    given opens: List<List<Bool>> = [[], [[true, false], [false, true]], [[true, true]]]
+    using []
+    wholeNumber(sure, any, aimed, fit, opens) holds
+
+fn numberAll(word: Lives.Word, line: List<Int>, opens: List<List<Bool>>) -> Bool
+    ? "In every part."
+    match word
+        Lives.Word.Not(inner) -> Bool.and(numberAll(inner, line, opens), numberBoth(word, line, opens))
+        Lives.Word.And(one, two) -> Bool.and(Bool.and(numberAll(one, line, opens), numberAll(two, line, opens)), numberBoth(word, line, opens))
+        Lives.Word.Or(one, two) -> Bool.and(Bool.and(numberAll(one, line, opens), numberAll(two, line, opens)), numberBoth(word, line, opens))
+        Lives.Word.Is(_, _) -> numberBoth(word, line, opens)
+        Lives.Word.Known(_) -> numberBoth(word, line, opens)
+        Lives.Word.Surely(_) -> numberBoth(word, line, opens)
+        Lives.Word.Maybe(_) -> numberBoth(word, line, opens)
+        Lives.Word.Fix(_, _, _) -> numberBoth(word, line, opens)
+        Lives.Word.Line(_) -> numberBoth(word, line, opens)
+
+verify numberAll law endsHere
+    given word: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 7), Lives.Word.And(Lives.Word.Is(0, 7), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given opens: List<List<Bool>> = [[], [[true, false], [false, true]], [[true, true]]]
+    given line: List<Int> = [[7, 3]]
+    using []
+    induction word
+    Bool.or(Bool.not(numberAll(word, line, opens)), numberBoth(word, line, opens)) => true
+
+verify numberAll law always
+    given word: Lives.Word = [Lives.Word.Known(false), Lives.Word.Is(0, 7), Lives.Word.And(Lives.Word.Is(0, 7), Lives.Word.Not(Lives.Word.Is(1, 3)))]
+    given opens: List<List<Bool>> = [[], [[true, false], [false, true]], [[true, true]]]
+    given line: List<Int> = [[7, 3]]
+    using [numberAll.endsHere, numberBoth.ofANot, numberBoth.ofAnAnd, numberBoth.ofAnOr, numberBoth.ofAWhole]
+    induction word
+    numberAll(word, line, opens) => true
+
+fn deep(word: Lives.Word, opens: List<List<Bool>>) -> Bool
+    ? "The same for every surely and maybe inside, however deep. A no of a surely has to be shown, and a yes of a maybe."
+    match word
+        Lives.Word.Not(inner) -> deep(inner, opens)
+        Lives.Word.And(one, two) -> Bool.and(deep(one, opens), deep(two, opens))
+        Lives.Word.Or(one, two) -> Bool.and(deep(one, opens), deep(two, opens))
+        Lives.Word.Surely(inner) -> Bool.and(pointed(inner, false, opens), deep(inner, opens))
+        Lives.Word.Maybe(inner) -> Bool.and(pointed(inner, true, opens), deep(inner, opens))
+        Lives.Word.Fix(_, lines, _) -> deepAll(List.fromVector(lines), opens)
+        Lives.Word.Is(_, _) -> true
+        Lives.Word.Known(_) -> true
+        Lives.Word.Line(_) -> true
+
+verify deep
+    deep(Lives.Word.Surely(Lives.Word.Is(0, 1)), [[true]]) => true
+    deep(Lives.Word.Surely(Lives.Word.Is(0, 1)), [[false]]) => false
+
+fn deepAll(words: List<Lives.Word>, opens: List<List<Bool>>) -> Bool
+    ? "In every line."
+    match words
+        [] -> true
+        [first, ..rest] -> Bool.and(deep(first, opens), deepAll(rest, opens))
+
+verify deepAll
+    deepAll([], []) => true
