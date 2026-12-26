@@ -251,11 +251,177 @@ fn orders(here: World, past: List<Fact>, eye: Eye, wanted: List<Grammar.Match>) 
     ? "Every order of the events that matter that this person has to reckon with, newest first."
     match here.found.draft.apart
         "" -> [kept(past, wanted, eye.thing)]
-        _ -> alone(here, past, eye, wanted, [])
+        _ -> match here.found.draft.tell.event
+            "" -> alone(here, past, eye, wanted, [])
+            _ -> hearsay(here, past, eye, wanted)
 
 verify orders
     orders(both([said("Jan"), said("Ola")]), [said("Jan"), said("Ola")], Eye(me = "Ola", thing = ""), [Grammar.Match(event = "say", binds = [])]) => [[said("Ola")]]
     List.len(orders(both([]), [met(), said("Jan"), said("Ola")], Eye(me = "Ola", thing = ""), [Grammar.Match(event = "say", binds = [])])) => 2
+
+record Item
+    at: Int
+    fact: Fact
+    before: List<Int>
+
+record Ears
+    items: List<Item>
+    known: Map<String, List<Int>>
+
+fn hearsay(here: World, past: List<Fact>, eye: Eye, wanted: List<Grammar.Match>) -> List<List<Fact>>
+    ? "Every order of what this person has heard about, first hand or not, that keeps what surely came first."
+    ears = listened(here, List.reverse(past), 0, Ears(items = [], known = {}))
+    anyOrder(itemsThat(ears.items, knownTo(ears, eye.me), wanted, eye.thing, []), [], [])
+
+verify hearsay
+    hearsay(both([]), [said("Ola")], Eye(me = "Jan", thing = ""), [Grammar.Match(event = "say", binds = [])]) => [[]]
+
+fn listened(here: World, left: List<Fact>, at: Int, ears: Ears) -> Ears
+    ? "From the first event to the last, who knows what."
+    match left
+        [] -> ears
+        [first, ..rest] -> match first.name == here.found.draft.sync
+            true -> listened(here, rest, at + 1, everyoneKnows(here.found.draft.book.people, at, first, ears))
+            false -> listened(here, rest, at + 1, passedOn(toldBy(here, first), first.who, oneKnows(first.who, at, first, ears)))
+
+verify listened
+    listened(both([]), [], 0, Ears(items = [], known = {})).items => []
+
+fn knownTo(ears: Ears, who: String) -> List<Int>
+    ? "The numbers of the events this one knows about."
+    Option.withDefault(Map.get(ears.known, who), [])
+
+verify knownTo
+    knownTo(Ears(items = [], known = {}), "Ola") => []
+
+fn oneKnows(who: String, at: Int, fact: Fact, ears: Ears) -> Ears
+    ? "Whoever does something knows it, and it came after all they knew."
+    mine = knownTo(ears, who)
+    Ears(items = List.prepend(Item(at = at, fact = fact, before = mine), ears.items), known = Map.set(ears.known, who, List.prepend(at, mine)))
+
+verify oneKnows
+    knownTo(oneKnows("Ola", 3, met(), Ears(items = [], known = {})), "Ola") => [3]
+
+fn passedOn(to: String, from: String, ears: Ears) -> Ears
+    ? "The other one learns everything the first one knows."
+    match to
+        "" -> ears
+        _ -> Ears.update(ears, known = Map.set(ears.known, to, merged(knownTo(ears, from), knownTo(ears, to))))
+
+verify passedOn
+    passedOn("", "Ola", Ears(items = [], known = {})).items => []
+
+fn merged(new: List<Int>, known: List<Int>) -> List<Int>
+    ? "Nothing twice."
+    match new
+        [] -> known
+        [first, ..rest] -> match List.contains(known, first)
+            true -> merged(rest, known)
+            false -> merged(rest, List.prepend(first, known))
+
+verify merged
+    merged([1, 2], [2]) => [1, 2]
+
+fn everyoneKnows(people: List<String>, at: Int, fact: Fact, ears: Ears) -> Ears
+    ? "A meeting comes after everything, and everybody knows it all."
+    all = numbersOf(ears.items, [])
+    Ears(items = List.prepend(Item(at = at, fact = fact, before = all), ears.items), known = sameFor(people, List.prepend(at, all), {}))
+
+verify everyoneKnows
+    knownTo(everyoneKnows(["Ola"], 2, met(), Ears(items = [], known = {})), "Ola") => [2]
+
+fn numbersOf(items: List<Item>, done: List<Int>) -> List<Int>
+    ? "All of them."
+    match items
+        [] -> done
+        [first, ..rest] -> numbersOf(rest, List.prepend(first.at, done))
+
+verify numbersOf
+    numbersOf([], []) => []
+
+fn sameFor(people: List<String>, all: List<Int>, done: Map<String, List<Int>>) -> Map<String, List<Int>>
+    ? "Everybody the same."
+    match people
+        [] -> done
+        [first, ..rest] -> sameFor(rest, all, Map.set(done, first, all))
+
+verify sameFor
+    sameFor(["Ola"], [1], {}) => {"Ola" => [1]}
+
+fn toldBy(here: World, one: Fact) -> String
+    ? "Who hears about it, if anybody."
+    tell = here.found.draft.tell
+    match one.name == tell.event
+        false -> ""
+        true -> valueOf(Reader.named(argsOf(here, one.name), one.values), tell.to)
+
+verify toldBy
+    toldBy(both([]), said("Ola")) => ""
+
+fn valueOf(all: List<Tuple<String, String>>, role: String) -> String
+    ? "What this argument is."
+    match all
+        [] -> ""
+        [(name, one), ..rest] -> match name == role
+            true -> one
+            false -> valueOf(rest, role)
+
+verify valueOf
+    valueOf([("to", "Jan")], "to") => "Jan"
+
+fn itemsThat(items: List<Item>, known: List<Int>, wanted: List<Grammar.Match>, thing: String, done: List<Item>) -> List<Item>
+    ? "Those this person knows and that matter here."
+    match items
+        [] -> done
+        [first, ..rest] -> match Bool.and(List.contains(known, first.at), fitsAny(first.fact, wanted, thing))
+            true -> itemsThat(rest, known, wanted, thing, List.prepend(first, done))
+            false -> itemsThat(rest, known, wanted, thing, done)
+
+verify itemsThat
+    itemsThat([], [], [], "", []) => []
+
+fn anyOrder(left: List<Item>, so: List<Fact>, done: List<List<Fact>>) -> List<List<Fact>>
+    ? "Take any event that nothing left has to come before. Newest first at the end."
+    match left
+        [] -> joined([so], done)
+        _ -> eachFirst(left, left, so, done)
+
+verify anyOrder
+    List.len(anyOrder([Item(at = 0, fact = said("Ola"), before = []), Item(at = 1, fact = said("Jan"), before = [])], [], [])) => 2
+    anyOrder([Item(at = 0, fact = said("Ola"), before = []), Item(at = 1, fact = said("Jan"), before = [0])], [], []) => [[said("Jan"), said("Ola")]]
+
+fn eachFirst(tries: List<Item>, all: List<Item>, so: List<Fact>, done: List<List<Fact>>) -> List<List<Fact>>
+    ? "Each of them in turn."
+    match tries
+        [] -> done
+        [first, ..rest] -> match waits(first, all)
+            true -> eachFirst(rest, all, so, done)
+            false -> eachFirst(rest, all, so, anyOrder(others(all, first.at, []), List.prepend(first.fact, so), done))
+
+verify eachFirst
+    eachFirst([], [], [], []) => []
+
+fn waits(one: Item, all: List<Item>) -> Bool
+    ? "Does something else surely come first?"
+    match all
+        [] -> false
+        [first, ..rest] -> match List.contains(one.before, first.at)
+            true -> true
+            false -> waits(one, rest)
+
+verify waits
+    waits(Item(at = 1, fact = met(), before = [0]), [Item(at = 0, fact = met(), before = [])]) => true
+
+fn others(all: List<Item>, at: Int, done: List<Item>) -> List<Item>
+    ? "All but this one."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> match first.at == at
+            true -> others(rest, at, done)
+            false -> others(rest, at, List.prepend(first, done))
+
+verify others
+    others([], 0, []) => []
 
 fn kept(past: List<Fact>, wanted: List<Grammar.Match>, thing: String) -> List<Fact>
     ? "Only the events that matter."

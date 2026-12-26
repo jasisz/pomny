@@ -70,6 +70,7 @@ record Page
     people: List<String>
     aheads: List<List<Int>>
     apart: Bool
+    tells: List<Int>
     own: List<Int>
     early: List<Int>
     sums: Int
@@ -111,7 +112,7 @@ record Acts
 
 fn empty() -> Page
     ? "Nothing happens and nobody asks."
-    Page(program = Lives.plain(0, 0, [], []), buttons = [], buttonIndex = Vector.fromList([]), asked = [], moves = [], people = [], aheads = [], apart = false, own = [], early = [], sums = 0, flags = [], book = Reader.nothing().book, places = Places(at = [], names = [], lines = [], pool = Lives.Word.Known(false)), carried = [], added = [], caps = Vector.fromList([]))
+    Page(program = Lives.plain(0, 0, [], []), buttons = [], buttonIndex = Vector.fromList([]), asked = [], moves = [], people = [], aheads = [], apart = false, tells = [], own = [], early = [], sums = 0, flags = [], book = Reader.nothing().book, places = Places(at = [], names = [], lines = [], pool = Lives.Word.Known(false)), carried = [], added = [], caps = Vector.fromList([]))
 
 verify empty
     empty().sums => 0
@@ -214,7 +215,7 @@ fn written(found: Reader.Found, sums: List<Grammar.Expr>, aheads: List<Grammar.E
     words = built(wordsOf(extra, []), pooledIn(draft.book, known)?, [])?
     conditions = built(plains(found.needs, []), words.places, [])?
     done = acts(draft, found.happenings, conditions.words, conditions.places.at, conditions.places.names, [])
-    ready = Page(program = Lives.plain(people, List.len(conditions.places.at), done.acts, posing(extra, words.words, [])), buttons = buttons(draft, found.happenings, found.needs, []), buttonIndex = Vector.fromList([]), asked = labels(draft, tasks, []), moves = moves(all, sight, []), people = shown(draft, found.queries), aheads = eventsOf(aheads, found.happenings, []), apart = draft.apart != "", own = ownSums(sums, 0), early = earlySums(sums, 0), sums = List.len(sums), flags = flags, book = draft.book, places = Places.update(conditions.places, names = done.names), carried = sight.carried, added = sums, caps = Vector.fromList([]))
+    ready = Page(program = Lives.plain(people, List.len(conditions.places.at), done.acts, posing(extra, words.words, [])), buttons = buttons(draft, found.happenings, found.needs, []), buttonIndex = Vector.fromList([]), asked = labels(draft, tasks, []), moves = moves(all, sight, []), people = shown(draft, found.queries), aheads = eventsOf(aheads, found.happenings, []), apart = draft.apart != "", tells = tellsOf(draft, found.happenings, []), own = ownSums(sums, 0), early = earlySums(sums, 0), sums = List.len(sums), flags = flags, book = draft.book, places = Places.update(conditions.places, names = done.names), carried = sight.carried, added = sums, caps = Vector.fromList([]))
     Result.Ok(Page.update(ready, caps = Vector.fromList(capsFor(ready, 0, []))))
 
 verify written
@@ -506,7 +507,7 @@ fn watched(draft: Reader.Draft, left: List<Effort>, all: List<Effort>) -> Result
         [] -> Result.Ok(true)
         [first, ..rest] -> match broken(draft, first, first.checks, all)
             "" -> watched(draft, rest, all)
-            who -> Result.Err("line {first.happening.event.line}: '{first.happening.event.name}' checks a number that {who} can change before you {draft.sync}, and nobody will notice; add 'so far' to accept that")
+            who -> Result.Err("line {first.happening.event.line}: '{first.happening.event.name}' checks a number that {who} can change before you {Reader.firstOf([draft.sync, "hear about it"])}, and nobody will notice; add 'so far' to accept that")
 
 verify watched
     watched(Reader.nothing(), [], []) => Result.Ok(true)
@@ -1239,12 +1240,30 @@ verify act
 
 fn doer(draft: Reader.Draft, one: Reader.Happening) -> String
     ? "Who does it, empty when it is nobody in particular."
-    match Bool.or(draft.apart == "", one.event.name == draft.sync)
-        true -> ""
-        false -> Text.stands(draft.apart, Reader.named(one.event.args, one.values))
+    Reader.doer(draft, one)
 
 verify doer
     doer(Reader.nothing(), Reader.Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = [])) => ""
+
+fn tellsOf(draft: Reader.Draft, all: List<Reader.Happening>, done: List<Int>) -> List<Int>
+    ? "For every event who hears about it, -1 when nobody does. Empty when nobody ever tells anybody."
+    match draft.tell.event
+        "" -> []
+        _ -> match all
+            [] -> List.reverse(done)
+            [first, ..rest] -> tellsOf(draft, rest, List.prepend(hearerOf(draft, Reader.hearer(draft, first)), done))
+
+verify tellsOf
+    tellsOf(Reader.nothing(), [], []) => []
+
+fn hearerOf(draft: Reader.Draft, name: String) -> Int
+    ? "By number."
+    match name
+        "" -> -1
+        _ -> Lives.number(side(draft, name))
+
+verify hearerOf
+    hearerOf(Reader.nothing(), "") => -1
 
 fn whose(draft: Reader.Draft, one: Reader.Happening) -> Lives.Who
     ? "Whose life this belongs to."

@@ -3,7 +3,7 @@ module Board
         "A whole program running: one machine, or a few next to each other that have nothing to do with each other."
         "Every event goes to all of them. Whether it may happen is decided by the one that has its condition."
     exposes [Board, Part, open, openRead, none, begin, may, happen, whyNot, answers, states, thingStates, numbersKept, textsKept, things, made, sizes, telling, places]
-    depends [Alone, Machine, Parts, Program, Reader, Rows]
+    depends [Alone, Hear, Machine, Parts, Program, Reader, Rows]
     effects []
 
 record Part
@@ -47,11 +47,54 @@ fn openRead(found: Reader.Found, most: Int) -> Result<Board, String>
     ? "The same, when somebody else has read it."
     split = Alone.splitRead(found)?
     match split.sides
-        [one] -> Result.Ok(Board(page = Program.lean(split.page), parts = [ready(one, Parts.derive(one.page.program, most)?)?]))
-        sides -> Result.Ok(Board(page = Program.lean(split.page), parts = built(split.page, sides, Parts.deriveAll(split.page.program, placesOf(sides, []), most)?)?))
+        [one] -> Result.Ok(Board(page = Program.lean(split.page), parts = [ready(one, situations(one.page, most)?)?]))
+        sides -> Result.Ok(Board(page = Program.lean(split.page), parts = built(split.page, sides, situationsAll(split.page, placesOf(sides, []), most)?)?))
 
 verify openRead
     openRead(Result.withDefault(Reader.read("happen a\nask you : a ever"), Reader.Found(draft = Reader.nothing(), happenings = [], needs = [], queries = [])), 1) => Result.Err("this program has more than 1 different situations; that is too many for this version")
+
+fn situations(page: Program.Page, most: Int) -> Result<Parts.Small, String>
+    ? "The situations. Where people tell each other things they are found in another way."
+    match page.tells
+        [] -> Parts.derive(page.program, most)
+        tells -> hearing(page, Hear.derive(page.program, tells, most))
+
+verify situations
+    situations(Program.empty(), 5) => Parts.derive(Program.empty().program, 5)
+
+fn situationsAll(page: Program.Page, cut: List<List<Int>>, most: Int) -> Result<List<Parts.Small>, String>
+    ? "The same for a few parts side by side."
+    match page.tells
+        [] -> Parts.deriveAll(page.program, cut, most)
+        tells -> match counts(page)
+            false -> Hear.deriveAll(page.program, tells, cut, most, [])
+            true -> Result.Err(noCounting())
+
+verify situationsAll
+    situationsAll(Program.empty(), [], 5) => Parts.deriveAll(Program.empty().program, [], 5)
+
+fn counts(page: Program.Page) -> Bool
+    ? "Is there anything besides facts?"
+    Bool.or(page.sums > 0, page.carried != [])
+
+verify counts
+    counts(Program.empty()) => false
+
+fn noCounting() -> String
+    ? "What is missing."
+    "sums and open texts don't work yet where people tell each other things"
+
+verify noCounting
+    noCounting() => "sums and open texts don't work yet where people tell each other things"
+
+fn hearing(page: Program.Page, found: Result<Parts.Small, String>) -> Result<Parts.Small, String>
+    ? "Only facts can be passed on so far."
+    match counts(page)
+        true -> Result.Err(noCounting())
+        false -> found
+
+verify hearing
+    hearing(Program.empty(), Result.Err("no")) => Result.Err("no")
 
 fn placesOf(sides: List<Alone.Side>, done: List<List<Int>>) -> List<List<Int>>
     ? "What each side looks at."

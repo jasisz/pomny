@@ -1,0 +1,611 @@
+module Hear
+    intent =
+        "People who are apart, and one tells another. Whoever hears learns everything the teller knew, second hand too."
+        "News is forgotten as soon as the same person knows newer news about the same thing, whoever it came from."
+        "Nothing here is proved. The slow judge says the same, and that is all we know."
+    exposes [World, News, begin, view, happen, shows, derive, deriveAll]
+    depends [Apart, Find, Lives, Parts, Rows, Split]
+    effects []
+
+record News
+    id: Int
+    who: Int
+    writes: List<Apart.Write>
+    past: List<Int>
+
+record World
+    news: List<News>
+    heard: List<List<Int>>
+
+record Trip
+    program: Lives.Program
+    tells: List<Int>
+    most: Int
+
+record Met
+    shows: List<List<Bool>>
+    leads: List<List<Rows.Way>>
+
+fn begin(people: Int) -> World
+    ? "Nobody knows anything."
+    World(news = [], heard = nothing(people, []))
+
+verify begin
+    begin(2) => World(news = [], heard = [[], []])
+
+fn nothing(people: Int, done: List<List<Int>>) -> List<List<Int>>
+    ? "One empty list for each person."
+    match people <= 0
+        true -> done
+        false -> nothing(people - 1, List.prepend(noNews(), done))
+
+verify nothing
+    nothing(1, []) => [[]]
+
+fn noNews() -> List<Int>
+    ? "Nothing heard yet."
+    []
+
+verify noNews
+    noNews() => []
+
+fn wrote(id: Int, who: Int, value: Int, past: List<Int>) -> News
+    ? "For the examples: something written in place 0."
+    News(id = id, who = who, writes = [Apart.Write(place = 0, value = value)], past = past)
+
+verify wrote
+    wrote(0, 1, 5, []).who => 1
+
+fn heardBy(heard: List<List<Int>>, person: Int) -> List<Int>
+    ? "What this person knows."
+    match heard
+        [] -> []
+        [first, ..rest] -> match person == 0
+            true -> first
+            false -> heardBy(rest, person - 1)
+
+verify heardBy
+    heardBy([[1], [2]], 1) => [2]
+
+fn adding(new: List<Int>, known: List<Int>) -> List<Int>
+    ? "Both, nothing twice."
+    match new
+        [] -> known
+        [first, ..rest] -> match List.contains(known, first)
+            true -> adding(rest, known)
+            false -> adding(rest, List.prepend(first, known))
+
+verify adding
+    adding([1, 2], [2]) => [1, 2]
+
+fn everything(heard: List<List<Int>>, done: List<Int>) -> List<Int>
+    ? "What all of them know together."
+    match heard
+        [] -> done
+        [first, ..rest] -> everything(rest, adding(first, done))
+
+verify everything
+    everything([[1], [1, 2]], []) => [2, 1]
+
+fn learned(heard: List<List<Int>>, person: Int, new: List<Int>) -> List<List<Int>>
+    ? "This person knows more now."
+    match heard
+        [] -> []
+        [first, ..rest] -> match person == 0
+            true -> List.prepend(adding(new, first), rest)
+            false -> List.prepend(first, learned(rest, person - 1, new))
+
+verify learned
+    learned([[], []], 1, [4]) => [[], [4]]
+
+fn allLearned(heard: List<List<Int>>, new: List<Int>) -> List<List<Int>>
+    ? "Everybody knows the same."
+    match heard
+        [] -> []
+        [_, ..rest] -> List.prepend(new, allLearned(rest, new))
+
+verify allLearned
+    allLearned([[], [1]], [1]) => [[1], [1]]
+
+fn pastOf(news: List<News>, known: List<Int>, done: List<Int>) -> List<Int>
+    ? "Everything that surely came before, for somebody who knows this much."
+    match news
+        [] -> done
+        [first, ..rest] -> match List.contains(known, first.id)
+            true -> pastOf(rest, known, adding(first.past, adding([first.id], done)))
+            false -> pastOf(rest, known, done)
+
+verify pastOf
+    pastOf([wrote(0, 0, 1, []), wrote(1, 0, 2, [0])], [1], []) => [0, 1]
+
+fn placed(news: List<News>, one: News) -> List<News>
+    ? "In order of who did it. The events of one person are in a line, so the new one is the last of them."
+    match news
+        [] -> [one]
+        [first, ..rest] -> match first.who > one.who
+            true -> List.prepend(one, news)
+            false -> List.prepend(first, placed(rest, one))
+
+verify placed
+    placed([wrote(0, 0, 1, []), wrote(1, 1, 1, [])], wrote(2, 0, 2, [0])) => [wrote(0, 0, 1, []), wrote(2, 0, 2, [0]), wrote(1, 1, 1, [])]
+
+fn happen(world: World, done: Lives.Act, to: Int) -> World
+    ? "The world after an event that was allowed. To: who hears about it and about everything before, -1 when nobody does."
+    id = List.len(world.news)
+    match done.who
+        Lives.Who.Person(person) -> tidy(told(withNews(world, id, person, done.writes, heardBy(world.heard, person)), person, id, done.writes, to))
+        Lives.Who.Together -> tidy(met(world, id, done.writes, everything(world.heard, [])))
+
+verify happen
+    happen(begin(2), writing(0, 7), 1) => World(news = [wrote(0, 0, 7, [])], heard = [[0], [0]])
+    happen(happen(begin(2), writing(0, 7), -1), writing(1, 8), -1).heard => [[0], [1]]
+    happen(happen(begin(2), writing(0, 7), 1), writing(1, 8), -1) => World(news = [wrote(0, 0, 7, []), wrote(1, 1, 8, [0])], heard = [[0], [1]])
+    happen(happen(happen(begin(2), writing(0, 7), 1), writing(1, 8), -1), Lives.Act(who = Lives.Who.Together, needs = Lives.Word.Known(true), writes = []), -1) => World(news = [wrote(0, 1, 8, [])], heard = [[0], [0]])
+
+fn writing(person: Int, value: Int) -> Lives.Act
+    ? "For the examples: this person writes something in place 0."
+    Lives.Act(who = Lives.Who.Person(person), needs = Lives.Word.Known(true), writes = [Apart.Write(place = 0, value = value)])
+
+verify writing
+    writing(1, 3).who => Lives.Who.Person(1)
+
+fn withNews(world: World, id: Int, who: Int, writes: List<Apart.Write>, known: List<Int>) -> World
+    ? "An event that writes nothing is no news."
+    match writes
+        [] -> world
+        _ -> World.update(world, news = placed(world.news, News(id = id, who = who, writes = writes, past = pastOf(world.news, known, []))))
+
+verify withNews
+    withNews(begin(1), 0, 0, [], []) => begin(1)
+
+fn told(world: World, person: Int, id: Int, writes: List<Apart.Write>, to: Int) -> World
+    ? "Whoever did it knows it. Then the other one hears all of it."
+    mine = learned(world.heard, person, isNews(id, writes))
+    World.update(world, heard = learned(mine, to, heardBy(mine, person)))
+
+verify told
+    told(World(news = [], heard = [[3], []]), 0, 4, [], 1).heard => [[3], [3]]
+
+fn isNews(id: Int, writes: List<Apart.Write>) -> List<Int>
+    ? "Its number, when there is anything to know."
+    match writes
+        [] -> []
+        _ -> [id]
+
+verify isNews
+    isNews(3, []) => []
+
+fn met(world: World, id: Int, writes: List<Apart.Write>, all: List<Int>) -> World
+    ? "Everybody knows everything so far."
+    with = withNews(world, id, List.len(world.heard), writes, all)
+    World.update(with, heard = allLearned(world.heard, adding(isNews(id, writes), all)))
+
+verify met
+    met(World(news = [], heard = [[3], []]), 4, [], [3]).heard => [[3], [3]]
+
+fn tidy(world: World) -> World
+    ? "Forget what is covered, and number the rest again."
+    needed = neededAll(world.heard, world.news, [])
+    left = trimmed(world.news, world.heard, needed, [])
+    names = named(left, 0, {})
+    World(news = renamed(left, names, 0, []), heard = renamedAll(needed, left, names, []))
+
+verify tidy
+    tidy(World(news = [wrote(5, 0, 1, []), wrote(9, 0, 2, [5])], heard = [[5, 9]])) => World(news = [wrote(0, 0, 2, [])], heard = [[0]])
+
+fn only(news: List<News>, ids: List<Int>, done: List<News>) -> List<News>
+    ? "Those with these numbers."
+    match news
+        [] -> List.reverse(done)
+        [first, ..rest] -> match List.contains(ids, first.id)
+            true -> only(rest, ids, List.prepend(first, done))
+            false -> only(rest, ids, done)
+
+verify only
+    only([wrote(1, 0, 1, []), wrote(2, 0, 1, [])], [2], []) => [wrote(2, 0, 1, [])]
+
+fn covered(place: Int, id: Int, known: List<News>) -> Bool
+    ? "Is there something newer about the same thing?"
+    match known
+        [] -> false
+        [first, ..rest] -> match Bool.and(List.contains(first.past, id), Apart.some(Apart.find(first.writes, place)))
+            true -> true
+            false -> covered(place, id, rest)
+
+verify covered
+    covered(0, 1, [wrote(2, 0, 1, [1])]) => true
+    covered(3, 1, [wrote(2, 0, 1, [1])]) => false
+
+fn open(writes: List<Apart.Write>, id: Int, known: List<News>, done: List<Apart.Write>) -> List<Apart.Write>
+    ? "What nothing newer covers."
+    match writes
+        [] -> List.reverse(done)
+        [first, ..rest] -> match covered(first.place, id, known)
+            true -> open(rest, id, known, done)
+            false -> open(rest, id, known, List.prepend(first, done))
+
+verify open
+    open([Apart.Write(place = 0, value = 1)], 1, [], []) => [Apart.Write(place = 0, value = 1)]
+
+fn neededAll(heard: List<List<Int>>, news: List<News>, done: List<List<Int>>) -> List<List<Int>>
+    ? "Person by person."
+    match heard
+        [] -> List.reverse(done)
+        [first, ..rest] -> neededAll(rest, news, List.prepend(needs(only(news, first, []), only(news, first, []), []), done))
+
+verify neededAll
+    neededAll([[1]], [wrote(1, 0, 1, [])], []) => [[1]]
+
+fn needs(left: List<News>, known: List<News>, done: List<Int>) -> List<Int>
+    ? "The news this person still needs."
+    match left
+        [] -> List.reverse(done)
+        [first, ..rest] -> match open(first.writes, first.id, known, [])
+            [] -> needs(rest, known, done)
+            _ -> needs(rest, known, List.prepend(first.id, done))
+
+verify needs
+    needs([wrote(1, 0, 1, []), wrote(2, 0, 1, [1])], [wrote(1, 0, 1, []), wrote(2, 0, 1, [1])], []) => [2]
+
+fn trimmed(news: List<News>, heard: List<List<Int>>, needed: List<List<Int>>, done: List<News>) -> List<News>
+    ? "News that nobody needs goes away. Of the rest, only what somebody needs of it."
+    all = news
+    trimming(news, all, heard, needed, done)
+
+verify trimmed
+    trimmed([wrote(1, 0, 1, [])], [[1]], [[]], []) => []
+
+fn trimming(left: List<News>, all: List<News>, heard: List<List<Int>>, needed: List<List<Int>>, done: List<News>) -> List<News>
+    ? "One by one."
+    match left
+        [] -> List.reverse(done)
+        [first, ..rest] -> match neededBy(first, all, heard, needed, [])
+            [] -> trimming(rest, all, heard, needed, done)
+            writes -> trimming(rest, all, heard, needed, List.prepend(News.update(first, writes = inOrder(first.writes, writes, [])), done))
+
+verify trimming
+    trimming([], [], [], [], []) => []
+
+fn neededBy(one: News, all: List<News>, heard: List<List<Int>>, needed: List<List<Int>>, done: List<Apart.Write>) -> List<Apart.Write>
+    ? "What the people who keep it need of it."
+    match heard
+        [] -> done
+        [first, ..rest] -> match needed
+            [] -> done
+            [keeps, ..others] -> match List.contains(keeps, one.id)
+                true -> neededBy(one, all, rest, others, List.concat(open(one.writes, one.id, only(all, first, []), []), done))
+                false -> neededBy(one, all, rest, others, done)
+
+verify neededBy
+    neededBy(wrote(1, 0, 1, []), [wrote(1, 0, 1, [])], [[1], []], [[1], []], []) => [Apart.Write(place = 0, value = 1)]
+
+fn inOrder(writes: List<Apart.Write>, wanted: List<Apart.Write>, done: List<Apart.Write>) -> List<Apart.Write>
+    ? "The wanted ones, as they stood."
+    match writes
+        [] -> List.reverse(done)
+        [first, ..rest] -> match List.contains(wanted, first)
+            true -> inOrder(rest, wanted, List.prepend(first, done))
+            false -> inOrder(rest, wanted, done)
+
+verify inOrder
+    inOrder([Apart.Write(place = 0, value = 1)], [], []) => []
+
+fn named(news: List<News>, at: Int, names: Map<Int, Int>) -> Map<Int, Int>
+    ? "New numbers, in order."
+    match news
+        [] -> names
+        [first, ..rest] -> named(rest, at + 1, Map.set(names, first.id, at))
+
+verify named
+    named([wrote(7, 0, 1, [])], 0, {}) => {7 => 0}
+
+fn renamed(news: List<News>, names: Map<Int, Int>, at: Int, done: List<News>) -> List<News>
+    ? "What came before is said with the new numbers, in order."
+    match news
+        [] -> List.reverse(done)
+        [first, ..rest] -> renamed(rest, names, at + 1, List.prepend(News.update(first, id = at, past = List.fromVector(sortedIds(first.past, names))), done))
+
+verify renamed
+    renamed([wrote(7, 0, 1, [3])], {7 => 0}, 0, []) => [wrote(0, 0, 1, [])]
+
+fn sortedIds(ids: List<Int>, names: Map<Int, Int>) -> Vector<Int>
+    ? "The new numbers of those that are left, lowest first."
+    Vector.fromList(Map.keys(idsIn(ids, names, {})))
+
+verify sortedIds
+    sortedIds([9, 7], {7 => 0, 9 => 1}) => Vector.fromList([0, 1])
+
+fn idsIn(ids: List<Int>, names: Map<Int, Int>, done: Map<Int, Bool>) -> Map<Int, Bool>
+    ? "A map keeps its keys in order."
+    match ids
+        [] -> done
+        [first, ..rest] -> match Map.get(names, first)
+            Option.Some(name) -> idsIn(rest, names, Map.set(done, name, true))
+            Option.None -> idsIn(rest, names, done)
+
+verify idsIn
+    idsIn([4], {}, {}) => {}
+
+fn renamedAll(heard: List<List<Int>>, news: List<News>, names: Map<Int, Int>, done: List<List<Int>>) -> List<List<Int>>
+    ? "Person by person."
+    match heard
+        [] -> List.reverse(done)
+        [first, ..rest] -> renamedAll(rest, news, names, List.prepend(List.fromVector(sortedIds(first, names)), done))
+
+verify renamedAll
+    renamedAll([[7]], [], {7 => 0}, []) => [[0]]
+
+fn view(world: World, person: Int, places: Int) -> List<List<Int>>
+    ? "Everything that may be written now, as far as this person can tell: one list for every order that fits."
+    Map.keys(ends(only(world.news, heardBy(world.heard, person), []), {}, places, {}))
+
+verify view
+    view(begin(1), 0, 2) => [[0, 0]]
+    view(World(news = [wrote(0, 0, 1, []), wrote(1, 1, 2, [])], heard = [[0, 1], [1]]), 0, 1) => [[1], [2]]
+    view(World(news = [wrote(0, 0, 1, []), wrote(1, 1, 2, [0])], heard = [[0, 1], [1]]), 0, 1) => [[2]]
+
+fn ends(left: List<News>, done: Map<Int, Int>, places: Int, all: Map<List<Int>, Bool>) -> Map<List<Int>, Bool>
+    ? "From the last event back. Only the last one in each place matters, and where just one event wrote, the order does not matter at all."
+    clear = settled(left, left, done)
+    match disputed(left, left, [])
+        [] -> Map.set(all, store(clear, places - 1, []), true)
+        more -> lastOnes(more, more, clear, places, all)
+
+verify ends
+    ends([wrote(0, 0, 1, [])], {}, 1, {}) => {[1] => true}
+
+fn alone(place: Int, id: Int, all: List<News>) -> Bool
+    ? "Did nobody else write here?"
+    match all
+        [] -> true
+        [first, ..rest] -> match Bool.and(first.id != id, Apart.some(Apart.find(first.writes, place)))
+            true -> false
+            false -> alone(place, id, rest)
+
+verify alone
+    alone(0, 0, [wrote(0, 0, 1, [])]) => true
+    alone(0, 0, [wrote(1, 0, 1, [])]) => false
+
+fn settled(left: List<News>, all: List<News>, done: Map<Int, Int>) -> Map<Int, Int>
+    ? "Places where only one event wrote."
+    match left
+        [] -> done
+        [first, ..rest] -> settled(rest, all, settledIn(first.writes, first.id, all, done))
+
+verify settled
+    settled([wrote(0, 0, 1, [])], [wrote(0, 0, 1, [])], {}) => {0 => 1}
+
+fn settledIn(writes: List<Apart.Write>, id: Int, all: List<News>, done: Map<Int, Int>) -> Map<Int, Int>
+    ? "Place by place."
+    match writes
+        [] -> done
+        [first, ..rest] -> match alone(first.place, id, all)
+            true -> settledIn(rest, id, all, Map.set(done, first.place, first.value))
+            false -> settledIn(rest, id, all, done)
+
+verify settledIn
+    settledIn([], 0, [], {}) => {}
+
+fn disputed(left: List<News>, all: List<News>, done: List<News>) -> List<News>
+    ? "What is left when those places are taken away."
+    match left
+        [] -> List.reverse(done)
+        [first, ..rest] -> match disputedIn(first.writes, first.id, all, [])
+            [] -> disputed(rest, all, done)
+            writes -> disputed(rest, all, List.prepend(News.update(first, writes = writes), done))
+
+verify disputed
+    disputed([wrote(0, 0, 1, [])], [wrote(0, 0, 1, [])], []) => []
+
+fn disputedIn(writes: List<Apart.Write>, id: Int, all: List<News>, done: List<Apart.Write>) -> List<Apart.Write>
+    ? "Place by place."
+    match writes
+        [] -> List.reverse(done)
+        [first, ..rest] -> match alone(first.place, id, all)
+            true -> disputedIn(rest, id, all, done)
+            false -> disputedIn(rest, id, all, List.prepend(first, done))
+
+verify disputedIn
+    disputedIn([], 0, [], []) => []
+
+fn lastOnes(left: List<News>, all: List<News>, done: Map<Int, Int>, places: Int, found: Map<List<Int>, Bool>) -> Map<List<Int>, Bool>
+    ? "Each of them that nothing is surely after could be the last one."
+    match left
+        [] -> found
+        [first, ..rest] -> match before(first.id, all)
+            true -> lastOnes(rest, all, done, places, found)
+            false -> lastOnes(rest, all, done, places, ends(without(all, first, []), written(first.writes, done), places, found))
+
+verify lastOnes
+    lastOnes([], [], {}, 1, {}) => {}
+
+fn before(id: Int, all: List<News>) -> Bool
+    ? "Is something surely after this?"
+    match all
+        [] -> false
+        [first, ..rest] -> match List.contains(first.past, id)
+            true -> true
+            false -> before(id, rest)
+
+verify before
+    before(0, [wrote(1, 0, 1, [0])]) => true
+
+fn written(writes: List<Apart.Write>, done: Map<Int, Int>) -> Map<Int, Int>
+    ? "All of its places."
+    match writes
+        [] -> done
+        [first, ..rest] -> written(rest, Map.set(done, first.place, first.value))
+
+verify written
+    written([Apart.Write(place = 2, value = 3)], {}) => {2 => 3}
+
+fn without(all: List<News>, last: News, done: List<News>) -> List<News>
+    ? "The others, without the places the last one wrote."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> match Bool.and(first.id != last.id, elsewhere(first.writes, last.writes, []) != [])
+            true -> without(rest, last, List.prepend(News.update(first, writes = elsewhere(first.writes, last.writes, [])), done))
+            false -> without(rest, last, done)
+
+verify without
+    without([wrote(0, 0, 1, []), wrote(1, 0, 1, [])], wrote(0, 0, 1, []), []) => []
+
+fn elsewhere(writes: List<Apart.Write>, taken: List<Apart.Write>, done: List<Apart.Write>) -> List<Apart.Write>
+    ? "Only places that are not taken."
+    match writes
+        [] -> List.reverse(done)
+        [first, ..rest] -> match Apart.some(Apart.find(taken, first.place))
+            true -> elsewhere(rest, taken, done)
+            false -> elsewhere(rest, taken, List.prepend(first, done))
+
+verify elsewhere
+    elsewhere([Apart.Write(place = 2, value = 3)], [], []) => [Apart.Write(place = 2, value = 3)]
+
+fn store(values: Map<Int, Int>, place: Int, done: List<Int>) -> List<Int>
+    ? "From the last place."
+    match place < 0
+        true -> done
+        false -> store(values, place - 1, List.prepend(Option.withDefault(Map.get(values, place), 0), done))
+
+verify store
+    store({0 => 4}, 1, []) => [4, 0]
+
+fn views(world: World, person: Int, places: Int, done: List<List<List<Int>>>) -> Vector<List<List<Int>>>
+    ? "Everybody's view, worked out once."
+    match person < 0
+        true -> Vector.fromList(done)
+        false -> views(world, person - 1, places, List.prepend(view(world, person, places), done))
+
+verify views
+    views(begin(1), 0, 1, []) => Vector.fromList([[[0]]])
+
+fn seen(all: Vector<List<List<Int>>>, who: Lives.Who) -> List<List<Int>>
+    ? "What this one sees."
+    Option.withDefault(Vector.get(all, Lives.number(who)), [])
+
+verify seen
+    seen(Vector.fromList([[[1]]]), Lives.Who.Person(0)) => [[1]]
+
+fn shows(program: Lives.Program, world: World) -> List<Bool>
+    ? "Everything that can be noticed now: surely and maybe of every question, then what may happen."
+    all = views(world, program.people - 1, program.places, [])
+    answers(program.asked, all, allowed(program.acts, all, []))
+
+verify shows
+    shows(Lives.Program.update(Find.empty(), people = 1, places = 1, acts = [writing(0, 1)], asked = [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]), begin(1)) => [false, false, true]
+
+fn answers(asked: List<Lives.Question>, all: Vector<List<List<Int>>>, after: List<Bool>) -> List<Bool>
+    ? "In front of what may happen."
+    answersMade(List.reverse(asked), all, after)
+
+verify answers
+    answers([], Vector.fromList([]), [true]) => [true]
+
+fn answersMade(asked: List<Lives.Question>, all: Vector<List<List<Int>>>, done: List<Bool>) -> List<Bool>
+    ? "From the last question."
+    match asked
+        [] -> done
+        [first, ..rest] -> answersMade(rest, all, List.prepend(Lives.surely(first.word, seen(all, first.who)), List.prepend(Lives.surely(Lives.Word.Maybe(first.word), seen(all, first.who)), done)))
+
+verify answersMade
+    answersMade([], Vector.fromList([]), []) => []
+
+fn allowed(acts: List<Lives.Act>, all: Vector<List<List<Int>>>, done: List<Bool>) -> List<Bool>
+    ? "Whoever does it must be sure that it may happen."
+    match acts
+        [] -> List.reverse(done)
+        [first, ..rest] -> allowed(rest, all, List.prepend(Lives.surely(first.needs, seen(all, first.who)), done))
+
+verify allowed
+    allowed([writing(0, 1)], Vector.fromList([[[0]]]), []) => [true]
+
+fn next(world: World, acts: List<Lives.Act>, tells: List<Int>, may: List<Bool>, done: List<World>) -> List<World>
+    ? "The world after every event. One that may not happen changes nothing."
+    match acts
+        [] -> List.reverse(done)
+        [first, ..rest] -> match tells
+            [] -> List.reverse(done)
+            [to, ..others] -> match may
+                [] -> List.reverse(done)
+                [true, ..more] -> next(world, rest, others, more, List.prepend(happen(world, first, to), done))
+                [false, ..more] -> next(world, rest, others, more, List.prepend(world, done))
+
+verify next
+    next(begin(1), [writing(0, 1)], [-1], [false], []) => [begin(1)]
+
+fn explore(trip: Trip, wave: List<World>, later: List<World>, ids: Map<World, Int>, done: Met) -> Met
+    ? "Every world that can ever come up, one event further each time."
+    match wave
+        [] -> match later
+            [] -> Met(shows = List.reverse(done.shows), leads = List.reverse(done.leads))
+            more -> explore(trip, List.reverse(more), [], ids, done)
+        [first, ..rest] -> match Map.len(ids) > trip.most
+            true -> Met(shows = [], leads = [])
+            false -> walked(trip, first, shows(trip.program, first), rest, later, ids, done)
+
+verify explore
+    explore(Trip(program = Find.empty(), tells = [], most = 5), [], [], {}, Met(shows = [], leads = [])).leads => []
+
+fn walked(trip: Trip, world: World, now: List<Bool>, wave: List<World>, later: List<World>, ids: Map<World, Int>, done: Met) -> Met
+    ? "One world, and those one event away."
+    greet(trip, next(world, trip.program.acts, trip.tells, List.drop(now, List.len(trip.program.asked) * 2), []), 0, [], wave, later, ids, Met(shows = List.prepend(now, done.shows), leads = done.leads))
+
+verify walked
+    walked(Trip(program = Find.empty(), tells = [], most = 5), begin(0), [], [], [], {}, Met(shows = [], leads = [])).shows => [[]]
+
+fn greet(trip: Trip, new: List<World>, event: Int, leads: List<Rows.Way>, wave: List<World>, later: List<World>, ids: Map<World, Int>, done: Met) -> Met
+    ? "Every world gets a number when we meet it for the first time."
+    match new
+        [] -> explore(trip, wave, later, ids, Met(shows = done.shows, leads = List.prepend(List.reverse(leads), done.leads)))
+        [first, ..rest] -> match Map.get(ids, first)
+            Option.Some(at) -> greet(trip, rest, event + 1, List.prepend(Rows.Way(event = event, target = at), leads), wave, later, ids, done)
+            Option.None -> greet(trip, rest, event + 1, List.prepend(Rows.Way(event = event, target = Map.len(ids)), leads), wave, List.prepend(first, later), Map.set(ids, first, Map.len(ids)), done)
+
+verify greet
+    greet(Trip(program = Find.empty(), tells = [], most = 5), [], 0, [], [], [], {}, Met(shows = [], leads = [])).leads => [[]]
+
+fn derive(program: Lives.Program, tells: List<Int>, most: Int) -> Result<Parts.Small, String>
+    ? "The situations of a program where people tell each other things. Many more worlds than situations come up on the way."
+    first = begin(program.people)
+    trip = explore(Trip(program = program, tells = tells, most = most * 20), [first], [], Map.set({}, first, 0), Met(shows = [], leads = []))
+    match trip.shows
+        [] -> Result.Err("this program has more than {most} different situations; that is too many for this version")
+        _ -> enough(Find.alike(trip.shows, trip.leads), most)
+
+verify derive
+    size(derive(talk(), [-1, -1, 1], 100)) => 4
+    size(derive(talk(), [-1, -1, 1], 0)) => -1
+
+fn enough(rows: List<Rows.Row>, most: Int) -> Result<Parts.Small, String>
+    ? "Counted after those that look alike became one."
+    match List.len(rows) > most
+        true -> Result.Err("this program has more than {most} different situations; that is too many for this version")
+        false -> Result.Ok(Parts.Small(rows = rows, start = 0))
+
+verify enough
+    enough([], 1) => Result.Ok(Parts.Small(rows = [], start = 0))
+
+fn size(all: Result<Parts.Small, String>) -> Int
+    ? "How many situations there are, -1 for none."
+    match all
+        Result.Ok(small) -> List.len(small.rows)
+        Result.Err(_) -> -1
+
+verify size
+    size(Result.Err("no")) => -1
+
+fn talk() -> Lives.Program
+    ? "For the examples: the first one writes 1 or 2 and can tell the other, who is asked what is there."
+    Lives.Program.update(Find.empty(), people = 2, places = 1, acts = [writing(0, 1), writing(0, 2), Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Known(true), writes = [])], asked = [Lives.Question(who = Lives.Who.Person(1), word = Lives.Word.Is(0, 1))])
+
+verify talk
+    List.len(talk().acts) => 3
+
+fn deriveAll(program: Lives.Program, tells: List<Int>, cut: List<List<Int>>, most: Int, done: List<Parts.Small>) -> Result<List<Parts.Small>, String>
+    ? "Things that never meet in one question or condition are looked at apart, and nobody multiplies them."
+    match cut
+        [] -> Result.Ok(List.reverse(done))
+        [first, ..rest] -> deriveAll(program, tells, rest, most, List.prepend(derive(Split.pieceMade(first, program), tells, most)?, done))
+
+verify deriveAll
+    deriveAll(talk(), [], [], 5, []) => Result.Ok([])
