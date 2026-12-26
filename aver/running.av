@@ -1,0 +1,193 @@
+module Running
+    intent =
+        "One event turns the engine's table into what the longer history says, if its plan was checked."
+    exposes [planRight]
+    depends [Apart, Deeds, Endings, Lines, Meeting, Newest, Orders, Reading, Tables]
+    effects []
+
+fn twice(people: Int) -> List<Meeting.Tell>
+    ? "They meet before it is written and after."
+    List.concat(Meeting.meeting(people), Meeting.meeting(people))
+
+verify twice
+    List.len(twice(2)) => 4
+
+fn planRight(people: Int, all: List<Lines.Pair>, who: Int, to: Int, plan: Tables.Plan) -> Bool
+    ? "Is this the plan for this kind of event?"
+    match who < 0
+        true -> Bool.and(Meeting.sharedRight(all, all, twice(people), plan.pass), Meeting.writtenRight(all, all, Meeting.meeting(people), plan.own, plan.pass))
+        false -> Bool.and(Lines.wroteRight(all, all, who, plan.own), passRight(all, who, to, plan.pass))
+
+fn filled(pass: List<Int>) -> Bool
+    ? "Is there anything to pass on?"
+    match pass
+        [] -> false
+        _ -> true
+
+verify filled
+    filled([]) => false
+
+fn passRight(all: List<Lines.Pair>, who: Int, to: Int, pass: List<Int>) -> Bool
+    ? "Nothing to pass on when nobody hears."
+    match to < 0
+        true -> pass == []
+        false -> Bool.and(filled(pass), Lines.toldRight(all, all, who, to, pass))
+
+verify passRight
+    passRight([], 0, -1, []) => true
+
+verify planRight
+    planRight(2, [Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])], 0, -1, Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [])) => true
+    planRight(2, [Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])], 0, 1, Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [0, -1, 4, 3, 4])) => true
+    planRight(2, [Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])], -1, -1, Tables.Plan(own = [(true, -1), (false, -1), (true, -1), (false, -1), (true, -1)], pass = [4, -1, 4, -1, 4])) => true
+    planRight(2, [Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])], 0, 1, Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [])) => false
+
+fn idle(value: Int) -> Reading.Day
+    ? "Something about another thing."
+    Reading.Day(step = Newest.Step.Idle, value = value)
+
+verify idle
+    idle(3).value => 3
+
+fn idleSame(older: List<Reading.Day>, value: Int, pairs: List<Lines.Pair>) -> Bool
+    ? "It changes no line."
+    Lines.table(List.prepend(idle(value), older), pairs) == Lines.table(older, pairs)
+
+verify idleSame law always
+    given older: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(0), value = 7)]]
+    given value: Int = [3]
+    given pairs: List<Lines.Pair> = [[], [Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])]]
+    induction pairs
+    using []
+    idleSame(older, value, pairs) holds
+
+fn afterOwn(all: List<Lines.Pair>, who: Int, own: List<Tuple<Bool, Int>>, older: List<Reading.Day>, value: Option<Int>, plain: Int) -> Bool
+    ? "What somebody wrote, or nothing about this thing."
+    match Lines.wroteRight(all, all, who, own)
+        false -> true
+        true -> Tables.put(Lines.table(older, all), value, own) == Lines.table(List.prepend(dayFor(who, value, plain), older), all)
+
+fn dayFor(who: Int, value: Option<Int>, plain: Int) -> Reading.Day
+    ? "The day this thing sees."
+    match value
+        Option.Some(new) -> Lines.wrote(who, new)
+        Option.None -> idle(plain)
+
+verify dayFor
+    dayFor(0, Option.None, 0) => idle(0)
+
+verify afterOwn law something
+    given all: List<Lines.Pair> = [[Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])]]
+    given who: Int = [0, 1]
+    given own: List<Tuple<Bool, Int>> = [[(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)]]
+    given older: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(0), value = 7)]]
+    given new: Int = [7]
+    given plain: Int = [0]
+    because Lines.writingWorks(older, all, all, who, new, own)
+    using [Lines.writingWorks.always]
+    afterOwn(all, who, own, older, Option.Some(new), plain) holds
+
+verify afterOwn law nothing
+    given all: List<Lines.Pair> = [[Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])]]
+    given who: Int = [0, 1]
+    given own: List<Tuple<Bool, Int>> = [[(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)]]
+    given older: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(0), value = 7)]]
+    given plain: Int = [0]
+    because idleSame(older, plain, all)
+    using [idleSame.always]
+    afterOwn(all, who, own, older, Option.None, plain) holds
+
+verify afterOwn law always
+    given all: List<Lines.Pair> = [[Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])]]
+    given who: Int = [0, 1]
+    given own: List<Tuple<Bool, Int>> = [[(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)]]
+    given older: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(0), value = 7)]]
+    given value: Option<Int> = [Option.None, Option.Some(7)]
+    given plain: Int = [0]
+    using [afterOwn.something, afterOwn.nothing]
+    afterOwn(all, who, own, older, value, plain) holds
+
+fn afterPass(all: List<Lines.Pair>, who: Int, to: Int, pass: List<Int>, older: List<Reading.Day>) -> Bool
+    ? "And whoever was told."
+    match passRight(all, who, to, pass)
+        false -> true
+        true -> Tables.passed(Lines.table(older, all), pass) == Lines.table(Meeting.days(Deeds.heardBy(who, to), older), all)
+
+fn passedTo(table: List<List<Int>>, pass: List<Int>, next: List<List<Int>>) -> Bool
+    ? "Passing something on reads the lines of the plan."
+    match Bool.and(filled(pass), Tables.passedAll(pass, Vector.fromList(table)) == next)
+        false -> true
+        true -> Tables.passed(table, pass) == next
+
+verify passedTo law always
+    given table: List<List<Int>> = [[], [[1]]]
+    given pass: List<Int> = [[], [0]]
+    given next: List<List<Int>> = [[], [[1]]]
+    using []
+    passedTo(table, pass, next) holds
+
+verify afterPass law nobody
+    given all: List<Lines.Pair> = [[Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])]]
+    given who: Int = [0, 1]
+    given to: Int = [-1, 0, 1]
+    given pass: List<Int> = [[], [0, -1, 4, 3, 4]]
+    given older: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(0), value = 7)]]
+    when to < 0
+    using []
+    afterPass(all, who, to, pass, older) holds
+
+verify afterPass law somebody
+    given all: List<Lines.Pair> = [[Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])]]
+    given who: Int = [0, 1]
+    given to: Int = [-1, 0, 1]
+    given pass: List<Int> = [[], [0, -1, 4, 3, 4]]
+    given older: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(0), value = 7)]]
+    when Bool.not(to < 0)
+    because Lines.tellingWorks(older, all, all, who, to, pass)
+    because passedTo(Lines.table(older, all), pass, Lines.table(List.prepend(Lines.told(who, to), older), all))
+    using [Lines.tellingWorks.always, passedTo.always]
+    afterPass(all, who, to, pass, older) holds
+
+fn viaDay(all: List<Lines.Pair>, who: Int, to: Int, plan: Tables.Plan, older: List<Reading.Day>, value: Option<Int>, plain: Int) -> Bool
+    ? "Somebody's event: written, then told."
+    match Bool.and(Lines.wroteRight(all, all, who, plan.own), passRight(all, who, to, plan.pass))
+        false -> true
+        true -> Tables.passing(Lines.table(older, all), value, plan) == Lines.table(Meeting.days(Deeds.heardBy(who, to), List.prepend(dayFor(who, value, plain), older)), all)
+
+verify afterPass law always
+    given all: List<Lines.Pair> = [[Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])]]
+    given who: Int = [0, 1]
+    given to: Int = [-1, 0, 1]
+    given pass: List<Int> = [[], [0, -1, 4, 3, 4]]
+    given older: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(0), value = 7)]]
+    using [afterPass.nobody, afterPass.somebody]
+    afterPass(all, who, to, pass, older) holds
+
+fn two(first: List<List<Int>>, middle: List<List<Int>>, last: List<List<Int>>, value: Option<Int>, plan: Tables.Plan) -> Bool
+    ? "Two halves make a whole step."
+    match Bool.and(Tables.put(first, value, plan.own) == middle, Tables.passed(middle, plan.pass) == last)
+        false -> true
+        true -> Tables.passing(first, value, plan) == last
+
+verify two law always
+    given first: List<List<Int>> = [[], [[1]]]
+    given middle: List<List<Int>> = [[], [[1]]]
+    given last: List<List<Int>> = [[], [[1]]]
+    given value: Option<Int> = [Option.None, Option.Some(7)]
+    given plan: Tables.Plan = [Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []), Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [0, -1, 4, 3, 4]), Tables.Plan(own = [(true, -1), (false, -1), (true, -1), (false, -1), (true, -1)], pass = [4, -1, 4, -1, 4])]
+    using []
+    two(first, middle, last, value, plan) holds
+
+verify viaDay law always
+    given all: List<Lines.Pair> = [[Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])]]
+    given who: Int = [0, 1]
+    given to: Int = [-1, 0, 1]
+    given plan: Tables.Plan = [Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = []), Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [0, -1, 4, 3, 4]), Tables.Plan(own = [(true, -1), (false, -1), (true, -1), (false, -1), (true, -1)], pass = [4, -1, 4, -1, 4])]
+    given older: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(0), value = 7)]]
+    given value: Option<Int> = [Option.None, Option.Some(7)]
+    given plain: Int = [0]
+    because afterOwn(all, who, plan.own, older, value, plain)
+    because afterPass(all, who, to, plan.pass, List.prepend(dayFor(who, value, plain), older))
+    because two(Lines.table(older, all), Lines.table(List.prepend(dayFor(who, value, plain), older), all), Lines.table(Meeting.days(Deeds.heardBy(who, to), List.prepend(dayFor(who, value, plain), older)), all), value, plan)
+    using [afterOwn.always, afterPass.always, two.always]
+    viaDay(all, who, to, plan, older, value, plain) holds
