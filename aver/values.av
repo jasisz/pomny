@@ -2,7 +2,7 @@ module Values
     intent =
         "The table holds values, the laws about orders speak of days. Here they meet."
         "A value stands in the table when it was written on one of the newest days, or when it is the 0 from before everything."
-    exposes [stepsOf, valueOn, dayOf, nobody, untouched, wroteIt, inTable, fromTable]
+    exposes [stepsOf, valueOn, dayOf, nobody, untouched, wroteIt, inTable, fromTable, hidden]
     depends [Newest, Reading, Tables]
     effects []
 
@@ -346,3 +346,93 @@ verify fromCases law always
     given value: Int = [0, 7, 8]
     using [fromMore.writtenNow, fromMore.writtenBefore]
     fromCases(first, rest, some, others, value) holds
+
+fn hidden(history: List<Reading.Day>, some: List<Int>, others: List<Int>, value: Int) -> Bool
+    ? "With somebody in the second group it is never the first 0."
+    match nobody(others)
+        true -> true
+        false -> Bool.not(untouched(history, some, others, value))
+
+verify hidden law oneMore
+    given first: Reading.Day = [Reading.Day(step = Newest.Step.Wrote(1), value = 7), Reading.Day(step = Newest.Step.Told(1, 2), value = 0)]
+    given rest: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(1), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 7), Reading.Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given some: List<Int> = [[1], [2, 1]]
+    given others: List<Int> = [[], [2], [1]]
+    given value: Int = [0, 7, 8]
+    when hiddenEnds(rest, Newest.before(first.step, some), Newest.left(first.step, some, others), value)
+    because hidden(rest, Newest.before(first.step, some), Newest.left(first.step, some, others), value)
+    because stillSomebody(first.step, some, others)
+    using [hiddenEnds.endsHere, stillSomebody.always]
+    hidden(List.prepend(first, rest), some, others, value) => true
+
+verify hidden law always
+    given history: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(1), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 7), Reading.Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given some: List<Int> = [[1], [2, 1]]
+    given others: List<Int> = [[], [2], [1]]
+    given value: Int = [0, 7, 8]
+    because hiddenEnds(history, some, others, value)
+    using [hiddenEnds.always, hiddenEnds.endsHere]
+    hidden(history, some, others, value) holds
+
+fn stillSomebody(step: Newest.Step, some: List<Int>, others: List<Int>) -> Bool
+    ? "A group with somebody never gets empty."
+    Bool.or(nobody(others), Bool.not(nobody(Newest.left(step, some, others))))
+
+verify stillSomebody law wrote
+    given person: Int = [1, 2]
+    given some: List<Int> = [[1], [2, 1]]
+    given others: List<Int> = [[], [2], [1]]
+    using []
+    stillSomebody(Newest.Step.Wrote(person), some, others) holds
+
+verify stillSomebody law told
+    given from: Int = [1, 2]
+    given to: Int = [1, 2]
+    given some: List<Int> = [[1], [2, 1]]
+    given others: List<Int> = [[], [2], [1]]
+    because askedSomebody(others, from, to)
+    using [askedSomebody.always]
+    stillSomebody(Newest.Step.Told(from, to), some, others) holds
+
+verify stillSomebody law always
+    given step: Newest.Step = [Newest.Step.Wrote(1), Newest.Step.Told(1, 2)]
+    given some: List<Int> = [[1], [2, 1]]
+    given others: List<Int> = [[], [2], [1]]
+    using [stillSomebody.wrote, stillSomebody.told]
+    stillSomebody(step, some, others) holds
+
+fn askedSomebody(group: List<Int>, from: Int, to: Int) -> Bool
+    ? "Not by asking more people."
+    Bool.or(nobody(group), Bool.not(nobody(Newest.asked(group, from, to))))
+
+verify askedSomebody law always
+    given group: List<Int> = [[], [1], [2, 1]]
+    given from: Int = [1, 2]
+    given to: Int = [1, 2]
+    using []
+    induction group
+    askedSomebody(group, from, to) holds
+
+fn hiddenEnds(history: List<Reading.Day>, some: List<Int>, others: List<Int>, value: Int) -> Bool
+    ? "At every point on the way."
+    match history
+        [] -> hidden(history, some, others, value)
+        [first, ..rest] -> Bool.and(hiddenEnds(rest, Newest.before(first.step, some), Newest.left(first.step, some, others), value), hidden(history, some, others, value))
+
+verify hiddenEnds law endsHere
+    given history: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(1), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 7), Reading.Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given some: List<Int> = [[1], [2, 1]]
+    given others: List<Int> = [[], [2], [1]]
+    given value: Int = [0, 7, 8]
+    when hiddenEnds(history, some, others, value)
+    using []
+    hidden(history, some, others, value) holds
+
+verify hiddenEnds law always
+    given history: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(1), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 7), Reading.Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given some: List<Int> = [[1], [2, 1]]
+    given others: List<Int> = [[], [2], [1]]
+    given value: Int = [0, 7, 8]
+    using [hidden.oneMore]
+    induction history
+    hiddenEnds(history, some, others, value) holds

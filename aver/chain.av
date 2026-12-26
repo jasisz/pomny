@@ -1,0 +1,288 @@
+module Chain
+    intent =
+        "If everybody who wrote a thing knew all that was written of it before, it has one newest value, whoever looks."
+        "One writer is such a case. So is one writer together with meetings, where everybody knows everything."
+    exposes [writeDays, informed, chained, oneValue]
+    depends [Newest, Reading, Saw, Single, Tables, Values]
+    effects []
+
+fn isWrite(step: Newest.Step) -> Bool
+    ? "Did somebody write?"
+    match step
+        Newest.Step.Wrote(_) -> true
+        _ -> false
+
+verify isWrite
+    isWrite(Newest.Step.Idle) => false
+
+fn writeDays(history: List<Reading.Day>) -> List<Int>
+    ? "The days of all writings."
+    match history
+        [] -> []
+        [first, ..rest] -> match isWrite(first.step)
+            true -> List.prepend(List.len(rest), writeDays(rest))
+            false -> writeDays(rest)
+
+verify writeDays
+    writeDays([Reading.Day(step = Newest.Step.Wrote(1), value = 7), Reading.Day(step = Newest.Step.Told(1, 2), value = 0)]) => [1]
+
+fn knowsAll(history: List<Newest.Step>, group: List<Int>, days: List<Int>) -> Bool
+    ? "Do they know of each of these?"
+    match days
+        [] -> true
+        [first, ..rest] -> Bool.and(Newest.knows(history, group, first), knowsAll(history, group, rest))
+
+verify knowsAll
+    knowsAll([Newest.Step.Wrote(1)], [2], [0]) => false
+
+fn informed(history: List<Reading.Day>, group: List<Int>) -> Bool
+    ? "Do they know of everything written so far?"
+    knowsAll(Values.stepsOf(history), group, writeDays(history))
+
+verify informed
+    informed([Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [1]) => true
+    informed([Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [2]) => false
+
+fn writerInformed(step: Newest.Step, before: List<Reading.Day>) -> Bool
+    ? "Whoever writes knows of everything written before."
+    match step
+        Newest.Step.Wrote(person) -> informed(before, [person])
+        _ -> true
+
+verify writerInformed
+    writerInformed(Newest.Step.Wrote(2), [Reading.Day(step = Newest.Step.Wrote(1), value = 7)]) => false
+
+fn chained(history: List<Reading.Day>) -> Bool
+    ? "At every writing."
+    match history
+        [] -> true
+        [first, ..rest] -> Bool.and(writerInformed(first.step, rest), chained(rest))
+
+verify chained
+    chained([Reading.Day(step = Newest.Step.Wrote(1), value = 8), Reading.Day(step = Newest.Step.Wrote(1), value = 7)]) => true
+    chained([Reading.Day(step = Newest.Step.Wrote(2), value = 8), Reading.Day(step = Newest.Step.Wrote(1), value = 7)]) => false
+    chained([Reading.Day(step = Newest.Step.Wrote(2), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)]) => true
+
+fn wroteIs(step: Newest.Step, group: List<Int>) -> Bool
+    ? "One of them wrote only when somebody did."
+    Bool.or(Bool.not(Newest.wrote(step, group)), isWrite(step))
+
+verify wroteIs law always
+    given step: Newest.Step = [Newest.Step.Wrote(1), Newest.Step.Told(1, 2)]
+    given group: List<Int> = [[1], [2, 1]]
+    using []
+    wroteIs(step, group) holds
+
+fn aWriting(history: List<Reading.Day>, some: List<Int>, day: Int) -> Bool
+    ? "What they know of was written."
+    match Newest.knows(Values.stepsOf(history), some, day)
+        false -> true
+        true -> Newest.isIn(writeDays(history), day)
+
+fn aWritingEnds(history: List<Reading.Day>, some: List<Int>, day: Int) -> Bool
+    ? "At every point on the way."
+    match history
+        [] -> aWriting(history, some, day)
+        [first, ..rest] -> Bool.and(aWritingEnds(rest, Newest.before(first.step, some), day), aWriting(history, some, day))
+
+verify aWritingEnds law endsHere
+    given history: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(1), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 7), Reading.Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given some: List<Int> = [[1], [2, 1]]
+    given day: Int = [0, 1, 2]
+    when aWritingEnds(history, some, day)
+    using []
+    aWriting(history, some, day) holds
+
+verify aWriting law oneMore
+    given first: Reading.Day = [Reading.Day(step = Newest.Step.Wrote(1), value = 7), Reading.Day(step = Newest.Step.Told(1, 2), value = 0)]
+    given rest: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(1), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 7), Reading.Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given some: List<Int> = [[1], [2, 1]]
+    given day: Int = [0, 1, 2]
+    when aWritingEnds(rest, Newest.before(first.step, some), day)
+    because aWriting(rest, Newest.before(first.step, some), day)
+    because wroteIs(first.step, some)
+    using [aWritingEnds.endsHere, wroteIs.always, Values.stepsOf.asLong]
+    aWriting(List.prepend(first, rest), some, day) => true
+
+verify aWritingEnds law always
+    given history: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(1), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 7), Reading.Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given some: List<Int> = [[1], [2, 1]]
+    given day: Int = [0, 1, 2]
+    induction history
+    using [aWriting.oneMore]
+    aWritingEnds(history, some, day) holds
+
+verify aWriting law always
+    given history: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(1), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 7), Reading.Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given some: List<Int> = [[1], [2, 1]]
+    given day: Int = [0, 1, 2]
+    because aWritingEnds(history, some, day)
+    using [aWritingEnds.always, aWritingEnds.endsHere]
+    aWriting(history, some, day) holds
+
+fn oneOfAll(history: List<Newest.Step>, group: List<Int>, days: List<Int>, day: Int) -> Bool
+    ? "Who knows of all of them knows of this one."
+    match Bool.and(knowsAll(history, group, days), Newest.isIn(days, day))
+        false -> true
+        true -> Newest.knows(history, group, day)
+
+verify oneOfAll law always
+    given history: List<Newest.Step> = [[], [Newest.Step.Wrote(1)]]
+    given group: List<Int> = [[1], [2, 1]]
+    given days: List<Int> = [[], [2, 1, 0]]
+    given day: Int = [0, 1, 2]
+    induction days
+    using []
+    oneOfAll(history, group, days, day) holds
+
+fn notNew(history: List<Reading.Day>, some: List<Int>, others: List<Int>, person: Int, day: Int) -> Bool
+    ? "Somebody in the second group knows it all, so no day is new to them."
+    match Bool.and(informed(history, [person]), Newest.isIn(others, person))
+        false -> true
+        true -> Bool.not(Newest.stands(Values.stepsOf(history), some, others, day))
+
+verify notNew law always
+    given history: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(1), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 7), Reading.Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given some: List<Int> = [[1], [2, 1]]
+    given others: List<Int> = [[], [2], [1]]
+    given person: Int = [1, 2]
+    given day: Int = [0, 1, 2]
+    because aWriting(history, some, day)
+    because oneOfAll(Values.stepsOf(history), [person], writeDays(history), day)
+    because Saw.member(Values.stepsOf(history), person, others, day)
+    using [aWriting.always, oneOfAll.always, Saw.member.always]
+    notNew(history, some, others, person, day) holds
+
+fn notThere(history: List<Reading.Day>, some: List<Int>, others: List<Int>, person: Int, value: Int) -> Bool
+    ? "So no value either."
+    match Bool.and(informed(history, [person]), Newest.isIn(others, person))
+        false -> true
+        true -> Bool.not(Newest.isIn(Reading.reads(history, some, others), value))
+
+verify notThere law always
+    given history: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(1), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 7), Reading.Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given some: List<Int> = [[1], [2, 1]]
+    given others: List<Int> = [[], [2], [1]]
+    given person: Int = [1, 2]
+    given value: Int = [0, 7, 8]
+    because Values.fromTable(history, some, others, value)
+    because Values.hidden(history, some, others, value)
+    because Single.someone(others, person)
+    because Newest.newest(Values.stepsOf(history), some, others, Values.dayOf(history, some, others, value)) == Newest.stands(Values.stepsOf(history), some, others, Values.dayOf(history, some, others, value))
+    because notNew(history, some, others, person, Values.dayOf(history, some, others, value))
+    using [Values.fromTable.always, Values.hidden.always, Single.someone.always, Newest.newest.isTheLongWay, notNew.always]
+    notThere(history, some, others, person, value) holds
+
+fn noneAtAll(all: List<Int>) -> Bool
+    ? "When its first value is not in it, a list is empty."
+    match Newest.isIn(all, top(all))
+        true -> true
+        false -> Single.empty(all)
+
+fn top(all: List<Int>) -> Int
+    ? "The first value."
+    match all
+        [] -> 0
+        [first, .._] -> first
+
+verify top
+    top([7]) => 7
+
+verify noneAtAll law always
+    given all: List<Int> = [[], [1, 2]]
+    using []
+    noneAtAll(all) holds
+
+fn nothingNew(history: List<Reading.Day>, some: List<Int>, others: List<Int>, person: Int) -> Bool
+    ? "Nothing is new to somebody who knows it all."
+    match Bool.and(informed(history, [person]), Newest.isIn(others, person))
+        false -> true
+        true -> Single.empty(Reading.reads(history, some, others))
+
+verify nothingNew law always
+    given history: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(1), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 7), Reading.Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given some: List<Int> = [[1], [2, 1]]
+    given others: List<Int> = [[], [2], [1]]
+    given person: Int = [1, 2]
+    because notThere(history, some, others, person, top(Reading.reads(history, some, others)))
+    because noneAtAll(Reading.reads(history, some, others))
+    using [notThere.always, noneAtAll.always]
+    nothingNew(history, some, others, person) holds
+
+fn oneValue(history: List<Reading.Day>, some: List<Int>, others: List<Int>) -> Bool
+    ? "One newest value."
+    match chained(history)
+        false -> true
+        true -> Single.atMostOne(Reading.reads(history, some, others))
+
+fn freshSilence(step: Newest.Step, rest: List<Reading.Day>, some: List<Int>, others: List<Int>) -> Bool
+    ? "When something is new now, nothing older is."
+    match Bool.and(writerInformed(step, rest), Reading.fresh(step, some, others))
+        false -> true
+        true -> Single.empty(Reading.reads(rest, Newest.before(step, some), Newest.left(step, some, others)))
+
+verify freshSilence law wrote
+    given person: Int = [1, 2]
+    given rest: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(1), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 7), Reading.Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given some: List<Int> = [[1], [2, 1]]
+    given others: List<Int> = [[], [2], [1]]
+    because nothingNew(rest, some, List.prepend(person, others), person)
+    using [nothingNew.always]
+    freshSilence(Newest.Step.Wrote(person), rest, some, others) holds
+
+verify freshSilence law always
+    given step: Newest.Step = [Newest.Step.Wrote(1), Newest.Step.Told(1, 2)]
+    given rest: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(1), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 7), Reading.Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given some: List<Int> = [[1], [2, 1]]
+    given others: List<Int> = [[], [2], [1]]
+    using [freshSilence.wrote]
+    freshSilence(step, rest, some, others) holds
+
+verify oneValue law fromNothing
+    given some: List<Int> = [[1], [2, 1]]
+    given others: List<Int> = [[], [2], [1]]
+    induction others
+    using []
+    oneValue([], some, others) => true
+
+fn oneValueEnds(history: List<Reading.Day>, some: List<Int>, others: List<Int>) -> Bool
+    ? "At every point on the way."
+    match history
+        [] -> oneValue(history, some, others)
+        [first, ..rest] -> Bool.and(oneValueEnds(rest, Newest.before(first.step, some), Newest.left(first.step, some, others)), oneValue(history, some, others))
+
+verify oneValueEnds law endsHere
+    given history: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(1), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 7), Reading.Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given some: List<Int> = [[1], [2, 1]]
+    given others: List<Int> = [[], [2], [1]]
+    when oneValueEnds(history, some, others)
+    using []
+    oneValue(history, some, others) holds
+
+verify oneValue law oneMore
+    given first: Reading.Day = [Reading.Day(step = Newest.Step.Wrote(1), value = 7), Reading.Day(step = Newest.Step.Told(1, 2), value = 0)]
+    given rest: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(1), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 7), Reading.Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given some: List<Int> = [[1], [2, 1]]
+    given others: List<Int> = [[], [2], [1]]
+    when oneValueEnds(rest, Newest.before(first.step, some), Newest.left(first.step, some, others))
+    because oneValue(rest, Newest.before(first.step, some), Newest.left(first.step, some, others))
+    because freshSilence(first.step, rest, some, others)
+    because Single.oneEntered(Reading.fresh(first.step, some, others), first.value, Reading.reads(rest, Newest.before(first.step, some), Newest.left(first.step, some, others)))
+    using [oneValueEnds.endsHere, freshSilence.always, Single.oneEntered.always]
+    oneValue(List.prepend(first, rest), some, others) => true
+
+verify oneValueEnds law always
+    given history: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(1), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 7), Reading.Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given some: List<Int> = [[1], [2, 1]]
+    given others: List<Int> = [[], [2], [1]]
+    induction history
+    using [oneValue.oneMore, oneValue.fromNothing]
+    oneValueEnds(history, some, others) holds
+
+verify oneValue law always
+    given history: List<Reading.Day> = [[], [Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(1), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 8), Reading.Day(step = Newest.Step.Told(1, 2), value = 0), Reading.Day(step = Newest.Step.Wrote(1), value = 7)], [Reading.Day(step = Newest.Step.Wrote(2), value = 7), Reading.Day(step = Newest.Step.Wrote(1), value = 7)]]
+    given some: List<Int> = [[1], [2, 1]]
+    given others: List<Int> = [[], [2], [1]]
+    because oneValueEnds(history, some, others)
+    using [oneValueEnds.always, oneValueEnds.endsHere]
+    oneValue(history, some, others) holds
