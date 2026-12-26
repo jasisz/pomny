@@ -1,0 +1,233 @@
+module Links
+    intent =
+        "Where the engine's lines and the real endings have to be the same, thing by thing."
+    exposes [fairMarks, openMarks, nearLinked, lineLinked, openHas]
+    depends [Apart, Back, Closing, Endings, Fair, Newest, Orders, Product, Reading, Single, Together]
+    effects []
+
+fn fairMarks(history: List<Orders.Event>, disputed: List<Int>, places: List<Int>) -> List<Bool>
+    ? "Things of which every value is tried, and things with one writer."
+    match places
+        [] -> []
+        [place, ..rest] -> List.prepend(Closing.fair(history, disputed, place), fairMarks(history, disputed, rest))
+
+verify fairMarks
+    fairMarks([], [], [0]) => [true]
+
+fn nearLinked(history: List<Orders.Event>, group: List<Int>, order: List<Int>, disputed: List<Int>, places: List<Int>) -> Bool
+    ? "The nearest line has what really is there at every such thing."
+    match Orders.legal(Orders.steps(history), group, order)
+        false -> true
+        true -> Fair.linked(fairMarks(history, disputed, places), Product.nearest(Closing.choicesOn(history, group, disputed, places), Closing.storeOn(history, order, places)), Closing.storeOn(history, order, places))
+
+verify nearLinked law oneMore
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Told(1, 2), writes = []), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given group: List<Int> = [[1], [2, 1]]
+    given order: List<Int> = [[], [0, 1], [0]]
+    given disputed: List<Int> = [[], [0], [1, 0]]
+    given place: Int = [0, 1]
+    given more: List<Int> = [[], [1]]
+    when nearLinked(history, group, order, disputed, more)
+    because Closing.keeps(history, group, order, disputed, place)
+    using [Closing.keeps.always]
+    nearLinked(history, group, order, disputed, List.prepend(place, more)) => true
+
+verify nearLinked law always
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Told(1, 2), writes = []), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given group: List<Int> = [[1], [2, 1]]
+    given order: List<Int> = [[], [0, 1], [0]]
+    given disputed: List<Int> = [[], [0], [1, 0]]
+    given places: List<Int> = [[], [0, 1]]
+    induction places
+    using [nearLinked.oneMore]
+    nearLinked(history, group, order, disputed, places) holds
+
+fn openMarks(history: List<Orders.Event>, open: Int, places: List<Int>) -> List<Bool>
+    ? "The open thing, and things with one writer."
+    match places
+        [] -> []
+        [place, ..rest] -> List.prepend(Bool.or(place == open, Together.closed(history, place)), openMarks(history, open, rest))
+
+verify openMarks
+    openMarks([], 0, [0]) => [true]
+
+fn openHas(places: List<Int>, line: List<Int>, open: Int, worth: Int) -> Bool
+    ? "Does the line have this value at the open thing?"
+    match places
+        [] -> true
+        [place, ..rest] -> match line
+            [] -> true
+            [value, ..others] -> Bool.and(Bool.or(place != open, value == worth), openHas(rest, others, open, worth))
+
+verify openHas
+    openHas([0, 1], [7, 3], 0, 7) => true
+    openHas([0, 1], [7, 3], 1, 7) => false
+
+fn oneThing(history: List<Orders.Event>, group: List<Int>, order: List<Int>, disputed: List<Int>, place: Int, value: Int, open: Int, worth: Int) -> Bool
+    ? "One thing of the line."
+    match Bool.and(Bool.and(Orders.legal(Orders.steps(history), group, order), Endings.worth(history, order, open) == worth), Bool.and(Back.mayTake(history, group, disputed, place, value), Bool.and(Bool.or(place != open, value == worth), Bool.or(place == open, Together.closed(history, place)))))
+        false -> true
+        true -> value == Endings.worth(history, order, place)
+
+verify oneThing law theOpenOne
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Told(1, 2), writes = []), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given group: List<Int> = [[1], [2, 1]]
+    given order: List<Int> = [[], [0, 1], [0]]
+    given disputed: List<Int> = [[], [0], [1, 0]]
+    given value: Int = [0, 7, 8]
+    given open: Int = [0, 1]
+    given worth: Int = [0, 7, 8]
+    using []
+    oneThing(history, group, order, disputed, open, value, open, worth) holds
+
+verify oneThing law aClosedOne
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Told(1, 2), writes = []), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given group: List<Int> = [[1], [2, 1]]
+    given order: List<Int> = [[], [0, 1], [0]]
+    given disputed: List<Int> = [[], [0], [1, 0]]
+    given place: Int = [0, 1]
+    given value: Int = [0, 7, 8]
+    given open: Int = [0, 1]
+    given worth: Int = [0, 7, 8]
+    when Bool.not(place == open)
+    because Back.neverEmpty(history, group, place)
+    because Back.inChoice(Reading.reads(Endings.daysOf(history, place), group, []), Newest.isIn(disputed, place), value)
+    because Together.oneWay(history, group, order, place)
+    because Single.oneValue(Endings.daysOf(history, place), group, [], Together.hasWriter(Endings.daysOf(history, place)))
+    because Together.onlyOne(Reading.reads(Endings.daysOf(history, place), group, []), value)
+    using [Back.neverEmpty.always, Back.inChoice.always, Together.oneWay.always, Single.oneValue.always, Together.onlyOne.always]
+    oneThing(history, group, order, disputed, place, value, open, worth) holds
+
+fn thingCases(history: List<Orders.Event>, group: List<Int>, order: List<Int>, disputed: List<Int>, place: Int, value: Int, open: Int, worth: Int) -> Bool
+    ? "The open one or another."
+    match place == open
+        true -> oneThing(history, group, order, disputed, place, value, open, worth)
+        false -> oneThing(history, group, order, disputed, place, value, open, worth)
+
+verify thingCases law always
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Told(1, 2), writes = []), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given group: List<Int> = [[1], [2, 1]]
+    given order: List<Int> = [[], [0, 1], [0]]
+    given disputed: List<Int> = [[], [0], [1, 0]]
+    given place: Int = [0, 1]
+    given value: Int = [0, 7, 8]
+    given open: Int = [0, 1]
+    given worth: Int = [0, 7, 8]
+    using [oneThing.theOpenOne, oneThing.aClosedOne]
+    thingCases(history, group, order, disputed, place, value, open, worth) holds
+
+verify oneThing law always
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Told(1, 2), writes = []), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given group: List<Int> = [[1], [2, 1]]
+    given order: List<Int> = [[], [0, 1], [0]]
+    given disputed: List<Int> = [[], [0], [1, 0]]
+    given place: Int = [0, 1]
+    given value: Int = [0, 7, 8]
+    given open: Int = [0, 1]
+    given worth: Int = [0, 7, 8]
+    because thingCases(history, group, order, disputed, place, value, open, worth)
+    using [thingCases.always]
+    oneThing(history, group, order, disputed, place, value, open, worth) holds
+
+fn lineLinked(history: List<Orders.Event>, group: List<Int>, order: List<Int>, disputed: List<Int>, places: List<Int>, line: List<Int>, open: Int, worth: Int) -> Bool
+    ? "An order that ends with the open value ends like the whole line, at every marked thing."
+    match Bool.and(Bool.and(Orders.legal(Orders.steps(history), group, order), Endings.worth(history, order, open) == worth), Bool.and(Product.allowed(Closing.choicesOn(history, group, disputed, places), line), openHas(places, line, open, worth)))
+        false -> true
+        true -> Fair.linked(openMarks(history, open, places), line, Closing.storeOn(history, order, places))
+
+verify lineLinked law longer
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Told(1, 2), writes = []), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given group: List<Int> = [[1], [2, 1]]
+    given order: List<Int> = [[], [0, 1], [0]]
+    given disputed: List<Int> = [[], [0], [1, 0]]
+    given place: Int = [0, 1]
+    given more: List<Int> = [[], [1]]
+    given value: Int = [0, 7]
+    given values: List<Int> = [[], [3]]
+    given open: Int = [0, 1]
+    given worth: Int = [0, 7, 8]
+    when lineLinked(history, group, order, disputed, more, values, open, worth)
+    because oneThing(history, group, order, disputed, place, value, open, worth)
+    using [oneThing.always]
+    lineLinked(history, group, order, disputed, List.prepend(place, more), List.prepend(value, values), open, worth) => true
+
+verify lineLinked law oneMore
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Told(1, 2), writes = []), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given group: List<Int> = [[1], [2, 1]]
+    given order: List<Int> = [[], [0, 1], [0]]
+    given disputed: List<Int> = [[], [0], [1, 0]]
+    given place: Int = [0, 1]
+    given more: List<Int> = [[], [1]]
+    given line: List<Int> = [[], [7, 0], [8, 3], [7, 3]]
+    given open: Int = [0, 1]
+    given worth: Int = [0, 7, 8]
+    when lineLinked(history, group, order, disputed, more, Product.after(line), open, worth)
+    induction line
+    using [lineLinked.longer]
+    lineLinked(history, group, order, disputed, List.prepend(place, more), line, open, worth) => true
+
+verify lineLinked law fromNothing
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Told(1, 2), writes = []), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given group: List<Int> = [[1], [2, 1]]
+    given order: List<Int> = [[], [0, 1], [0]]
+    given disputed: List<Int> = [[], [0], [1, 0]]
+    given line: List<Int> = [[], [7, 0], [8, 3], [7, 3]]
+    given open: Int = [0, 1]
+    given worth: Int = [0, 7, 8]
+    induction line
+    using []
+    lineLinked(history, group, order, disputed, [], line, open, worth) => true
+
+fn lineLinkedEnds(history: List<Orders.Event>, group: List<Int>, order: List<Int>, disputed: List<Int>, places: List<Int>, line: List<Int>, open: Int, worth: Int) -> Bool
+    ? "At every point on the way."
+    match places
+        [] -> lineLinked(history, group, order, disputed, places, line, open, worth)
+        [_, ..more] -> Bool.and(lineLinkedEnds(history, group, order, disputed, more, Product.after(line), open, worth), lineLinked(history, group, order, disputed, places, line, open, worth))
+
+verify lineLinkedEnds law endsHere
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Told(1, 2), writes = []), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given group: List<Int> = [[1], [2, 1]]
+    given order: List<Int> = [[], [0, 1], [0]]
+    given disputed: List<Int> = [[], [0], [1, 0]]
+    given places: List<Int> = [[], [0, 1]]
+    given line: List<Int> = [[], [7, 0], [8, 3], [7, 3]]
+    given open: Int = [0, 1]
+    given worth: Int = [0, 7, 8]
+    when lineLinkedEnds(history, group, order, disputed, places, line, open, worth)
+    using []
+    lineLinked(history, group, order, disputed, places, line, open, worth) holds
+
+verify lineLinkedEnds law always
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Told(1, 2), writes = []), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given group: List<Int> = [[1], [2, 1]]
+    given order: List<Int> = [[], [0, 1], [0]]
+    given disputed: List<Int> = [[], [0], [1, 0]]
+    given places: List<Int> = [[], [0, 1]]
+    given line: List<Int> = [[], [7, 0], [8, 3], [7, 3]]
+    given open: Int = [0, 1]
+    given worth: Int = [0, 7, 8]
+    induction places
+    using [lineLinked.oneMore, lineLinked.fromNothing, lineLinkedEnds.endsHere]
+    lineLinkedEnds(history, group, order, disputed, places, line, open, worth) holds
+
+verify lineLinked law always
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Told(1, 2), writes = []), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given group: List<Int> = [[1], [2, 1]]
+    given order: List<Int> = [[], [0, 1], [0]]
+    given disputed: List<Int> = [[], [0], [1, 0]]
+    given places: List<Int> = [[], [0, 1]]
+    given line: List<Int> = [[], [7, 0], [8, 3], [7, 3]]
+    given open: Int = [0, 1]
+    given worth: Int = [0, 7, 8]
+    because lineLinkedEnds(history, group, order, disputed, places, line, open, worth)
+    using [lineLinkedEnds.always, lineLinkedEnds.endsHere]
+    lineLinked(history, group, order, disputed, places, line, open, worth) holds
+
+fn range(from: Int, count: Int) -> List<Int>
+    ? "The numbers of all things."
+    match count <= 0
+        true -> []
+        false -> List.prepend(from, range(from + 1, count - 1))
+
+verify range
+    range(0, 3) => [0, 1, 2]
