@@ -1,8 +1,8 @@
 module Links
     intent =
         "Where the engine's lines and the real endings have to be the same, thing by thing."
-    exposes [fairMarks, openMarks, nearLinked, lineLinked, openHas, range, behind, allLinked]
-    depends [Apart, Back, Chain, Closing, Endings, Fair, Newest, Orders, Product, Reading, Together]
+    exposes [fairMarks, openMarks, nearLinked, lineLinked, openHas, range, behind, allLinked, aloneFine, checkedNear]
+    depends [Apart, Back, Chain, Checks, Closing, Endings, Fair, Newest, Orders, Product, Reading, Together]
     effects []
 
 fn fairMarks(history: List<Orders.Event>, disputed: List<Int>, places: List<Int>) -> List<Bool>
@@ -472,3 +472,57 @@ verify allLinked law always
     because lineLinked(history, group, behind(history, group, line, open), disputed, range(0, count), line, open, Closing.at(line, open))
     using [placeOf.always, Back.fromLine.always, Endings.comesLast.always, Endings.alwaysPossible.always, foundIt.always, lineLinked.always]
     allLinked(history, group, disputed, count, line, open) holds
+
+fn aloneFine(history: List<Orders.Event>, alone: List<Int>) -> Bool
+    ? "Is each of these a thing nobody can argue about?"
+    match alone
+        [] -> true
+        [first, ..rest] -> Bool.and(Together.closed(history, first), aloneFine(history, rest))
+
+verify aloneFine
+    aloneFine([], [0]) => true
+
+fn aloneHere(history: List<Orders.Event>, alone: List<Int>, place: Int) -> Bool
+    ? "Then so is this one."
+    match Bool.and(aloneFine(history, alone), Newest.isIn(alone, place))
+        false -> true
+        true -> Together.closed(history, place)
+
+verify aloneHere law always
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Told(1, 2), writes = []), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given alone: List<Int> = [[], [1]]
+    given place: Int = [0, 1]
+    induction alone
+    using []
+    aloneHere(history, alone, place) holds
+
+fn checkedNear(history: List<Orders.Event>, group: List<Int>, order: List<Int>, disputed: List<Int>, alone: List<Int>, places: List<Int>) -> Bool
+    ? "With the marks the engine checked, the nearest line has what really is there."
+    match Bool.and(Orders.legal(Orders.steps(history), group, order), aloneFine(history, alone))
+        false -> true
+        true -> Fair.linked(Checks.marks(disputed, alone, places), Product.nearest(Closing.choicesOn(history, group, disputed, places), Closing.storeOn(history, order, places)), Closing.storeOn(history, order, places))
+
+verify checkedNear law oneMore
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Told(1, 2), writes = []), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given group: List<Int> = [[1], [2, 1]]
+    given order: List<Int> = [[], [0, 1], [0]]
+    given disputed: List<Int> = [[], [0], [1, 0]]
+    given alone: List<Int> = [[], [1]]
+    given place: Int = [0, 1]
+    given more: List<Int> = [[], [1]]
+    when checkedNear(history, group, order, disputed, alone, more)
+    because aloneHere(history, alone, place)
+    because Closing.keeps(history, group, order, disputed, place)
+    using [aloneHere.always, Closing.keeps.always]
+    checkedNear(history, group, order, disputed, alone, List.prepend(place, more)) => true
+
+verify checkedNear law always
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Orders.Event(step = Newest.Step.Told(1, 2), writes = []), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given group: List<Int> = [[1], [2, 1]]
+    given order: List<Int> = [[], [0, 1], [0]]
+    given disputed: List<Int> = [[], [0], [1, 0]]
+    given alone: List<Int> = [[], [1]]
+    given places: List<Int> = [[], [0, 1]]
+    induction places
+    using [checkedNear.oneMore]
+    checkedNear(history, group, order, disputed, alone, places) holds

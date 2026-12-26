@@ -1,8 +1,8 @@
 module Engine
     intent =
         "The list the engine reads its answers from is the list the laws are about."
-    exposes [tablesOf, sameFrom]
-    depends [Apart, Closing, Endings, Lines, Links, Newest, Orders, Reading, Tables]
+    exposes [tablesOf, oneTable, sameFrom, tablesAfter, loneFine]
+    depends [Apart, Checks, Closing, Deeds, Endings, Lines, Links, Newest, Orders, Reading, Running, Tables, Together]
     effects []
 
 fn tablesOf(history: List<Orders.Event>, pairs: List<Lines.Pair>, places: List<Int>) -> List<List<List<Int>>>
@@ -90,3 +90,77 @@ verify sameFromEnds law always
     given count: Int = [0, 1, 2]
     using [sameFrom.oneMore]
     sameFromEnds(history, pairs, at, group, disputed, from, count) holds
+
+fn tablesAfter(start: List<List<Int>>, done: List<Running.Done>, places: List<Int>) -> List<List<List<Int>>>
+    ? "The engine's tables after all these events, one for each thing."
+    match places
+        [] -> []
+        [place, ..more] -> List.prepend(Running.ran(start, done, place), tablesAfter(start, done, more))
+
+verify tablesAfter
+    tablesAfter([[0]], [], [0, 1]) => [[[0]], [[0]]]
+
+verify tablesAfter law oneMore
+    given count: Int = [2]
+    given all: List<Lines.Pair> = [[Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])]]
+    given done: List<Running.Done> = [[], [Running.Done(deed = Deeds.Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7)]), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [0, -1, 4, 3, 4]))]]
+    given place: Int = [0, 1]
+    given more: List<Int> = [[], [0, 1]]
+    when Running.plansRight(count, all, done)
+    when tablesAfter(Lines.table([], all), done, more) == tablesOf(Deeds.historyOf(count, Running.deedsIn(done)), all, more)
+    because Running.ran(Lines.table([], all), done, place) == Lines.table(Endings.daysOf(Deeds.historyOf(count, Running.deedsIn(done)), place), all)
+    using [Running.ranRight.asEqual]
+    tablesAfter(Lines.table([], all), done, List.prepend(place, more)) == tablesOf(Deeds.historyOf(count, Running.deedsIn(done)), all, List.prepend(place, more)) holds
+
+verify tablesAfter law asTheHistory
+    given count: Int = [2]
+    given all: List<Lines.Pair> = [[Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])]]
+    given done: List<Running.Done> = [[], [Running.Done(deed = Deeds.Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7)]), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [0, -1, 4, 3, 4]))]]
+    given places: List<Int> = [[], [0, 1]]
+    when Running.plansRight(count, all, done)
+    induction places
+    using [tablesAfter.oneMore]
+    tablesAfter(Lines.table([], all), done, places) == tablesOf(Deeds.historyOf(count, Running.deedsIn(done)), all, places) holds
+
+fn loneFine(count: Int, events: List<Deeds.Deed>, plans: List<Tables.Plan>, past: List<Int>, places: List<Int>) -> Bool
+    ? "What the check found to have one writer is a thing nobody can argue about, in every history."
+    Links.aloneFine(Deeds.historyOf(count, Running.deedsIn(Checks.doneFrom(events, plans, past))), Checks.lone(count, events, places))
+
+fn loneOne(count: Int, events: List<Deeds.Deed>, plans: List<Tables.Plan>, past: List<Int>, place: Int) -> Bool
+    ? "One such thing."
+    match Deeds.soleWriter(count, events, place, Checks.firstWriter(events, place))
+        false -> true
+        true -> Together.closed(Deeds.historyOf(count, Running.deedsIn(Checks.doneFrom(events, plans, past))), place)
+
+verify loneOne law always
+    given count: Int = [2]
+    given events: List<Deeds.Deed> = [[], [Deeds.Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7)]), Deeds.Deed(who = -1, to = -1, writes = [Apart.Write(place = 0, value = 3)])]]
+    given plans: List<Tables.Plan> = [[], [Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [0, -1, 4, 3, 4]), Tables.Plan(own = [(true, -1), (false, -1), (true, -1), (false, -1), (true, -1)], pass = [4, -1, 4, -1, 4])]]
+    given past: List<Int> = [[], [1, 0]]
+    given place: Int = [-1, 0, 1]
+    because Checks.soleAlways(count, events, plans, past, place, Checks.firstWriter(events, place))
+    because Deeds.soleChained(count, Running.deedsIn(Checks.doneFrom(events, plans, past)), place, Checks.firstWriter(events, place))
+    using [Checks.soleAlways.always, Deeds.soleChained.always]
+    loneOne(count, events, plans, past, place) holds
+
+verify loneFine law oneMore
+    given count: Int = [2]
+    given events: List<Deeds.Deed> = [[], [Deeds.Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7)]), Deeds.Deed(who = -1, to = -1, writes = [Apart.Write(place = 0, value = 3)])]]
+    given plans: List<Tables.Plan> = [[], [Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [0, -1, 4, 3, 4]), Tables.Plan(own = [(true, -1), (false, -1), (true, -1), (false, -1), (true, -1)], pass = [4, -1, 4, -1, 4])]]
+    given past: List<Int> = [[], [1, 0]]
+    given place: Int = [0, 1]
+    given more: List<Int> = [[], [0, 1]]
+    when loneFine(count, events, plans, past, more)
+    because loneOne(count, events, plans, past, place)
+    using [loneOne.always]
+    loneFine(count, events, plans, past, List.prepend(place, more)) => true
+
+verify loneFine law always
+    given count: Int = [2]
+    given events: List<Deeds.Deed> = [[], [Deeds.Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7)]), Deeds.Deed(who = -1, to = -1, writes = [Apart.Write(place = 0, value = 3)])]]
+    given plans: List<Tables.Plan> = [[], [Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [0, -1, 4, 3, 4]), Tables.Plan(own = [(true, -1), (false, -1), (true, -1), (false, -1), (true, -1)], pass = [4, -1, 4, -1, 4])]]
+    given past: List<Int> = [[], [1, 0]]
+    given places: List<Int> = [[], [0, 1]]
+    induction places
+    using [loneFine.oneMore]
+    loneFine(count, events, plans, past, places) holds
