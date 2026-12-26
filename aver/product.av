@@ -1,0 +1,316 @@
+module Product
+    intent =
+        "Every way to take one value for each thing."
+        "Whoever takes one of the allowed values everywhere is on the list, and nobody else is."
+    exposes [choice, onTop, each, product, holds, same, listed, allowed, exactly, front, after, nearest, full, nearestListed]
+    depends []
+    effects []
+
+fn choice(values: List<Int>, all: Bool) -> List<Int>
+    ? "What may be taken: everything, or only the first. 0 when nobody wrote."
+    match values
+        [] -> [0]
+        [first, .._] -> match all
+            true -> values
+            false -> [first]
+
+verify choice
+    choice([1, 2], true) => [1, 2]
+    choice([1, 2], false) => [1]
+    choice([], true) => [0]
+
+fn onTop(value: Int, lines: List<List<Int>>) -> List<List<Int>>
+    ? "One value in front of every line."
+    match lines
+        [] -> []
+        [first, ..rest] -> List.prepend(List.prepend(value, first), onTop(value, rest))
+
+verify onTop
+    onTop(1, [[2], []]) => [[1, 2], [1]]
+
+fn each(values: List<Int>, lines: List<List<Int>>) -> List<List<Int>>
+    ? "Every value in front of every line."
+    match values
+        [] -> []
+        [first, ..rest] -> List.concat(onTop(first, lines), each(rest, lines))
+
+verify each
+    each([1, 2], [[3]]) => [[1, 3], [2, 3]]
+
+fn product(choices: List<List<Int>>) -> List<List<Int>>
+    ? "Every line there is."
+    match choices
+        [] -> [[]]
+        [first, ..rest] -> each(first, product(rest))
+
+verify product
+    product([[1, 2], [3]]) => [[1, 3], [2, 3]]
+
+fn holds(all: List<Int>, value: Int) -> Bool
+    ? "Is it one of them?"
+    match all
+        [] -> false
+        [first, ..rest] -> match first == value
+            true -> true
+            false -> holds(rest, value)
+
+verify holds
+    holds([1, 2], 2) => true
+
+fn same(one: List<Int>, two: List<Int>) -> Bool
+    ? "The same line."
+    match one
+        [] -> match two
+            [] -> true
+            _ -> false
+        [first, ..rest] -> match two
+            [] -> false
+            [other, ..others] -> Bool.and(first == other, same(rest, others))
+
+verify same
+    same([1], [1]) => true
+    same([1], [1, 2]) => false
+
+fn listed(lines: List<List<Int>>, one: List<Int>) -> Bool
+    ? "Is this line on the list?"
+    match lines
+        [] -> false
+        [first, ..rest] -> Bool.or(same(first, one), listed(rest, one))
+
+verify listed
+    listed([[1], [2]], [2]) => true
+
+fn allowed(choices: List<List<Int>>, one: List<Int>) -> Bool
+    ? "Does this line take an allowed value for every thing?"
+    match choices
+        [] -> match one
+            [] -> true
+            _ -> false
+        [first, ..rest] -> match one
+            [] -> false
+            [value, ..others] -> Bool.and(holds(first, value), allowed(rest, others))
+
+verify allowed
+    allowed([[1, 2], [3]], [2, 3]) => true
+    allowed([[1, 2], [3]], [3, 3]) => false
+
+verify listed law joined
+    given lines: List<List<Int>> = [[], [[3]], [[], [4]]]
+    given more: List<List<Int>> = [[], [[3]]]
+    given one: List<Int> = [[], [3], [1, 3]]
+    induction lines
+    using []
+    listed(List.concat(lines, more), one) => Bool.or(listed(lines, one), listed(more, one))
+
+verify listed law onTop
+    given value: Int = [1, 2]
+    given lines: List<List<Int>> = [[], [[3]], [[], [4]]]
+    given first: Int = [1, 2]
+    given rest: List<Int> = [[], [3], [1, 3]]
+    induction lines
+    using []
+    listed(onTop(value, lines), List.prepend(first, rest)) => Bool.and(value == first, listed(lines, rest))
+
+verify listed law each
+    given values: List<Int> = [[], [1], [1, 2]]
+    given lines: List<List<Int>> = [[], [[3]], [[], [4]]]
+    given first: Int = [1, 2]
+    given rest: List<Int> = [[], [3], [1, 3]]
+    induction values
+    using [listed.joined, listed.onTop]
+    listed(each(values, lines), List.prepend(first, rest)) => Bool.and(holds(values, first), listed(lines, rest))
+
+verify listed law nothingOnTop
+    given value: Int = [1, 2]
+    given lines: List<List<Int>> = [[], [[3]], [[], [4]]]
+    induction lines
+    using []
+    listed(onTop(value, lines), []) => false
+
+verify listed law eachNothing
+    given values: List<Int> = [[], [1], [1, 2]]
+    given lines: List<List<Int>> = [[], [[3]], [[], [4]]]
+    induction values
+    using [listed.joined, listed.nothingOnTop]
+    listed(each(values, lines), []) => false
+
+fn exactly(choices: List<List<Int>>, one: List<Int>) -> Bool
+    ? "On the list exactly when every value is allowed."
+    listed(product(choices), one) == allowed(choices, one)
+
+fn exactlyMore(first: List<Int>, rest: List<List<Int>>, one: List<Int>) -> Bool
+    ? "One more thing to choose for."
+    match one
+        [] -> exactly(List.prepend(first, rest), [])
+        [value, ..others] -> match exactly(rest, others)
+            false -> true
+            true -> exactly(List.prepend(first, rest), List.prepend(value, others))
+
+verify exactlyMore law always
+    given first: List<Int> = [[], [1], [1, 2]]
+    given rest: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given one: List<Int> = [[], [3], [1, 3]]
+    using [listed.each, listed.eachNothing]
+    exactlyMore(first, rest, one) holds
+
+fn after(one: List<Int>) -> List<Int>
+    ? "The line without its first value."
+    match one
+        [] -> []
+        [_, ..others] -> others
+
+verify after
+    after([1, 2]) => [2]
+
+fn exactlyEnds(choices: List<List<Int>>, one: List<Int>) -> Bool
+    ? "At every point on the way."
+    match choices
+        [] -> exactly(choices, one)
+        [_, ..rest] -> Bool.and(exactlyEnds(rest, after(one)), exactly(choices, one))
+
+verify exactlyEnds law endsHere
+    given choices: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given one: List<Int> = [[], [3], [1, 3]]
+    when exactlyEnds(choices, one)
+    using []
+    exactly(choices, one) holds
+
+verify exactly law oneMore
+    given first: List<Int> = [[], [1], [1, 2]]
+    given rest: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given one: List<Int> = [[], [3], [1, 3]]
+    when exactlyEnds(rest, after(one))
+    because exactly(rest, after(one))
+    because exactlyMore(first, rest, one)
+    using [exactlyEnds.endsHere, exactlyMore.always, listed.eachNothing]
+    exactly(List.prepend(first, rest), one) => true
+
+verify exactlyEnds law always
+    given choices: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given one: List<Int> = [[], [3], [1, 3]]
+    induction choices
+    using [exactly.oneMore]
+    exactlyEnds(choices, one) holds
+
+verify exactly law always
+    given choices: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given one: List<Int> = [[], [3], [1, 3]]
+    because exactlyEnds(choices, one)
+    using [exactlyEnds.always, exactlyEnds.endsHere]
+    exactly(choices, one) holds
+
+fn front(one: List<Int>) -> Int
+    ? "The first value, 0 when the line has ended."
+    match one
+        [] -> 0
+        [value, .._] -> value
+
+verify front
+    front([7]) => 7
+
+fn near(values: List<Int>, value: Int) -> Int
+    ? "This value if it is allowed, else the first allowed one."
+    match holds(values, value)
+        true -> value
+        false -> front(values)
+
+verify near
+    near([1, 2], 2) => 2
+    near([1, 2], 3) => 1
+
+fn nearest(choices: List<List<Int>>, store: List<Int>) -> List<Int>
+    ? "The allowed line that is as much like this one as it can be."
+    match choices
+        [] -> []
+        [first, ..rest] -> List.prepend(near(first, front(store)), nearest(rest, after(store)))
+
+verify nearest
+    nearest([[1, 2], [3]], [2, 9]) => [2, 3]
+
+fn full(choices: List<List<Int>>) -> Bool
+    ? "Is there something to take everywhere?"
+    match choices
+        [] -> true
+        [first, ..rest] -> match first
+            [] -> false
+            _ -> full(rest)
+
+verify full
+    full([[1], []]) => false
+
+fn nearFine(first: Int, rest: List<Int>, value: Int) -> Bool
+    ? "What is taken is allowed."
+    holds(List.prepend(first, rest), near(List.prepend(first, rest), value))
+
+verify nearFine law always
+    given first: Int = [1, 2]
+    given rest: List<Int> = [[], [1], [1, 2]]
+    given value: Int = [1, 2, 5]
+    using []
+    nearFine(first, rest, value) holds
+
+fn nearestFine(choices: List<List<Int>>, store: List<Int>) -> Bool
+    ? "So the nearest line is allowed."
+    match full(choices)
+        false -> true
+        true -> allowed(choices, nearest(choices, store))
+
+fn nearestEnds(choices: List<List<Int>>, store: List<Int>) -> Bool
+    ? "At every point on the way."
+    match choices
+        [] -> nearestFine(choices, store)
+        [_, ..rest] -> Bool.and(nearestEnds(rest, after(store)), nearestFine(choices, store))
+
+verify nearestEnds law endsHere
+    given choices: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given store: List<Int> = [[], [2, 3], [1, 7]]
+    when nearestEnds(choices, store)
+    using []
+    nearestFine(choices, store) holds
+
+verify nearestFine law oneMore
+    given one: Int = [1, 2]
+    given more: List<Int> = [[], [3]]
+    given rest: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given store: List<Int> = [[], [2, 3], [1, 7]]
+    when nearestEnds(rest, after(store))
+    because nearestFine(rest, after(store))
+    because nearFine(one, more, front(store))
+    using [nearestEnds.endsHere, nearFine.always]
+    nearestFine(List.prepend(List.prepend(one, more), rest), store) => true
+
+verify nearestFine law anyMore
+    given first: List<Int> = [[], [1], [1, 2]]
+    given rest: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given store: List<Int> = [[], [2, 3], [1, 7]]
+    when nearestEnds(rest, after(store))
+    using [nearestFine.oneMore]
+    nearestFine(List.prepend(first, rest), store) => true
+
+verify nearestEnds law always
+    given choices: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given store: List<Int> = [[], [2, 3], [1, 7]]
+    induction choices
+    using [nearestFine.anyMore]
+    nearestEnds(choices, store) holds
+
+verify nearestFine law always
+    given choices: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given store: List<Int> = [[], [2, 3], [1, 7]]
+    because nearestEnds(choices, store)
+    using [nearestEnds.always, nearestEnds.endsHere]
+    nearestFine(choices, store) holds
+
+fn nearestListed(choices: List<List<Int>>, store: List<Int>) -> Bool
+    ? "And on the list."
+    match full(choices)
+        false -> true
+        true -> listed(product(choices), nearest(choices, store))
+
+verify nearestListed law always
+    given choices: List<List<Int>> = [[], [[1, 2], [3]], [[1], [4, 5]]]
+    given store: List<Int> = [[], [2, 3], [1, 7]]
+    because exactly(choices, nearest(choices, store))
+    because nearestFine(choices, store)
+    using [exactly.always, nearestFine.always]
+    nearestListed(choices, store) holds
