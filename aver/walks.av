@@ -1,0 +1,310 @@
+module Walks
+    intent =
+        "How the engine walks: every thing has a number, and an event changes the numbers."
+        "This is the very code that runs, and it walks where the theorems say."
+    exposes [Thing, thingsOf, starts, went, tablesNow, walk, seesRight]
+    depends [Glued, Joined, Tables, Trail]
+    effects []
+
+record Thing
+    tables: Vector<List<List<Int>>>
+    ways: Vector<Vector<Int>>
+
+fn rows(leads: List<List<Int>>) -> List<Vector<Int>>
+    ? "Every row can be looked into at once."
+    match leads
+        [] -> []
+        [first, ..rest] -> List.prepend(Vector.fromList(first), rows(rest))
+
+verify rows
+    rows([[1]]) => [Vector.fromList([1])]
+
+fn thingOf(piece: Joined.Piece) -> Thing
+    ? "A checked piece, ready to walk on."
+    Thing(tables = Vector.fromList(piece.first), ways = Vector.fromList(rows(piece.leads)))
+
+verify thingOf
+    thingOf(Joined.Piece(tables = [], ways = [], classes = [], first = [], leads = [])) => Thing(tables = Vector.fromList([]), ways = Vector.fromList([]))
+
+fn thingsOf(pieces: List<Joined.Piece>) -> List<Thing>
+    ? "All of them."
+    match pieces
+        [] -> []
+        [first, ..rest] -> List.prepend(thingOf(first), thingsOf(rest))
+
+verify thingsOf
+    thingsOf([]) => []
+
+fn starts(things: List<Thing>) -> List<Int>
+    ? "Each of them at its first table."
+    match things
+        [] -> []
+        [_, ..rest] -> List.prepend(0, starts(rest))
+
+verify starts
+    starts([Thing(tables = Vector.fromList([]), ways = Vector.fromList([]))]) => [0]
+
+fn oneWent(thing: Thing, at: Int, event: Int) -> Int
+    ? "Where one thing goes."
+    Option.withDefault(Vector.get(Option.withDefault(Vector.get(thing.ways, at), Vector.fromList([])), event), 0)
+
+verify oneWent
+    oneWent(Thing(tables = Vector.fromList([]), ways = Vector.fromList([Vector.fromList([4])])), 0, 0) => 4
+
+fn went(at: List<Int>, things: List<Thing>, event: Int) -> List<Int>
+    ? "Where all of them go."
+    match things
+        [] -> []
+        [thing, ..others] -> match at
+            [] -> []
+            [first, ..rest] -> List.prepend(oneWent(thing, first, event), went(rest, others, event))
+
+verify went
+    went([], [], 0) => []
+
+fn oneNow(thing: Thing, at: Int) -> List<List<Int>>
+    ? "The table this number stands for."
+    Option.withDefault(Vector.get(thing.tables, at), [])
+
+verify oneNow
+    oneNow(Thing(tables = Vector.fromList([[[7]]]), ways = Vector.fromList([])), 0) => [[7]]
+
+fn tablesNow(at: List<Int>, things: List<Thing>) -> List<List<List<Int>>>
+    ? "All of them."
+    match things
+        [] -> []
+        [thing, ..others] -> match at
+            [] -> []
+            [first, ..rest] -> List.prepend(oneNow(thing, first), tablesNow(rest, others))
+
+verify tablesNow
+    tablesNow([], []) => []
+
+fn numbersAfter(pieces: List<Joined.Piece>, past: List<Int>) -> List<Int>
+    ? "The numbers of the theorems."
+    match pieces
+        [] -> []
+        [first, ..rest] -> List.prepend(Trail.trail(first.leads, past), numbersAfter(rest, past))
+
+verify numbersAfter
+    numbersAfter([], []) => []
+
+fn rowThere(leads: List<List<Int>>, at: Int) -> Bool
+    ? "The same row."
+    Option.withDefault(Vector.get(Vector.fromList(rows(leads)), at), Vector.fromList([])) == Vector.fromList(Trail.wayAt(leads, at))
+
+verify rowThere law longer
+    given one: List<Int> = [[0], [1]]
+    given later: List<List<Int>> = [[], [[1], [0]], [[0]]]
+    given at: Int = [-1, 0, 1]
+    when rowThere(later, at - 1)
+    using []
+    rowThere(List.prepend(one, later), at) => true
+
+verify rowThere law always
+    given leads: List<List<Int>> = [[], [[1], [0]], [[0]]]
+    given at: Int = [-1, 0, 1]
+    because rowThereEnds(leads, at)
+    using [rowThereEnds.always, rowThereEnds.endsHere]
+    rowThere(leads, at) holds
+
+fn rowThereEnds(leads: List<List<Int>>, at: Int) -> Bool
+    ? "One after another."
+    match leads
+        [] -> rowThere(leads, at)
+        [_, ..rest] -> Bool.and(rowThereEnds(rest, at - 1), rowThere(leads, at))
+
+verify rowThereEnds law endsHere
+    given leads: List<List<Int>> = [[], [[1], [0]], [[0]]]
+    given at: Int = [-1, 0, 1]
+    when rowThereEnds(leads, at)
+    using []
+    rowThere(leads, at) holds
+
+verify rowThereEnds law always
+    given leads: List<List<Int>> = [[], [[1], [0]], [[0]]]
+    given at: Int = [-1, 0, 1]
+    using [rowThere.longer, rowThereEnds.endsHere]
+    induction leads
+    rowThereEnds(leads, at) holds
+
+fn sameWent(leads: List<List<Int>>, at: Int, event: Int) -> Bool
+    ? "The same step."
+    Option.withDefault(Vector.get(Option.withDefault(Vector.get(Vector.fromList(rows(leads)), at), Vector.fromList([])), event), 0) == Trail.number(Trail.wayAt(leads, at), event)
+
+verify sameWent law always
+    given leads: List<List<Int>> = [[], [[1], [0]], [[0]]]
+    given at: Int = [-1, 0, 1]
+    given event: Int = [-1, 0, 1]
+    because rowThere(leads, at)
+    because Glued.numberSame(Trail.wayAt(leads, at), event)
+    using [rowThere.always, Glued.numberSame.always]
+    sameWent(leads, at, event) holds
+
+fn oneRight(first: List<List<List<Int>>>, leads: List<List<Int>>, at: Int, event: Int) -> Bool
+    ? "One thing goes where it should."
+    oneWent(Thing(tables = Vector.fromList(first), ways = Vector.fromList(rows(leads))), at, event) == Trail.number(Trail.wayAt(leads, at), event)
+
+verify oneRight law always
+    given first: List<List<List<Int>>> = [[]]
+    given leads: List<List<Int>> = [[], [[1], [0]], [[0]]]
+    given at: Int = [-1, 0, 1]
+    given event: Int = [-1, 0, 1]
+    because sameWent(leads, at, event)
+    using [sameWent.always]
+    oneRight(first, leads, at, event) holds
+
+fn bothFirst(one: Int, two: Int, rest: List<Int>, others: List<Int>) -> Bool
+    ? "The same first and the same rest."
+    match one == two
+        false -> true
+        true -> match rest == others
+            false -> true
+            true -> List.prepend(one, rest) == List.prepend(two, others)
+
+verify bothFirst law always
+    given one: Int = [0, 1]
+    given two: Int = [0, 1]
+    given rest: List<Int> = [[], [1]]
+    given others: List<Int> = [[], [1]]
+    using []
+    bothFirst(one, two, rest, others) holds
+
+fn wentRight(pieces: List<Joined.Piece>, past: List<Int>, event: Int) -> Bool
+    ? "One event further, the engine stands where the theorems say."
+    went(numbersAfter(pieces, past), thingsOf(pieces), event) == numbersAfter(pieces, List.prepend(event, past))
+
+verify wentRight law longer
+    given piece: Joined.Piece = [Joined.Piece(tables = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]], ways = [[1], [1]], classes = [0, 0], first = [[[0], [], [0], [], [0]]], leads = [[0]])]
+    given later: List<Joined.Piece> = [[], [Joined.Piece(tables = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]], ways = [[1], [1]], classes = [0, 0], first = [[[0], [], [0], [], [0]]], leads = [[0]])]]
+    given past: List<Int> = [[], [0], [0, 0]]
+    given event: Int = [-1, 0, 1]
+    when wentRight(later, past, event)
+    because oneRight(piece.first, piece.leads, Trail.trail(piece.leads, past), event)
+    because bothFirst(oneWent(thingOf(piece), Trail.trail(piece.leads, past), event), Trail.number(Trail.wayAt(piece.leads, Trail.trail(piece.leads, past)), event), went(numbersAfter(later, past), thingsOf(later), event), numbersAfter(later, List.prepend(event, past)))
+    using [oneRight.always, bothFirst.always]
+    wentRight(List.prepend(piece, later), past, event) => true
+
+verify wentRight law always
+    given pieces: List<Joined.Piece> = [[], [Joined.Piece(tables = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]], ways = [[1], [1]], classes = [0, 0], first = [[[0], [], [0], [], [0]]], leads = [[0]])]]
+    given past: List<Int> = [[], [0], [0, 0]]
+    given event: Int = [-1, 0, 1]
+    using [wentRight.longer]
+    induction pieces
+    wentRight(pieces, past, event) holds
+
+fn startsRight(pieces: List<Joined.Piece>) -> Bool
+    ? "And before the first event too."
+    starts(thingsOf(pieces)) == numbersAfter(pieces, [])
+
+verify startsRight law always
+    given pieces: List<Joined.Piece> = [[], [Joined.Piece(tables = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]], ways = [[1], [1]], classes = [0, 0], first = [[[0], [], [0], [], [0]]], leads = [[0]])]]
+    using []
+    induction pieces
+    startsRight(pieces) holds
+
+fn tableThere(first: List<List<List<Int>>>, at: Int) -> Bool
+    ? "The same table."
+    Option.withDefault(Vector.get(Vector.fromList(first), at), []) == Trail.tableAt(first, at)
+
+verify tableThere law longer
+    given one: List<List<Int>> = [[[7]]]
+    given later: List<List<List<Int>>> = [[], [[[1]]]]
+    given at: Int = [-1, 0, 1]
+    when tableThere(later, at - 1)
+    using []
+    tableThere(List.prepend(one, later), at) => true
+
+verify tableThere law always
+    given first: List<List<List<Int>>> = [[], [[[1]], [[2]]]]
+    given at: Int = [-1, 0, 1]
+    because tableThereEnds(first, at)
+    using [tableThereEnds.always, tableThereEnds.endsHere]
+    tableThere(first, at) holds
+
+fn tableThereEnds(first: List<List<List<Int>>>, at: Int) -> Bool
+    ? "One after another."
+    match first
+        [] -> tableThere(first, at)
+        [_, ..rest] -> Bool.and(tableThereEnds(rest, at - 1), tableThere(first, at))
+
+verify tableThereEnds law endsHere
+    given first: List<List<List<Int>>> = [[], [[[1]], [[2]]]]
+    given at: Int = [-1, 0, 1]
+    when tableThereEnds(first, at)
+    using []
+    tableThere(first, at) holds
+
+verify tableThereEnds law always
+    given first: List<List<List<Int>>> = [[], [[[1]], [[2]]]]
+    given at: Int = [-1, 0, 1]
+    using [tableThere.longer, tableThereEnds.endsHere]
+    induction first
+    tableThereEnds(first, at) holds
+
+fn tablesRight(pieces: List<Joined.Piece>, past: List<Int>) -> Bool
+    ? "The tables it reads are those of the theorems."
+    tablesNow(numbersAfter(pieces, past), thingsOf(pieces)) == Joined.smallFrom(pieces, past)
+
+verify tablesRight law longer
+    given piece: Joined.Piece = [Joined.Piece(tables = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]], ways = [[1], [1]], classes = [0, 0], first = [[[0], [], [0], [], [0]]], leads = [[0]])]
+    given later: List<Joined.Piece> = [[], [Joined.Piece(tables = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]], ways = [[1], [1]], classes = [0, 0], first = [[[0], [], [0], [], [0]]], leads = [[0]])]]
+    given past: List<Int> = [[], [0], [0, 0]]
+    when tablesRight(later, past)
+    because tableThere(piece.first, Trail.trail(piece.leads, past))
+    using [tableThere.always]
+    tablesRight(List.prepend(piece, later), past) => true
+
+verify tablesRight law always
+    given pieces: List<Joined.Piece> = [[], [Joined.Piece(tables = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]], ways = [[1], [1]], classes = [0, 0], first = [[[0], [], [0], [], [0]]], leads = [[0]])]]
+    given past: List<Int> = [[], [0], [0, 0]]
+    using [tablesRight.longer]
+    induction pieces
+    tablesRight(pieces, past) holds
+
+fn walk(pieces: List<Joined.Piece>, past: List<Int>) -> List<Int>
+    ? "The engine's own steps, one for every event."
+    match past
+        [] -> starts(thingsOf(pieces))
+        [event, ..older] -> went(walk(pieces, older), thingsOf(pieces), event)
+
+verify walk
+    walk([], [0]) => []
+
+fn walkRight(pieces: List<Joined.Piece>, past: List<Int>) -> Bool
+    ? "After any history the engine stands where the theorems say."
+    walk(pieces, past) == numbersAfter(pieces, past)
+
+verify walkRight law oneMore
+    given pieces: List<Joined.Piece> = [[], [Joined.Piece(tables = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]], ways = [[1], [1]], classes = [0, 0], first = [[[0], [], [0], [], [0]]], leads = [[0]])]]
+    given past: List<Int> = [[], [0], [0, 0]]
+    given event: Int = [-1, 0, 1]
+    when walkRight(pieces, past)
+    because wentRight(pieces, past, event)
+    using [wentRight.always]
+    walkRight(pieces, List.prepend(event, past)) => true
+
+verify walkRight law start
+    given pieces: List<Joined.Piece> = [[], [Joined.Piece(tables = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]], ways = [[1], [1]], classes = [0, 0], first = [[[0], [], [0], [], [0]]], leads = [[0]])]]
+    because startsRight(pieces)
+    using [startsRight.always]
+    walkRight(pieces, []) => true
+
+verify walkRight law always
+    given pieces: List<Joined.Piece> = [[], [Joined.Piece(tables = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]], ways = [[1], [1]], classes = [0, 0], first = [[[0], [], [0], [], [0]]], leads = [[0]])]]
+    given past: List<Int> = [[], [0], [0, 0]]
+    using [walkRight.oneMore, walkRight.start]
+    induction past
+    walkRight(pieces, past) holds
+
+fn seesRight(pieces: List<Joined.Piece>, past: List<Int>) -> Bool
+    ? "So what the engine reads after any history is what the theorems are about."
+    tablesNow(walk(pieces, past), thingsOf(pieces)) == Joined.smallFrom(pieces, past)
+
+verify seesRight law always
+    given pieces: List<Joined.Piece> = [[], [Joined.Piece(tables = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]], ways = [[1], [1]], classes = [0, 0], first = [[[0], [], [0], [], [0]]], leads = [[0]])]]
+    given past: List<Int> = [[], [0], [0, 0]]
+    because walkRight(pieces, past)
+    because tablesRight(pieces, past)
+    using [walkRight.always, tablesRight.always]
+    seesRight(pieces, past) holds

@@ -2,8 +2,8 @@ module Things
     intent =
         "One thing that people know about, on its own: every table that can come up for it, and which of them nobody could ever tell apart."
         "Things are made small before they are put together, so the worlds stay few."
-    exposes [Thing, Read, make, readsOf, none]
-    depends [Find, Glued, Groups, Lives, Parts, Rows, Tables, Trail]
+    exposes [Read, make, readsOf, onItsOwn]
+    depends [Find, Groups, Joined, Lives, Parts, Rows, Tables, Trail]
     effects []
 
 record Read
@@ -12,21 +12,10 @@ record Read
     value: Int
     kind: Int
 
-record Thing
-    tables: Vector<List<List<Int>>>
-    ways: Vector<List<Int>>
-
 record Walk
     tables: List<List<List<Int>>>
     ways: List<List<Int>>
     ids: Map<List<List<Int>>, Int>
-
-fn none() -> Thing
-    ? "Nothing to know."
-    Thing(tables = Vector.fromList([]), ways = Vector.fromList([]))
-
-verify none
-    Vector.len(none().tables) => 0
 
 fn readsOf(program: Lives.Program) -> List<Read>
     ? "Who looks at what, and how: 0 is it surely this, 1 is it maybe this, 2 every value that could be there."
@@ -118,35 +107,29 @@ fn everyValue(word: Lives.Word, places: List<Int>, viewer: Int, done: Map<Read, 
 verify everyValue
     everyValue(Lives.Word.Known(true), [3], 1, {}) => {Read(place = 3, viewer = 1, value = 0, kind = 2) => true}
 
-fn make(program: Lives.Program, place: Int, all: List<Read>, plans: List<Tables.Plan>, seats: List<Int>, asks: List<Glued.Ask>, blank: List<List<Int>>, most: Int) -> Option<Thing>
+fn make(program: Lives.Program, place: Int, all: List<Read>, plans: List<Tables.Plan>, seats: List<Int>, blank: List<List<Int>>, most: Int) -> Option<Joined.Piece>
     ? "Every table for this thing, then only those that somebody could still tell apart. Nothing when there are too many."
-    deeds = marksOf(program.acts, place, plans, [])
-    walk = walked([blank], [], 1, deeds, Walk(tables = [], ways = [], ids = Map.set({}, blank, 0)), most)
+    walk = walked([blank], [], 1, marksOf(program.acts, place, plans, []), Walk(tables = [], ways = [], ids = Map.set({}, blank, 0)), most)
     match walk.tables
         [] -> Option.None
-        tables -> glued(blank, deeds, asks, place, tables, walk.ways, Find.classes(seenAll(tables, here(all, place, []), Vector.fromList(seats), valuesIn(program.acts, place, {}), []), asWays(walk.ways, [])))
+        tables -> Option.Some(glued(tables, walk.ways, Find.classes(seenAll(tables, here(all, place, []), Vector.fromList(seats), valuesIn(program.acts, place, {}), []), asWays(walk.ways, []))))
 
 verify make
-    make(Lives.plain(1, 1, [], []), 0, [], [], [0], [], [[0]], 5) => Option.Some(Thing(tables = Vector.fromList([[[0]]]), ways = Vector.fromList([[]])))
+    make(Lives.plain(1, 1, [], []), 0, [], [], [0], [[0]], 5) => Option.Some(Joined.Piece(tables = [[[0]]], ways = [[]], classes = [0], first = [[[0]]], leads = [[]]))
 
-fn glued(start: List<List<Int>>, deeds: List<Trail.Deed>, asks: List<Glued.Ask>, place: Int, tables: List<List<List<Int>>>, ways: List<List<Int>>, classes: List<Int>) -> Option<Thing>
-    ? "The small version, once it is checked. Otherwise every table stays on its own."
-    small = chosen(tables, ways, classes, Vector.fromList(classes), 0, [], [])
-    match Glued.fine(start, deeds, asks, place, tables, ways, classes, List.fromVector(small.tables), List.fromVector(small.ways))
-        true -> Option.Some(small)
-        false -> onItsOwn(start, deeds, asks, place, tables, ways)
+fn glued(tables: List<List<List<Int>>>, ways: List<List<Int>>, classes: List<Int>) -> Joined.Piece
+    ? "The first table of every class stands for all of it. Nobody has to believe this, it is checked before it is used."
+    chosen(tables, ways, classes, Vector.fromList(classes), 0, Joined.Piece(tables = tables, ways = ways, classes = classes, first = [], leads = []))
 
 verify glued
-    glued([[0]], [], [Glued.Ask(word = Lives.Word.Is(0, 1), seat = 0, sure = true, disputed = [])], 0, [[[0]], [[1]]], [[], []], [0, 0]) => Option.Some(Thing(tables = Vector.fromList([[[0]], [[1]]]), ways = Vector.fromList([[], []])))
+    glued([[[0]], [[1]]], [[1], [0]], [0, 0]).leads => [[0]]
 
-fn onItsOwn(start: List<List<Int>>, deeds: List<Trail.Deed>, asks: List<Glued.Ask>, place: Int, tables: List<List<List<Int>>>, ways: List<List<Int>>) -> Option<Thing>
-    ? "Nothing is glued. This is checked the same way."
-    match Glued.fine(start, deeds, asks, place, tables, ways, numbers(tables, 0, []), tables, ways)
-        true -> Option.Some(Thing(tables = Vector.fromList(tables), ways = Vector.fromList(ways)))
-        false -> Option.None
+fn onItsOwn(piece: Joined.Piece) -> Joined.Piece
+    ? "Nothing is glued."
+    Joined.Piece.update(piece, classes = numbers(piece.tables, 0, []), first = piece.tables, leads = piece.ways)
 
 verify onItsOwn
-    onItsOwn([[0]], [], [], 0, [], []) => Option.None
+    onItsOwn(glued([[[0]], [[1]]], [[1], [0]], [0, 0])).leads => [[1], [0]]
 
 fn numbers(tables: List<List<List<Int>>>, from: Int, done: List<Int>) -> List<Int>
     ? "Every table is a class of its own."
@@ -277,18 +260,18 @@ fn numbered(targets: List<Int>, event: Int, done: List<Rows.Way>) -> List<Rows.W
 verify numbered
     numbered([], 0, []) => []
 
-fn chosen(tables: List<List<List<Int>>>, ways: List<List<Int>>, classes: List<Int>, at: Vector<Int>, count: Int, first: List<List<List<Int>>>, leads: List<List<Int>>) -> Thing
+fn chosen(tables: List<List<List<Int>>>, ways: List<List<Int>>, classes: List<Int>, at: Vector<Int>, count: Int, done: Joined.Piece) -> Joined.Piece
     ? "Classes are numbered in the order they come up."
     match tables
-        [] -> Thing(tables = Vector.fromList(List.reverse(first)), ways = Vector.fromList(List.reverse(leads)))
+        [] -> Joined.Piece.update(done, first = List.reverse(done.first), leads = List.reverse(done.leads))
         [table, ..rest] -> match classes
-            [] -> none()
+            [] -> done
             [one, ..others] -> match one == count
-                true -> chosen(rest, List.drop(ways, 1), others, at, count + 1, List.prepend(table, first), List.prepend(toClasses(List.take(ways, 1), at), leads))
-                false -> chosen(rest, List.drop(ways, 1), others, at, count, first, leads)
+                true -> chosen(rest, List.drop(ways, 1), others, at, count + 1, Joined.Piece.update(done, first = List.prepend(table, done.first), leads = List.prepend(toClasses(List.take(ways, 1), at), done.leads)))
+                false -> chosen(rest, List.drop(ways, 1), others, at, count, done)
 
 verify chosen
-    chosen([], [], [], Vector.fromList([]), 0, [], []) => none()
+    chosen([], [], [], Vector.fromList([]), 0, Joined.Piece(tables = [], ways = [], classes = [], first = [], leads = [])).first => []
 
 fn toClasses(ways: List<List<Int>>, at: Vector<Int>) -> List<Int>
     ? "Where the events of the first one lead."
