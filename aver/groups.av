@@ -1,0 +1,364 @@
+module Groups
+    intent =
+        "What a few people know about one thing, without any news: only what future meetings can still bring out."
+        "For every two groups with nobody in common: the latest values the first group knows together and the second does not."
+        "Every event turns such a table into the next one, so nobody has to remember who said what and when."
+    exposes [Plan, pairs, blank, planFor, moved, known, simple, contested]
+    depends [Apart, Lives, Parts]
+    effects []
+
+record Plan
+    own: List<Tuple<Bool, Int>>
+    pass: List<Int>
+
+fn bit(person: Int) -> Int
+    ? "Groups are numbers: 1 is the first person, 2 the second, 3 both."
+    match person <= 0
+        true -> 1
+        false -> 2 * bit(person - 1)
+
+verify bit
+    bit(2) => 4
+
+fn has(group: Int, person: Int) -> Bool
+    ? "Is this person in the group?"
+    Bits.and(group, bit(person)) != 0
+
+verify has
+    has(2, 1) => true
+    has(2, 0) => false
+
+fn pairs(people: Int) -> List<Tuple<Int, Int>>
+    ? "A group of somebody and a group of others, maybe of nobody."
+    pairsFrom(1, 0, bit(people), [])
+
+verify pairs
+    pairs(1) => [(1, 0)]
+    pairs(2) => [(1, 0), (1, 2), (2, 0), (2, 1), (3, 0)]
+
+fn pairsFrom(some: Int, others: Int, end: Int, done: List<Tuple<Int, Int>>) -> List<Tuple<Int, Int>>
+    ? "In order."
+    match some >= end
+        true -> List.reverse(done)
+        false -> match others >= end
+            true -> pairsFrom(some + 1, 0, end, done)
+            false -> match Bits.and(some, others) == 0
+                true -> pairsFrom(some, others + 1, end, List.prepend((some, others), done))
+                false -> pairsFrom(some, others + 1, end, done)
+
+verify pairsFrom
+    pairsFrom(2, 0, 2, []) => []
+
+fn blank(all: List<Tuple<Int, Int>>, done: List<List<Int>>) -> List<List<Int>>
+    ? "Nobody wrote anything."
+    match all
+        [] -> done
+        [_, ..rest] -> blank(rest, List.prepend(noValues(), done))
+
+verify blank
+    blank(pairs(1), []) => [[]]
+
+fn noValues() -> List<Int>
+    ? "Nothing known."
+    []
+
+verify noValues
+    noValues() => []
+
+fn index(all: List<Tuple<Int, Int>>, at: Int, done: Map<Tuple<Int, Int>, Int>) -> Map<Tuple<Int, Int>, Int>
+    ? "Where each pair stands."
+    match all
+        [] -> done
+        [first, ..rest] -> index(rest, at + 1, Map.set(done, first, at))
+
+verify index
+    index([(1, 0)], 0, {}) => {(1, 0) => 0}
+
+fn planFor(people: Int, who: Lives.Who, to: Int) -> Plan
+    ? "What this kind of event does to every pair. To: who hears about it, -1 when nobody does."
+    all = pairs(people)
+    at = index(all, 0, {})
+    match who
+        Lives.Who.Person(person) -> Plan(own = writtenBy(all, person, at, []), pass = heardFrom(all, person, to, at, []))
+        Lives.Who.Together -> Plan(own = writtenByAll(all, []), pass = sharedBy(all, Option.withDefault(Map.get(at, (bit(people) - 1, 0)), -1), []))
+
+verify planFor
+    planFor(1, Lives.Who.Person(0), -1) => Plan(own = [(true, -1)], pass = [])
+    planFor(2, Lives.Who.Person(0), 1).pass => [0, -1, 4, 3, 4]
+    planFor(2, Lives.Who.Together, -1).pass => [4, -1, 4, -1, 4]
+
+fn writtenBy(all: List<Tuple<Int, Int>>, person: Int, at: Map<Tuple<Int, Int>, Int>, done: List<Tuple<Bool, Int>>) -> List<Tuple<Bool, Int>>
+    ? "A group with the writer has the new value, and beside it only what the writer did not know. For the others nothing changes."
+    match all
+        [] -> List.reverse(done)
+        [(some, others), ..rest] -> match has(some, person)
+            true -> writtenBy(rest, person, at, List.prepend((true, placeOf(at, some - bit(person), others + bit(person))), done))
+            false -> writtenBy(rest, person, at, List.prepend((false, placeOf(at, some, others)), done))
+
+verify writtenBy
+    writtenBy(pairs(2), 0, index(pairs(2), 0, {}), []) => [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)]
+
+fn placeOf(at: Map<Tuple<Int, Int>, Int>, some: Int, others: Int) -> Int
+    ? "-1 for a group of nobody: nobody knows nothing."
+    Option.withDefault(Map.get(at, (some, others)), -1)
+
+verify placeOf
+    placeOf({}, 0, 1) => -1
+
+fn heardFrom(all: List<Tuple<Int, Int>>, person: Int, to: Int, at: Map<Tuple<Int, Int>, Int>, done: List<Int>) -> List<Int>
+    ? "Whoever heard counts for the teller too, on both sides. Whoever is on both sides brings nothing new."
+    match Bool.or(to < 0, to == person)
+        true -> []
+        false -> match all
+            [] -> List.reverse(done)
+            [(some, others), ..rest] -> heardFrom(rest, person, to, at, List.prepend(heardPlace(joined(some, person, to), joined(others, person, to), at), done))
+
+verify heardFrom
+    heardFrom(pairs(2), 0, 0, {}, []) => []
+
+fn heardPlace(some: Int, others: Int, at: Map<Tuple<Int, Int>, Int>) -> Int
+    ? "The first group without those in the second."
+    placeOf(at, some - Bits.and(some, others), others)
+
+verify heardPlace
+    heardPlace(3, 1, {(2, 1) => 5}) => 5
+
+fn joined(group: Int, person: Int, to: Int) -> Int
+    ? "The teller comes in with the one who heard."
+    match has(group, to)
+        true -> Bits.or(group, bit(person))
+        false -> group
+
+verify joined
+    joined(2, 0, 1) => 3
+    joined(1, 0, 1) => 1
+
+fn writtenByAll(all: List<Tuple<Int, Int>>, done: List<Tuple<Bool, Int>>) -> List<Tuple<Bool, Int>>
+    ? "Written at a meeting: everybody knows it, and nothing else counts any more."
+    match all
+        [] -> List.reverse(done)
+        [(_, others), ..rest] -> writtenByAll(rest, List.prepend((others == 0, -1), done))
+
+verify writtenByAll
+    writtenByAll([(1, 0), (1, 2)], []) => [(true, -1), (false, -1)]
+
+fn sharedBy(all: List<Tuple<Int, Int>>, whole: Int, done: List<Int>) -> List<Int>
+    ? "After a meeting everybody knows what all of them knew."
+    match all
+        [] -> List.reverse(done)
+        [(_, others), ..rest] -> match others == 0
+            true -> sharedBy(rest, whole, List.prepend(whole, done))
+            false -> sharedBy(rest, whole, List.prepend(-1, done))
+
+verify sharedBy
+    sharedBy([(1, 0), (1, 2)], 4, []) => [4, -1]
+
+fn moved(tables: List<List<List<Int>>>, writes: List<Apart.Write>, plan: Plan, place: Int, done: List<List<List<Int>>>) -> List<List<List<Int>>>
+    ? "All the things after one event."
+    match tables
+        [] -> List.reverse(done)
+        [first, ..rest] -> moved(rest, writes, plan, place + 1, List.prepend(passed(put(first, Apart.find(writes, place), plan.own), plan.pass), done))
+
+verify moved
+    moved([[[], [], [], [], []]], [Apart.Write(place = 0, value = 7)], planFor(2, Lives.Who.Person(0), -1), 0, []) => [[[7], [7], [], [], [7]]]
+    moved([[[7], [7], [], [], [7]]], [], planFor(2, Lives.Who.Person(0), 1), 0, []) => [[[7], [], [7], [], [7]]]
+    moved([[[7], [], [7], [], [7]]], [Apart.Write(place = 0, value = 8)], planFor(2, Lives.Who.Person(1), -1), 0, []) => [[[7], [], [8], [8], [8]]]
+
+fn put(table: List<List<Int>>, value: Option<Int>, own: List<Tuple<Bool, Int>>) -> List<List<Int>>
+    ? "One thing, when the event wrote something about it."
+    match value
+        Option.None -> table
+        Option.Some(new) -> putAll(own, new, Vector.fromList(table), [])
+
+verify put
+    put([[1]], Option.None, []) => [[1]]
+
+fn putAll(own: List<Tuple<Bool, Int>>, new: Int, old: Vector<List<Int>>, done: List<List<Int>>) -> List<List<Int>>
+    ? "Pair by pair."
+    match own
+        [] -> List.reverse(done)
+        [(mine, from), ..rest] -> match mine
+            true -> putAll(rest, new, old, List.prepend(with(new, taken(old, from)), done))
+            false -> putAll(rest, new, old, List.prepend(taken(old, from), done))
+
+verify putAll
+    putAll([(true, 0)], 3, Vector.fromList([[5]]), []) => [[3, 5]]
+
+fn taken(old: Vector<List<Int>>, from: Int) -> List<Int>
+    ? "What stood there, nothing for -1."
+    Option.withDefault(Vector.get(old, from), [])
+
+verify taken
+    taken(Vector.fromList([[5]]), -1) => []
+
+fn with(new: Int, all: List<Int>) -> List<Int>
+    ? "In order, nothing twice."
+    match all
+        [] -> [new]
+        [first, ..rest] -> match first == new
+            true -> all
+            false -> match new < first
+                true -> List.prepend(new, all)
+                false -> List.prepend(first, with(new, rest))
+
+verify with
+    with(2, [1, 3]) => [1, 2, 3]
+    with(1, [1]) => [1]
+
+fn passed(table: List<List<Int>>, pass: List<Int>) -> List<List<Int>>
+    ? "When somebody heard."
+    match pass
+        [] -> table
+        _ -> passedAll(pass, Vector.fromList(table), [])
+
+verify passed
+    passed([[1]], []) => [[1]]
+
+fn passedAll(pass: List<Int>, old: Vector<List<Int>>, done: List<List<Int>>) -> List<List<Int>>
+    ? "Pair by pair."
+    match pass
+        [] -> List.reverse(done)
+        [first, ..rest] -> passedAll(rest, old, List.prepend(taken(old, first), done))
+
+verify passedAll
+    passedAll([-1, 0], Vector.fromList([[4]]), []) => [[], [4]]
+
+fn known(tables: List<List<List<Int>>>, at: Int, disputed: Int, place: Int, done: List<List<Int>>) -> List<List<Int>>
+    ? "Everything that may be written, for whoever stands at this pair with nobody. Only one thing can be in dispute, of the others one value is read."
+    match tables
+        [] -> turned(done, [])
+        [first, ..rest] -> known(rest, at, disputed, place + 1, spread(taken(Vector.fromList(first), at), place == disputed, start(done), []))
+
+verify known
+    known([[[1]], [[2, 3]]], 0, 1, 0, []) => [[1, 2], [1, 3]]
+    known([[[]], [[2, 3]]], 0, -1, 0, []) => [[0, 2]]
+
+fn start(done: List<List<Int>>) -> List<List<Int>>
+    ? "One empty line to begin with."
+    match done
+        [] -> [noValues()]
+        _ -> done
+
+verify start
+    start([]) => [[]]
+
+fn spread(values: List<Int>, all: Bool, lines: List<List<Int>>, done: List<List<Int>>) -> List<List<Int>>
+    ? "Each line with each value. 0 when nobody wrote."
+    match values
+        [] -> match done
+            [] -> onTop(0, lines, [])
+            _ -> done
+        [first, ..rest] -> match all
+            true -> spread(rest, all, lines, List.concat(done, onTop(first, lines, [])))
+            false -> onTop(first, lines, [])
+
+verify spread
+    spread([1, 2], true, [[]], []) => [[1], [2]]
+    spread([], true, [[]], []) => [[0]]
+
+fn onTop(value: Int, lines: List<List<Int>>, done: List<List<Int>>) -> List<List<Int>>
+    ? "Line by line."
+    match lines
+        [] -> List.reverse(done)
+        [first, ..rest] -> onTop(value, rest, List.prepend(List.prepend(value, first), done))
+
+verify onTop
+    onTop(1, [[2]], []) => [[1, 2]]
+
+fn turned(lines: List<List<Int>>, done: List<List<Int>>) -> List<List<Int>>
+    ? "The last place was put on top."
+    match lines
+        [] -> List.reverse(done)
+        [first, ..rest] -> turned(rest, List.prepend(List.reverse(first), done))
+
+verify turned
+    turned([[1, 2]], []) => [[2, 1]]
+
+fn simple(program: Lives.Program) -> Bool
+    ? "Does every question and every condition look at no more than one thing that more than one person writes about? Then a table for each thing says everything."
+    both = contestedPlaces(writers(program.acts, {}))
+    Bool.and(askedSimple(program.asked, both), actsSimple(program.acts, both))
+
+verify simple
+    simple(Lives.plain(2, 1, [], [])) => true
+
+fn askedSimple(asked: List<Lives.Question>, both: List<Int>) -> Bool
+    ? "Question by question."
+    match asked
+        [] -> true
+        [first, ..rest] -> match List.len(among(Parts.placesOf(first.word, []), both, [])) <= 1
+            true -> askedSimple(rest, both)
+            false -> false
+
+verify askedSimple
+    askedSimple([Lives.Question(who = Lives.Who.Together, word = Lives.Word.Or(Lives.Word.Is(0, 1), Lives.Word.Is(1, 1)))], [0, 1]) => false
+    askedSimple([Lives.Question(who = Lives.Who.Together, word = Lives.Word.Or(Lives.Word.Is(0, 1), Lives.Word.Is(1, 1)))], [1]) => true
+
+fn actsSimple(acts: List<Lives.Act>, both: List<Int>) -> Bool
+    ? "Condition by condition."
+    match acts
+        [] -> true
+        [first, ..rest] -> match List.len(among(Parts.placesOf(first.needs, []), both, [])) <= 1
+            true -> actsSimple(rest, both)
+            false -> false
+
+verify actsSimple
+    actsSimple([], []) => true
+
+fn among(places: List<Int>, both: List<Int>, done: List<Int>) -> List<Int>
+    ? "Those in dispute, each once."
+    match places
+        [] -> done
+        [first, ..rest] -> match Bool.and(List.contains(both, first), Bool.not(List.contains(done, first)))
+            true -> among(rest, both, List.prepend(first, done))
+            false -> among(rest, both, done)
+
+verify among
+    among([1, 1, 2], [1], []) => [1]
+
+fn contested(program: Lives.Program, word: Lives.Word) -> Int
+    ? "The one thing in this word that more than one person writes about, -1 when there is none."
+    match among(Parts.placesOf(word, []), contestedPlaces(writers(program.acts, {})), [])
+        [first, .._] -> first
+        [] -> -1
+
+verify contested
+    contested(Lives.plain(2, 1, [], []), Lives.Word.Is(0, 1)) => -1
+
+fn writers(acts: List<Lives.Act>, done: Map<Int, List<Int>>) -> Map<Int, List<Int>>
+    ? "Who writes where. A meeting comes after everything, so it is in dispute with nobody."
+    match acts
+        [] -> done
+        [first, ..rest] -> match first.who
+            Lives.Who.Person(person) -> writers(rest, writersIn(first.writes, person, done))
+            Lives.Who.Together -> writers(rest, done)
+
+verify writers
+    writers([], {}) => {}
+
+fn writersIn(writes: List<Apart.Write>, person: Int, done: Map<Int, List<Int>>) -> Map<Int, List<Int>>
+    ? "Place by place."
+    match writes
+        [] -> done
+        [first, ..rest] -> writersIn(rest, person, Map.set(done, first.place, with(person, Option.withDefault(Map.get(done, first.place), []))))
+
+verify writersIn
+    writersIn([Apart.Write(place = 3, value = 1)], 1, {3 => [0]}) => {3 => [0, 1]}
+
+fn contestedPlaces(all: Map<Int, List<Int>>) -> List<Int>
+    ? "Where more than one person writes."
+    contestedIn(Map.entries(all), [])
+
+verify contestedPlaces
+    contestedPlaces({3 => [0, 1], 4 => [0]}) => [3]
+
+fn contestedIn(all: List<Tuple<Int, List<Int>>>, done: List<Int>) -> List<Int>
+    ? "One by one."
+    match all
+        [] -> List.reverse(done)
+        [(place, who), ..rest] -> match List.len(who) > 1
+            true -> contestedIn(rest, List.prepend(place, done))
+            false -> contestedIn(rest, done)
+
+verify contestedIn
+    contestedIn([], []) => []
