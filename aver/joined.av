@@ -1,0 +1,236 @@
+module Joined
+    intent =
+        "Every thing has its own small tables. Together they give every question the answer that the real tables give."
+    exposes [Piece, deedsAt, allFine, realFrom, smallFrom, allKnown, joined]
+    depends [Apart, Deeds, Glued, Lives, Spots, Stands, Tables, Trail]
+    effects []
+
+record Piece
+    tables: List<List<List<Int>>>
+    ways: List<List<Int>>
+    classes: List<Int>
+    first: List<List<List<Int>>>
+    leads: List<List<Int>>
+
+fn deedsAt(events: List<Deeds.Deed>, plans: List<Tables.Plan>, place: Int) -> List<Trail.Deed>
+    ? "What each event does to this thing."
+    match events
+        [] -> []
+        [event, ..rest] -> match plans
+            [] -> []
+            [plan, ..others] -> List.prepend(Trail.Deed(value = Apart.find(event.writes, place), plan = plan), deedsAt(rest, others, place))
+
+verify deedsAt
+    deedsAt([], [], 0) => []
+
+fn allFine(start: List<List<Int>>, events: List<Deeds.Deed>, plans: List<Tables.Plan>, asks: List<Glued.Ask>, place: Int, pieces: List<Piece>) -> Bool
+    ? "Was everything checked?"
+    match pieces
+        [] -> true
+        [piece, ..rest] -> Bool.and(Glued.fine(start, deedsAt(events, plans, place), asks, place, piece.tables, piece.ways, piece.classes, piece.first, piece.leads), allFine(start, events, plans, asks, place + 1, rest))
+
+verify allFine
+    allFine([], [], [], [], 0, []) => true
+
+fn allKnown(events: List<Deeds.Deed>, plans: List<Tables.Plan>, past: List<Int>, place: Int, pieces: List<Piece>) -> Bool
+    ? "Only events of the program."
+    match pieces
+        [] -> true
+        [_, ..rest] -> Bool.and(Trail.allKnown(deedsAt(events, plans, place), past), allKnown(events, plans, past, place + 1, rest))
+
+verify allKnown
+    allKnown([], [], [], 0, []) => true
+
+fn realFrom(start: List<List<Int>>, events: List<Deeds.Deed>, plans: List<Tables.Plan>, past: List<Int>, place: Int, pieces: List<Piece>) -> List<List<List<Int>>>
+    ? "The real tables after this history, from this thing on."
+    match pieces
+        [] -> []
+        [_, ..rest] -> List.prepend(Trail.tableAfter(start, deedsAt(events, plans, place), past), realFrom(start, events, plans, past, place + 1, rest))
+
+verify realFrom
+    realFrom([], [], [], [], 0, []) => []
+
+fn smallFrom(pieces: List<Piece>, past: List<Int>) -> List<List<List<Int>>>
+    ? "The small ones, walked by number."
+    match pieces
+        [] -> []
+        [piece, ..rest] -> List.prepend(Trail.tableAt(piece.first, Trail.trail(piece.leads, past)), smallFrom(rest, past))
+
+verify smallFrom
+    smallFrom([], []) => []
+
+fn oneThing(start: List<List<Int>>, events: List<Deeds.Deed>, plans: List<Tables.Plan>, asks: List<Glued.Ask>, piece: Piece, word: Lives.Word, sure: Bool, at: Int, disputed: List<Int>, past: List<Int>, place: Int) -> Bool
+    ? "One thing: this question sees the same."
+    Glued.askAlike(Glued.Ask(word = word, seat = at, sure = sure, disputed = disputed), place, Vector.fromList(Trail.tableAfter(start, deedsAt(events, plans, place), past)), Vector.fromList(Trail.tableAt(piece.first, Trail.trail(piece.leads, past))))
+
+verify oneThing law always
+    given start: List<List<Int>> = [[[0], [], [0], [], [0]]]
+    given events: List<Deeds.Deed> = [[Deeds.Deed(who = 0, to = -1, writes = [Apart.Write(place = 0, value = 1)])]]
+    given plans: List<Tables.Plan> = [[Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [])]]
+    given asks: List<Glued.Ask> = [[Glued.Ask(word = Lives.Word.Is(0, 2), seat = 0, sure = true, disputed = [])]]
+    given piece: Piece = [Piece(tables = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]], ways = [[1], [1]], classes = [0, 0], first = [[[0], [], [0], [], [0]]], leads = [[0]])]
+    given word: Lives.Word = [Lives.Word.Is(0, 2)]
+    given sure: Bool = [true]
+    given at: Int = [0]
+    given disputed: List<Int> = [[]]
+    given past: List<Int> = [[], [0], [0, 0]]
+    given place: Int = [0, 1]
+    when Glued.fine(start, deedsAt(events, plans, place), asks, place, piece.tables, piece.ways, piece.classes, piece.first, piece.leads)
+    when Trail.allKnown(deedsAt(events, plans, place), past)
+    when Glued.isAsked(asks, Glued.Ask(word = word, seat = at, sure = sure, disputed = disputed))
+    because Stands.standIn(start, deedsAt(events, plans, place), asks, place, piece.tables, piece.ways, piece.classes, piece.first, piece.leads, past)
+    because Glued.oneAsks(asks, Glued.Ask(word = word, seat = at, sure = sure, disputed = disputed), place, Vector.fromList(Trail.tableAfter(start, deedsAt(events, plans, place), past)), Vector.fromList(Trail.tableAt(piece.first, Trail.trail(piece.leads, past))))
+    using [Stands.standIn.always, Glued.oneAsks.always]
+    oneThing(start, events, plans, asks, piece, word, sure, at, disputed, past, place) => true
+
+verify oneThing law fromAll
+    given start: List<List<Int>> = [[[0], [], [0], [], [0]]]
+    given events: List<Deeds.Deed> = [[Deeds.Deed(who = 0, to = -1, writes = [Apart.Write(place = 0, value = 1)])]]
+    given plans: List<Tables.Plan> = [[Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [])]]
+    given asks: List<Glued.Ask> = [[Glued.Ask(word = Lives.Word.Is(0, 2), seat = 0, sure = true, disputed = [])]]
+    given piece: Piece = [Piece(tables = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]], ways = [[1], [1]], classes = [0, 0], first = [[[0], [], [0], [], [0]]], leads = [[0]])]
+    given word: Lives.Word = [Lives.Word.Is(0, 2)]
+    given sure: Bool = [true]
+    given at: Int = [0]
+    given disputed: List<Int> = [[]]
+    given past: List<Int> = [[], [0], [0, 0]]
+    given place: Int = [0, 1]
+    when Glued.startsWith(piece.tables, start)
+    when Glued.startsAtZero(piece.classes)
+    when Trail.stepsQuick(Vector.fromList(piece.tables), piece.tables, piece.ways, deedsAt(events, plans, place))
+    when Glued.gluedQuick(piece.ways, piece.classes, Vector.fromList(piece.classes), Vector.fromList(piece.leads))
+    when Glued.looksFine(piece.tables, piece.classes, Vector.fromList(piece.first), asks, place)
+    when Trail.allKnown(deedsAt(events, plans, place), past)
+    when Glued.isAsked(asks, Glued.Ask(word = word, seat = at, sure = sure, disputed = disputed))
+    because Glued.fine(start, deedsAt(events, plans, place), asks, place, piece.tables, piece.ways, piece.classes, piece.first, piece.leads)
+    using [oneThing.always]
+    oneThing(start, events, plans, asks, piece, word, sure, at, disputed, past, place) => true
+
+fn given(first: Bool, second: Bool, claim: Bool) -> Bool
+    ? "The claim, when both hold."
+    match first
+        false -> true
+        true -> match second
+            false -> true
+            true -> claim
+
+fn bothGiven(first: Bool, second: Bool, claim: Bool, others: Bool, more: Bool, rest: Bool) -> Bool
+    ? "One and the rest, both given."
+    match Bool.and(given(first, second, claim), given(others, more, rest))
+        false -> true
+        true -> given(Bool.and(first, others), Bool.and(second, more), Bool.and(claim, rest))
+
+verify bothGiven law always
+    given first: Bool = [true, false]
+    given second: Bool = [true, false]
+    given claim: Bool = [true, false]
+    given others: Bool = [true, false]
+    given more: Bool = [true, false]
+    given rest: Bool = [true, false]
+    using []
+    bothGiven(first, second, claim, others, more, rest) holds
+
+fn oneIf(start: List<List<Int>>, events: List<Deeds.Deed>, plans: List<Tables.Plan>, asks: List<Glued.Ask>, piece: Piece, word: Lives.Word, sure: Bool, at: Int, disputed: List<Int>, past: List<Int>, place: Int) -> Bool
+    ? "When all of it was checked."
+    given(Glued.fine(start, deedsAt(events, plans, place), asks, place, piece.tables, piece.ways, piece.classes, piece.first, piece.leads), Trail.allKnown(deedsAt(events, plans, place), past), oneThing(start, events, plans, asks, piece, word, sure, at, disputed, past, place))
+
+verify oneIf law always
+    given start: List<List<Int>> = [[[0], [], [0], [], [0]]]
+    given events: List<Deeds.Deed> = [[Deeds.Deed(who = 0, to = -1, writes = [Apart.Write(place = 0, value = 1)])]]
+    given plans: List<Tables.Plan> = [[Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [])]]
+    given asks: List<Glued.Ask> = [[Glued.Ask(word = Lives.Word.Is(0, 2), seat = 0, sure = true, disputed = [])]]
+    given piece: Piece = [Piece(tables = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]], ways = [[1], [1]], classes = [0, 0], first = [[[0], [], [0], [], [0]]], leads = [[0]])]
+    given word: Lives.Word = [Lives.Word.Is(0, 2)]
+    given sure: Bool = [true]
+    given at: Int = [0]
+    given disputed: List<Int> = [[]]
+    given past: List<Int> = [[], [0], [0, 0]]
+    given place: Int = [0, 1]
+    when Glued.isAsked(asks, Glued.Ask(word = word, seat = at, sure = sure, disputed = disputed))
+    using [oneThing.fromAll]
+    oneIf(start, events, plans, asks, piece, word, sure, at, disputed, past, place) => true
+
+fn joined(start: List<List<Int>>, events: List<Deeds.Deed>, plans: List<Tables.Plan>, asks: List<Glued.Ask>, word: Lives.Word, sure: Bool, at: Int, disputed: List<Int>, past: List<Int>, place: Int, pieces: List<Piece>) -> Bool
+    ? "All things together."
+    given(allFine(start, events, plans, asks, place, pieces), allKnown(events, plans, past, place, pieces), Spots.alikeAll(word, sure, place, Tables.choices(realFrom(start, events, plans, past, place, pieces), at, disputed, place), Tables.choices(smallFrom(pieces, past), at, disputed, place)))
+
+verify joined law longer
+    given start: List<List<Int>> = [[[0], [], [0], [], [0]]]
+    given events: List<Deeds.Deed> = [[Deeds.Deed(who = 0, to = -1, writes = [Apart.Write(place = 0, value = 1)])]]
+    given plans: List<Tables.Plan> = [[Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [])]]
+    given asks: List<Glued.Ask> = [[Glued.Ask(word = Lives.Word.Is(0, 2), seat = 0, sure = true, disputed = [])]]
+    given word: Lives.Word = [Lives.Word.Is(0, 2)]
+    given sure: Bool = [true]
+    given at: Int = [0]
+    given disputed: List<Int> = [[]]
+    given past: List<Int> = [[], [0], [0, 0]]
+    given place: Int = [0, 1]
+    given piece: Piece = [Piece(tables = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]], ways = [[1], [1]], classes = [0, 0], first = [[[0], [], [0], [], [0]]], leads = [[0]])]
+    given later: List<Piece> = [[], [Piece(tables = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]], ways = [[1], [1]], classes = [0, 0], first = [[[0], [], [0], [], [0]]], leads = [[0]])]]
+    when Glued.isAsked(asks, Glued.Ask(word = word, seat = at, sure = sure, disputed = disputed))
+    when joined(start, events, plans, asks, word, sure, at, disputed, past, place + 1, later)
+    because oneIf(start, events, plans, asks, piece, word, sure, at, disputed, past, place)
+    because bothGiven(Glued.fine(start, deedsAt(events, plans, place), asks, place, piece.tables, piece.ways, piece.classes, piece.first, piece.leads), Trail.allKnown(deedsAt(events, plans, place), past), oneThing(start, events, plans, asks, piece, word, sure, at, disputed, past, place), allFine(start, events, plans, asks, place + 1, later), allKnown(events, plans, past, place + 1, later), Spots.alikeAll(word, sure, place + 1, Tables.choices(realFrom(start, events, plans, past, place + 1, later), at, disputed, place + 1), Tables.choices(smallFrom(later, past), at, disputed, place + 1)))
+    because given(Bool.and(Glued.fine(start, deedsAt(events, plans, place), asks, place, piece.tables, piece.ways, piece.classes, piece.first, piece.leads), allFine(start, events, plans, asks, place + 1, later)), Bool.and(Trail.allKnown(deedsAt(events, plans, place), past), allKnown(events, plans, past, place + 1, later)), Bool.and(oneThing(start, events, plans, asks, piece, word, sure, at, disputed, past, place), Spots.alikeAll(word, sure, place + 1, Tables.choices(realFrom(start, events, plans, past, place + 1, later), at, disputed, place + 1), Tables.choices(smallFrom(later, past), at, disputed, place + 1))))
+    because allFine(start, events, plans, asks, place, List.prepend(piece, later)) == Bool.and(Glued.fine(start, deedsAt(events, plans, place), asks, place, piece.tables, piece.ways, piece.classes, piece.first, piece.leads), allFine(start, events, plans, asks, place + 1, later))
+    because allKnown(events, plans, past, place, List.prepend(piece, later)) == Bool.and(Trail.allKnown(deedsAt(events, plans, place), past), allKnown(events, plans, past, place + 1, later))
+    because Spots.alikeAll(word, sure, place, Tables.choices(realFrom(start, events, plans, past, place, List.prepend(piece, later)), at, disputed, place), Tables.choices(smallFrom(List.prepend(piece, later), past), at, disputed, place)) == Bool.and(oneThing(start, events, plans, asks, piece, word, sure, at, disputed, past, place), Spots.alikeAll(word, sure, place + 1, Tables.choices(realFrom(start, events, plans, past, place + 1, later), at, disputed, place + 1), Tables.choices(smallFrom(later, past), at, disputed, place + 1)))
+    because given(allFine(start, events, plans, asks, place, List.prepend(piece, later)), allKnown(events, plans, past, place, List.prepend(piece, later)), Spots.alikeAll(word, sure, place, Tables.choices(realFrom(start, events, plans, past, place, List.prepend(piece, later)), at, disputed, place), Tables.choices(smallFrom(List.prepend(piece, later), past), at, disputed, place))) == given(Bool.and(Glued.fine(start, deedsAt(events, plans, place), asks, place, piece.tables, piece.ways, piece.classes, piece.first, piece.leads), allFine(start, events, plans, asks, place + 1, later)), Bool.and(Trail.allKnown(deedsAt(events, plans, place), past), allKnown(events, plans, past, place + 1, later)), Bool.and(oneThing(start, events, plans, asks, piece, word, sure, at, disputed, past, place), Spots.alikeAll(word, sure, place + 1, Tables.choices(realFrom(start, events, plans, past, place + 1, later), at, disputed, place + 1), Tables.choices(smallFrom(later, past), at, disputed, place + 1))))
+    using [oneIf.always, bothGiven.always]
+    joined(start, events, plans, asks, word, sure, at, disputed, past, place, List.prepend(piece, later)) => true
+
+verify joined law always
+    given start: List<List<Int>> = [[[0], [], [0], [], [0]]]
+    given events: List<Deeds.Deed> = [[Deeds.Deed(who = 0, to = -1, writes = [Apart.Write(place = 0, value = 1)])]]
+    given plans: List<Tables.Plan> = [[Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [])]]
+    given asks: List<Glued.Ask> = [[Glued.Ask(word = Lives.Word.Is(0, 2), seat = 0, sure = true, disputed = [])]]
+    given word: Lives.Word = [Lives.Word.Is(0, 2)]
+    given sure: Bool = [true]
+    given at: Int = [0]
+    given disputed: List<Int> = [[]]
+    given past: List<Int> = [[], [0], [0, 0]]
+    given place: Int = [0, 1]
+    given pieces: List<Piece> = [[], [Piece(tables = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]], ways = [[1], [1]], classes = [0, 0], first = [[[0], [], [0], [], [0]]], leads = [[0]])]]
+    when Glued.isAsked(asks, Glued.Ask(word = word, seat = at, sure = sure, disputed = disputed))
+    because joinedEnds(start, events, plans, asks, word, sure, at, disputed, past, place, pieces)
+    using [joinedEnds.always, joinedEnds.endsHere]
+    joined(start, events, plans, asks, word, sure, at, disputed, past, place, pieces) => true
+
+fn joinedEnds(start: List<List<Int>>, events: List<Deeds.Deed>, plans: List<Tables.Plan>, asks: List<Glued.Ask>, word: Lives.Word, sure: Bool, at: Int, disputed: List<Int>, past: List<Int>, place: Int, pieces: List<Piece>) -> Bool
+    ? "One thing after another."
+    match pieces
+        [] -> joined(start, events, plans, asks, word, sure, at, disputed, past, place, pieces)
+        [_, ..rest] -> Bool.and(joinedEnds(start, events, plans, asks, word, sure, at, disputed, past, place + 1, rest), joined(start, events, plans, asks, word, sure, at, disputed, past, place, pieces))
+
+verify joinedEnds law endsHere
+    given start: List<List<Int>> = [[[0], [], [0], [], [0]]]
+    given events: List<Deeds.Deed> = [[Deeds.Deed(who = 0, to = -1, writes = [Apart.Write(place = 0, value = 1)])]]
+    given plans: List<Tables.Plan> = [[Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [])]]
+    given asks: List<Glued.Ask> = [[Glued.Ask(word = Lives.Word.Is(0, 2), seat = 0, sure = true, disputed = [])]]
+    given word: Lives.Word = [Lives.Word.Is(0, 2)]
+    given sure: Bool = [true]
+    given at: Int = [0]
+    given disputed: List<Int> = [[]]
+    given past: List<Int> = [[], [0], [0, 0]]
+    given place: Int = [0, 1]
+    given pieces: List<Piece> = [[], [Piece(tables = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]], ways = [[1], [1]], classes = [0, 0], first = [[[0], [], [0], [], [0]]], leads = [[0]])]]
+    when joinedEnds(start, events, plans, asks, word, sure, at, disputed, past, place, pieces)
+    using []
+    joined(start, events, plans, asks, word, sure, at, disputed, past, place, pieces) holds
+
+verify joinedEnds law always
+    given start: List<List<Int>> = [[[0], [], [0], [], [0]]]
+    given events: List<Deeds.Deed> = [[Deeds.Deed(who = 0, to = -1, writes = [Apart.Write(place = 0, value = 1)])]]
+    given plans: List<Tables.Plan> = [[Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [])]]
+    given asks: List<Glued.Ask> = [[Glued.Ask(word = Lives.Word.Is(0, 2), seat = 0, sure = true, disputed = [])]]
+    given word: Lives.Word = [Lives.Word.Is(0, 2)]
+    given sure: Bool = [true]
+    given at: Int = [0]
+    given disputed: List<Int> = [[]]
+    given past: List<Int> = [[], [0], [0, 0]]
+    given place: Int = [0, 1]
+    given pieces: List<Piece> = [[], [Piece(tables = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]], ways = [[1], [1]], classes = [0, 0], first = [[[0], [], [0], [], [0]]], leads = [[0]])]]
+    when Glued.isAsked(asks, Glued.Ask(word = word, seat = at, sure = sure, disputed = disputed))
+    using [joined.longer, joinedEnds.endsHere]
+    induction pieces
+    joinedEnds(start, events, plans, asks, word, sure, at, disputed, past, place, pieces) => true
