@@ -1,0 +1,345 @@
+module Checks
+    intent =
+        "What is checked before the short way, and what follows from it for every history of the program."
+        "A history is a list of numbers of events. Whatever the numbers, what was checked for each event holds for all of them."
+    exposes [blankFine, plansFine, seatsFine, firstWriter, lone, settled, doneFrom]
+    depends [Apart, Deeds, Lines, Newest, Reading, Running, Tables]
+    effects []
+
+fn blankFine(lines: List<List<Int>>, all: List<Lines.Pair>) -> Bool
+    ? "Before the first event every line says what an empty history says."
+    match all
+        [] -> lines == []
+        [first, ..rest] -> match lines
+            [] -> false
+            [line, ..others] -> match line == Reading.reads([], first.some, first.others)
+                true -> blankFine(others, rest)
+                false -> false
+
+verify blankFine
+    blankFine([[0]], [Lines.Pair(some = [0], others = [])]) => true
+    blankFine([[1]], [Lines.Pair(some = [0], others = [])]) => false
+
+fn plansFine(count: Int, all: List<Lines.Pair>, events: List<Deeds.Deed>, plans: List<Tables.Plan>) -> Bool
+    ? "Every plan is right for its event."
+    match events
+        [] -> true
+        [first, ..rest] -> match plans
+            [] -> false
+            [plan, ..others] -> match Running.planRight(count, all, first.who, first.to, plan)
+                true -> plansFine(count, all, rest, others)
+                false -> false
+
+verify plansFine
+    plansFine(2, [Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])], [Deeds.Deed(who = 0, to = 1, writes = [])], [Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [0, -1, 4, 3, 4])]) => true
+    plansFine(2, [Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])], [Deeds.Deed(who = 1, to = 0, writes = [])], [Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [0, -1, 4, 3, 4])]) => false
+
+fn seatsFine(all: List<Lines.Pair>, person: Int, seats: List<Int>, count: Int) -> Bool
+    ? "Everybody reads the line of what they know themselves."
+    match seats
+        [] -> person == count
+        [first, ..rest] -> match Lines.pick(all, first) == Option.Some(Lines.Pair(some = [person], others = []))
+            true -> seatsFine(all, person + 1, rest, count)
+            false -> false
+
+verify seatsFine
+    seatsFine([Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])], 0, [0, 2], 2) => true
+    seatsFine([Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])], 0, [0, 1], 2) => false
+
+fn firstWriter(events: List<Deeds.Deed>, place: Int) -> Int
+    ? "The first person who can write this thing, 0 when nobody does."
+    match events
+        [] -> 0
+        [first, ..rest] -> match Bool.and(first.who >= 0, Deeds.written(first.writes, place))
+            true -> first.who
+            false -> firstWriter(rest, place)
+
+verify firstWriter
+    firstWriter([], 0) => 0
+
+fn lone(count: Int, events: List<Deeds.Deed>, place: Int) -> List<Int>
+    ? "From this thing down, those with one writer besides meetings. Looked up once, the questions repeat them many times."
+    match place < 0
+        true -> []
+        false -> match Deeds.soleWriter(count, events, place, firstWriter(events, place))
+            true -> List.prepend(place, lone(count, events, place - 1))
+            false -> lone(count, events, place - 1)
+
+verify lone
+    lone(2, [], 1) => [1, 0]
+
+fn settled(alone: List<Int>, disputed: List<Int>, places: List<Int>) -> Bool
+    ? "Nobody can argue about a thing that is read as one value."
+    match places
+        [] -> true
+        [first, ..rest] -> match Bool.or(Newest.isIn(disputed, first), Newest.isIn(alone, first))
+            true -> settled(alone, disputed, rest)
+            false -> false
+
+verify settled
+    settled([0], [], [0, 0]) => true
+    settled([0], [], [1]) => false
+
+fn eventAt(events: List<Deeds.Deed>, plans: List<Tables.Plan>, at: Int) -> Option<Running.Done>
+    ? "The event with this number, and its plan."
+    match events
+        [] -> Option.None
+        [first, ..rest] -> match plans
+            [] -> Option.None
+            [plan, ..others] -> match at == 0
+                true -> Option.Some(Running.Done(deed = first, plan = plan))
+                false -> eventAt(rest, others, at - 1)
+
+verify eventAt
+    eventAt([], [], 0) => Option.None
+
+fn onTop(one: Option<Running.Done>, rest: List<Running.Done>) -> List<Running.Done>
+    ? "A number that is no event is no event."
+    match one
+        Option.Some(done) -> List.prepend(done, rest)
+        Option.None -> rest
+
+verify onTop
+    onTop(Option.None, []) => []
+
+fn doneFrom(events: List<Deeds.Deed>, plans: List<Tables.Plan>, past: List<Int>) -> List<Running.Done>
+    ? "What happened, the newest first."
+    match past
+        [] -> []
+        [first, ..rest] -> onTop(eventAt(events, plans, first), doneFrom(events, plans, rest))
+
+verify doneFrom
+    doneFrom([], [], [0]) => []
+
+fn fineAt(count: Int, all: List<Lines.Pair>, one: Option<Running.Done>) -> Bool
+    ? "Its plan was checked."
+    match one
+        Option.Some(done) -> Running.planRight(count, all, done.deed.who, done.deed.to, done.plan)
+        Option.None -> true
+
+fn eachFine(count: Int, all: List<Lines.Pair>, events: List<Deeds.Deed>, plans: List<Tables.Plan>, at: Int) -> Bool
+    ? "When all plans were checked, so was this one."
+    match plansFine(count, all, events, plans)
+        false -> true
+        true -> fineAt(count, all, eventAt(events, plans, at))
+
+verify eachFine law longer
+    given count: Int = [2]
+    given all: List<Lines.Pair> = [[], [Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])]]
+    given first: Deeds.Deed = [Deeds.Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7)])]
+    given more: List<Deeds.Deed> = [[], [Deeds.Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7)]), Deeds.Deed(who = -1, to = -1, writes = [Apart.Write(place = 0, value = 3)])]]
+    given plan: Tables.Plan = [Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [0, -1, 4, 3, 4])]
+    given others: List<Tables.Plan> = [[], [Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [0, -1, 4, 3, 4]), Tables.Plan(own = [(true, -1), (false, -1), (true, -1), (false, -1), (true, -1)], pass = [4, -1, 4, -1, 4])]]
+    given at: Int = [-1, 0, 1, 2]
+    when eachFine(count, all, more, others, at - 1)
+    using []
+    eachFine(count, all, List.prepend(first, more), List.prepend(plan, others), at) => true
+
+verify eachFine law oneMore
+    given count: Int = [2]
+    given all: List<Lines.Pair> = [[], [Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])]]
+    given first: Deeds.Deed = [Deeds.Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7)])]
+    given more: List<Deeds.Deed> = [[], [Deeds.Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7)]), Deeds.Deed(who = -1, to = -1, writes = [Apart.Write(place = 0, value = 3)])]]
+    given plans: List<Tables.Plan> = [[], [Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [0, -1, 4, 3, 4]), Tables.Plan(own = [(true, -1), (false, -1), (true, -1), (false, -1), (true, -1)], pass = [4, -1, 4, -1, 4])]]
+    given at: Int = [-1, 0, 1, 2]
+    when eachFineEnds(count, all, more, less(plans), at - 1)
+    because eachFine(count, all, more, less(plans), at - 1)
+    using [eachFineEnds.endsHere, eachFine.longer]
+    induction plans
+    eachFine(count, all, List.prepend(first, more), plans, at) => true
+
+verify eachFine law always
+    given count: Int = [2]
+    given all: List<Lines.Pair> = [[], [Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])]]
+    given events: List<Deeds.Deed> = [[], [Deeds.Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7)]), Deeds.Deed(who = -1, to = -1, writes = [Apart.Write(place = 0, value = 3)])]]
+    given plans: List<Tables.Plan> = [[], [Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [0, -1, 4, 3, 4]), Tables.Plan(own = [(true, -1), (false, -1), (true, -1), (false, -1), (true, -1)], pass = [4, -1, 4, -1, 4])]]
+    given at: Int = [-1, 0, 1, 2]
+    because eachFineEnds(count, all, events, plans, at)
+    using [eachFineEnds.always, eachFineEnds.endsHere]
+    eachFine(count, all, events, plans, at) holds
+
+fn sameBlank(lines: List<List<Int>>, all: List<Lines.Pair>) -> Bool
+    ? "Then the first table is that of an empty history."
+    match blankFine(lines, all)
+        false -> true
+        true -> lines == Lines.table([], all)
+
+fn soleAt(count: Int, place: Int, writer: Int, one: Option<Running.Done>) -> Bool
+    ? "This event leaves the thing to its writer."
+    match one
+        Option.Some(done) -> Deeds.fits(count, done.deed, place, writer)
+        Option.None -> true
+
+fn eachSole(count: Int, events: List<Deeds.Deed>, plans: List<Tables.Plan>, place: Int, writer: Int, at: Int) -> Bool
+    ? "When one person is the only writer in the program, so it is in each event."
+    match Deeds.soleWriter(count, events, place, writer)
+        false -> true
+        true -> soleAt(count, place, writer, eventAt(events, plans, at))
+
+verify eachSole law longer
+    given count: Int = [2]
+    given first: Deeds.Deed = [Deeds.Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7)])]
+    given more: List<Deeds.Deed> = [[], [Deeds.Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7)]), Deeds.Deed(who = -1, to = -1, writes = [Apart.Write(place = 0, value = 3)])]]
+    given plan: Tables.Plan = [Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [0, -1, 4, 3, 4])]
+    given others: List<Tables.Plan> = [[], [Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [0, -1, 4, 3, 4]), Tables.Plan(own = [(true, -1), (false, -1), (true, -1), (false, -1), (true, -1)], pass = [4, -1, 4, -1, 4])]]
+    given place: Int = [0, 1]
+    given writer: Int = [0, 1]
+    given at: Int = [-1, 0, 1, 2]
+    when eachSole(count, more, others, place, writer, at - 1)
+    using []
+    eachSole(count, List.prepend(first, more), List.prepend(plan, others), place, writer, at) => true
+
+verify eachSole law oneMore
+    given count: Int = [2]
+    given first: Deeds.Deed = [Deeds.Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7)])]
+    given more: List<Deeds.Deed> = [[], [Deeds.Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7)]), Deeds.Deed(who = -1, to = -1, writes = [Apart.Write(place = 0, value = 3)])]]
+    given plans: List<Tables.Plan> = [[], [Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [0, -1, 4, 3, 4]), Tables.Plan(own = [(true, -1), (false, -1), (true, -1), (false, -1), (true, -1)], pass = [4, -1, 4, -1, 4])]]
+    given place: Int = [0, 1]
+    given writer: Int = [0, 1]
+    given at: Int = [-1, 0, 1, 2]
+    when eachSoleEnds(count, more, less(plans), place, writer, at - 1)
+    because eachSole(count, more, less(plans), place, writer, at - 1)
+    using [eachSoleEnds.endsHere, eachSole.longer]
+    induction plans
+    eachSole(count, List.prepend(first, more), plans, place, writer, at) => true
+
+verify eachSole law always
+    given count: Int = [2]
+    given events: List<Deeds.Deed> = [[], [Deeds.Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7)]), Deeds.Deed(who = -1, to = -1, writes = [Apart.Write(place = 0, value = 3)])]]
+    given plans: List<Tables.Plan> = [[], [Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [0, -1, 4, 3, 4]), Tables.Plan(own = [(true, -1), (false, -1), (true, -1), (false, -1), (true, -1)], pass = [4, -1, 4, -1, 4])]]
+    given place: Int = [0, 1]
+    given writer: Int = [0, 1]
+    given at: Int = [-1, 0, 1, 2]
+    because eachSoleEnds(count, events, plans, place, writer, at)
+    using [eachSoleEnds.always, eachSoleEnds.endsHere]
+    eachSole(count, events, plans, place, writer, at) holds
+
+fn soleAlways(count: Int, events: List<Deeds.Deed>, plans: List<Tables.Plan>, past: List<Int>, place: Int, writer: Int) -> Bool
+    ? "And in every history."
+    match Deeds.soleWriter(count, events, place, writer)
+        false -> true
+        true -> Deeds.soleWriter(count, Running.deedsIn(doneFrom(events, plans, past)), place, writer)
+
+verify soleAlways law oneMore
+    given count: Int = [2]
+    given events: List<Deeds.Deed> = [[], [Deeds.Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7)]), Deeds.Deed(who = -1, to = -1, writes = [Apart.Write(place = 0, value = 3)])]]
+    given plans: List<Tables.Plan> = [[], [Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [0, -1, 4, 3, 4]), Tables.Plan(own = [(true, -1), (false, -1), (true, -1), (false, -1), (true, -1)], pass = [4, -1, 4, -1, 4])]]
+    given at: Int = [0, 1]
+    given more: List<Int> = [[], [0], [1, 0], [5]]
+    given place: Int = [0, 1]
+    given writer: Int = [0, 1]
+    when soleAlways(count, events, plans, more, place, writer)
+    because eachSole(count, events, plans, place, writer, at)
+    using [eachSole.always]
+    soleAlways(count, events, plans, List.prepend(at, more), place, writer) => true
+
+verify soleAlways law always
+    given count: Int = [2]
+    given events: List<Deeds.Deed> = [[], [Deeds.Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7)]), Deeds.Deed(who = -1, to = -1, writes = [Apart.Write(place = 0, value = 3)])]]
+    given plans: List<Tables.Plan> = [[], [Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [0, -1, 4, 3, 4]), Tables.Plan(own = [(true, -1), (false, -1), (true, -1), (false, -1), (true, -1)], pass = [4, -1, 4, -1, 4])]]
+    given past: List<Int> = [[], [0], [1, 0], [5]]
+    given place: Int = [0, 1]
+    given writer: Int = [0, 1]
+    using [soleAlways.oneMore]
+    induction past
+    soleAlways(count, events, plans, past, place, writer) holds
+
+fn less(plans: List<Tables.Plan>) -> List<Tables.Plan>
+    ? "Without the first plan."
+    match plans
+        [] -> []
+        [_, ..rest] -> rest
+
+verify less
+    less([]) => []
+
+fn lessLines(lines: List<List<Int>>) -> List<List<Int>>
+    ? "Without the first line."
+    match lines
+        [] -> []
+        [_, ..rest] -> rest
+
+verify lessLines
+    lessLines([[1]]) => []
+
+fn eachFineEnds(count: Int, all: List<Lines.Pair>, events: List<Deeds.Deed>, plans: List<Tables.Plan>, at: Int) -> Bool
+    ? "One event after another."
+    match events
+        [] -> eachFine(count, all, events, plans, at)
+        [_, ..more] -> Bool.and(eachFineEnds(count, all, more, less(plans), at - 1), eachFine(count, all, events, plans, at))
+
+verify eachFineEnds law endsHere
+    given count: Int = [2]
+    given all: List<Lines.Pair> = [[], [Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])]]
+    given events: List<Deeds.Deed> = [[], [Deeds.Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7)]), Deeds.Deed(who = -1, to = -1, writes = [Apart.Write(place = 0, value = 3)])]]
+    given plans: List<Tables.Plan> = [[], [Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [0, -1, 4, 3, 4]), Tables.Plan(own = [(true, -1), (false, -1), (true, -1), (false, -1), (true, -1)], pass = [4, -1, 4, -1, 4])]]
+    given at: Int = [-1, 0, 1, 2]
+    when eachFineEnds(count, all, events, plans, at)
+    using []
+    eachFine(count, all, events, plans, at) holds
+
+verify eachFineEnds law always
+    given count: Int = [2]
+    given all: List<Lines.Pair> = [[], [Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])]]
+    given events: List<Deeds.Deed> = [[], [Deeds.Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7)]), Deeds.Deed(who = -1, to = -1, writes = [Apart.Write(place = 0, value = 3)])]]
+    given plans: List<Tables.Plan> = [[], [Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [0, -1, 4, 3, 4]), Tables.Plan(own = [(true, -1), (false, -1), (true, -1), (false, -1), (true, -1)], pass = [4, -1, 4, -1, 4])]]
+    given at: Int = [-1, 0, 1, 2]
+    using [eachFine.oneMore]
+    induction events
+    eachFineEnds(count, all, events, plans, at) holds
+
+fn eachSoleEnds(count: Int, events: List<Deeds.Deed>, plans: List<Tables.Plan>, place: Int, writer: Int, at: Int) -> Bool
+    ? "One event after another."
+    match events
+        [] -> eachSole(count, events, plans, place, writer, at)
+        [_, ..more] -> Bool.and(eachSoleEnds(count, more, less(plans), place, writer, at - 1), eachSole(count, events, plans, place, writer, at))
+
+verify eachSoleEnds law endsHere
+    given count: Int = [2]
+    given events: List<Deeds.Deed> = [[], [Deeds.Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7)]), Deeds.Deed(who = -1, to = -1, writes = [Apart.Write(place = 0, value = 3)])]]
+    given plans: List<Tables.Plan> = [[], [Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [0, -1, 4, 3, 4]), Tables.Plan(own = [(true, -1), (false, -1), (true, -1), (false, -1), (true, -1)], pass = [4, -1, 4, -1, 4])]]
+    given place: Int = [0, 1]
+    given writer: Int = [0, 1]
+    given at: Int = [-1, 0, 1, 2]
+    when eachSoleEnds(count, events, plans, place, writer, at)
+    using []
+    eachSole(count, events, plans, place, writer, at) holds
+
+verify eachSoleEnds law always
+    given count: Int = [2]
+    given events: List<Deeds.Deed> = [[], [Deeds.Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7)]), Deeds.Deed(who = -1, to = -1, writes = [Apart.Write(place = 0, value = 3)])]]
+    given plans: List<Tables.Plan> = [[], [Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [0, -1, 4, 3, 4]), Tables.Plan(own = [(true, -1), (false, -1), (true, -1), (false, -1), (true, -1)], pass = [4, -1, 4, -1, 4])]]
+    given place: Int = [0, 1]
+    given writer: Int = [0, 1]
+    given at: Int = [-1, 0, 1, 2]
+    using [eachSole.oneMore]
+    induction events
+    eachSoleEnds(count, events, plans, place, writer, at) holds
+
+fn allFine(count: Int, all: List<Lines.Pair>, events: List<Deeds.Deed>, plans: List<Tables.Plan>, past: List<Int>) -> Bool
+    ? "So in every history every plan was checked."
+    match plansFine(count, all, events, plans)
+        false -> true
+        true -> Running.plansRight(count, all, doneFrom(events, plans, past))
+
+verify allFine law oneMore
+    given count: Int = [2]
+    given all: List<Lines.Pair> = [[], [Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])]]
+    given events: List<Deeds.Deed> = [[], [Deeds.Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7)]), Deeds.Deed(who = -1, to = -1, writes = [Apart.Write(place = 0, value = 3)])]]
+    given plans: List<Tables.Plan> = [[], [Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [0, -1, 4, 3, 4]), Tables.Plan(own = [(true, -1), (false, -1), (true, -1), (false, -1), (true, -1)], pass = [4, -1, 4, -1, 4])]]
+    given at: Int = [0, 1]
+    given more: List<Int> = [[], [0], [1, 0], [5]]
+    when allFine(count, all, events, plans, more)
+    because eachFine(count, all, events, plans, at)
+    using [eachFine.always]
+    allFine(count, all, events, plans, List.prepend(at, more)) => true
+
+verify allFine law always
+    given count: Int = [2]
+    given all: List<Lines.Pair> = [[], [Lines.Pair(some = [0], others = []), Lines.Pair(some = [0], others = [1]), Lines.Pair(some = [1], others = []), Lines.Pair(some = [1], others = [0]), Lines.Pair(some = [0, 1], others = [])]]
+    given events: List<Deeds.Deed> = [[], [Deeds.Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7)]), Deeds.Deed(who = -1, to = -1, writes = [Apart.Write(place = 0, value = 3)])]]
+    given plans: List<Tables.Plan> = [[], [Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [0, -1, 4, 3, 4]), Tables.Plan(own = [(true, -1), (false, -1), (true, -1), (false, -1), (true, -1)], pass = [4, -1, 4, -1, 4])]]
+    given past: List<Int> = [[], [0], [1, 0], [5]]
+    using [allFine.oneMore]
+    induction past
+    allFine(count, all, events, plans, past) holds

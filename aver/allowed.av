@@ -1,0 +1,99 @@
+module Allowed
+    intent =
+        "Before the engine takes the short way, it checks everything the laws ask for."
+        "Every plan, where everybody stands, and that nobody can argue about what is read as one value."
+        "When something is not right, it goes the long way. So nobody has to trust how the plans were made."
+    exposes [shortWay, spelled, people]
+    depends [Checks, Deeds, Groups, Lines, Lives, Parts, Tables]
+    effects []
+
+fn people(group: Int, person: Int, count: Int) -> List<Int>
+    ? "A number of a group as a list of people."
+    match person >= count
+        true -> []
+        false -> match Groups.has(group, person)
+            true -> List.prepend(person, people(group, person + 1, count))
+            false -> people(group, person + 1, count)
+
+verify people
+    people(5, 0, 3) => [0, 2]
+
+fn spelled(pairs: List<Tuple<Int, Int>>, count: Int, done: List<Lines.Pair>) -> List<Lines.Pair>
+    ? "The engine's pairs as lists of people."
+    match pairs
+        [] -> List.reverse(done)
+        [(some, others), ..rest] -> spelled(rest, count, List.prepend(Lines.Pair(some = people(some, 0, count), others = people(others, 0, count)), done))
+
+verify spelled
+    spelled([(1, 2)], 2, []) => [Lines.Pair(some = [0], others = [1])]
+
+fn hearer(teller: Int, tells: List<Int>) -> Int
+    ? "Who hears, -1 for nobody. Telling yourself is telling nobody."
+    match tells
+        [] -> -1
+        [first, .._] -> match first == teller
+            true -> -1
+            false -> first
+
+verify hearer
+    hearer(0, [2]) => 2
+    hearer(2, [2]) => -1
+
+fn who(act: Lives.Act) -> Int
+    ? "Who does it, -1 for everybody."
+    match act.who
+        Lives.Who.Person(person) -> person
+        Lives.Who.Together -> -1
+
+verify who
+    who(Lives.Act(who = Lives.Who.Together, needs = Lives.Word.Known(true), writes = [])) => -1
+
+fn deeds(acts: List<Lives.Act>, tells: List<Int>) -> List<Deeds.Deed>
+    ? "Every event of the program."
+    match acts
+        [] -> []
+        [first, ..rest] -> List.prepend(Deeds.Deed(who = who(first), to = hearer(who(first), tells), writes = first.writes), deeds(rest, List.drop(tells, 1)))
+
+verify deeds
+    deeds([], []) => []
+
+fn wordsFine(alone: List<Int>, words: List<Lives.Word>, disputes: List<List<Int>>) -> Bool
+    ? "In every question and every condition."
+    match words
+        [] -> true
+        [first, ..rest] -> match disputes
+            [] -> false
+            [disputed, ..others] -> match Checks.settled(alone, disputed, Parts.placesOf(first, []))
+                true -> wordsFine(alone, rest, others)
+                false -> false
+
+verify wordsFine
+    wordsFine([], [], []) => true
+
+fn wordsOf(asked: List<Lives.Question>, acts: List<Lives.Act>) -> List<Lives.Word>
+    ? "The questions first, then the conditions."
+    match asked
+        [first, ..rest] -> List.prepend(first.word, wordsOf(rest, acts))
+        [] -> match acts
+            [] -> []
+            [first, ..rest] -> List.prepend(first.needs, wordsOf([], rest))
+
+verify wordsOf
+    wordsOf([], []) => []
+
+fn shortWay(program: Lives.Program, tells: List<Int>, plans: List<Tables.Plan>, seats: List<Int>, disputes: List<List<Int>>) -> Bool
+    ? "Is everything as the laws need it?"
+    count = program.people
+    all = spelled(Groups.pairs(count), count, [])
+    events = deeds(program.acts, tells)
+    match Checks.blankFine(Groups.blank(Groups.pairs(count), []), all)
+        false -> false
+        true -> match Checks.plansFine(count, all, events, plans)
+            false -> false
+            true -> match Checks.seatsFine(all, 0, seats, count)
+                false -> false
+                true -> wordsFine(Checks.lone(count, events, program.places - 1), wordsOf(program.asked, program.acts), disputes)
+
+verify shortWay
+    shortWay(Lives.plain(2, 1, [], []), [], [], [0, 2], []) => true
+    shortWay(Lives.plain(2, 1, [], []), [], [], [0, 1], []) => false

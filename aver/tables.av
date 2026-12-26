@@ -2,7 +2,7 @@ module Tables
     intent =
         "One table for one thing: a line for every two groups, with what the first knows and the second does not."
         "An event turns the whole table into the next one. Which line comes from which is said once, in a plan."
-    exposes [Plan, passing, putAll, passedAll, entered, taken, choices, with, put, passed]
+    exposes [putting, passingOn, Plan, passing, putAll, passedAll, entered, taken, choices, with, put, passed]
     depends [Newest, Product]
     effects []
 
@@ -23,7 +23,7 @@ fn put(table: List<List<Int>>, value: Option<Int>, own: List<Tuple<Bool, Int>>) 
     ? "One thing, when the event wrote something about it."
     match value
         Option.None -> table
-        Option.Some(new) -> putAll(own, new, Vector.fromList(table))
+        Option.Some(new) -> putting(own, new, Vector.fromList(table), [])
 
 verify put
     put([[1]], Option.None, []) => [[1]]
@@ -32,10 +32,18 @@ fn putAll(own: List<Tuple<Bool, Int>>, new: Int, old: Vector<List<Int>>) -> List
     ? "Line by line."
     match own
         [] -> []
-        [(mine, from), ..rest] -> List.prepend(entered(mine, new, taken(old, from)), putAll(rest, new, old))
+        [first, ..rest] -> List.prepend(oneLine(first, new, old), putAll(rest, new, old))
 
 verify putAll
     putAll([(true, 0)], 3, Vector.fromList([[5]])) => [[3, 5]]
+
+fn oneLine(plan: Tuple<Bool, Int>, new: Int, old: Vector<List<Int>>) -> List<Int>
+    ? "One line of the next table."
+    match plan
+        (mine, from) -> entered(mine, new, taken(old, from))
+
+verify oneLine
+    oneLine((true, 0), 3, Vector.fromList([[5]])) => [3, 5]
 
 fn entered(mine: Bool, new: Int, old: List<Int>) -> List<Int>
     ? "The value goes in when it is new here."
@@ -72,7 +80,7 @@ fn passed(table: List<List<Int>>, pass: List<Int>) -> List<List<Int>>
     ? "When somebody heard."
     match pass
         [] -> table
-        _ -> passedAll(pass, Vector.fromList(table))
+        _ -> passingOn(pass, Vector.fromList(table), [])
 
 verify passed
     passed([[1]], []) => [[1]]
@@ -94,3 +102,51 @@ fn choices(tables: List<List<List<Int>>>, at: Int, disputed: List<Int>, place: I
 
 verify choices
     choices([[[1]], [[2, 3]]], 0, [1], 0) => [[1], [2, 3]]
+
+fn putting(own: List<Tuple<Bool, Int>>, new: Int, old: Vector<List<Int>>, done: List<List<Int>>) -> List<List<Int>>
+    ? "The same as putAll, without going one call deeper for every line."
+    match own
+        [] -> List.reverse(done)
+        [first, ..rest] -> putting(rest, new, old, List.prepend(oneLine(first, new, old), done))
+
+verify putting
+    putting([(true, 0)], 3, Vector.fromList([[5]]), []) => [[3, 5]]
+
+verify putting law gathers
+    given own: List<Tuple<Bool, Int>> = [[], [(true, 0), (false, 0)]]
+    given new: Int = [3]
+    given old: Vector<List<Int>> = [Vector.fromList([[5]])]
+    given done: List<List<Int>> = [[], [[1]]]
+    using []
+    induction own
+    putting(own, new, old, done) => List.concat(List.reverse(done), putAll(own, new, old))
+
+verify putting law theSame
+    given own: List<Tuple<Bool, Int>> = [[], [(true, 0), (false, 0)]]
+    given new: Int = [3]
+    given old: Vector<List<Int>> = [Vector.fromList([[5]])]
+    using [putting.gathers]
+    putting(own, new, old, []) => putAll(own, new, old)
+
+fn passingOn(pass: List<Int>, old: Vector<List<Int>>, done: List<List<Int>>) -> List<List<Int>>
+    ? "The same as passedAll, without going one call deeper for every line."
+    match pass
+        [] -> List.reverse(done)
+        [first, ..rest] -> passingOn(rest, old, List.prepend(taken(old, first), done))
+
+verify passingOn
+    passingOn([-1, 0], Vector.fromList([[4]]), []) => [[], [4]]
+
+verify passingOn law gathers
+    given pass: List<Int> = [[], [0, -1]]
+    given old: Vector<List<Int>> = [Vector.fromList([[5]])]
+    given done: List<List<Int>> = [[], [[1]]]
+    using []
+    induction pass
+    passingOn(pass, old, done) => List.concat(List.reverse(done), passedAll(pass, old))
+
+verify passingOn law theSame
+    given pass: List<Int> = [[], [0, -1]]
+    given old: Vector<List<Int>> = [Vector.fromList([[5]])]
+    using [passingOn.gathers]
+    passingOn(pass, old, []) => passedAll(pass, old)
