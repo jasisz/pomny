@@ -1,0 +1,204 @@
+module Seam
+    intent =
+        "The tables of the check are the tables of the history."
+    exposes [placesFrom, sameTable, sameTables]
+    depends [Apart, Checks, Deeds, Engine, Joined, Running, Tables, Trail]
+    effects []
+
+fn asDeed(one: Option<Running.Done>, place: Int) -> Option<Trail.Deed>
+    ? "What it does to this thing."
+    match one
+        Option.Some(done) -> Option.Some(Trail.Deed(value = Apart.find(done.deed.writes, place), plan = done.plan))
+        Option.None -> Option.None
+
+verify asDeed
+    asDeed(Option.None, 0) => Option.None
+
+fn sameDeed(events: List<Deeds.Deed>, plans: List<Tables.Plan>, event: Int, place: Int) -> Bool
+    ? "The same event under the same number."
+    Trail.deedAt(Joined.deedsAt(events, plans, place), event) == asDeed(Checks.eventAt(events, plans, event), place)
+
+verify sameDeed law both
+    given one: Deeds.Deed = [Deeds.Deed(who = 0, to = -1, writes = [Apart.Write(place = 0, value = 1)])]
+    given later: List<Deeds.Deed> = [[Deeds.Deed(who = 0, to = -1, writes = [Apart.Write(place = 0, value = 1)])]]
+    given plan: Tables.Plan = [Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [])]
+    given others: List<Tables.Plan> = [[Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [])]]
+    given event: Int = [-1, 0, 1]
+    given place: Int = [0, 1]
+    when sameDeed(later, lessPlans(List.prepend(plan, others)), event - 1, place)
+    using []
+    sameDeed(List.prepend(one, later), List.prepend(plan, others), event, place) => true
+
+verify sameDeed law longer
+    given one: Deeds.Deed = [Deeds.Deed(who = 0, to = -1, writes = [Apart.Write(place = 0, value = 1)])]
+    given later: List<Deeds.Deed> = [[Deeds.Deed(who = 0, to = -1, writes = [Apart.Write(place = 0, value = 1)])]]
+    given plans: List<Tables.Plan> = [[Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [])]]
+    given event: Int = [-1, 0, 1]
+    given place: Int = [0, 1]
+    when sameDeed(later, lessPlans(plans), event - 1, place)
+    using [sameDeed.both]
+    induction plans
+    sameDeed(List.prepend(one, later), plans, event, place) => true
+
+verify sameDeed law always
+    given events: List<Deeds.Deed> = [[Deeds.Deed(who = 0, to = -1, writes = [Apart.Write(place = 0, value = 1)])]]
+    given plans: List<Tables.Plan> = [[Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [])]]
+    given event: Int = [-1, 0, 1]
+    given place: Int = [0, 1]
+    because sameDeedEnds(events, plans, event, place)
+    using [sameDeedEnds.always, sameDeedEnds.endsHere]
+    sameDeed(events, plans, event, place) holds
+
+fn lessPlans(plans: List<Tables.Plan>) -> List<Tables.Plan>
+    ? "Without the first."
+    match plans
+        [] -> []
+        [_, ..rest] -> rest
+
+verify lessPlans
+    lessPlans([]) => []
+
+fn sameDeedEnds(events: List<Deeds.Deed>, plans: List<Tables.Plan>, event: Int, place: Int) -> Bool
+    ? "One after another."
+    match events
+        [] -> sameDeed(events, plans, event, place)
+        [_, ..rest] -> Bool.and(sameDeedEnds(rest, lessPlans(plans), event - 1, place), sameDeed(events, plans, event, place))
+
+verify sameDeedEnds law endsHere
+    given events: List<Deeds.Deed> = [[Deeds.Deed(who = 0, to = -1, writes = [Apart.Write(place = 0, value = 1)])]]
+    given plans: List<Tables.Plan> = [[Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [])]]
+    given event: Int = [-1, 0, 1]
+    given place: Int = [0, 1]
+    when sameDeedEnds(events, plans, event, place)
+    using []
+    sameDeed(events, plans, event, place) holds
+
+verify sameDeedEnds law always
+    given events: List<Deeds.Deed> = [[Deeds.Deed(who = 0, to = -1, writes = [Apart.Write(place = 0, value = 1)])]]
+    given plans: List<Tables.Plan> = [[Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [])]]
+    given event: Int = [-1, 0, 1]
+    given place: Int = [0, 1]
+    using [sameDeed.longer, sameDeedEnds.endsHere]
+    induction events
+    sameDeedEnds(events, plans, event, place) holds
+
+fn sameTable(start: List<List<Int>>, events: List<Deeds.Deed>, plans: List<Tables.Plan>, past: List<Int>, place: Int) -> Bool
+    ? "One thing after the same history."
+    Trail.tableAfter(start, Joined.deedsAt(events, plans, place), past) == Running.ran(start, Checks.doneFrom(events, plans, past), place)
+
+verify sameTable law oneMore
+    given start: List<List<Int>> = [[[0], [], [0], [], [0]]]
+    given events: List<Deeds.Deed> = [[Deeds.Deed(who = 0, to = -1, writes = [Apart.Write(place = 0, value = 1)])]]
+    given plans: List<Tables.Plan> = [[Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [])]]
+    given event: Int = [-1, 0, 1]
+    given past: List<Int> = [[], [0], [0, 0]]
+    given place: Int = [0, 1]
+    when sameTable(start, events, plans, past, place)
+    because sameDeed(events, plans, event, place)
+    because carried(Trail.tableAfter(start, Joined.deedsAt(events, plans, place), past), Running.ran(start, Checks.doneFrom(events, plans, past), place), Trail.deedAt(Joined.deedsAt(events, plans, place), event), asDeed(Checks.eventAt(events, plans, event), place))
+    because stepSame(start, Checks.eventAt(events, plans, event), Checks.doneFrom(events, plans, past), place)
+    using [sameDeed.always, carried.always, stepSame.always]
+    sameTable(start, events, plans, List.prepend(event, past), place) => true
+
+verify sameTable law always
+    given start: List<List<Int>> = [[[0], [], [0], [], [0]]]
+    given events: List<Deeds.Deed> = [[Deeds.Deed(who = 0, to = -1, writes = [Apart.Write(place = 0, value = 1)])]]
+    given plans: List<Tables.Plan> = [[Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [])]]
+    given past: List<Int> = [[], [0], [0, 0]]
+    given place: Int = [0, 1]
+    using [sameTable.oneMore]
+    induction past
+    sameTable(start, events, plans, past, place) holds
+
+fn stepSame(start: List<List<Int>>, one: Option<Running.Done>, done: List<Running.Done>, place: Int) -> Bool
+    ? "One event more on both sides."
+    Trail.done(Running.ran(start, done, place), asDeed(one, place)) == Running.ran(start, Checks.onTop(one, done), place)
+
+verify stepSame law always
+    given start: List<List<Int>> = [[[0], [], [0], [], [0]]]
+    given one: Option<Running.Done> = [Option.None, Option.Some(Running.Done(deed = Deeds.Deed(who = 0, to = -1, writes = [Apart.Write(place = 0, value = 1)]), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [])))]
+    given done: List<Running.Done> = [[]]
+    given place: Int = [0, 1]
+    using []
+    stepSame(start, one, done, place) holds
+
+fn carried(one: List<List<Int>>, two: List<List<Int>>, deed: Option<Trail.Deed>, same: Option<Trail.Deed>) -> Bool
+    ? "The same table and the same event."
+    match one == two
+        false -> true
+        true -> match deed == same
+            false -> true
+            true -> Trail.done(one, deed) == Trail.done(two, same)
+
+verify carried law always
+    given one: List<List<Int>> = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]
+    given two: List<List<Int>> = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]]
+    given deed: Option<Trail.Deed> = [Option.None, Option.Some(Trail.Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [])))]
+    given same: Option<Trail.Deed> = [Option.None, Option.Some(Trail.Deed(value = Option.Some(1), plan = Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [])))]
+    using []
+    carried(one, two, deed, same) holds
+
+fn placesFrom(place: Int, pieces: List<Joined.Piece>) -> List<Int>
+    ? "Their numbers."
+    match pieces
+        [] -> []
+        [_, ..rest] -> List.prepend(place, placesFrom(place + 1, rest))
+
+verify placesFrom
+    placesFrom(0, []) => []
+
+fn sameTables(start: List<List<Int>>, events: List<Deeds.Deed>, plans: List<Tables.Plan>, past: List<Int>, place: Int, pieces: List<Joined.Piece>) -> Bool
+    ? "All things after the same history."
+    Joined.realFrom(start, events, plans, past, place, pieces) == Engine.tablesAfter(start, Checks.doneFrom(events, plans, past), placesFrom(place, pieces))
+
+verify sameTables law longer
+    given start: List<List<Int>> = [[[0], [], [0], [], [0]]]
+    given events: List<Deeds.Deed> = [[Deeds.Deed(who = 0, to = -1, writes = [Apart.Write(place = 0, value = 1)])]]
+    given plans: List<Tables.Plan> = [[Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [])]]
+    given past: List<Int> = [[], [0], [0, 0]]
+    given place: Int = [0, 1]
+    given piece: Joined.Piece = [Joined.Piece(tables = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]], ways = [[1], [1]], classes = [0, 0], first = [[[0], [], [0], [], [0]]], leads = [[0]])]
+    given later: List<Joined.Piece> = [[], [Joined.Piece(tables = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]], ways = [[1], [1]], classes = [0, 0], first = [[[0], [], [0], [], [0]]], leads = [[0]])]]
+    when sameTables(start, events, plans, past, place + 1, later)
+    because sameTable(start, events, plans, past, place)
+    using [sameTable.always]
+    sameTables(start, events, plans, past, place, List.prepend(piece, later)) => true
+
+verify sameTables law always
+    given start: List<List<Int>> = [[[0], [], [0], [], [0]]]
+    given events: List<Deeds.Deed> = [[Deeds.Deed(who = 0, to = -1, writes = [Apart.Write(place = 0, value = 1)])]]
+    given plans: List<Tables.Plan> = [[Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [])]]
+    given past: List<Int> = [[], [0], [0, 0]]
+    given place: Int = [0, 1]
+    given pieces: List<Joined.Piece> = [[], [Joined.Piece(tables = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]], ways = [[1], [1]], classes = [0, 0], first = [[[0], [], [0], [], [0]]], leads = [[0]])]]
+    because sameTablesEnds(start, events, plans, past, place, pieces)
+    using [sameTablesEnds.always, sameTablesEnds.endsHere]
+    sameTables(start, events, plans, past, place, pieces) holds
+
+fn sameTablesEnds(start: List<List<Int>>, events: List<Deeds.Deed>, plans: List<Tables.Plan>, past: List<Int>, place: Int, pieces: List<Joined.Piece>) -> Bool
+    ? "One after another."
+    match pieces
+        [] -> sameTables(start, events, plans, past, place, pieces)
+        [_, ..rest] -> Bool.and(sameTablesEnds(start, events, plans, past, place + 1, rest), sameTables(start, events, plans, past, place, pieces))
+
+verify sameTablesEnds law endsHere
+    given start: List<List<Int>> = [[[0], [], [0], [], [0]]]
+    given events: List<Deeds.Deed> = [[Deeds.Deed(who = 0, to = -1, writes = [Apart.Write(place = 0, value = 1)])]]
+    given plans: List<Tables.Plan> = [[Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [])]]
+    given past: List<Int> = [[], [0], [0, 0]]
+    given place: Int = [0, 1]
+    given pieces: List<Joined.Piece> = [[], [Joined.Piece(tables = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]], ways = [[1], [1]], classes = [0, 0], first = [[[0], [], [0], [], [0]]], leads = [[0]])]]
+    when sameTablesEnds(start, events, plans, past, place, pieces)
+    using []
+    sameTables(start, events, plans, past, place, pieces) holds
+
+verify sameTablesEnds law always
+    given start: List<List<Int>> = [[[0], [], [0], [], [0]]]
+    given events: List<Deeds.Deed> = [[Deeds.Deed(who = 0, to = -1, writes = [Apart.Write(place = 0, value = 1)])]]
+    given plans: List<Tables.Plan> = [[Tables.Plan(own = [(true, -1), (true, -1), (false, 2), (false, 3), (true, 3)], pass = [])]]
+    given past: List<Int> = [[], [0], [0, 0]]
+    given place: Int = [0, 1]
+    given pieces: List<Joined.Piece> = [[], [Joined.Piece(tables = [[[0], [], [0], [], [0]], [[1], [1], [0], [], [1]]], ways = [[1], [1]], classes = [0, 0], first = [[[0], [], [0], [], [0]]], leads = [[0]])]]
+    using [sameTables.longer, sameTablesEnds.endsHere]
+    induction pieces
+    sameTablesEnds(start, events, plans, past, place, pieces) holds
