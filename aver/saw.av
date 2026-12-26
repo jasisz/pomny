@@ -1,0 +1,193 @@
+module Saw
+    intent =
+        "Whoever knows of an event knows everything its author knew."
+        "And a value is covered exactly when a known event was done by somebody who knew it."
+    exposes [saw, closed, coverer]
+    depends [Newest]
+    effects []
+
+fn saw(history: List<Newest.Step>, later: Int, day: Int) -> Bool
+    ? "Did whoever wrote on the later day know what was written on this one?"
+    match history
+        [] -> false
+        [first, ..rest] -> match later == List.len(rest)
+            true -> Newest.knows(rest, Newest.writer(first), day)
+            false -> saw(rest, later, day)
+
+verify saw
+    saw([Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)], 2, 0) => true
+    saw([Newest.Step.Wrote(2), Newest.Step.Wrote(1)], 1, 0) => false
+
+verify saw law byTheFirst
+    given person: Int = [1, 2]
+    given history: List<Newest.Step> = [[], [Newest.Step.Wrote(1)], [Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)]]
+    given group: List<Int> = [[], [1], [2, 1]]
+    given day: Int = [0, 1]
+    when Newest.knows(history, [person], day)
+    because Newest.oneMore(history, person, group, day)
+    because Newest.knows(history, List.prepend(person, group), day) == Bool.or(Newest.knows(history, [person], day), Newest.knows(history, group, day))
+    using [Newest.oneMore.always, Newest.oneMore.asEqual]
+    Newest.knows(history, List.prepend(person, group), day) => true
+
+verify saw law byTheOthers
+    given person: Int = [1, 2]
+    given history: List<Newest.Step> = [[], [Newest.Step.Wrote(1)], [Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)]]
+    given group: List<Int> = [[], [1], [2, 1]]
+    given day: Int = [0, 1]
+    when Newest.knows(history, group, day)
+    because Newest.oneMore(history, person, group, day)
+    because Newest.knows(history, List.prepend(person, group), day) == Bool.or(Newest.knows(history, [person], day), Newest.knows(history, group, day))
+    using [Newest.oneMore.always, Newest.oneMore.asEqual]
+    Newest.knows(history, List.prepend(person, group), day) => true
+
+fn member(history: List<Newest.Step>, person: Int, group: List<Int>, day: Int) -> Bool
+    ? "What one of them knows the group knows."
+    match Bool.and(Newest.isIn(group, person), Newest.knows(history, [person], day))
+        false -> true
+        true -> Newest.knows(history, group, day)
+
+verify member law always
+    given history: List<Newest.Step> = [[], [Newest.Step.Wrote(1)], [Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)]]
+    given person: Int = [1, 2]
+    given group: List<Int> = [[], [1], [2, 1]]
+    given day: Int = [0, 1]
+    induction group
+    using [saw.byTheFirst, saw.byTheOthers]
+    member(history, person, group, day) holds
+
+fn byWriter(rest: List<Newest.Step>, first: Newest.Step, group: List<Int>, day: Int) -> Bool
+    ? "If one of the group wrote now, the group knew what the writer knew."
+    match Bool.and(Newest.wrote(first, group), Newest.knows(rest, Newest.writer(first), day))
+        false -> true
+        true -> Newest.knows(rest, Newest.before(first, group), day)
+
+verify byWriter law wrote
+    given rest: List<Newest.Step> = [[], [Newest.Step.Wrote(1)], [Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)]]
+    given person: Int = [1, 2]
+    given group: List<Int> = [[], [1], [2, 1]]
+    given day: Int = [0, 1]
+    because member(rest, person, group, day)
+    using [member.always]
+    byWriter(rest, Newest.Step.Wrote(person), group, day) holds
+
+verify byWriter law always
+    given first: Newest.Step = [Newest.Step.Wrote(1), Newest.Step.Told(1, 2)]
+    given rest: List<Newest.Step> = [[], [Newest.Step.Wrote(1)], [Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)]]
+    given group: List<Int> = [[], [1], [2, 1]]
+    given day: Int = [0, 1]
+    using [byWriter.wrote]
+    byWriter(rest, first, group, day) holds
+
+fn closed(history: List<Newest.Step>, group: List<Int>, later: Int, day: Int) -> Bool
+    ? "Whoever knows of the later event knows what its author knew."
+    match Bool.and(Newest.knows(history, group, later), saw(history, later, day))
+        false -> true
+        true -> Newest.knows(history, group, day)
+
+fn closedEnds(history: List<Newest.Step>, group: List<Int>, later: Int, day: Int) -> Bool
+    ? "At every point on the way."
+    match history
+        [] -> closed(history, group, later, day)
+        [first, ..rest] -> Bool.and(closedEnds(rest, Newest.before(first, group), later, day), closed(history, group, later, day))
+
+verify closedEnds law endsHere
+    given history: List<Newest.Step> = [[], [Newest.Step.Wrote(1)], [Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)]]
+    given group: List<Int> = [[], [1], [2, 1]]
+    given later: Int = [0, 1]
+    given day: Int = [0, 1]
+    when closedEnds(history, group, later, day)
+    using []
+    closed(history, group, later, day) holds
+
+verify closed law oneMore
+    given first: Newest.Step = [Newest.Step.Wrote(1), Newest.Step.Told(1, 2)]
+    given rest: List<Newest.Step> = [[], [Newest.Step.Wrote(1)], [Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)]]
+    given group: List<Int> = [[], [1], [2, 1]]
+    given later: Int = [0, 1]
+    given day: Int = [0, 1]
+    when closedEnds(rest, Newest.before(first, group), later, day)
+    because closed(rest, Newest.before(first, group), later, day)
+    because byWriter(rest, first, group, day)
+    because Newest.future(rest, Newest.before(first, group), later)
+    using [closedEnds.endsHere, byWriter.always, Newest.future.always]
+    closed(List.prepend(first, rest), group, later, day) => true
+
+verify closedEnds law always
+    given history: List<Newest.Step> = [[], [Newest.Step.Wrote(1)], [Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)]]
+    given group: List<Int> = [[], [1], [2, 1]]
+    given later: Int = [0, 1]
+    given day: Int = [0, 1]
+    induction history
+    using [closed.oneMore]
+    closedEnds(history, group, later, day) holds
+
+verify closed law always
+    given history: List<Newest.Step> = [[], [Newest.Step.Wrote(1)], [Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)]]
+    given group: List<Int> = [[], [1], [2, 1]]
+    given later: Int = [0, 1]
+    given day: Int = [0, 1]
+    because closedEnds(history, group, later, day)
+    using [closedEnds.always, closedEnds.endsHere]
+    closed(history, group, later, day) holds
+
+fn coverer(history: List<Newest.Step>, group: List<Int>, day: Int) -> Int
+    ? "The newest known event whose author knew this one, -1 when there is none."
+    match history
+        [] -> -1
+        [first, ..rest] -> match Bool.and(Newest.wrote(first, group), Newest.knows(rest, Newest.writer(first), day))
+            true -> List.len(rest)
+            false -> coverer(rest, Newest.before(first, group), day)
+
+verify coverer
+    coverer([Newest.Step.Wrote(1), Newest.Step.Wrote(1)], [1], 0) => 1
+
+fn covers(history: List<Newest.Step>, group: List<Int>, later: Int, day: Int) -> Bool
+    ? "A known event whose author knew this one covers it."
+    match Bool.and(Newest.knows(history, group, later), saw(history, later, day))
+        false -> true
+        true -> Newest.covered(history, group, day)
+
+fn coversEnds(history: List<Newest.Step>, group: List<Int>, later: Int, day: Int) -> Bool
+    ? "At every point on the way."
+    match history
+        [] -> covers(history, group, later, day)
+        [first, ..rest] -> Bool.and(coversEnds(rest, Newest.before(first, group), later, day), covers(history, group, later, day))
+
+verify coversEnds law endsHere
+    given history: List<Newest.Step> = [[], [Newest.Step.Wrote(1)], [Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)]]
+    given group: List<Int> = [[], [1], [2, 1]]
+    given later: Int = [0, 1]
+    given day: Int = [0, 1]
+    when coversEnds(history, group, later, day)
+    using []
+    covers(history, group, later, day) holds
+
+verify covers law oneMore
+    given first: Newest.Step = [Newest.Step.Wrote(1), Newest.Step.Told(1, 2)]
+    given rest: List<Newest.Step> = [[], [Newest.Step.Wrote(1)], [Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)]]
+    given group: List<Int> = [[], [1], [2, 1]]
+    given later: Int = [0, 1]
+    given day: Int = [0, 1]
+    when coversEnds(rest, Newest.before(first, group), later, day)
+    because covers(rest, Newest.before(first, group), later, day)
+    because Newest.future(rest, Newest.before(first, group), later)
+    using [coversEnds.endsHere, Newest.future.always]
+    covers(List.prepend(first, rest), group, later, day) => true
+
+verify coversEnds law always
+    given history: List<Newest.Step> = [[], [Newest.Step.Wrote(1)], [Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)]]
+    given group: List<Int> = [[], [1], [2, 1]]
+    given later: Int = [0, 1]
+    given day: Int = [0, 1]
+    induction history
+    using [covers.oneMore]
+    coversEnds(history, group, later, day) holds
+
+verify covers law always
+    given history: List<Newest.Step> = [[], [Newest.Step.Wrote(1)], [Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)]]
+    given group: List<Int> = [[], [1], [2, 1]]
+    given later: Int = [0, 1]
+    given day: Int = [0, 1]
+    because coversEnds(history, group, later, day)
+    using [coversEnds.always, coversEnds.endsHere]
+    covers(history, group, later, day) holds
