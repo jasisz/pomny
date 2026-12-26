@@ -1,0 +1,487 @@
+module Newest
+    intent =
+        "Who knows what, when people only hear from each other, and which of the known values can still be the last one."
+        "The long way reads the whole history. The short way only asks, for two groups, what is newest in one and unknown to the other."
+        "The laws say that both are the same."
+    exposes [Step, isIn, knows, covered, newest, stands]
+    effects []
+
+type Step
+    Wrote(Int)
+    Told(Int, Int)
+
+fn isIn(group: List<Int>, person: Int) -> Bool
+    ? "Is this person in the group?"
+    match group
+        [] -> false
+        [first, ..rest] -> match first == person
+            true -> true
+            false -> isIn(rest, person)
+
+verify isIn
+    isIn([1, 2], 2) => true
+    isIn([1, 2], 3) => false
+
+verify isIn law joined
+    given one: List<Int> = [[], [1], [2, 1]]
+    given two: List<Int> = [[], [3]]
+    given person: Int = [1, 2, 3]
+    using []
+    induction one
+    isIn(List.concat(one, two), person) => Bool.or(isIn(one, person), isIn(two, person))
+
+fn asked(group: List<Int>, from: Int, to: Int) -> List<Int>
+    ? "Whoever heard knows what the teller knew, so before that the teller counts too."
+    match group
+        [] -> []
+        [first, ..rest] -> match first == to
+            true -> List.prepend(first, List.prepend(from, asked(rest, from, to)))
+            false -> List.prepend(first, asked(rest, from, to))
+
+verify asked
+    asked([2], 1, 2) => [2, 1]
+    asked([3], 1, 2) => [3]
+
+verify asked law joined
+    given one: List<Int> = [[], [1], [2, 1]]
+    given two: List<Int> = [[], [3]]
+    given from: Int = [1, 5]
+    given to: Int = [1, 3]
+    using []
+    induction one
+    asked(List.concat(one, two), from, to) => List.concat(asked(one, from, to), asked(two, from, to))
+
+fn before(step: Step, group: List<Int>) -> List<Int>
+    ? "Whom to ask one event earlier."
+    match step
+        Step.Wrote(_) -> group
+        Step.Told(from, to) -> asked(group, from, to)
+
+verify before
+    before(Step.Told(1, 2), [2]) => [2, 1]
+    before(Step.Wrote(1), [2]) => [2]
+
+verify before law joined
+    given step: Step = [Step.Wrote(1), Step.Told(1, 3)]
+    given one: List<Int> = [[], [1], [2, 1]]
+    given two: List<Int> = [[], [3]]
+    using [asked.joined]
+    before(step, List.concat(one, two)) => List.concat(before(step, one), before(step, two))
+
+fn wrote(step: Step, group: List<Int>) -> Bool
+    ? "Did one of them write now?"
+    match step
+        Step.Wrote(person) -> isIn(group, person)
+        Step.Told(_, _) -> false
+
+verify wrote
+    wrote(Step.Wrote(1), [1]) => true
+    wrote(Step.Told(1, 2), [1]) => false
+
+verify wrote law joined
+    given step: Step = [Step.Wrote(1), Step.Told(1, 3)]
+    given one: List<Int> = [[], [1], [2, 1]]
+    given two: List<Int> = [[], [3]]
+    using [isIn.joined]
+    wrote(step, List.concat(one, two)) => Bool.or(wrote(step, one), wrote(step, two))
+
+fn writer(step: Step) -> List<Int>
+    ? "Whoever wrote."
+    match step
+        Step.Wrote(person) -> [person]
+        Step.Told(_, _) -> []
+
+verify writer
+    writer(Step.Wrote(1)) => [1]
+
+fn knows(history: List<Step>, group: List<Int>, day: Int) -> Bool
+    ? "Does anybody in the group know what was written on this day? The newest day comes first, the oldest is 0."
+    match history
+        [] -> false
+        [first, ..rest] -> Bool.or(Bool.and(day == List.len(rest), wrote(first, group)), knows(rest, before(first, group), day))
+
+verify knows
+    knows([Step.Told(1, 2), Step.Wrote(1)], [2], 0) => true
+    knows([Step.Wrote(1), Step.Told(1, 2)], [2], 1) => false
+    knows([Step.Told(2, 3), Step.Told(1, 2), Step.Wrote(1)], [3], 0) => true
+
+verify knows law joined
+    given history: List<Step> = [[], [Step.Wrote(1)], [Step.Told(1, 2), Step.Wrote(1)]]
+    given one: List<Int> = [[], [1], [2, 1]]
+    given two: List<Int> = [[], [3]]
+    given day: Int = [0, 1]
+    using [before.joined, wrote.joined]
+    induction history
+    knows(history, List.concat(one, two), day) => Bool.or(knows(history, one, day), knows(history, two, day))
+
+fn covered(history: List<Step>, group: List<Int>, day: Int) -> Bool
+    ? "Does the group know of a newer value, written by somebody who knew this one?"
+    match history
+        [] -> false
+        [first, ..rest] -> Bool.or(Bool.and(wrote(first, group), knows(rest, writer(first), day)), covered(rest, before(first, group), day))
+
+verify covered
+    covered([Step.Wrote(1), Step.Wrote(1)], [1], 0) => true
+    covered([Step.Wrote(2), Step.Wrote(1)], [1, 2], 0) => false
+    covered([Step.Wrote(2), Step.Told(1, 2), Step.Wrote(1)], [1], 0) => false
+
+fn stands(history: List<Step>, some: List<Int>, others: List<Int>, day: Int) -> Bool
+    ? "The long way: the first group knows it, the second doesn't, and nothing the first group knows came on top of it."
+    Bool.and(knows(history, some, day), Bool.and(Bool.not(knows(history, others, day)), Bool.not(covered(history, some, day))))
+
+verify stands
+    stands([Step.Wrote(2), Step.Wrote(1)], [1, 2], [], 0) => true
+    stands([Step.Wrote(2), Step.Wrote(1)], [1, 2], [1], 0) => false
+
+fn left(step: Step, some: List<Int>, others: List<Int>) -> List<Int>
+    ? "Whom the value has to be unknown to, one event earlier. What the writer knew was written over."
+    match step
+        Step.Told(from, to) -> asked(others, from, to)
+        Step.Wrote(person) -> match isIn(some, person)
+            true -> List.prepend(person, others)
+            false -> others
+
+verify left
+    left(Step.Wrote(1), [1, 2], []) => [1]
+
+fn newest(history: List<Step>, some: List<Int>, others: List<Int>, day: Int) -> Bool
+    ? "The short way: one event after another, and never a word about who knew what."
+    match history
+        [] -> false
+        [first, ..rest] -> Bool.or(Bool.and(day == List.len(rest), Bool.and(wrote(first, some), Bool.not(wrote(first, others)))), newest(rest, before(first, some), left(first, some, others), day))
+
+verify newest
+    newest([Step.Wrote(2), Step.Wrote(1)], [1, 2], [], 0) => true
+    newest([Step.Wrote(1), Step.Wrote(1)], [1], [], 0) => false
+    newest([Step.Told(1, 2), Step.Wrote(1)], [1], [2], 0) => false
+
+verify newest law isTheLongWay
+    given history: List<Step> = [[], [Step.Wrote(1)], [Step.Told(1, 2), Step.Wrote(1)]]
+    given some: List<Int> = [[], [1], [2, 1]]
+    given others: List<Int> = [[], [3], [1]]
+    given day: Int = [0, 1, 2]
+    because same(history, some, others, day)
+    using [same.always]
+    newest(history, some, others, day) == stands(history, some, others, day) holds
+
+fn oneMore(history: List<Step>, person: Int, group: List<Int>, day: Int) -> Bool
+    ? "One more person in the group brings what that person knows."
+    knows(history, List.prepend(person, group), day) == Bool.or(knows(history, [person], day), knows(history, group, day))
+
+verify oneMore law always
+    given history: List<Step> = [[], [Step.Wrote(1)], [Step.Told(1, 2), Step.Wrote(1)]]
+    given person: Int = [1, 2]
+    given group: List<Int> = [[], [1], [2, 1]]
+    given day: Int = [0, 1]
+    because knows(history, List.concat([person], group), day) == Bool.or(knows(history, [person], day), knows(history, group, day))
+    using [knows.joined]
+    oneMore(history, person, group, day) holds
+
+verify oneMore law asEqual
+    given history: List<Step> = [[], [Step.Wrote(1)], [Step.Told(1, 2), Step.Wrote(1)]]
+    given person: Int = [1, 2]
+    given group: List<Int> = [[], [1], [2, 1]]
+    given day: Int = [0, 1]
+    when oneMore(history, person, group, day)
+    using []
+    knows(history, List.prepend(person, group), day) == Bool.or(knows(history, [person], day), knows(history, group, day)) holds
+
+fn future(history: List<Step>, group: List<Int>, day: Int) -> Bool
+    ? "Nobody knows what has not happened."
+    match day >= List.len(history)
+        false -> true
+        true -> Bool.not(knows(history, group, day))
+
+verify future law always
+    given history: List<Step> = [[], [Step.Wrote(1)], [Step.Told(1, 2), Step.Wrote(1)]]
+    given group: List<Int> = [[], [1], [2, 1]]
+    given day: Int = [0, 1, 2]
+    because futureSteps(history, group, day)
+    using [futureSteps.always]
+    future(history, group, day) holds
+
+fn futureSteps(history: List<Step>, group: List<Int>, day: Int) -> Bool
+    ? "Event by event."
+    match history
+        [] -> future(history, group, day)
+        [first, ..rest] -> Bool.and(futureSteps(rest, before(first, group), day), future(history, group, day))
+
+verify futureSteps law always
+    given history: List<Step> = [[], [Step.Wrote(1)], [Step.Told(1, 2), Step.Wrote(1)]]
+    given group: List<Int> = [[], [1], [2, 1]]
+    given day: Int = [0, 1, 2]
+    using []
+    induction history
+    futureSteps(history, group, day) holds
+
+fn futureCovered(history: List<Step>, group: List<Int>, day: Int) -> Bool
+    ? "And nobody wrote over it either."
+    match day >= List.len(history)
+        false -> true
+        true -> Bool.not(covered(history, group, day))
+
+verify futureCovered law always
+    given history: List<Step> = [[], [Step.Wrote(1)], [Step.Told(1, 2), Step.Wrote(1)]]
+    given group: List<Int> = [[], [1], [2, 1]]
+    given day: Int = [0, 1, 2]
+    because futureCoveredEnds(history, group, day)
+    using [futureCoveredEnds.always, futureCoveredEnds.endsHere]
+    futureCovered(history, group, day) holds
+
+fn futureCoveredStep(first: Step, rest: List<Step>, group: List<Int>, day: Int) -> Bool
+    ? "One more event."
+    match futureCovered(rest, before(first, group), day)
+        false -> true
+        true -> futureCovered(List.prepend(first, rest), group, day)
+
+verify futureCoveredStep law always
+    given first: Step = [Step.Wrote(1), Step.Told(1, 2)]
+    given rest: List<Step> = [[], [Step.Wrote(1)], [Step.Told(1, 2), Step.Wrote(1)]]
+    given group: List<Int> = [[], [1], [2, 1]]
+    given day: Int = [0, 1, 2]
+    because future(rest, writer(first), day)
+    using [future.always]
+    futureCoveredStep(first, rest, group, day) holds
+
+fn futureCoveredEnds(history: List<Step>, group: List<Int>, day: Int) -> Bool
+    ? "At every point on the way."
+    match history
+        [] -> futureCovered(history, group, day)
+        [first, ..rest] -> Bool.and(futureCoveredEnds(rest, before(first, group), day), futureCovered(history, group, day))
+
+verify futureCoveredEnds law endsHere
+    given history: List<Step> = [[], [Step.Wrote(1)], [Step.Told(1, 2), Step.Wrote(1)]]
+    given group: List<Int> = [[], [1], [2, 1]]
+    given day: Int = [0, 1, 2]
+    when futureCoveredEnds(history, group, day)
+    using []
+    futureCovered(history, group, day) holds
+
+verify futureCoveredEnds law always
+    given history: List<Step> = [[], [Step.Wrote(1)], [Step.Told(1, 2), Step.Wrote(1)]]
+    given group: List<Int> = [[], [1], [2, 1]]
+    given day: Int = [0, 1, 2]
+    using [futureCoveredGo.asGiven]
+    induction history
+    futureCoveredEnds(history, group, day) holds
+
+fn futureCoveredGo(first: Step, rest: List<Step>, group: List<Int>, day: Int) -> Bool
+    ? "From one event to the next."
+    match futureCoveredEnds(rest, before(first, group), day)
+        false -> true
+        true -> futureCovered(List.prepend(first, rest), group, day)
+
+verify futureCoveredGo law always
+    given first: Step = [Step.Wrote(1), Step.Told(1, 2)]
+    given rest: List<Step> = [[], [Step.Wrote(1)], [Step.Told(1, 2), Step.Wrote(1)]]
+    given group: List<Int> = [[], [1], [2, 1]]
+    given day: Int = [0, 1, 2]
+    because futureCoveredStep(first, rest, group, day)
+    using [futureCoveredStep.always, futureCoveredEnds.endsHere]
+    futureCoveredGo(first, rest, group, day) holds
+
+verify futureCoveredGo law asGiven
+    given first: Step = [Step.Wrote(1), Step.Told(1, 2)]
+    given rest: List<Step> = [[], [Step.Wrote(1)], [Step.Told(1, 2), Step.Wrote(1)]]
+    given group: List<Int> = [[], [1], [2, 1]]
+    given day: Int = [0, 1, 2]
+    when futureCoveredEnds(rest, before(first, group), day)
+    because futureCoveredGo(first, rest, group, day)
+    using [futureCoveredGo.always]
+    futureCovered(List.prepend(first, rest), group, day) => true
+
+fn same(history: List<Step>, some: List<Int>, others: List<Int>, day: Int) -> Bool
+    ? "Do both ways say the same?"
+    newest(history, some, others, day) == stands(history, some, others, day)
+
+verify same law always
+    given history: List<Step> = [[], [Step.Wrote(1)], [Step.Told(1, 2), Step.Wrote(1)]]
+    given some: List<Int> = [[], [1], [2, 1]]
+    given others: List<Int> = [[], [3], [1]]
+    given day: Int = [0, 1, 2]
+    because sameEnds(history, some, others, day)
+    using [sameEnds.always, sameEnds.endsHere]
+    same(history, some, others, day) holds
+
+fn sameWrote(rest: List<Step>, person: Int, some: List<Int>, others: List<Int>, day: Int) -> Bool
+    ? "One more event: somebody wrote."
+    match same(rest, some, left(Step.Wrote(person), some, others), day)
+        false -> true
+        true -> same(List.prepend(Step.Wrote(person), rest), some, others, day)
+
+verify sameWrote law always
+    given rest: List<Step> = [[], [Step.Wrote(1)], [Step.Told(1, 2), Step.Wrote(1)]]
+    given person: Int = [1, 2]
+    given some: List<Int> = [[], [1], [2, 1]]
+    given others: List<Int> = [[], [3], [1]]
+    given day: Int = [0, 1, 2]
+    because news(rest, person, some, others, day)
+    because oldOnes(rest, person, some, others, day)
+    because onlyLogic(day == List.len(rest), isIn(some, person), isIn(others, person), knows(rest, some, day), knows(rest, others, day), knows(rest, [person], day), covered(rest, some, day))
+    using [news.always, oldOnes.always, onlyLogic.always]
+    sameWrote(rest, person, some, others, day) holds
+
+fn older(mine: Bool, weKnow: Bool, theyKnow: Bool, writerKnew: Bool, over: Bool) -> Bool
+    ? "What stood before this event and still stands."
+    match mine
+        true -> Bool.and(weKnow, Bool.and(Bool.not(Bool.or(writerKnew, theyKnow)), Bool.not(over)))
+        false -> Bool.and(weKnow, Bool.and(Bool.not(theyKnow), Bool.not(over)))
+
+fn known(weKnow: Bool, theyKnow: Bool, writerKnew: Bool, over: Bool) -> Bool
+    ? "Does anybody know anything about it?"
+    Bool.or(weKnow, Bool.or(theyKnow, Bool.or(writerKnew, over)))
+
+fn logic(now: Bool, mine: Bool, theirs: Bool, weKnow: Bool, theyKnow: Bool, writerKnew: Bool, over: Bool) -> Bool
+    ? "The last step with nothing but true and false in it. What is written now nobody knew before."
+    match Bool.and(now, known(weKnow, theyKnow, writerKnew, over))
+        true -> true
+        false -> Bool.or(Bool.and(now, Bool.and(mine, Bool.not(theirs))), older(mine, weKnow, theyKnow, writerKnew, over)) == Bool.and(Bool.or(Bool.and(now, mine), weKnow), Bool.and(Bool.not(Bool.or(Bool.and(now, theirs), theyKnow)), Bool.not(Bool.or(Bool.and(mine, writerKnew), over))))
+
+verify logic law now
+    given mine: Bool = [true, false]
+    given theirs: Bool = [true, false]
+    given weKnow: Bool = [true, false]
+    given theyKnow: Bool = [true, false]
+    given writerKnew: Bool = [true, false]
+    given over: Bool = [true, false]
+    logic(true, mine, theirs, weKnow, theyKnow, writerKnew, over) holds
+
+verify logic law later
+    given mine: Bool = [true, false]
+    given theirs: Bool = [true, false]
+    given weKnow: Bool = [true, false]
+    given theyKnow: Bool = [true, false]
+    given writerKnew: Bool = [true, false]
+    given over: Bool = [true, false]
+    logic(false, mine, theirs, weKnow, theyKnow, writerKnew, over) holds
+
+fn onlyLogic(now: Bool, mine: Bool, theirs: Bool, weKnow: Bool, theyKnow: Bool, writerKnew: Bool, over: Bool) -> Bool
+    ? "The same, one half at a time."
+    match now
+        true -> logic(true, mine, theirs, weKnow, theyKnow, writerKnew, over)
+        false -> logic(false, mine, theirs, weKnow, theyKnow, writerKnew, over)
+
+verify onlyLogic law always
+    given now: Bool = [true, false]
+    given mine: Bool = [true, false]
+    given theirs: Bool = [true, false]
+    given weKnow: Bool = [true, false]
+    given theyKnow: Bool = [true, false]
+    given writerKnew: Bool = [true, false]
+    given over: Bool = [true, false]
+    using [logic.now, logic.later]
+    onlyLogic(now, mine, theirs, weKnow, theyKnow, writerKnew, over) holds
+
+fn news(rest: List<Step>, person: Int, some: List<Int>, others: List<Int>, day: Int) -> Bool
+    ? "Nobody knew it before it was written."
+    Bool.not(Bool.and(day == List.len(rest), known(knows(rest, some, day), knows(rest, others, day), knows(rest, [person], day), covered(rest, some, day))))
+
+verify news law always
+    given rest: List<Step> = [[], [Step.Wrote(1)], [Step.Told(1, 2), Step.Wrote(1)]]
+    given person: Int = [1, 2]
+    given some: List<Int> = [[], [1], [2, 1]]
+    given others: List<Int> = [[], [3], [1]]
+    given day: Int = [0, 1, 2]
+    because future(rest, some, day)
+    because future(rest, others, day)
+    because future(rest, [person], day)
+    because futureCovered(rest, some, day)
+    using [future.always, futureCovered.always]
+    news(rest, person, some, others, day) holds
+
+fn oldOnes(rest: List<Step>, person: Int, some: List<Int>, others: List<Int>, day: Int) -> Bool
+    ? "What stands without the last event, said with single answers."
+    stands(rest, some, left(Step.Wrote(person), some, others), day) == older(isIn(some, person), knows(rest, some, day), knows(rest, others, day), knows(rest, [person], day), covered(rest, some, day))
+
+verify oldOnes law always
+    given rest: List<Step> = [[], [Step.Wrote(1)], [Step.Told(1, 2), Step.Wrote(1)]]
+    given person: Int = [1, 2]
+    given some: List<Int> = [[], [1], [2, 1]]
+    given others: List<Int> = [[], [3], [1]]
+    given day: Int = [0, 1, 2]
+    because oneMore(rest, person, others, day)
+    because knows(rest, List.prepend(person, others), day) == Bool.or(knows(rest, [person], day), knows(rest, others, day))
+    using [oneMore.always, oneMore.asEqual]
+    oldOnes(rest, person, some, others, day) holds
+
+fn sameTold(rest: List<Step>, from: Int, to: Int, some: List<Int>, others: List<Int>, day: Int) -> Bool
+    ? "One more event: somebody told somebody."
+    match same(rest, asked(some, from, to), asked(others, from, to), day)
+        false -> true
+        true -> same(List.prepend(Step.Told(from, to), rest), some, others, day)
+
+verify sameTold law always
+    given rest: List<Step> = [[], [Step.Wrote(1)], [Step.Told(1, 2), Step.Wrote(1)]]
+    given from: Int = [1, 2]
+    given to: Int = [1, 2]
+    given some: List<Int> = [[], [1], [2, 1]]
+    given others: List<Int> = [[], [3], [1]]
+    given day: Int = [0, 1, 2]
+    using []
+    sameTold(rest, from, to, some, others, day) holds
+
+fn sameStep(first: Step, rest: List<Step>, some: List<Int>, others: List<Int>, day: Int) -> Bool
+    ? "One more event of either kind."
+    match first
+        Step.Wrote(person) -> sameWrote(rest, person, some, others, day)
+        Step.Told(from, to) -> sameTold(rest, from, to, some, others, day)
+
+verify sameStep law always
+    given first: Step = [Step.Wrote(1), Step.Told(1, 2)]
+    given rest: List<Step> = [[], [Step.Wrote(1)], [Step.Told(1, 2), Step.Wrote(1)]]
+    given some: List<Int> = [[], [1], [2, 1]]
+    given others: List<Int> = [[], [3], [1]]
+    given day: Int = [0, 1, 2]
+    using [sameWrote.always, sameTold.always]
+    sameStep(first, rest, some, others, day) holds
+
+fn sameEnds(history: List<Step>, some: List<Int>, others: List<Int>, day: Int) -> Bool
+    ? "At every point on the way."
+    match history
+        [] -> same(history, some, others, day)
+        [first, ..rest] -> Bool.and(sameEnds(rest, before(first, some), left(first, some, others), day), same(history, some, others, day))
+
+verify sameEnds law endsHere
+    given history: List<Step> = [[], [Step.Wrote(1)], [Step.Told(1, 2), Step.Wrote(1)]]
+    given some: List<Int> = [[], [1], [2, 1]]
+    given others: List<Int> = [[], [3], [1]]
+    given day: Int = [0, 1, 2]
+    when sameEnds(history, some, others, day)
+    using []
+    same(history, some, others, day) holds
+
+verify sameEnds law always
+    given history: List<Step> = [[], [Step.Wrote(1)], [Step.Told(1, 2), Step.Wrote(1)]]
+    given some: List<Int> = [[], [1], [2, 1]]
+    given others: List<Int> = [[], [3], [1]]
+    given day: Int = [0, 1, 2]
+    using [sameGo.asGiven]
+    induction history
+    sameEnds(history, some, others, day) holds
+
+fn sameGo(first: Step, rest: List<Step>, some: List<Int>, others: List<Int>, day: Int) -> Bool
+    ? "From one event to the next."
+    match sameEnds(rest, before(first, some), left(first, some, others), day)
+        false -> true
+        true -> same(List.prepend(first, rest), some, others, day)
+
+verify sameGo law always
+    given first: Step = [Step.Wrote(1), Step.Told(1, 2)]
+    given rest: List<Step> = [[], [Step.Wrote(1)], [Step.Told(1, 2), Step.Wrote(1)]]
+    given some: List<Int> = [[], [1], [2, 1]]
+    given others: List<Int> = [[], [3], [1]]
+    given day: Int = [0, 1, 2]
+    because sameStep(first, rest, some, others, day)
+    using [sameStep.always, sameEnds.endsHere]
+    sameGo(first, rest, some, others, day) holds
+
+verify sameGo law asGiven
+    given first: Step = [Step.Wrote(1), Step.Told(1, 2)]
+    given rest: List<Step> = [[], [Step.Wrote(1)], [Step.Told(1, 2), Step.Wrote(1)]]
+    given some: List<Int> = [[], [1], [2, 1]]
+    given others: List<Int> = [[], [3], [1]]
+    given day: Int = [0, 1, 2]
+    when sameEnds(rest, before(first, some), left(first, some, others), day)
+    because sameGo(first, rest, some, others, day)
+    using [sameGo.always]
+    same(List.prepend(first, rest), some, others, day) => true
