@@ -2,7 +2,7 @@ module Orders
     intent =
         "In which order can everything have happened, for somebody who only heard about it?"
         "In any order that has everything they know of, once, and never puts an event before something its author knew."
-    exposes [Event, steps, about, written, legal, lastIn]
+    exposes [Event, steps, about, written, legal, lastIn, lastStands]
     depends [Apart, Newest, Saw]
     effects []
 
@@ -387,3 +387,105 @@ verify lastKnown law always
     induction order
     using []
     lastKnown(history, group, order, place, day) holds
+
+fn aDay(history: List<Newest.Step>, group: List<Int>, day: Int) -> Bool
+    ? "What somebody knows of happened on some day."
+    match Newest.knows(history, group, day)
+        false -> true
+        true -> Newest.isIn(allDays(history), day)
+
+fn aDayEnds(history: List<Newest.Step>, group: List<Int>, day: Int) -> Bool
+    ? "At every point on the way."
+    match history
+        [] -> aDay(history, group, day)
+        [first, ..rest] -> Bool.and(aDayEnds(rest, Newest.before(first, group), day), aDay(history, group, day))
+
+verify aDayEnds law endsHere
+    given history: List<Newest.Step> = [[], [Newest.Step.Wrote(1), Newest.Step.Wrote(1)], [Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)]]
+    given group: List<Int> = [[1], [2, 1]]
+    given day: Int = [0, 1, 2]
+    when aDayEnds(history, group, day)
+    using []
+    aDay(history, group, day) holds
+
+verify aDay law oneMore
+    given first: Newest.Step = [Newest.Step.Wrote(1), Newest.Step.Told(1, 2)]
+    given rest: List<Newest.Step> = [[], [Newest.Step.Wrote(1), Newest.Step.Wrote(1)], [Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)]]
+    given group: List<Int> = [[1], [2, 1]]
+    given day: Int = [0, 1, 2]
+    when aDayEnds(rest, Newest.before(first, group), day)
+    because aDay(rest, Newest.before(first, group), day)
+    using [aDayEnds.endsHere]
+    aDay(List.prepend(first, rest), group, day) => true
+
+verify aDayEnds law always
+    given history: List<Newest.Step> = [[], [Newest.Step.Wrote(1), Newest.Step.Wrote(1)], [Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)]]
+    given group: List<Int> = [[1], [2, 1]]
+    given day: Int = [0, 1, 2]
+    induction history
+    using [aDay.oneMore]
+    aDayEnds(history, group, day) holds
+
+verify aDay law always
+    given history: List<Newest.Step> = [[], [Newest.Step.Wrote(1), Newest.Step.Wrote(1)], [Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)]]
+    given group: List<Int> = [[1], [2, 1]]
+    given day: Int = [0, 1, 2]
+    because aDayEnds(history, group, day)
+    using [aDayEnds.always, aDayEnds.endsHere]
+    aDay(history, group, day) holds
+
+fn notMissing(history: List<Newest.Step>, group: List<Int>, order: List<Int>, days: List<Int>, day: Int) -> Bool
+    ? "So this day is not missing either."
+    match Bool.and(nothingMissing(history, group, order, days), Bool.and(Newest.isIn(days, day), Newest.knows(history, group, day)))
+        false -> true
+        true -> Newest.isIn(order, day)
+
+verify notMissing law always
+    given history: List<Newest.Step> = [[], [Newest.Step.Wrote(1), Newest.Step.Wrote(1)], [Newest.Step.Wrote(2), Newest.Step.Told(1, 2), Newest.Step.Wrote(1)]]
+    given group: List<Int> = [[1], [2, 1]]
+    given order: List<Int> = [[], [2, 0], [1, 0], [0, 2]]
+    given days: List<Int> = [[], [2, 1, 0]]
+    given day: Int = [0, 1, 2]
+    induction days
+    using []
+    notMissing(history, group, order, days, day) holds
+
+fn notCovered(history: List<Event>, group: List<Int>, order: List<Int>, place: Int, day: Int) -> Bool
+    ? "Nothing they know of came on top of what was last."
+    match Bool.and(legal(steps(history), group, order), lastIn(history, order, place) == Option.Some(day))
+        false -> true
+        true -> Bool.not(Newest.covered(about(history, place), group, day))
+
+verify notCovered law always
+    given history: List<Event> = [[], [Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Event(step = Newest.Step.Told(1, 2), writes = []), Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given group: List<Int> = [[1], [2, 1]]
+    given order: List<Int> = [[], [2, 0], [1, 0], [0, 2]]
+    given place: Int = [0]
+    given day: Int = [0, 1, 2]
+    because Saw.named(about(history, place), group, day)
+    because knowsHere(history, group, Saw.coverer(about(history, place), group, day), place)
+    because sawHere(history, Saw.coverer(about(history, place), group, day), day, place)
+    because aDay(steps(history), group, Saw.coverer(about(history, place), group, day))
+    because notMissing(steps(history), group, order, allDays(steps(history)), Saw.coverer(about(history, place), group, day))
+    because lastIsLast(history, order, place, Saw.coverer(about(history, place), group, day), day)
+    using [Saw.named.always, knowsHere.always, sawHere.always, aDay.always, notMissing.always, lastIsLast.always]
+    notCovered(history, group, order, place, day) holds
+
+fn lastStands(history: List<Event>, group: List<Int>, order: List<Int>, place: Int, day: Int) -> Bool
+    ? "However it happened, what was written last is one of the newest."
+    match Bool.and(legal(steps(history), group, order), lastIn(history, order, place) == Option.Some(day))
+        false -> true
+        true -> Newest.stands(about(history, place), group, [], day)
+
+verify lastStands law always
+    given history: List<Event> = [[], [Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 0, value = 8)]), Event(step = Newest.Step.Told(1, 2), writes = []), Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Event(step = Newest.Step.Wrote(2), writes = [Apart.Write(place = 1, value = 3)]), Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given group: List<Int> = [[1], [2, 1]]
+    given order: List<Int> = [[], [2, 0], [1, 0], [0, 2]]
+    given place: Int = [0]
+    given day: Int = [0, 1, 2]
+    because lastKnown(history, group, order, place, day)
+    because knowsHere(history, group, day, place)
+    because nobodyKnows(about(history, place), day)
+    because notCovered(history, group, order, place, day)
+    using [lastKnown.always, knowsHere.always, nobodyKnows.always, notCovered.always]
+    lastStands(history, group, order, place, day) holds
