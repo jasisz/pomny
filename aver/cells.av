@@ -1,0 +1,331 @@
+module Cells
+    intent =
+        "Which place on a row answers which question. Two for every question, and one for every event."
+    exposes [sureCell, mayCell, needCell, restCell]
+    depends [Asks, Glued, Happenings, Lives, Needs, Seated]
+    effects []
+
+fn sureCell(asked: List<Lives.Question>, acts: List<Lives.Act>, seats: List<Int>, disputes: List<List<Int>>, at: Int) -> Bool
+    ? "The first of the two: is it surely so?"
+    match Bool.and(Seated.isAsked(asked, at), Seated.isDispute(disputes, at))
+        false -> true
+        true -> Bool.and(Happenings.isAsk(Asks.asksOf(asked, acts, seats, disputes), 2 * at), Happenings.askOf(Asks.asksOf(asked, acts, seats, disputes), 2 * at) == Glued.Ask(word = Seated.wordAt(asked, at), seat = Seated.seatAt(seats, Seated.viewerAt(asked, at)), sure = true, disputed = Seated.disputeAt(disputes, at)))
+
+verify sureCell law none
+    given acts: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given seats: List<Int> = [[0, 2]]
+    given disputes: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given at: Int = [-1, 0, 1, 5]
+    using []
+    sureCell([], acts, seats, disputes, at) => true
+
+verify sureCell law both
+    given one: Lives.Question = [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]
+    given later: List<Lives.Question> = [[], [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1)), Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]]
+    given acts: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given seats: List<Int> = [[0, 2]]
+    given disputed: List<Int> = [[]]
+    given others: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given at: Int = [-1, 0, 1, 5]
+    when sureCell(later, acts, seats, Seated.lessDisputes(List.prepend(disputed, others)), at - 1)
+    using []
+    sureCell(List.prepend(one, later), acts, seats, List.prepend(disputed, others), at) => true
+
+verify sureCell law longer
+    given one: Lives.Question = [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]
+    given later: List<Lives.Question> = [[], [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1)), Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]]
+    given acts: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given seats: List<Int> = [[0, 2]]
+    given disputes: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given at: Int = [-1, 0, 1, 5]
+    when sureCell(later, acts, seats, Seated.lessDisputes(disputes), at - 1)
+    using [sureCell.both]
+    induction disputes
+    sureCell(List.prepend(one, later), acts, seats, disputes, at) => true
+
+verify sureCell law always
+    given asked: List<Lives.Question> = [[], [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1)), Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]]
+    given acts: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given seats: List<Int> = [[0, 2]]
+    given disputes: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given at: Int = [-1, 0, 1, 5]
+    because sureCellEnds(asked, acts, seats, disputes, at)
+    using [sureCellEnds.always, sureCellEnds.endsHere]
+    sureCell(asked, acts, seats, disputes, at) holds
+
+fn sureCellEnds(asked: List<Lives.Question>, acts: List<Lives.Act>, seats: List<Int>, disputes: List<List<Int>>, at: Int) -> Bool
+    ? "One after another."
+    match asked
+        [] -> sureCell(asked, acts, seats, disputes, at)
+        [_, ..rest] -> Bool.and(sureCellEnds(rest, acts, seats, Seated.lessDisputes(disputes), at - 1), sureCell(asked, acts, seats, disputes, at))
+
+verify sureCellEnds law endsHere
+    given asked: List<Lives.Question> = [[], [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1)), Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]]
+    given acts: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given seats: List<Int> = [[0, 2]]
+    given disputes: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given at: Int = [-1, 0, 1, 5]
+    when sureCellEnds(asked, acts, seats, disputes, at)
+    using []
+    sureCell(asked, acts, seats, disputes, at) holds
+
+verify sureCellEnds law always
+    given asked: List<Lives.Question> = [[], [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1)), Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]]
+    given acts: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given seats: List<Int> = [[0, 2]]
+    given disputes: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given at: Int = [-1, 0, 1, 5]
+    using [sureCell.longer, sureCell.none, sureCellEnds.endsHere]
+    induction asked
+    sureCellEnds(asked, acts, seats, disputes, at) holds
+
+fn mayCell(asked: List<Lives.Question>, acts: List<Lives.Act>, seats: List<Int>, disputes: List<List<Int>>, at: Int) -> Bool
+    ? "The second: may it be so?"
+    match Bool.and(Seated.isAsked(asked, at), Seated.isDispute(disputes, at))
+        false -> true
+        true -> Bool.and(Happenings.isAsk(Asks.asksOf(asked, acts, seats, disputes), 2 * at + 1), Happenings.askOf(Asks.asksOf(asked, acts, seats, disputes), 2 * at + 1) == Glued.Ask(word = Seated.wordAt(asked, at), seat = Seated.seatAt(seats, Seated.viewerAt(asked, at)), sure = false, disputed = Seated.disputeAt(disputes, at)))
+
+verify mayCell law none
+    given acts: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given seats: List<Int> = [[0, 2]]
+    given disputes: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given at: Int = [-1, 0, 1, 5]
+    using []
+    mayCell([], acts, seats, disputes, at) => true
+
+verify mayCell law both
+    given one: Lives.Question = [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]
+    given later: List<Lives.Question> = [[], [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1)), Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]]
+    given acts: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given seats: List<Int> = [[0, 2]]
+    given disputed: List<Int> = [[]]
+    given others: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given at: Int = [-1, 0, 1, 5]
+    when mayCell(later, acts, seats, Seated.lessDisputes(List.prepend(disputed, others)), at - 1)
+    using []
+    mayCell(List.prepend(one, later), acts, seats, List.prepend(disputed, others), at) => true
+
+verify mayCell law longer
+    given one: Lives.Question = [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]
+    given later: List<Lives.Question> = [[], [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1)), Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]]
+    given acts: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given seats: List<Int> = [[0, 2]]
+    given disputes: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given at: Int = [-1, 0, 1, 5]
+    when mayCell(later, acts, seats, Seated.lessDisputes(disputes), at - 1)
+    using [mayCell.both]
+    induction disputes
+    mayCell(List.prepend(one, later), acts, seats, disputes, at) => true
+
+verify mayCell law always
+    given asked: List<Lives.Question> = [[], [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1)), Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]]
+    given acts: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given seats: List<Int> = [[0, 2]]
+    given disputes: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given at: Int = [-1, 0, 1, 5]
+    because mayCellEnds(asked, acts, seats, disputes, at)
+    using [mayCellEnds.always, mayCellEnds.endsHere]
+    mayCell(asked, acts, seats, disputes, at) holds
+
+fn mayCellEnds(asked: List<Lives.Question>, acts: List<Lives.Act>, seats: List<Int>, disputes: List<List<Int>>, at: Int) -> Bool
+    ? "One after another."
+    match asked
+        [] -> mayCell(asked, acts, seats, disputes, at)
+        [_, ..rest] -> Bool.and(mayCellEnds(rest, acts, seats, Seated.lessDisputes(disputes), at - 1), mayCell(asked, acts, seats, disputes, at))
+
+verify mayCellEnds law endsHere
+    given asked: List<Lives.Question> = [[], [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1)), Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]]
+    given acts: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given seats: List<Int> = [[0, 2]]
+    given disputes: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given at: Int = [-1, 0, 1, 5]
+    when mayCellEnds(asked, acts, seats, disputes, at)
+    using []
+    mayCell(asked, acts, seats, disputes, at) holds
+
+verify mayCellEnds law always
+    given asked: List<Lives.Question> = [[], [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1)), Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]]
+    given acts: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given seats: List<Int> = [[0, 2]]
+    given disputes: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given at: Int = [-1, 0, 1, 5]
+    using [mayCell.longer, mayCell.none, mayCellEnds.endsHere]
+    induction asked
+    mayCellEnds(asked, acts, seats, disputes, at) holds
+
+fn needCell(acts: List<Lives.Act>, seats: List<Int>, disputes: List<List<Int>>, at: Int) -> Bool
+    ? "May this event happen?"
+    match Bool.and(Seated.isAct(acts, at), Seated.isDispute(disputes, at))
+        false -> true
+        true -> Bool.and(Happenings.isAsk(Asks.needsOf(acts, seats, disputes), at), Happenings.askOf(Asks.needsOf(acts, seats, disputes), at) == Glued.Ask(word = Seated.needsAt(acts, at), seat = Seated.seatAt(seats, Seated.actorAt(acts, at)), sure = true, disputed = Seated.disputeAt(disputes, at)))
+
+verify needCell law none
+    given seats: List<Int> = [[0, 2]]
+    given disputes: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given at: Int = [-1, 0, 1, 5]
+    using []
+    needCell([], seats, disputes, at) => true
+
+verify needCell law both
+    given one: Lives.Act = [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]
+    given later: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given seats: List<Int> = [[0, 2]]
+    given disputed: List<Int> = [[]]
+    given others: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given at: Int = [-1, 0, 1, 5]
+    when needCell(later, seats, Seated.lessDisputes(List.prepend(disputed, others)), at - 1)
+    using []
+    needCell(List.prepend(one, later), seats, List.prepend(disputed, others), at) => true
+
+verify needCell law longer
+    given one: Lives.Act = [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]
+    given later: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given seats: List<Int> = [[0, 2]]
+    given disputes: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given at: Int = [-1, 0, 1, 5]
+    when needCell(later, seats, Seated.lessDisputes(disputes), at - 1)
+    using [needCell.both]
+    induction disputes
+    needCell(List.prepend(one, later), seats, disputes, at) => true
+
+verify needCell law always
+    given acts: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given seats: List<Int> = [[0, 2]]
+    given disputes: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given at: Int = [-1, 0, 1, 5]
+    because needCellEnds(acts, seats, disputes, at)
+    using [needCellEnds.always, needCellEnds.endsHere]
+    needCell(acts, seats, disputes, at) holds
+
+fn needCellEnds(acts: List<Lives.Act>, seats: List<Int>, disputes: List<List<Int>>, at: Int) -> Bool
+    ? "One after another."
+    match acts
+        [] -> needCell(acts, seats, disputes, at)
+        [_, ..rest] -> Bool.and(needCellEnds(rest, seats, Seated.lessDisputes(disputes), at - 1), needCell(acts, seats, disputes, at))
+
+verify needCellEnds law endsHere
+    given acts: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given seats: List<Int> = [[0, 2]]
+    given disputes: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given at: Int = [-1, 0, 1, 5]
+    when needCellEnds(acts, seats, disputes, at)
+    using []
+    needCell(acts, seats, disputes, at) holds
+
+verify needCellEnds law always
+    given acts: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given seats: List<Int> = [[0, 2]]
+    given disputes: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given at: Int = [-1, 0, 1, 5]
+    using [needCell.longer, needCell.none, needCellEnds.endsHere]
+    induction acts
+    needCellEnds(acts, seats, disputes, at) holds
+
+fn restCell(asked: List<Lives.Question>, acts: List<Lives.Act>, seats: List<Int>, disputes: List<List<Int>>, at: Int) -> Bool
+    ? "The events come after all the questions."
+    match at < 0
+        true -> true
+        false -> match Happenings.isAsk(Asks.needsOf(acts, seats, Needs.restFor(asked, disputes)), at)
+            false -> true
+            true -> Bool.and(Happenings.isAsk(Asks.asksOf(asked, acts, seats, disputes), List.len(asked) * 2 + at), Happenings.askOf(Asks.asksOf(asked, acts, seats, disputes), List.len(asked) * 2 + at) == Happenings.askOf(Asks.needsOf(acts, seats, Needs.restFor(asked, disputes)), at))
+
+verify restCell law none
+    given acts: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given seats: List<Int> = [[0, 2]]
+    given disputes: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given at: Int = [-1, 0, 1, 5]
+    using []
+    restCell([], acts, seats, disputes, at) => true
+
+verify restCell law both
+    given one: Lives.Question = [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]
+    given later: List<Lives.Question> = [[], [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1)), Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]]
+    given acts: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given seats: List<Int> = [[0, 2]]
+    given disputed: List<Int> = [[]]
+    given others: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given at: Int = [-1, 0, 1, 5]
+    when restCell(later, acts, seats, Seated.lessDisputes(List.prepend(disputed, others)), at)
+    using [List.len.nonneg]
+    restCell(List.prepend(one, later), acts, seats, List.prepend(disputed, others), at) => true
+
+verify restCell law empty
+    given one: Lives.Question = [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]
+    given later: List<Lives.Question> = [[], [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1)), Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]]
+    given acts: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given seats: List<Int> = [[0, 2]]
+    given at: Int = [-1, 0, 1, 5]
+    because restNone(later)
+    because noneLeft(acts, seats, at)
+    using [restNone.always, noneLeft.always]
+    restCell(List.prepend(one, later), acts, seats, [], at) => true
+
+verify restCell law longer
+    given one: Lives.Question = [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]
+    given later: List<Lives.Question> = [[], [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1)), Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]]
+    given acts: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given seats: List<Int> = [[0, 2]]
+    given disputes: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given at: Int = [-1, 0, 1, 5]
+    when restCell(later, acts, seats, Seated.lessDisputes(disputes), at)
+    using [restCell.both, restCell.empty]
+    induction disputes
+    restCell(List.prepend(one, later), acts, seats, disputes, at) => true
+
+verify restCell law always
+    given asked: List<Lives.Question> = [[], [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1)), Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]]
+    given acts: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given seats: List<Int> = [[0, 2]]
+    given disputes: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given at: Int = [-1, 0, 1, 5]
+    because restCellEnds(asked, acts, seats, disputes, at)
+    using [restCellEnds.always, restCellEnds.endsHere]
+    restCell(asked, acts, seats, disputes, at) holds
+
+fn noneLeft(acts: List<Lives.Act>, seats: List<Int>, at: Int) -> Bool
+    ? "With no list there are no conditions."
+    Happenings.isAsk(Asks.needsOf(acts, seats, []), at) == false
+
+verify noneLeft law always
+    given acts: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given seats: List<Int> = [[0, 2]]
+    given at: Int = [-1, 0, 1, 5]
+    using []
+    induction acts
+    noneLeft(acts, seats, at) holds
+
+fn restNone(asked: List<Lives.Question>) -> Bool
+    ? "Nothing stays nothing."
+    Needs.restFor(asked, []) == []
+
+verify restNone law always
+    given asked: List<Lives.Question> = [[], [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1)), Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]]
+    using []
+    induction asked
+    restNone(asked) holds
+
+fn restCellEnds(asked: List<Lives.Question>, acts: List<Lives.Act>, seats: List<Int>, disputes: List<List<Int>>, at: Int) -> Bool
+    ? "One after another."
+    match asked
+        [] -> restCell(asked, acts, seats, disputes, at)
+        [_, ..rest] -> Bool.and(restCellEnds(rest, acts, seats, Seated.lessDisputes(disputes), at), restCell(asked, acts, seats, disputes, at))
+
+verify restCellEnds law endsHere
+    given asked: List<Lives.Question> = [[], [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1)), Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]]
+    given acts: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given seats: List<Int> = [[0, 2]]
+    given disputes: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given at: Int = [-1, 0, 1, 5]
+    when restCellEnds(asked, acts, seats, disputes, at)
+    using []
+    restCell(asked, acts, seats, disputes, at) holds
+
+verify restCellEnds law always
+    given asked: List<Lives.Question> = [[], [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1)), Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]]
+    given acts: List<Lives.Act> = [[], [Lives.Act(who = Lives.Who.Person(0), needs = Lives.Word.Is(0, 1), writes = [])]]
+    given seats: List<Int> = [[0, 2]]
+    given disputes: List<List<Int>> = [[], [[], []], [[], [], []]]
+    given at: Int = [-1, 0, 1, 5]
+    using [restCell.longer, restCell.none, restCellEnds.endsHere]
+    induction asked
+    restCellEnds(asked, acts, seats, disputes, at) holds
