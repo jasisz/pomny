@@ -1,0 +1,421 @@
+module Ledger
+    intent =
+        "After everything that happened, the engine's small numbers have the order of the true ones."
+        "So when it asks who knows of more, it gets the right answer."
+    exposes [kept, inside, state]
+    depends [Amounts, Counted, Knowing, Newest, Ranks]
+    effects []
+
+fn after(step: Newest.Step, origin: Int, ranks: List<Int>) -> List<Int>
+    ? "What the engine does with its numbers."
+    match step
+        Newest.Step.Wrote(person) -> match person == origin
+            true -> Ranks.smaller(Ranks.set(ranks, person, Ranks.highest(ranks) + 1))
+            false -> ranks
+        Newest.Step.Told(from, to) -> Ranks.smaller(Ranks.set(ranks, to, Int.max(Ranks.at(ranks, from), Ranks.at(ranks, to))))
+        Newest.Step.Idle -> ranks
+
+verify after
+    after(Newest.Step.Wrote(0), 0, [0, 0]) => [1, 0]
+    after(Newest.Step.Told(0, 1), 0, [1, 0]) => [0, 0]
+
+fn kept(history: List<Amounts.Gift>, origin: Int, count: Int) -> List<Int>
+    ? "Event by event."
+    match history
+        [] -> Ranks.zeros(count)
+        [first, ..rest] -> after(first.step, origin, kept(rest, origin, count))
+
+verify kept
+    kept([Amounts.Gift(step = Newest.Step.Wrote(0), amount = 3)], 0, 2) => [1, 0]
+
+fn small(pairs: List<Ranks.Pair>) -> List<Ranks.Pair>
+    ? "The engine makes its side small."
+    Ranks.tidied(pairs, Ranks.packed(Ranks.kepts(pairs), Ranks.kepts(pairs)))
+
+verify small law keptSide
+    given pairs: List<Ranks.Pair> = [[], [Ranks.Pair(kept = 0, so = 0), Ranks.Pair(kept = 0, so = 0)], [Ranks.Pair(kept = 1, so = 2), Ranks.Pair(kept = 0, so = 1)]]
+    using [Ranks.tidied.keptSide]
+    Ranks.kepts(small(pairs)) == Ranks.smaller(Ranks.kepts(pairs)) holds
+
+verify small law trueSide
+    given pairs: List<Ranks.Pair> = [[], [Ranks.Pair(kept = 0, so = 0), Ranks.Pair(kept = 0, so = 0)], [Ranks.Pair(kept = 1, so = 2), Ranks.Pair(kept = 0, so = 1)]]
+    using [Ranks.tidied.trueSide]
+    Ranks.sos(small(pairs)) == Ranks.sos(pairs) holds
+
+verify small law stillInOrder
+    given pairs: List<Ranks.Pair> = [[], [Ranks.Pair(kept = 0, so = 0), Ranks.Pair(kept = 0, so = 0)], [Ranks.Pair(kept = 1, so = 2), Ranks.Pair(kept = 0, so = 1)]]
+    when Ranks.inOrder(pairs)
+    using [Ranks.tidied.stillInOrder]
+    Ranks.inOrder(small(pairs)) => true
+
+fn next(step: Newest.Step, origin: Int, pairs: List<Ranks.Pair>) -> List<Ranks.Pair>
+    ? "The same on both sides."
+    match step
+        Newest.Step.Wrote(person) -> match person == origin
+            true -> small(Knowing.onTop(pairs, person, 1 + Ranks.at(Ranks.sos(pairs), person)))
+            false -> pairs
+        Newest.Step.Told(from, to) -> small(Knowing.told(pairs, from, to))
+        Newest.Step.Idle -> pairs
+
+fn keptAdding(pairs: List<Ranks.Pair>, person: Int) -> Bool
+    ? "What the engine's side becomes."
+    Ranks.kepts(small(Knowing.onTop(pairs, person, 1 + Ranks.at(Ranks.sos(pairs), person)))) == Ranks.smaller(Ranks.set(Ranks.kepts(pairs), person, Ranks.highest(Ranks.kepts(pairs)) + 1))
+
+verify keptAdding law always
+    given person: Int = [0, 1]
+    given pairs: List<Ranks.Pair> = [[], [Ranks.Pair(kept = 0, so = 0), Ranks.Pair(kept = 0, so = 0)], [Ranks.Pair(kept = 1, so = 2), Ranks.Pair(kept = 0, so = 1)]]
+    because Ranks.kepts(Knowing.onTop(pairs, person, 1 + Ranks.at(Ranks.sos(pairs), person))) == Ranks.set(Ranks.kepts(pairs), person, Ranks.highest(Ranks.kepts(pairs)) + 1)
+    because Ranks.kepts(small(Knowing.onTop(pairs, person, 1 + Ranks.at(Ranks.sos(pairs), person)))) == Ranks.smaller(Ranks.kepts(Knowing.onTop(pairs, person, 1 + Ranks.at(Ranks.sos(pairs), person))))
+    using [small.keptSide, Ranks.put.keptSide]
+    keptAdding(pairs, person) holds
+
+fn keptTelling(pairs: List<Ranks.Pair>, from: Int, to: Int) -> Bool
+    ? "What the engine's side becomes."
+    Ranks.kepts(small(Knowing.told(pairs, from, to))) == Ranks.smaller(Ranks.set(Ranks.kepts(pairs), to, Int.max(Ranks.at(Ranks.kepts(pairs), from), Ranks.at(Ranks.kepts(pairs), to))))
+
+verify keptTelling law always
+    given from: Int = [0, 1]
+    given to: Int = [0, 1]
+    given pairs: List<Ranks.Pair> = [[], [Ranks.Pair(kept = 0, so = 0), Ranks.Pair(kept = 0, so = 0)], [Ranks.Pair(kept = 1, so = 2), Ranks.Pair(kept = 0, so = 1)]]
+    because Ranks.kepts(Knowing.told(pairs, from, to)) == Ranks.set(Ranks.kepts(pairs), to, Int.max(Ranks.at(Ranks.kepts(pairs), from), Ranks.at(Ranks.kepts(pairs), to)))
+    because Ranks.kepts(small(Knowing.told(pairs, from, to))) == Ranks.smaller(Ranks.kepts(Knowing.told(pairs, from, to)))
+    using [small.keptSide, Ranks.put.keptSide]
+    keptTelling(pairs, from, to) holds
+
+fn sameKept(step: Newest.Step, origin: Int, pairs: List<Ranks.Pair>) -> Bool
+    ? "The engine's side of the pairs is what the engine has."
+    Ranks.kepts(next(step, origin, pairs)) == after(step, origin, Ranks.kepts(pairs))
+
+verify sameKept law byTheAuthor
+    given origin: Int = [0, 1]
+    given pairs: List<Ranks.Pair> = [[], [Ranks.Pair(kept = 0, so = 0), Ranks.Pair(kept = 0, so = 0)], [Ranks.Pair(kept = 1, so = 2), Ranks.Pair(kept = 0, so = 1)]]
+    because keptAdding(pairs, origin)
+    using [keptAdding.always]
+    sameKept(Newest.Step.Wrote(origin), origin, pairs) => true
+
+verify sameKept law byAnother
+    given person: Int = [0, 1]
+    given origin: Int = [0, 1]
+    given pairs: List<Ranks.Pair> = [[], [Ranks.Pair(kept = 0, so = 0), Ranks.Pair(kept = 0, so = 0)], [Ranks.Pair(kept = 1, so = 2), Ranks.Pair(kept = 0, so = 1)]]
+    when Bool.not(person == origin)
+    using []
+    sameKept(Newest.Step.Wrote(person), origin, pairs) => true
+
+fn authorOrNot(person: Int, origin: Int, pairs: List<Ranks.Pair>, same: Bool) -> Bool
+    ? "Whoever it was."
+    match same
+        true -> match person == origin
+            false -> true
+            true -> sameKept(Newest.Step.Wrote(person), origin, pairs)
+        false -> match person == origin
+            true -> true
+            false -> sameKept(Newest.Step.Wrote(person), origin, pairs)
+
+verify authorOrNot law always
+    given person: Int = [0, 1]
+    given origin: Int = [0, 1]
+    given pairs: List<Ranks.Pair> = [[], [Ranks.Pair(kept = 0, so = 0), Ranks.Pair(kept = 0, so = 0)], [Ranks.Pair(kept = 1, so = 2), Ranks.Pair(kept = 0, so = 1)]]
+    given same: Bool = [true, false]
+    using [sameKept.byTheAuthor, sameKept.byAnother]
+    authorOrNot(person, origin, pairs, same) holds
+
+fn eitherWay(same: Bool, claim: Bool) -> Bool
+    ? "So it is in both cases."
+    match same
+        true -> claim
+        false -> claim
+
+verify eitherWay law itself
+    given same: Bool = [true, false]
+    given claim: Bool = [true, false]
+    using []
+    eitherWay(same, claim) => claim
+
+verify sameKept law afterAdding
+    given person: Int = [0, 1]
+    given origin: Int = [0, 1]
+    given pairs: List<Ranks.Pair> = [[], [Ranks.Pair(kept = 0, so = 0), Ranks.Pair(kept = 0, so = 0)], [Ranks.Pair(kept = 1, so = 2), Ranks.Pair(kept = 0, so = 1)]]
+    because authorOrNot(person, origin, pairs, true)
+    because authorOrNot(person, origin, pairs, false)
+    because eitherWay(person == origin, sameKept(Newest.Step.Wrote(person), origin, pairs)) == sameKept(Newest.Step.Wrote(person), origin, pairs)
+    using [authorOrNot.always, eitherWay.itself]
+    sameKept(Newest.Step.Wrote(person), origin, pairs) => true
+
+verify sameKept law afterTelling
+    given from: Int = [0, 1]
+    given to: Int = [0, 1]
+    given origin: Int = [0, 1]
+    given pairs: List<Ranks.Pair> = [[], [Ranks.Pair(kept = 0, so = 0), Ranks.Pair(kept = 0, so = 0)], [Ranks.Pair(kept = 1, so = 2), Ranks.Pair(kept = 0, so = 1)]]
+    because keptTelling(pairs, from, to)
+    using [keptTelling.always]
+    sameKept(Newest.Step.Told(from, to), origin, pairs) => true
+
+verify sameKept law always
+    given step: Newest.Step = [Newest.Step.Wrote(0), Newest.Step.Told(0, 1), Newest.Step.Idle]
+    given origin: Int = [0, 1]
+    given pairs: List<Ranks.Pair> = [[], [Ranks.Pair(kept = 0, so = 0), Ranks.Pair(kept = 0, so = 0)], [Ranks.Pair(kept = 1, so = 2), Ranks.Pair(kept = 0, so = 1)]]
+    using [sameKept.afterAdding, sameKept.afterTelling]
+    sameKept(step, origin, pairs) holds
+
+fn blank(count: Int) -> List<Ranks.Pair>
+    ? "Nobody did anything."
+    match count <= 0
+        true -> []
+        false -> List.prepend(Ranks.Pair(kept = 0, so = 0), blank(count - 1))
+
+fn state(history: List<Amounts.Gift>, origin: Int, count: Int) -> List<Ranks.Pair>
+    ? "Both sides after all these events."
+    match history
+        [] -> blank(count)
+        [first, ..rest] -> next(first.step, origin, state(rest, origin, count))
+
+verify blank law keptSide
+    given count: Int = [0, 1, 2]
+    using []
+    Ranks.kepts(blank(count)) => Ranks.zeros(count)
+
+fn blankKept(count: Int) -> Bool
+    ? "At first the engine has zeros."
+    Ranks.kepts(blank(count)) == Ranks.zeros(count)
+
+verify blankKept law always
+    given count: Int = [0, 1, 2]
+    using [blank.keptSide]
+    blankKept(count) holds
+
+fn stepOnly(first: Amounts.Gift, amount: Int, rest: List<Amounts.Gift>, origin: Int, from: Int, count: Int) -> Bool
+    ? "How much it was does not matter for how many."
+    Knowing.counts(List.prepend(first, rest), origin, from, count) == Knowing.counts(List.prepend(Amounts.Gift(step = first.step, amount = amount), rest), origin, from, count)
+
+fn stepOnlyEnds(first: Amounts.Gift, amount: Int, rest: List<Amounts.Gift>, origin: Int, from: Int, count: Int) -> Bool
+    ? "At every point on the way."
+    match count <= 0
+        true -> stepOnly(first, amount, rest, origin, from, count)
+        false -> Bool.and(stepOnlyEnds(first, amount, rest, origin, from + 1, count - 1), stepOnly(first, amount, rest, origin, from, count))
+
+verify stepOnlyEnds law endsHere
+    given first: Amounts.Gift = [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 3), Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Idle, amount = 0)]
+    given amount: Int = [0, 7]
+    given rest: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 3), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given origin: Int = [0, 1]
+    given from: Int = [0, 1]
+    given count: Int = [0, 1, 2]
+    when stepOnlyEnds(first, amount, rest, origin, from, count)
+    using []
+    stepOnly(first, amount, rest, origin, from, count) => true
+
+verify stepOnly law oneMore
+    given first: Amounts.Gift = [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 3), Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Idle, amount = 0)]
+    given amount: Int = [0, 7]
+    given rest: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 3), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given origin: Int = [0, 1]
+    given from: Int = [0, 1]
+    given count: Int = [0, 1, 2]
+    when count > 0
+    when stepOnlyEnds(first, amount, rest, origin, from + 1, count - 1)
+    because stepOnly(first, amount, rest, origin, from + 1, count - 1)
+    using [stepOnlyEnds.endsHere]
+    stepOnly(first, amount, rest, origin, from, count) => true
+
+verify stepOnly law nothing
+    given first: Amounts.Gift = [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 3), Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Idle, amount = 0)]
+    given amount: Int = [0, 7]
+    given rest: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 3), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given origin: Int = [0, 1]
+    given from: Int = [0, 1]
+    given count: Int = [0, 1, 2]
+    when count <= 0
+    using []
+    stepOnly(first, amount, rest, origin, from, count) => true
+
+verify stepOnlyEnds law always
+    given first: Amounts.Gift = [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 3), Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Idle, amount = 0)]
+    given amount: Int = [0, 7]
+    given rest: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 3), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given origin: Int = [0, 1]
+    given from: Int = [0, 1]
+    given count: Int = [0, 1, 2]
+    using [stepOnly.nothing, stepOnly.oneMore]
+    stepOnlyEnds(first, amount, rest, origin, from, count) holds
+
+verify stepOnly law always
+    given first: Amounts.Gift = [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 3), Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Idle, amount = 0)]
+    given amount: Int = [0, 7]
+    given rest: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 3), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given origin: Int = [0, 1]
+    given from: Int = [0, 1]
+    given count: Int = [0, 1, 2]
+    because stepOnlyEnds(first, amount, rest, origin, from, count)
+    using [stepOnlyEnds.always, stepOnlyEnds.endsHere]
+    stepOnly(first, amount, rest, origin, from, count) holds
+
+fn blankTrue(origin: Int, from: Int, count: Int) -> Bool
+    ? "At first nobody knows of anything."
+    Ranks.sos(blank(count)) == Knowing.counts([], origin, from, count)
+
+fn blankTrueEnds(origin: Int, from: Int, count: Int) -> Bool
+    ? "At every point on the way."
+    match count <= 0
+        true -> blankTrue(origin, from, count)
+        false -> Bool.and(blankTrueEnds(origin, from + 1, count - 1), blankTrue(origin, from, count))
+
+verify blankTrueEnds law endsHere
+    given origin: Int = [0, 1]
+    given from: Int = [0, 1]
+    given count: Int = [0, 1, 2]
+    when blankTrueEnds(origin, from, count)
+    using []
+    blankTrue(origin, from, count) => true
+
+verify blankTrue law oneMore
+    given origin: Int = [0, 1]
+    given from: Int = [0, 1]
+    given count: Int = [0, 1, 2]
+    when count > 0
+    when blankTrueEnds(origin, from + 1, count - 1)
+    because blankTrue(origin, from + 1, count - 1)
+    using [blankTrueEnds.endsHere]
+    blankTrue(origin, from, count) => true
+
+verify blankTrue law nothing
+    given origin: Int = [0, 1]
+    given from: Int = [0, 1]
+    given count: Int = [0, 1, 2]
+    when count <= 0
+    using []
+    blankTrue(origin, from, count) => true
+
+verify blankTrueEnds law always
+    given origin: Int = [0, 1]
+    given from: Int = [0, 1]
+    given count: Int = [0, 1, 2]
+    using [blankTrue.nothing, blankTrue.oneMore]
+    blankTrueEnds(origin, from, count) holds
+
+verify blankTrue law always
+    given origin: Int = [0, 1]
+    given from: Int = [0, 1]
+    given count: Int = [0, 1, 2]
+    because blankTrueEnds(origin, from, count)
+    using [blankTrueEnds.always, blankTrueEnds.endsHere]
+    blankTrue(origin, from, count) holds
+
+verify blank law level
+    given count: Int = [0, 1, 2]
+    using []
+    Ranks.fits(0, 0, blank(count)) => true
+
+verify blank law stillInOrder
+    given count: Int = [0, 1, 2]
+    using [blank.level]
+    Ranks.inOrder(blank(count)) => true
+
+fn blankFits(count: Int) -> Bool
+    ? "And all are equal."
+    Bool.and(Ranks.fits(0, 0, blank(count)), Ranks.inOrder(blank(count)))
+
+verify blankFits law always
+    given count: Int = [0, 1, 2]
+    using [blank.level, blank.stillInOrder]
+    blankFits(count) holds
+
+fn known(step: Newest.Step, count: Int) -> Bool
+    ? "Is it about people we have?"
+    match step
+        Newest.Step.Wrote(person) -> Bool.and(person >= 0, person < count)
+        Newest.Step.Told(from, to) -> Bool.and(Bool.and(from >= 0, from < count), Bool.and(to >= 0, to < count))
+        Newest.Step.Idle -> true
+
+fn inside(history: List<Amounts.Gift>, count: Int) -> Bool
+    ? "Are all of them?"
+    match history
+        [] -> true
+        [first, ..rest] -> Bool.and(known(first.step, count), inside(rest, count))
+
+verify inside
+    inside([Amounts.Gift(step = Newest.Step.Wrote(2), amount = 1)], 2) => false
+
+fn stepsHere(person: Int, origin: Int, amount: Int, rest: List<Amounts.Gift>, count: Int) -> Bool
+    ? "What adding something does to the true side."
+    match person == origin
+        true -> Knowing.counts(List.prepend(Amounts.Gift(step = Newest.Step.Wrote(person), amount = amount), rest), origin, 0, count) == Ranks.set(Knowing.counts(rest, origin, 0, count), person, 1 + Ranks.at(Knowing.counts(rest, origin, 0, count), person))
+        false -> Knowing.counts(List.prepend(Amounts.Gift(step = Newest.Step.Wrote(person), amount = amount), rest), origin, 0, count) == Knowing.counts(rest, origin, 0, count)
+
+verify stepsHere law byTheAuthor
+    given origin: Int = [0, 1]
+    given amount: Int = [0, 7]
+    given rest: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 3), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given count: Int = [0, 1, 2]
+    when origin >= 0
+    when origin < count
+    because Counted.afterAdding(rest, origin, 0, count, amount)
+    because Counted.there(rest, origin, 0, count, origin)
+    using [Counted.afterAdding.always, Counted.there.always]
+    stepsHere(origin, origin, amount, rest, count) => true
+
+verify stepsHere law always
+    given person: Int = [0, 1]
+    given origin: Int = [0, 1]
+    given amount: Int = [0, 7]
+    given rest: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 3), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given count: Int = [0, 1, 2]
+    when person >= 0
+    when person < count
+    because Counted.afterOther(rest, origin, 0, count, person, amount)
+    using [stepsHere.byTheAuthor, Counted.afterOther.always]
+    stepsHere(person, origin, amount, rest, count) => true
+
+verify next law trueWrote
+    given person: Int = [0, 1]
+    given origin: Int = [0, 1]
+    given amount: Int = [0, 7]
+    given rest: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 3), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given count: Int = [0, 1, 2]
+    given pairs: List<Ranks.Pair> = [[], [Ranks.Pair(kept = 0, so = 0), Ranks.Pair(kept = 0, so = 0)], [Ranks.Pair(kept = 1, so = 2), Ranks.Pair(kept = 0, so = 1)]]
+    when person >= 0
+    when person < count
+    when Ranks.sos(pairs) == Knowing.counts(rest, origin, 0, count)
+    because stepsHere(person, origin, amount, rest, count)
+    because Ranks.sos(Knowing.onTop(pairs, person, 1 + Ranks.at(Ranks.sos(pairs), person))) == Ranks.set(Ranks.sos(pairs), person, 1 + Ranks.at(Ranks.sos(pairs), person))
+    using [stepsHere.always, small.trueSide, Ranks.put.trueSide]
+    Ranks.sos(next(Newest.Step.Wrote(person), origin, pairs)) == Knowing.counts(List.prepend(Amounts.Gift(step = Newest.Step.Wrote(person), amount = amount), rest), origin, 0, count) holds
+
+verify next law trueTold
+    given from: Int = [0, 1]
+    given to: Int = [0, 1]
+    given origin: Int = [0, 1]
+    given rest: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 3), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given count: Int = [0, 1, 2]
+    given pairs: List<Ranks.Pair> = [[], [Ranks.Pair(kept = 0, so = 0), Ranks.Pair(kept = 0, so = 0)], [Ranks.Pair(kept = 1, so = 2), Ranks.Pair(kept = 0, so = 1)]]
+    when from >= 0
+    when from < count
+    when to >= 0
+    when to < count
+    when Ranks.sos(pairs) == Knowing.counts(rest, origin, 0, count)
+    because Counted.there(rest, origin, 0, count, from)
+    because Counted.there(rest, origin, 0, count, to)
+    because Counted.afterTelling(rest, origin, 0, count, from, to)
+    because Ranks.sos(Knowing.told(pairs, from, to)) == Ranks.set(Ranks.sos(pairs), to, Int.max(Ranks.at(Ranks.sos(pairs), from), Ranks.at(Ranks.sos(pairs), to)))
+    using [Counted.there.always, Counted.afterTelling.always, small.trueSide, Ranks.put.trueSide]
+    Ranks.sos(next(Newest.Step.Told(from, to), origin, pairs)) == Knowing.counts(List.prepend(Amounts.Gift(step = Newest.Step.Told(from, to), amount = 0), rest), origin, 0, count) holds
+
+fn stateStep(first: Amounts.Gift, rest: List<Amounts.Gift>, origin: Int, count: Int) -> Bool
+    ? "One event more."
+    Ranks.kepts(next(first.step, origin, state(rest, origin, count))) == after(first.step, origin, Ranks.kepts(state(rest, origin, count)))
+
+verify stateStep law always
+    given first: Amounts.Gift = [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 3), Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Idle, amount = 0)]
+    given rest: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 3), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given origin: Int = [0, 1]
+    given count: Int = [0, 1, 2]
+    because sameKept(first.step, origin, state(rest, origin, count))
+    using [sameKept.always]
+    Ranks.kepts(next(first.step, origin, state(rest, origin, count))) == after(first.step, origin, Ranks.kepts(state(rest, origin, count))) holds
+
+verify state law keptSide
+    given history: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 3), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given origin: Int = [0, 1]
+    given count: Int = [0, 2]
+    induction history
+    using [stateStep.always, blank.keptSide]
+    Ranks.kepts(state(history, origin, count)) == kept(history, origin, count) holds
