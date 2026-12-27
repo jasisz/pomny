@@ -1,0 +1,181 @@
+module Retold
+    intent =
+        "From everything that happened, where people hear things from each other, to an answer."
+        "What the engine says from the few numbers it keeps is everything this person has heard of, once each."
+    exposes [Walk, stepsOf, goingsOf, spelledFor, heardOf, ready, reply]
+    depends [Brief, Carried, Chorus, Everyone, Facts, Gauge, Gossip, Handing, Heardof, Mine, Newest, Passage, Passing, Relay, Roster, Shelf, Shorter, Turns, Worth, Worths]
+    effects []
+
+record Walk
+    step: Passage.Step
+    stage: Shorter.Stage
+
+fn withVoices(line: List<Worths.Cell>, voices: List<Chorus.Voice>, sum: Int, times: Int) -> List<Worths.Cell>
+    ? "One sum, author after author."
+    match voices
+        [] -> line
+        [first, ..rest] -> Worths.insert(withVoices(line, rest, sum, times), sum, first.part, times)
+
+verify withVoices
+    withVoices([], [Chorus.Voice(part = 3, origin = 0)], 0, 2) => [Worths.Cell(sum = 0, part = 3, times = 2)]
+
+fn spelledFor(terms: List<Mine.Term>, voices: List<Chorus.Voice>) -> List<Worths.Cell>
+    ? "A whole word, like all that came minus all that was sold."
+    match terms
+        [] -> []
+        [first, ..rest] -> withVoices(spelledFor(rest, voices), voices, first.sum, first.times)
+
+verify spelledFor
+    spelledFor([Mine.Term(sum = 0, times = 1)], [Chorus.Voice(part = 3, origin = 0)]) => [Worths.Cell(sum = 0, part = 3, times = 1)]
+
+fn heardOf(terms: List<Mine.Term>, viewer: Int, deeds: List<Roster.Deed>) -> Int
+    ? "What the word means to this person: everything they have heard of, once each."
+    match terms
+        [] -> 0
+        [first, ..rest] -> first.times * Chorus.heardBy(deeds, first.sum, viewer) + heardOf(rest, viewer, deeds)
+
+verify heardOf
+    heardOf([Mine.Term(sum = 0, times = 2)], 1, [Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = false, gains = [])), Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))]) => 10
+
+verify withVoices law adds
+    given line: List<Worths.Cell> = [[], [Worths.Cell(sum = 0, part = 1, times = 2)]]
+    given voices: List<Chorus.Voice> = [[], [Chorus.Voice(part = 0, origin = -1), Chorus.Voice(part = 3, origin = 0), Chorus.Voice(part = 4, origin = 1)]]
+    given sum: Int = [0, 1]
+    given times: Int = [2]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 3, 5)]]
+    induction voices
+    using [Worths.insert.adds]
+    Worths.worth(withVoices(line, voices, sum, times), store) => times * Chorus.sung(voices, store, sum) + Worths.worth(line, store)
+
+fn ready(steps: List<Passage.Step>, start: List<Facts.Fact>, keys: List<Roster.Key>, those: List<Int>, voices: List<Chorus.Voice>, viewer: Int) -> Bool
+    ? "Everything was checked, and these are the voices of this person."
+    Bool.and(Bool.and(Passage.trail(steps, start, keys, those), Newest.isIn(those, viewer)), Bool.and(Chorus.voiced(voices, keys, viewer), Bool.and(Chorus.originsOf(voices) == Everyone.together(those), Heardof.onlyOnce(Everyone.together(those)))))
+
+fn oneSum(steps: List<Passage.Step>, start: List<Facts.Fact>, keys: List<Roster.Key>, those: List<Int>, voices: List<Chorus.Voice>, viewer: Int, people: Int, sum: Int) -> Bool
+    ? "For one sum."
+    Chorus.sung(voices, Gossip.storeOf(Passage.wentAll(steps), people), sum) == Chorus.heardBy(Passage.deedsAt(steps), sum, viewer)
+
+verify oneSum law always
+    given steps: List<Passage.Step> = [[], [Passage.Step(went = Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = []), facts = [Facts.Fact(who = 0, than = 1, about = 0, so = true), Facts.Fact(who = 0, than = 1, about = 1, so = false)])], [Passage.Step(went = Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = false, gains = [])), way = Handing.Way(copies = [Turns.Copy(part = 3, other = 1)], parts = []), news = [0]), facts = [Facts.Fact(who = 0, than = 1, about = 0, so = false), Facts.Fact(who = 0, than = 1, about = 1, so = false)]), Passage.Step(went = Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = []), facts = [Facts.Fact(who = 0, than = 1, about = 0, so = true), Facts.Fact(who = 0, than = 1, about = 1, so = false)])]]
+    given start: List<Facts.Fact> = [[Facts.Fact(who = 0, than = 1, about = 0, so = false), Facts.Fact(who = 0, than = 1, about = 1, so = false)]]
+    given keys: List<Roster.Key> = [[Roster.Key(part = 0, viewer = -1, origin = -1), Roster.Key(part = 1, viewer = 0, origin = 0), Roster.Key(part = 2, viewer = 0, origin = 1), Roster.Key(part = 3, viewer = 1, origin = 0), Roster.Key(part = 4, viewer = 1, origin = 1)]]
+    given those: List<Int> = [[0, 1]]
+    given voices: List<Chorus.Voice> = [[], [Chorus.Voice(part = 0, origin = -1), Chorus.Voice(part = 3, origin = 0), Chorus.Voice(part = 4, origin = 1)]]
+    given viewer: Int = [1]
+    given people: Int = [2]
+    given sum: Int = [0]
+    when ready(steps, start, keys, those, voices, viewer)
+    because Passage.checked(steps, start, keys, those, sum)
+    because Chorus.chorusRight(voices, Passage.wentAll(steps), keys, sum, those, viewer, people)
+    using [Passage.checked.always, Chorus.chorusRight.always]
+    oneSum(steps, start, keys, those, voices, viewer, people, sum) holds
+
+fn wordRight(terms: List<Mine.Term>, steps: List<Passage.Step>, start: List<Facts.Fact>, keys: List<Roster.Key>, those: List<Int>, voices: List<Chorus.Voice>, viewer: Int, people: Int) -> Bool
+    ? "For a whole word."
+    Worths.worth(spelledFor(terms, voices), Gossip.storeOf(Passage.wentAll(steps), people)) == heardOf(terms, viewer, Passage.deedsAt(steps))
+
+verify wordRight law oneMore
+    given term: Mine.Term = [Mine.Term(sum = 0, times = 2)]
+    given terms: List<Mine.Term> = [[], [Mine.Term(sum = 0, times = 1)]]
+    given steps: List<Passage.Step> = [[], [Passage.Step(went = Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = []), facts = [Facts.Fact(who = 0, than = 1, about = 0, so = true), Facts.Fact(who = 0, than = 1, about = 1, so = false)])], [Passage.Step(went = Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = false, gains = [])), way = Handing.Way(copies = [Turns.Copy(part = 3, other = 1)], parts = []), news = [0]), facts = [Facts.Fact(who = 0, than = 1, about = 0, so = false), Facts.Fact(who = 0, than = 1, about = 1, so = false)]), Passage.Step(went = Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = []), facts = [Facts.Fact(who = 0, than = 1, about = 0, so = true), Facts.Fact(who = 0, than = 1, about = 1, so = false)])]]
+    given start: List<Facts.Fact> = [[Facts.Fact(who = 0, than = 1, about = 0, so = false), Facts.Fact(who = 0, than = 1, about = 1, so = false)]]
+    given keys: List<Roster.Key> = [[Roster.Key(part = 0, viewer = -1, origin = -1), Roster.Key(part = 1, viewer = 0, origin = 0), Roster.Key(part = 2, viewer = 0, origin = 1), Roster.Key(part = 3, viewer = 1, origin = 0), Roster.Key(part = 4, viewer = 1, origin = 1)]]
+    given those: List<Int> = [[0, 1]]
+    given voices: List<Chorus.Voice> = [[], [Chorus.Voice(part = 0, origin = -1), Chorus.Voice(part = 3, origin = 0), Chorus.Voice(part = 4, origin = 1)]]
+    given viewer: Int = [1]
+    given people: Int = [2]
+    when wordRight(terms, steps, start, keys, those, voices, viewer, people)
+    when oneSum(steps, start, keys, those, voices, viewer, people, term.sum)
+    because Worths.worth(withVoices(spelledFor(terms, voices), voices, term.sum, term.times), Gossip.storeOf(Passage.wentAll(steps), people)) == term.times * Chorus.sung(voices, Gossip.storeOf(Passage.wentAll(steps), people), term.sum) + Worths.worth(spelledFor(terms, voices), Gossip.storeOf(Passage.wentAll(steps), people))
+    using [withVoices.adds]
+    wordRight(List.prepend(term, terms), steps, start, keys, those, voices, viewer, people) holds
+
+verify wordRight law always
+    given terms: List<Mine.Term> = [[], [Mine.Term(sum = 0, times = 1)]]
+    given steps: List<Passage.Step> = [[], [Passage.Step(went = Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = []), facts = [Facts.Fact(who = 0, than = 1, about = 0, so = true), Facts.Fact(who = 0, than = 1, about = 1, so = false)])], [Passage.Step(went = Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = false, gains = [])), way = Handing.Way(copies = [Turns.Copy(part = 3, other = 1)], parts = []), news = [0]), facts = [Facts.Fact(who = 0, than = 1, about = 0, so = false), Facts.Fact(who = 0, than = 1, about = 1, so = false)]), Passage.Step(went = Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = []), facts = [Facts.Fact(who = 0, than = 1, about = 0, so = true), Facts.Fact(who = 0, than = 1, about = 1, so = false)])]]
+    given start: List<Facts.Fact> = [[Facts.Fact(who = 0, than = 1, about = 0, so = false), Facts.Fact(who = 0, than = 1, about = 1, so = false)]]
+    given keys: List<Roster.Key> = [[Roster.Key(part = 0, viewer = -1, origin = -1), Roster.Key(part = 1, viewer = 0, origin = 0), Roster.Key(part = 2, viewer = 0, origin = 1), Roster.Key(part = 3, viewer = 1, origin = 0), Roster.Key(part = 4, viewer = 1, origin = 1)]]
+    given those: List<Int> = [[0, 1]]
+    given voices: List<Chorus.Voice> = [[], [Chorus.Voice(part = 0, origin = -1), Chorus.Voice(part = 3, origin = 0), Chorus.Voice(part = 4, origin = 1)]]
+    given viewer: Int = [1]
+    given people: Int = [2]
+    when ready(steps, start, keys, those, voices, viewer)
+    induction terms
+    using [oneSum.always, wordRight.oneMore]
+    wordRight(terms, steps, start, keys, those, voices, viewer, people) holds
+
+fn stepsOf(walks: List<Walk>) -> List<Passage.Step>
+    ? "What happened, as it was checked."
+    match walks
+        [] -> []
+        [first, ..rest] -> List.prepend(first.step, stepsOf(rest))
+
+verify stepsOf
+    stepsOf([]) => []
+
+fn goingsOf(walks: List<Walk>, people: Int) -> List<Shorter.Going>
+    ? "The same events, as the engine carries them out."
+    match walks
+        [] -> []
+        [first, ..rest] -> List.prepend(Shorter.Going(turn = Handing.turnFor(first.step.went.way, Passing.gainsOf(first.step.went.deed), people), stage = first.stage), goingsOf(rest, people))
+
+verify goingsOf
+    goingsOf([], 2) => []
+
+verify goingsOf law sameStore
+    given walks: List<Walk> = [[], [Walk(step = Passage.Step(went = Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = []), facts = [Facts.Fact(who = 0, than = 1, about = 0, so = true), Facts.Fact(who = 0, than = 1, about = 1, so = false)]), stage = Shorter.Stage(places = [Shorter.Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0)), Shorter.Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 1, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0)), Shorter.Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 2, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0)), Shorter.Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 3, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0)), Shorter.Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 4, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0))]))]]
+    given people: Int = [2]
+    induction walks
+    using []
+    Shorter.history(goingsOf(walks, people)) => Gossip.storeOf(Passage.wentAll(stepsOf(walks)), people)
+
+fn reply(line: List<Worths.Cell>, places: List<Shorter.Place>, numbers: Map<Int, Int>) -> Int
+    ? "What the engine puts into a question, from the numbers it keeps."
+    Gauge.says(line, Shorter.numbersOf(places), Shelf.taken(Shorter.marksOf(places), numbers))
+
+verify reply law whole
+    given terms: List<Mine.Term> = [[], [Mine.Term(sum = 0, times = 1)]]
+    given voices: List<Chorus.Voice> = [[], [Chorus.Voice(part = 0, origin = -1), Chorus.Voice(part = 3, origin = 0), Chorus.Voice(part = 4, origin = 1)]]
+    given viewer: Int = [1]
+    given walks: List<Walk> = [[], [Walk(step = Passage.Step(went = Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = []), facts = [Facts.Fact(who = 0, than = 1, about = 0, so = true), Facts.Fact(who = 0, than = 1, about = 1, so = false)]), stage = Shorter.Stage(places = [Shorter.Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0)), Shorter.Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 1, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0)), Shorter.Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 2, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0)), Shorter.Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 3, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0)), Shorter.Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 4, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0))]))]]
+    given begin: Shorter.Stage = [Shorter.Stage(places = [Shorter.Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0)), Shorter.Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 1, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0)), Shorter.Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 2, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0)), Shorter.Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 3, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0)), Shorter.Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 4, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0))])]
+    given start: List<Facts.Fact> = [[Facts.Fact(who = 0, than = 1, about = 0, so = false), Facts.Fact(who = 0, than = 1, about = 1, so = false)]]
+    given keys: List<Roster.Key> = [[Roster.Key(part = 0, viewer = -1, origin = -1), Roster.Key(part = 1, viewer = 0, origin = 0), Roster.Key(part = 2, viewer = 0, origin = 1), Roster.Key(part = 3, viewer = 1, origin = 0), Roster.Key(part = 4, viewer = 1, origin = 1)]]
+    given those: List<Int> = [[0, 1]]
+    given people: Int = [2]
+    when ready(stepsOf(walks), start, keys, those, voices, viewer)
+    when Bool.and(Shorter.allRight(goingsOf(walks, people), begin), Gauge.exactly(spelledFor(terms, voices), Shorter.numbersOf(Shorter.stageAfter(goingsOf(walks, people), begin).places)))
+    because wordRight(terms, stepsOf(walks), start, keys, those, voices, viewer, people)
+    because Shelf.taken(Shorter.marksOf(Shorter.stageAfter(goingsOf(walks, people), begin).places), Shorter.kept(goingsOf(walks, people), begin)) == Brief.values(Shorter.numbersOf(Shorter.stageAfter(goingsOf(walks, people), begin).places), Shorter.history(goingsOf(walks, people)))
+    because Worths.worth(spelledFor(terms, voices), Shorter.history(goingsOf(walks, people))) == heardOf(terms, viewer, Passage.deedsAt(stepsOf(walks)))
+    using [goingsOf.sameStore, wordRight.always, Shorter.kept.agree, Gauge.says.whole]
+    replyRight(walks, begin, terms, start, keys, those, voices, viewer, people) holds
+
+fn replyRight(walks: List<Walk>, begin: Shorter.Stage, terms: List<Mine.Term>, start: List<Facts.Fact>, keys: List<Roster.Key>, those: List<Int>, voices: List<Chorus.Voice>, viewer: Int, people: Int) -> Bool
+    ? "The answer is what the whole history gives."
+    reply(spelledFor(terms, voices), Shorter.stageAfter(goingsOf(walks, people), begin).places, Shorter.kept(goingsOf(walks, people), begin)) == heardOf(terms, viewer, Passage.deedsAt(stepsOf(walks)))
+
+fn limitRight(sign: String, amount: Int, walks: List<Walk>, begin: Shorter.Stage, terms: List<Mine.Term>, start: List<Facts.Fact>, keys: List<Roster.Key>, those: List<Int>, voices: List<Chorus.Voice>, viewer: Int, people: Int) -> Bool
+    ? "And so is every comparison, also where numbers are cut short."
+    Worth.met(sign, amount + reply(spelledFor(terms, voices), Shorter.stageAfter(goingsOf(walks, people), begin).places, Shorter.kept(goingsOf(walks, people), begin))) == Worth.met(sign, amount + heardOf(terms, viewer, Passage.deedsAt(stepsOf(walks))))
+
+verify limitRight law always
+    given sign: String = [">=", "<"]
+    given amount: Int = [0, -5]
+    given terms: List<Mine.Term> = [[], [Mine.Term(sum = 0, times = 1)]]
+    given voices: List<Chorus.Voice> = [[], [Chorus.Voice(part = 0, origin = -1), Chorus.Voice(part = 3, origin = 0), Chorus.Voice(part = 4, origin = 1)]]
+    given viewer: Int = [1]
+    given walks: List<Walk> = [[], [Walk(step = Passage.Step(went = Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = []), facts = [Facts.Fact(who = 0, than = 1, about = 0, so = true), Facts.Fact(who = 0, than = 1, about = 1, so = false)]), stage = Shorter.Stage(places = [Shorter.Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0)), Shorter.Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 1, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0)), Shorter.Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 2, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0)), Shorter.Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 3, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0)), Shorter.Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 4, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0))]))]]
+    given begin: Shorter.Stage = [Shorter.Stage(places = [Shorter.Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0)), Shorter.Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 1, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0)), Shorter.Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 2, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0)), Shorter.Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 3, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0)), Shorter.Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 4, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0))])]
+    given start: List<Facts.Fact> = [[Facts.Fact(who = 0, than = 1, about = 0, so = false), Facts.Fact(who = 0, than = 1, about = 1, so = false)]]
+    given keys: List<Roster.Key> = [[Roster.Key(part = 0, viewer = -1, origin = -1), Roster.Key(part = 1, viewer = 0, origin = 0), Roster.Key(part = 2, viewer = 0, origin = 1), Roster.Key(part = 3, viewer = 1, origin = 0), Roster.Key(part = 4, viewer = 1, origin = 1)]]
+    given those: List<Int> = [[0, 1]]
+    given people: Int = [2]
+    when ready(stepsOf(walks), start, keys, those, voices, viewer)
+    when Bool.and(Shorter.allRight(goingsOf(walks, people), begin), Gauge.comparable(spelledFor(terms, voices), amount, Shorter.numbersOf(Shorter.stageAfter(goingsOf(walks, people), begin).places)))
+    because wordRight(terms, stepsOf(walks), start, keys, those, voices, viewer, people)
+    because Shelf.taken(Shorter.marksOf(Shorter.stageAfter(goingsOf(walks, people), begin).places), Shorter.kept(goingsOf(walks, people), begin)) == Brief.values(Shorter.numbersOf(Shorter.stageAfter(goingsOf(walks, people), begin).places), Shorter.history(goingsOf(walks, people)))
+    because Worths.worth(spelledFor(terms, voices), Shorter.history(goingsOf(walks, people))) == heardOf(terms, viewer, Passage.deedsAt(stepsOf(walks)))
+    because Worth.met(sign, amount + Gauge.says(spelledFor(terms, voices), Shorter.numbersOf(Shorter.stageAfter(goingsOf(walks, people), begin).places), Brief.values(Shorter.numbersOf(Shorter.stageAfter(goingsOf(walks, people), begin).places), Shorter.history(goingsOf(walks, people))))) == Worth.met(sign, amount + Worths.worth(spelledFor(terms, voices), Shorter.history(goingsOf(walks, people))))
+    using [goingsOf.sameStore, wordRight.always, Shorter.kept.agree, Gauge.says.right]
+    limitRight(sign, amount, walks, begin, terms, start, keys, those, voices, viewer, people) holds

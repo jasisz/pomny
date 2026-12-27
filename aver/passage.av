@@ -1,0 +1,154 @@
+module Passage
+    intent =
+        "Everything that is checked when a program is opened, where people hear things from each other."
+        "When it is all checked, then after any events the engine knew each time what is new, and every number is right."
+    exposes [Step, factsAt, wentAll, deedsAt, trail, checked]
+    depends [Amounts, Carried, Facts, Follows, Gossip, Handing, Newest, Overheard, Relay, Roster, Turns]
+    effects []
+
+record Step
+    went: Gossip.Went
+    facts: List<Facts.Fact>
+
+fn factsAt(steps: List<Step>, start: List<Facts.Fact>) -> List<Facts.Fact>
+    ? "The table of who knows of more, after all this."
+    match steps
+        [] -> start
+        [first, .._] -> first.facts
+
+verify factsAt
+    factsAt([], []) => []
+
+fn wentAll(steps: List<Step>) -> List<Gossip.Went>
+    ? "What happened."
+    match steps
+        [] -> []
+        [first, ..rest] -> List.prepend(first.went, wentAll(rest))
+
+verify wentAll
+    wentAll([]) => []
+
+fn deedsAt(steps: List<Step>) -> List<Roster.Deed>
+    ? "What happened, without how the engine did it."
+    Gossip.deedsOf(wentAll(steps))
+
+verify deedsAt
+    deedsAt([]) => []
+
+fn fine(step: Step, old: List<Facts.Fact>, keys: List<Roster.Key>, those: List<Int>) -> Bool
+    ? "One event was checked."
+    Bool.and(Bool.and(Carried.allKeys(keys, keys, step.went.deed, step.went.way, step.went.news), Follows.newsSaid(keys, step.went.deed, old, step.went.news)), Bool.and(Follows.follows(step.facts, step.went.deed, old), Overheard.honest(step.went.deed, those)))
+
+verify fine
+    fine(Step(went = Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = false, gains = [])), way = Handing.Way(copies = [Turns.Copy(part = 3, other = 1)], parts = []), news = [0]), facts = [Facts.Fact(who = 0, than = 1, about = 0, so = false), Facts.Fact(who = 0, than = 1, about = 1, so = false)]), [Facts.Fact(who = 0, than = 1, about = 0, so = true), Facts.Fact(who = 0, than = 1, about = 1, so = false)], [Roster.Key(part = 0, viewer = -1, origin = -1), Roster.Key(part = 1, viewer = 0, origin = 0), Roster.Key(part = 2, viewer = 0, origin = 1), Roster.Key(part = 3, viewer = 1, origin = 0), Roster.Key(part = 4, viewer = 1, origin = 1)], [0, 1]) => true
+
+fn trail(steps: List<Step>, start: List<Facts.Fact>, keys: List<Roster.Key>, those: List<Int>) -> Bool
+    ? "All of them were."
+    match steps
+        [] -> Follows.allNo(start)
+        [first, ..rest] -> Bool.and(fine(first, factsAt(rest, start), keys, those), trail(rest, start, keys, those))
+
+verify trail
+    trail([Step(went = Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = false, gains = [])), way = Handing.Way(copies = [Turns.Copy(part = 3, other = 1)], parts = []), news = [0]), facts = [Facts.Fact(who = 0, than = 1, about = 0, so = false), Facts.Fact(who = 0, than = 1, about = 1, so = false)]), Step(went = Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = []), facts = [Facts.Fact(who = 0, than = 1, about = 0, so = true), Facts.Fact(who = 0, than = 1, about = 1, so = false)])], [Facts.Fact(who = 0, than = 1, about = 0, so = false), Facts.Fact(who = 0, than = 1, about = 1, so = false)], [Roster.Key(part = 0, viewer = -1, origin = -1), Roster.Key(part = 1, viewer = 0, origin = 0), Roster.Key(part = 2, viewer = 0, origin = 1), Roster.Key(part = 3, viewer = 1, origin = 0), Roster.Key(part = 4, viewer = 1, origin = 1)], [0, 1]) => true
+
+fn checked(steps: List<Step>, start: List<Facts.Fact>, keys: List<Roster.Key>, those: List<Int>, sum: Int) -> Bool
+    ? "The table is true, and everything the numbers need is there."
+    Bool.and(Facts.allTrue(factsAt(steps, start), Roster.historyOf(deedsAt(steps), sum)), Bool.and(Gossip.right(wentAll(steps), keys, sum), Overheard.allHonest(deedsAt(steps), those)))
+
+verify checked law nothing
+    given start: List<Facts.Fact> = [[Facts.Fact(who = 0, than = 1, about = 0, so = false), Facts.Fact(who = 0, than = 1, about = 1, so = false)]]
+    given keys: List<Roster.Key> = [[Roster.Key(part = 0, viewer = -1, origin = -1), Roster.Key(part = 1, viewer = 0, origin = 0), Roster.Key(part = 2, viewer = 0, origin = 1), Roster.Key(part = 3, viewer = 1, origin = 0), Roster.Key(part = 4, viewer = 1, origin = 1)]]
+    given those: List<Int> = [[0, 1]]
+    given sum: Int = [0]
+    when Follows.allNo(start)
+    because Facts.allTrue(start, [])
+    using [Follows.allNo.right]
+    checked([], start, keys, those, sum) holds
+
+verify checked law oneMore
+    given step: Step = [Step(went = Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = []), facts = [Facts.Fact(who = 0, than = 1, about = 0, so = true), Facts.Fact(who = 0, than = 1, about = 1, so = false)]), Step(went = Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = false, gains = [])), way = Handing.Way(copies = [Turns.Copy(part = 3, other = 1)], parts = []), news = [0]), facts = [Facts.Fact(who = 0, than = 1, about = 0, so = false), Facts.Fact(who = 0, than = 1, about = 1, so = false)])]
+    given steps: List<Step> = [[], [Step(went = Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = []), facts = [Facts.Fact(who = 0, than = 1, about = 0, so = true), Facts.Fact(who = 0, than = 1, about = 1, so = false)])], [Step(went = Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = false, gains = [])), way = Handing.Way(copies = [Turns.Copy(part = 3, other = 1)], parts = []), news = [0]), facts = [Facts.Fact(who = 0, than = 1, about = 0, so = false), Facts.Fact(who = 0, than = 1, about = 1, so = false)]), Step(went = Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = []), facts = [Facts.Fact(who = 0, than = 1, about = 0, so = true), Facts.Fact(who = 0, than = 1, about = 1, so = false)])]]
+    given start: List<Facts.Fact> = [[Facts.Fact(who = 0, than = 1, about = 0, so = false), Facts.Fact(who = 0, than = 1, about = 1, so = false)]]
+    given keys: List<Roster.Key> = [[Roster.Key(part = 0, viewer = -1, origin = -1), Roster.Key(part = 1, viewer = 0, origin = 0), Roster.Key(part = 2, viewer = 0, origin = 1), Roster.Key(part = 3, viewer = 1, origin = 0), Roster.Key(part = 4, viewer = 1, origin = 1)]]
+    given those: List<Int> = [[0, 1]]
+    given sum: Int = [0]
+    when Bool.and(fine(step, factsAt(steps, start), keys, those), checked(steps, start, keys, those, sum))
+    because Facts.allTrue(factsAt(steps, start), Roster.historyOf(deedsAt(steps), sum))
+    because Follows.nextTrue(step.facts, step.went.deed, factsAt(steps, start), Roster.historyOf(deedsAt(steps), sum), sum)
+    because Follows.allNews(keys, factsAt(steps, start), step.went.deed, deedsAt(steps), sum, step.went.news)
+    because Carried.newsTrue(keys, step.went.deed, deedsAt(steps), sum, step.went.news)
+    using [Follows.follows.right, Follows.allNews.always]
+    checked(List.prepend(step, steps), start, keys, those, sum) holds
+
+fn sound(steps: List<Step>, start: List<Facts.Fact>, keys: List<Roster.Key>, those: List<Int>, sum: Int) -> Bool
+    ? "Whatever was checked is so."
+    match trail(steps, start, keys, those)
+        true -> checked(steps, start, keys, those, sum)
+        false -> true
+
+verify sound law nothing
+    given start: List<Facts.Fact> = [[Facts.Fact(who = 0, than = 1, about = 0, so = false), Facts.Fact(who = 0, than = 1, about = 1, so = false)]]
+    given keys: List<Roster.Key> = [[Roster.Key(part = 0, viewer = -1, origin = -1), Roster.Key(part = 1, viewer = 0, origin = 0), Roster.Key(part = 2, viewer = 0, origin = 1), Roster.Key(part = 3, viewer = 1, origin = 0), Roster.Key(part = 4, viewer = 1, origin = 1)]]
+    given those: List<Int> = [[0, 1]]
+    given sum: Int = [0]
+    because Bool.or(Bool.not(Follows.allNo(start)), checked([], start, keys, those, sum))
+    using [checked.nothing]
+    sound([], start, keys, those, sum) holds
+
+verify sound law whenChecked
+    given step: Step = [Step(went = Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = []), facts = [Facts.Fact(who = 0, than = 1, about = 0, so = true), Facts.Fact(who = 0, than = 1, about = 1, so = false)]), Step(went = Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = false, gains = [])), way = Handing.Way(copies = [Turns.Copy(part = 3, other = 1)], parts = []), news = [0]), facts = [Facts.Fact(who = 0, than = 1, about = 0, so = false), Facts.Fact(who = 0, than = 1, about = 1, so = false)])]
+    given steps: List<Step> = [[], [Step(went = Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = []), facts = [Facts.Fact(who = 0, than = 1, about = 0, so = true), Facts.Fact(who = 0, than = 1, about = 1, so = false)])], [Step(went = Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = false, gains = [])), way = Handing.Way(copies = [Turns.Copy(part = 3, other = 1)], parts = []), news = [0]), facts = [Facts.Fact(who = 0, than = 1, about = 0, so = false), Facts.Fact(who = 0, than = 1, about = 1, so = false)]), Step(went = Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = []), facts = [Facts.Fact(who = 0, than = 1, about = 0, so = true), Facts.Fact(who = 0, than = 1, about = 1, so = false)])]]
+    given start: List<Facts.Fact> = [[Facts.Fact(who = 0, than = 1, about = 0, so = false), Facts.Fact(who = 0, than = 1, about = 1, so = false)]]
+    given keys: List<Roster.Key> = [[Roster.Key(part = 0, viewer = -1, origin = -1), Roster.Key(part = 1, viewer = 0, origin = 0), Roster.Key(part = 2, viewer = 0, origin = 1), Roster.Key(part = 3, viewer = 1, origin = 0), Roster.Key(part = 4, viewer = 1, origin = 1)]]
+    given those: List<Int> = [[0, 1]]
+    given sum: Int = [0]
+    when Bool.and(fine(step, factsAt(steps, start), keys, those), trail(steps, start, keys, those))
+    when sound(steps, start, keys, those, sum)
+    because checked(steps, start, keys, those, sum)
+    because checked(List.prepend(step, steps), start, keys, those, sum)
+    using [checked.oneMore]
+    sound(List.prepend(step, steps), start, keys, those, sum) holds
+
+verify sound law whenNot
+    given step: Step = [Step(went = Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = []), facts = [Facts.Fact(who = 0, than = 1, about = 0, so = true), Facts.Fact(who = 0, than = 1, about = 1, so = false)]), Step(went = Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = false, gains = [])), way = Handing.Way(copies = [Turns.Copy(part = 3, other = 1)], parts = []), news = [0]), facts = [Facts.Fact(who = 0, than = 1, about = 0, so = false), Facts.Fact(who = 0, than = 1, about = 1, so = false)])]
+    given steps: List<Step> = [[], [Step(went = Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = []), facts = [Facts.Fact(who = 0, than = 1, about = 0, so = true), Facts.Fact(who = 0, than = 1, about = 1, so = false)])], [Step(went = Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = false, gains = [])), way = Handing.Way(copies = [Turns.Copy(part = 3, other = 1)], parts = []), news = [0]), facts = [Facts.Fact(who = 0, than = 1, about = 0, so = false), Facts.Fact(who = 0, than = 1, about = 1, so = false)]), Step(went = Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = []), facts = [Facts.Fact(who = 0, than = 1, about = 0, so = true), Facts.Fact(who = 0, than = 1, about = 1, so = false)])]]
+    given start: List<Facts.Fact> = [[Facts.Fact(who = 0, than = 1, about = 0, so = false), Facts.Fact(who = 0, than = 1, about = 1, so = false)]]
+    given keys: List<Roster.Key> = [[Roster.Key(part = 0, viewer = -1, origin = -1), Roster.Key(part = 1, viewer = 0, origin = 0), Roster.Key(part = 2, viewer = 0, origin = 1), Roster.Key(part = 3, viewer = 1, origin = 0), Roster.Key(part = 4, viewer = 1, origin = 1)]]
+    given those: List<Int> = [[0, 1]]
+    given sum: Int = [0]
+    when Bool.not(Bool.and(fine(step, factsAt(steps, start), keys, those), trail(steps, start, keys, those)))
+    using []
+    sound(List.prepend(step, steps), start, keys, those, sum) holds
+
+verify sound law oneMore
+    given step: Step = [Step(went = Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = []), facts = [Facts.Fact(who = 0, than = 1, about = 0, so = true), Facts.Fact(who = 0, than = 1, about = 1, so = false)]), Step(went = Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = false, gains = [])), way = Handing.Way(copies = [Turns.Copy(part = 3, other = 1)], parts = []), news = [0]), facts = [Facts.Fact(who = 0, than = 1, about = 0, so = false), Facts.Fact(who = 0, than = 1, about = 1, so = false)])]
+    given steps: List<Step> = [[], [Step(went = Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = []), facts = [Facts.Fact(who = 0, than = 1, about = 0, so = true), Facts.Fact(who = 0, than = 1, about = 1, so = false)])], [Step(went = Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = false, gains = [])), way = Handing.Way(copies = [Turns.Copy(part = 3, other = 1)], parts = []), news = [0]), facts = [Facts.Fact(who = 0, than = 1, about = 0, so = false), Facts.Fact(who = 0, than = 1, about = 1, so = false)]), Step(went = Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = []), facts = [Facts.Fact(who = 0, than = 1, about = 0, so = true), Facts.Fact(who = 0, than = 1, about = 1, so = false)])]]
+    given start: List<Facts.Fact> = [[Facts.Fact(who = 0, than = 1, about = 0, so = false), Facts.Fact(who = 0, than = 1, about = 1, so = false)]]
+    given keys: List<Roster.Key> = [[Roster.Key(part = 0, viewer = -1, origin = -1), Roster.Key(part = 1, viewer = 0, origin = 0), Roster.Key(part = 2, viewer = 0, origin = 1), Roster.Key(part = 3, viewer = 1, origin = 0), Roster.Key(part = 4, viewer = 1, origin = 1)]]
+    given those: List<Int> = [[0, 1]]
+    given sum: Int = [0]
+    when sound(steps, start, keys, those, sum)
+    because Bool.or(Bool.and(fine(step, factsAt(steps, start), keys, those), trail(steps, start, keys, those)), Bool.not(Bool.and(fine(step, factsAt(steps, start), keys, those), trail(steps, start, keys, those))))
+    using [sound.whenChecked, sound.whenNot]
+    sound(List.prepend(step, steps), start, keys, those, sum) holds
+
+verify sound law always
+    given steps: List<Step> = [[], [Step(went = Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = []), facts = [Facts.Fact(who = 0, than = 1, about = 0, so = true), Facts.Fact(who = 0, than = 1, about = 1, so = false)])], [Step(went = Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = false, gains = [])), way = Handing.Way(copies = [Turns.Copy(part = 3, other = 1)], parts = []), news = [0]), facts = [Facts.Fact(who = 0, than = 1, about = 0, so = false), Facts.Fact(who = 0, than = 1, about = 1, so = false)]), Step(went = Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = []), facts = [Facts.Fact(who = 0, than = 1, about = 0, so = true), Facts.Fact(who = 0, than = 1, about = 1, so = false)])]]
+    given start: List<Facts.Fact> = [[Facts.Fact(who = 0, than = 1, about = 0, so = false), Facts.Fact(who = 0, than = 1, about = 1, so = false)]]
+    given keys: List<Roster.Key> = [[Roster.Key(part = 0, viewer = -1, origin = -1), Roster.Key(part = 1, viewer = 0, origin = 0), Roster.Key(part = 2, viewer = 0, origin = 1), Roster.Key(part = 3, viewer = 1, origin = 0), Roster.Key(part = 4, viewer = 1, origin = 1)]]
+    given those: List<Int> = [[0, 1]]
+    given sum: Int = [0]
+    induction steps
+    using [sound.nothing, sound.oneMore]
+    sound(steps, start, keys, those, sum) holds
+
+verify checked law always
+    given steps: List<Step> = [[], [Step(went = Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = []), facts = [Facts.Fact(who = 0, than = 1, about = 0, so = true), Facts.Fact(who = 0, than = 1, about = 1, so = false)])], [Step(went = Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = false, gains = [])), way = Handing.Way(copies = [Turns.Copy(part = 3, other = 1)], parts = []), news = [0]), facts = [Facts.Fact(who = 0, than = 1, about = 0, so = false), Facts.Fact(who = 0, than = 1, about = 1, so = false)]), Step(went = Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = []), facts = [Facts.Fact(who = 0, than = 1, about = 0, so = true), Facts.Fact(who = 0, than = 1, about = 1, so = false)])]]
+    given start: List<Facts.Fact> = [[Facts.Fact(who = 0, than = 1, about = 0, so = false), Facts.Fact(who = 0, than = 1, about = 1, so = false)]]
+    given keys: List<Roster.Key> = [[Roster.Key(part = 0, viewer = -1, origin = -1), Roster.Key(part = 1, viewer = 0, origin = 0), Roster.Key(part = 2, viewer = 0, origin = 1), Roster.Key(part = 3, viewer = 1, origin = 0), Roster.Key(part = 4, viewer = 1, origin = 1)]]
+    given those: List<Int> = [[0, 1]]
+    given sum: Int = [0]
+    when trail(steps, start, keys, those)
+    because sound(steps, start, keys, those, sum)
+    using [sound.always]
+    checked(steps, start, keys, those, sum) holds
