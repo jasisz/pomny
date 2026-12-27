@@ -1,0 +1,132 @@
+module Knowing
+    intent =
+        "The engine's small numbers and the true ones, event by event."
+        "Whoever adds something knows more of their own than anybody else. Whoever hears knows as much as the better of the two."
+    exposes [counts, onTop, told, above]
+    depends [Amounts, Newest, Ranks]
+    effects []
+
+fn counts(history: List<Amounts.Gift>, origin: Int, from: Int, count: Int) -> List<Int>
+    ? "For everybody, how many things of this person they know of."
+    match count <= 0
+        true -> []
+        false -> List.prepend(Amounts.heard(history, [from], origin), counts(history, origin, from + 1, count - 1))
+
+verify counts
+    counts([Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], 0, 0, 2) => [1, 0]
+
+fn above(kept: Int, so: Int, pairs: List<Ranks.Pair>) -> Bool
+    ? "More than everybody, on both sides."
+    match pairs
+        [] -> true
+        [first, ..rest] -> Bool.and(Bool.and(kept > first.kept, so > first.so), above(kept, so, rest))
+
+verify above
+    above(2, 5, [Ranks.Pair(kept = 1, so = 4)]) => true
+
+fn aboveFits(kept: Int, so: Int, pairs: List<Ranks.Pair>) -> Bool
+    ? "Then it has the same place on both sides."
+    match above(kept, so, pairs)
+        false -> true
+        true -> Ranks.fits(kept, so, pairs)
+
+verify aboveFits law always
+    given kept: Int = [1, 2]
+    given so: Int = [2, 3]
+    given pairs: List<Ranks.Pair> = [[], [Ranks.Pair(kept = 0, so = 0), Ranks.Pair(kept = 0, so = 0)], [Ranks.Pair(kept = 1, so = 2), Ranks.Pair(kept = 0, so = 1)]]
+    induction pairs
+    using []
+    aboveFits(kept, so, pairs) holds
+
+fn onTop(pairs: List<Ranks.Pair>, person: Int, so: Int) -> List<Ranks.Pair>
+    ? "This person added something."
+    Ranks.put(pairs, person, Ranks.highest(Ranks.kepts(pairs)) + 1, so)
+
+fn below(pairs: List<Ranks.Pair>, so: Int) -> Bool
+    ? "Nobody has so many yet."
+    match pairs
+        [] -> true
+        [first, ..rest] -> Bool.and(so > first.so, below(rest, so))
+
+fn topAbove(kept: Int, so: Int, pairs: List<Ranks.Pair>) -> Bool
+    ? "One more than the highest is above everybody."
+    match Bool.and(below(pairs, so), kept > Ranks.highest(Ranks.kepts(pairs)))
+        false -> true
+        true -> above(kept, so, pairs)
+
+verify topAbove law always
+    given kept: Int = [1, 2]
+    given so: Int = [2, 3]
+    given pairs: List<Ranks.Pair> = [[], [Ranks.Pair(kept = 0, so = 0), Ranks.Pair(kept = 0, so = 0)], [Ranks.Pair(kept = 1, so = 2), Ranks.Pair(kept = 0, so = 1)]]
+    induction pairs
+    using []
+    topAbove(kept, so, pairs) holds
+
+verify onTop law stillInOrder
+    given pairs: List<Ranks.Pair> = [[], [Ranks.Pair(kept = 0, so = 0), Ranks.Pair(kept = 0, so = 0)], [Ranks.Pair(kept = 1, so = 2), Ranks.Pair(kept = 0, so = 1)]]
+    given person: Int = [0, 1]
+    given so: Int = [2, 3]
+    when Ranks.inOrder(pairs)
+    when below(pairs, so)
+    because topAbove(Ranks.highest(Ranks.kepts(pairs)) + 1, so, pairs)
+    because aboveFits(Ranks.highest(Ranks.kepts(pairs)) + 1, so, pairs)
+    because Ranks.replaced(pairs, person, Ranks.highest(Ranks.kepts(pairs)) + 1, so)
+    using [topAbove.always, aboveFits.always, Ranks.replaced.always]
+    Ranks.inOrder(onTop(pairs, person, so)) => true
+
+fn better(kept: Int, so: Int, other: Int, more: Int) -> Bool
+    ? "The bigger one is the same one on both sides."
+    match Ranks.alike(kept, other, so, more)
+        false -> true
+        true -> Bool.or(Bool.and(Int.max(kept, other) == kept, Int.max(so, more) == so), Bool.and(Int.max(kept, other) == other, Int.max(so, more) == more))
+
+verify better law always
+    given kept: Int = [0, 1, 2]
+    given so: Int = [0, 1, 2]
+    given other: Int = [0, 1, 2]
+    given more: Int = [0, 1, 2]
+    using []
+    better(kept, so, other, more) holds
+
+fn bestFits(kept: Int, so: Int, other: Int, more: Int, pairs: List<Ranks.Pair>) -> Bool
+    ? "When both have their place, so has the bigger one."
+    match Bool.and(Ranks.fits(kept, so, pairs), Ranks.fits(other, more, pairs))
+        false -> true
+        true -> match Ranks.alike(kept, other, so, more)
+            false -> true
+            true -> Ranks.fits(Int.max(kept, other), Int.max(so, more), pairs)
+
+verify bestFits law always
+    given kept: Int = [0, 1, 2]
+    given so: Int = [0, 2]
+    given other: Int = [0, 1, 2]
+    given more: Int = [0, 2]
+    given pairs: List<Ranks.Pair> = [[], [Ranks.Pair(kept = 0, so = 0), Ranks.Pair(kept = 0, so = 0)], [Ranks.Pair(kept = 1, so = 2), Ranks.Pair(kept = 0, so = 1)]]
+    induction pairs
+    using []
+    bestFits(kept, so, other, more, pairs) holds
+
+fn told(pairs: List<Ranks.Pair>, from: Int, to: Int) -> List<Ranks.Pair>
+    ? "Somebody told somebody."
+    Ranks.put(pairs, to, Int.max(Ranks.at(Ranks.kepts(pairs), from), Ranks.at(Ranks.kepts(pairs), to)), Int.max(Ranks.at(Ranks.sos(pairs), from), Ranks.at(Ranks.sos(pairs), to)))
+
+verify told law stillInOrder
+    given pairs: List<Ranks.Pair> = [[], [Ranks.Pair(kept = 0, so = 0), Ranks.Pair(kept = 0, so = 0)], [Ranks.Pair(kept = 1, so = 2), Ranks.Pair(kept = 0, so = 1)]]
+    given from: Int = [0, 1]
+    given to: Int = [0, 1]
+    when Ranks.inOrder(pairs)
+    when from >= 0
+    when from < List.len(pairs)
+    when to >= 0
+    when to < List.len(pairs)
+    because Ranks.row(pairs, from)
+    because Ranks.row(pairs, to)
+    because Ranks.beside(pairs, Ranks.at(Ranks.kepts(pairs), from), Ranks.at(Ranks.sos(pairs), from), to)
+    because Ranks.fits(Ranks.at(Ranks.kepts(pairs), from), Ranks.at(Ranks.sos(pairs), from), pairs)
+    because Ranks.fits(Ranks.at(Ranks.kepts(pairs), to), Ranks.at(Ranks.sos(pairs), to), pairs)
+    because Ranks.alike(Ranks.at(Ranks.kepts(pairs), from), Ranks.at(Ranks.kepts(pairs), to), Ranks.at(Ranks.sos(pairs), from), Ranks.at(Ranks.sos(pairs), to))
+    because bestFits(Ranks.at(Ranks.kepts(pairs), from), Ranks.at(Ranks.sos(pairs), from), Ranks.at(Ranks.kepts(pairs), to), Ranks.at(Ranks.sos(pairs), to), pairs)
+    because Ranks.fits(Int.max(Ranks.at(Ranks.kepts(pairs), from), Ranks.at(Ranks.kepts(pairs), to)), Int.max(Ranks.at(Ranks.sos(pairs), from), Ranks.at(Ranks.sos(pairs), to)), pairs)
+    because Ranks.replaced(pairs, to, Int.max(Ranks.at(Ranks.kepts(pairs), from), Ranks.at(Ranks.kepts(pairs), to)), Int.max(Ranks.at(Ranks.sos(pairs), from), Ranks.at(Ranks.sos(pairs), to)))
+    using [Ranks.row.always, Ranks.beside.always, bestFits.always, Ranks.replaced.always]
+    Ranks.inOrder(told(pairs, from, to)) => true
