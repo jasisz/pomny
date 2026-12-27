@@ -1,7 +1,7 @@
 module MemoryValues
     intent = "Describe actual numeric fields from their current linear combinations, never from answer values."
     exposes [Catalog, Source, cache, numbers, relativeNumbers, defaults, texts, rawTexts, sensitive]
-    depends [Grammar, Machine, MemoryFacts, MemoryJson, MemoryNames, Program, Relative, Remember, Text]
+    depends [Grammar, Machine, MemoryFacts, MemoryJson, MemoryNames, Program, Relative, Remember, Text, Worths]
     effects []
 
 record Source
@@ -85,7 +85,7 @@ fn source(all: Vector<Source>, sum: Int) -> Source
     ? "Counts of discarded identities occupy slots after the source sums."
     Option.withDefault(Vector.get(all, sum), Source(label = "", expression = "count of forgotten things in situation {sum - Vector.len(all) + 1}", square = [], family = sum, apart = false, cap = -1))
 
-fn numbers(sources: Catalog, lines: List<List<Machine.Cell>>, values: Map<Int, Int>, at: Int, done: List<String>) -> List<String>
+fn numbers(sources: Catalog, lines: List<List<Worths.Cell>>, values: Map<Int, Int>, at: Int, done: List<String>) -> List<String>
     ? "Only physically retained entries. Layout indices still identify their original combinations."
     match lines
         [] -> List.reverse(done)
@@ -93,7 +93,7 @@ fn numbers(sources: Catalog, lines: List<List<Machine.Cell>>, values: Map<Int, I
             Option.None -> numbers(sources, rest, values, at + 1, done)
             Option.Some(value) -> numbers(sources, rest, values, at + 1, List.prepend(number(sources, line, value, at, ""), done))
 
-fn number(catalog: Catalog, line: List<Machine.Cell>, value: Int, at: Int, absent: String) -> String
+fn number(catalog: Catalog, line: List<Worths.Cell>, value: Int, at: Int, absent: String) -> String
     ? "A combination has a neutral name unless a single exact alias is proved."
     sources = catalog.sources
     alias = MemoryNames.find(catalog.names, line)
@@ -119,7 +119,7 @@ fn number(catalog: Catalog, line: List<Machine.Cell>, value: Int, at: Int, absen
         false -> ""
     MemoryJson.object([("key", MemoryJson.quote("number/" + key)), ("name", MemoryJson.quote(name)), ("value", MemoryJson.number(value)), ("default", MemoryJson.bool(Bool.and(value == 0, absent == ""))), ("expression", MemoryJson.quote(String.join(terms(sources, line, []), " + "))), ("terms", MemoryJson.array(coefficients(line, []))), ("square", MemoryJson.array(strings(square, []))), ("group", MemoryJson.quote(group)), ("groupName", MemoryJson.quote(groupName)), ("cap", MemoryJson.number(cap)), ("precision", MemoryJson.quote(precision)), ("absentAbove", MemoryJson.quote(absent))])
 
-fn named(sources: Vector<Source>, line: List<Machine.Cell>) -> String
+fn named(sources: Vector<Source>, line: List<Worths.Cell>) -> String
     ? "Apart components are not interchangeable with a whole answer."
     match line
         [cell] -> match Bool.and(cell.times == 1, Bool.and(cell.part == 0, Bool.not(source(sources, cell.sum).apart)))
@@ -128,11 +128,11 @@ fn named(sources: Vector<Source>, line: List<Machine.Cell>) -> String
         _ -> ""
 
 verify named
-    named(Vector.fromList([Source(label = "money", expression = "sum of N over put", square = [], family = 0, apart = false, cap = -1)]), [Machine.Cell(sum = 0, part = 0, times = 2)]) => ""
-    named(Vector.fromList([Source(label = "money", expression = "sum of N over put", square = [], family = 0, apart = false, cap = -1)]), [Machine.Cell(sum = 0, part = 0, times = 1)]) => "money"
-    named(Vector.fromList([Source(label = "pot", expression = "sum of N over put", square = [], family = 0, apart = true, cap = -1)]), [Machine.Cell(sum = 0, part = 0, times = 1)]) => ""
+    named(Vector.fromList([Source(label = "money", expression = "sum of N over put", square = [], family = 0, apart = false, cap = -1)]), [Worths.Cell(sum = 0, part = 0, times = 2)]) => ""
+    named(Vector.fromList([Source(label = "money", expression = "sum of N over put", square = [], family = 0, apart = false, cap = -1)]), [Worths.Cell(sum = 0, part = 0, times = 1)]) => "money"
+    named(Vector.fromList([Source(label = "pot", expression = "sum of N over put", square = [], family = 0, apart = true, cap = -1)]), [Worths.Cell(sum = 0, part = 0, times = 1)]) => ""
 
-fn identities(line: List<Machine.Cell>, family: Bool, sources: Vector<Source>, done: List<String>) -> List<String>
+fn identities(line: List<Worths.Cell>, family: Bool, sources: Vector<Source>, done: List<String>) -> List<String>
     ? "Keys are source index, view index and coefficient, never display text."
     match line
         [] -> List.reverse(done)
@@ -140,7 +140,7 @@ fn identities(line: List<Machine.Cell>, family: Bool, sources: Vector<Source>, d
             false -> identities(rest, family, sources, List.prepend("{first.sum}/{first.part}/{first.times}", done))
             true -> identities(rest, family, sources, List.prepend("{source(sources, first.sum).family}/{first.part}/{first.times}", done))
 
-fn terms(sources: Vector<Source>, line: List<Machine.Cell>, done: List<String>) -> List<String>
+fn terms(sources: Vector<Source>, line: List<Worths.Cell>, done: List<String>) -> List<String>
     ? "Keep all signs, coefficients and scope components explicit."
     match line
         [] -> List.reverse(done)
@@ -154,19 +154,19 @@ fn scope(apart: Bool, part: Int) -> String
             0 -> " [shared at the last meeting]"
             _ -> " [view {part}, change since the last meeting]"
 
-fn coefficients(line: List<Machine.Cell>, done: List<String>) -> List<String>
+fn coefficients(line: List<Worths.Cell>, done: List<String>) -> List<String>
     ? "Machine-readable provenance accompanies the exact expression."
     match line
         [] -> List.reverse(done)
         [first, ..rest] -> coefficients(rest, List.prepend(MemoryJson.object([("source", MemoryJson.number(first.sum)), ("view", MemoryJson.number(first.part)), ("coefficient", MemoryJson.number(first.times))]), done))
 
-fn lineSquare(sources: Vector<Source>, line: List<Machine.Cell>) -> List<String>
+fn lineSquare(sources: Vector<Source>, line: List<Worths.Cell>) -> List<String>
     ? "Every term must refer to the same square for the field to join a grid."
     match line
         [] -> []
         [first, ..rest] -> sameSquare(sources, rest, source(sources, first.sum).square)
 
-fn sameSquare(sources: Vector<Source>, line: List<Machine.Cell>, point: List<String>) -> List<String>
+fn sameSquare(sources: Vector<Source>, line: List<Worths.Cell>, point: List<String>) -> List<String>
     ? "Mixed or unbound fields stay ordinary rows."
     match line
         [] -> point
@@ -227,7 +227,7 @@ verify textState
 verify numbers
     List.len(numbers(Catalog(sources = Vector.fromList([]), names = {}), [[], []], {1 => 9007199254740993}, 0, [])) => 1
 
-fn lineCap(sources: Vector<Source>, line: List<Machine.Cell>) -> Int
+fn lineCap(sources: Vector<Source>, line: List<Worths.Cell>) -> Int
     ? "The same singleton condition the runtime uses."
     match line
         [cell] -> match Bool.and(cell.times == 1, cell.part == 0)
@@ -238,11 +238,11 @@ fn lineCap(sources: Vector<Source>, line: List<Machine.Cell>) -> Int
 verify lineCap
     lineCap(Vector.fromList([]), []) => -1
 
-fn relativeNumbers(catalog: Catalog, lines: List<List<Machine.Cell>>, values: Map<Int, Int>, bounds: Map<Int, Relative.Bound>) -> List<String>
+fn relativeNumbers(catalog: Catalog, lines: List<List<Worths.Cell>>, values: Map<Int, Int>, bounds: Map<Int, Relative.Bound>) -> List<String>
     ? "Retained relative entries are exact, even when zero. Their absent neighbours have a moving default."
     relativeRows(catalog, lines, Vector.fromList(lines), values, bounds, 0, [])
 
-fn relativeRows(catalog: Catalog, lines: List<List<Machine.Cell>>, all: Vector<List<Machine.Cell>>, values: Map<Int, Int>, bounds: Map<Int, Relative.Bound>, at: Int, done: List<String>) -> List<String>
+fn relativeRows(catalog: Catalog, lines: List<List<Worths.Cell>>, all: Vector<List<Worths.Cell>>, values: Map<Int, Int>, bounds: Map<Int, Relative.Bound>, at: Int, done: List<String>) -> List<String>
     ? "Walk only the current layout."
     match lines
         [] -> List.reverse(done)
@@ -250,20 +250,20 @@ fn relativeRows(catalog: Catalog, lines: List<List<Machine.Cell>>, all: Vector<L
             Option.None -> relativeRows(catalog, rest, all, values, bounds, at + 1, done)
             Option.Some(value) -> relativeRows(catalog, rest, all, values, bounds, at + 1, List.prepend(number(catalog, line, value, at, boundary(catalog, all, Map.get(bounds, at))), done))
 
-fn boundary(catalog: Catalog, lines: Vector<List<Machine.Cell>>, bound: Option<Relative.Bound>) -> String
+fn boundary(catalog: Catalog, lines: Vector<List<Worths.Cell>>, bound: Option<Relative.Bound>) -> String
     ? "Name the actual comparison boundary, keeping its known offset honest."
     match bound
         Option.None -> ""
         Option.Some(one) -> namedBoundary(catalog, Option.withDefault(Vector.get(lines, one.threshold), []), one.ceiling - 1)
 
-fn namedBoundary(catalog: Catalog, line: List<Machine.Cell>, offset: Int) -> String
+fn namedBoundary(catalog: Catalog, line: List<Worths.Cell>, offset: Int) -> String
     ? "Cancel only an offset proved from the definition, never one guessed from display text."
     alias = MemoryNames.find(catalog.names, line)
     match Bool.and(alias.base != "", alias.offset == offset)
         true -> alias.base
         false -> shifted(lineName(catalog, line), offset)
 
-fn lineName(catalog: Catalog, line: List<Machine.Cell>) -> String
+fn lineName(catalog: Catalog, line: List<Worths.Cell>) -> String
     ? "Use a proved program alias, otherwise the exact source expression."
     match MemoryNames.find(catalog.names, line).label
         "" -> match named(catalog.sources, line)
@@ -283,8 +283,8 @@ verify shifted
     shifted("limit", 2) => "(limit) + 2"
 
 verify namedBoundary
-    namedBoundary(Catalog(sources = Vector.fromList([]), names = {[(0, 1)] => MemoryNames.Name(label = "length − 1", base = "length", offset = 1, group = "", square = [])}), [Machine.Cell(sum = 0, part = 0, times = 1)], 1) => "length"
-    namedBoundary(Catalog(sources = Vector.fromList([]), names = {[(0, 1)] => MemoryNames.Name(label = "label − 1", base = "label − 1", offset = 0, group = "", square = [])}), [Machine.Cell(sum = 0, part = 0, times = 1)], 1) => "(label − 1) + 1"
+    namedBoundary(Catalog(sources = Vector.fromList([]), names = {[(0, 1)] => MemoryNames.Name(label = "length − 1", base = "length", offset = 1, group = "", square = [])}), [Worths.Cell(sum = 0, part = 0, times = 1)], 1) => "length"
+    namedBoundary(Catalog(sources = Vector.fromList([]), names = {[(0, 1)] => MemoryNames.Name(label = "label − 1", base = "label − 1", offset = 0, group = "", square = [])}), [Worths.Cell(sum = 0, part = 0, times = 1)], 1) => "(label − 1) + 1"
 
 record Default
     name: String
@@ -293,17 +293,17 @@ record Default
     fields: Int
     squares: Bool
 
-fn defaults(catalog: Catalog, lines: List<List<Machine.Cell>>, values: Map<Int, Int>, bounds: Map<Int, Relative.Bound>) -> List<String>
+fn defaults(catalog: Catalog, lines: List<List<Worths.Cell>>, values: Map<Int, Int>, bounds: Map<Int, Relative.Bound>) -> List<String>
     ? "Describe omitted families too, even when no entry in a family remains."
     defaultRows(Map.values(defaultGroups(Map.entries(bounds), catalog, Vector.fromList(lines), values, {})), [])
 
-fn defaultGroups(bounds: List<Tuple<Int, Relative.Bound>>, catalog: Catalog, lines: Vector<List<Machine.Cell>>, values: Map<Int, Int>, done: Map<String, Default>) -> Map<String, Default>
+fn defaultGroups(bounds: List<Tuple<Int, Relative.Bound>>, catalog: Catalog, lines: Vector<List<Worths.Cell>>, values: Map<Int, Int>, done: Map<String, Default>) -> Map<String, Default>
     ? "Group by structural source family and the proved threshold, not by a guessed population invariant."
     match bounds
         [] -> done
         [(at, bound), ..rest] -> defaultGroup(rest, catalog, lines, values, done, at, bound, Option.withDefault(Vector.get(lines, at), []))
 
-fn defaultGroup(rest: List<Tuple<Int, Relative.Bound>>, catalog: Catalog, lines: Vector<List<Machine.Cell>>, values: Map<Int, Int>, done: Map<String, Default>, at: Int, bound: Relative.Bound, line: List<Machine.Cell>) -> Map<String, Default>
+fn defaultGroup(rest: List<Tuple<Int, Relative.Bound>>, catalog: Catalog, lines: Vector<List<Worths.Cell>>, values: Map<Int, Int>, done: Map<String, Default>, at: Int, bound: Relative.Bound, line: List<Worths.Cell>) -> Map<String, Default>
     ? "Every retained entry counts, including exact zero."
     square = lineSquare(catalog.sources, line)
     key = String.join(identities(line, square != [], catalog.sources, []), ";") + "/{bound.threshold}/{bound.ceiling}"

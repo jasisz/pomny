@@ -1,7 +1,7 @@
 module AotPlan
     intent = "Symbolic numeric lowering. Check coefficient identities over source sums, never sample numeric values."
     exposes [read, guard, answers, transition, packing, initial, supported, layout, bounds]
-    depends [AotEmit, Machine, Numeric, Program, Relative]
+    depends [AotEmit, Machine, Numeric, Program, Relative, Worths]
     effects []
 
 fn supported(machine: Machine.Machine) -> Result<Bool, String>
@@ -26,7 +26,7 @@ fn source(parts: List<Program.Part>, done: Map<Int, Int>) -> Result<Map<Int, Int
             Program.Thing.Sum(sum) -> source(rest, Map.set(done, sum, Numeric.get(done, sum) + first.times))
             _ -> Result.Err("numeric AOT cannot lower entity counts or event arguments yet")
 
-fn cells(line: List<Machine.Cell>, scale: Int, done: Map<Int, Int>) -> Result<Map<Int, Int>, String>
+fn cells(line: List<Worths.Cell>, scale: Int, done: Map<Int, Int>) -> Result<Map<Int, Int>, String>
     match line
         [] -> Result.Ok(clean(done))
         [first, ..rest] -> match first.part == 0
@@ -41,7 +41,7 @@ fn nonzero(all: List<Tuple<Int, Int>>, done: Map<Int, Int>) -> Map<Int, Int>
         [] -> done
         [(key, value), ..rest] -> nonzero(rest, Numeric.put(done, key, value))
 
-fn coefficients(wanted: Map<Int, Int>, lines: List<List<Machine.Cell>>, at: Int, done: List<Tuple<Int, Int>>, rebuilt: Map<Int, Int>) -> Result<List<Tuple<Int, Int>>, String>
+fn coefficients(wanted: Map<Int, Int>, lines: List<List<Worths.Cell>>, at: Int, done: List<Tuple<Int, Int>>, rebuilt: Map<Int, Int>) -> Result<List<Tuple<Int, Int>>, String>
     ? "The independent check expands every proposed old-slot coefficient back to raw sums. Equality is a polynomial identity for all valuations."
     match lines
         [] -> match clean(rebuilt) == clean(wanted)
@@ -54,7 +54,7 @@ fn coefficients(wanted: Map<Int, Int>, lines: List<List<Machine.Cell>>, at: Int,
                 false -> Result.Err("numeric AOT: fractional basis coefficients are not yet supported")
                 true -> coefficient(wanted, rest, at, done, rebuilt, List.prepend(lead, tail), Result.withDefault(Int.div(Numeric.get(wanted, lead.sum), lead.times), 0))
 
-fn coefficient(wanted: Map<Int, Int>, rest: List<List<Machine.Cell>>, at: Int, done: List<Tuple<Int, Int>>, rebuilt: Map<Int, Int>, line: List<Machine.Cell>, times: Int) -> Result<List<Tuple<Int, Int>>, String>
+fn coefficient(wanted: Map<Int, Int>, rest: List<List<Worths.Cell>>, at: Int, done: List<Tuple<Int, Int>>, rebuilt: Map<Int, Int>, line: List<Worths.Cell>, times: Int) -> Result<List<Tuple<Int, Int>>, String>
     match times == 0
         true -> coefficients(wanted, rest, at + 1, done, rebuilt)
         false -> coefficients(wanted, rest, at + 1, List.prepend((at, times), done), cells(line, times, rebuilt)?)
@@ -123,7 +123,7 @@ fn answer(said: Program.Said, machine: Machine.Machine, at: Int) -> Result<Strin
         Program.Said.Carried(_, _) -> Result.Err("numeric AOT cannot lower texts yet")
         _ -> Result.Ok("AotStore.yesNo({check(said, machine, at)?})")
 
-fn reset(line: List<Machine.Cell>, resets: List<Int>, done: List<Machine.Cell>) -> List<Machine.Cell>
+fn reset(line: List<Worths.Cell>, resets: List<Int>, done: List<Worths.Cell>) -> List<Worths.Cell>
     match line
         [] -> List.reverse(done)
         [first, ..rest] -> match List.contains(resets, first.sum)
@@ -143,7 +143,7 @@ fn transition(machine: Machine.Machine, at: Int, step: Machine.Step) -> Result<S
     values = updates(Machine.linesAt(machine, step.target), machine, at, step, move.resets, 0, [])?
     Result.Ok(String.join(values, "\n") + "\n" + packing(machine, step.target))
 
-fn updates(lines: List<List<Machine.Cell>>, machine: Machine.Machine, at: Int, step: Machine.Step, resets: List<Int>, index: Int, done: List<String>) -> Result<List<String>, String>
+fn updates(lines: List<List<Worths.Cell>>, machine: Machine.Machine, at: Int, step: Machine.Step, resets: List<Int>, index: Int, done: List<String>) -> Result<List<String>, String>
     ? "All v-slots are computed from the old numbers before any sparse packing. Resets remove old terms before adding event gains."
     match lines
         [] -> Result.Ok(List.reverse(done))
@@ -152,7 +152,7 @@ fn updates(lines: List<List<Machine.Cell>>, machine: Machine.Machine, at: Int, s
 fn packing(machine: Machine.Machine, at: Int) -> String
     packed(Machine.linesAt(machine, at), Machine.boundsAt(machine, at), 0, "\{\}", [])
 
-fn packed(lines: List<List<Machine.Cell>>, limits: Map<Int, Relative.Bound>, index: Int, previous: String, done: List<String>) -> String
+fn packed(lines: List<List<Worths.Cell>>, limits: Map<Int, Relative.Bound>, index: Int, previous: String, done: List<String>) -> String
     match lines
         [] -> String.join(List.reverse(List.prepend("    {previous}", done)), "\n")
         [_, ..rest] -> match Map.get(limits, index)
@@ -180,12 +180,12 @@ fn bounds(left: List<Tuple<Int, Relative.Bound>>, all: Map<Int, Relative.Bound>,
             false -> bounds(rest, all, size)
 
 verify coefficients
-    coefficients({0 => 1, 1 => 1}, [[Machine.Cell(sum = 0, part = 0, times = 1), Machine.Cell(sum = 1, part = 0, times = 1)]], 0, [], {}) => Result.Ok([(0, 1)])
-    coefficients({0 => 1}, [[Machine.Cell(sum = 0, part = 0, times = 1), Machine.Cell(sum = 1, part = 0, times = 1)]], 0, [], {}) => Result.Err("numeric AOT: symbolic basis reconstruction failed")
-    coefficients({0 => 1}, [[Machine.Cell(sum = 0, part = 0, times = 2)]], 0, [], {}) => Result.Err("numeric AOT: fractional basis coefficients are not yet supported")
+    coefficients({0 => 1, 1 => 1}, [[Worths.Cell(sum = 0, part = 0, times = 1), Worths.Cell(sum = 1, part = 0, times = 1)]], 0, [], {}) => Result.Ok([(0, 1)])
+    coefficients({0 => 1}, [[Worths.Cell(sum = 0, part = 0, times = 1), Worths.Cell(sum = 1, part = 0, times = 1)]], 0, [], {}) => Result.Err("numeric AOT: symbolic basis reconstruction failed")
+    coefficients({0 => 1}, [[Worths.Cell(sum = 0, part = 0, times = 2)]], 0, [], {}) => Result.Err("numeric AOT: fractional basis coefficients are not yet supported")
 
 verify reset
-    reset([Machine.Cell(sum = 0, part = 0, times = 1), Machine.Cell(sum = 1, part = 0, times = 1)], [0], []) => [Machine.Cell(sum = 1, part = 0, times = 1)]
+    reset([Worths.Cell(sum = 0, part = 0, times = 1), Worths.Cell(sum = 1, part = 0, times = 1)], [0], []) => [Worths.Cell(sum = 1, part = 0, times = 1)]
 
 verify bounds
     bounds([(0, Relative.Bound(threshold = 1, ceiling = 2))], {0 => Relative.Bound(threshold = 1, ceiling = 2)}, 2) => Result.Ok(true)

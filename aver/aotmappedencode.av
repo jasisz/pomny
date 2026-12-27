@@ -1,7 +1,7 @@
 module AotMappedEncode
     intent = "Emit the exact byte-backed finite-map module from typed engine values, entirely in Aver."
     exposes [Output, build]
-    depends [AotLandingEncode, AotMapExport, AotScopeExport, Board, Bytes, Company, Grammar, Lives, Machine, MemoryJson, Program, Relative, Room]
+    depends [AotLandingEncode, AotMapExport, AotScopeExport, Board, Bytes, Company, Grammar, Lives, Machine, MemoryJson, Program, Relative, Room, Worths]
     effects []
 
 record Output
@@ -666,7 +666,7 @@ fn deadList(values: Vector<Bool>, at: Int, done: List<Bool>) -> List<Bool>
         Option.None -> List.reverse(done)
         Option.Some(value) -> deadList(values, at + 1, List.prepend(value, done))
 
-fn lineLayouts(values: Vector<List<List<Machine.Cell>>>, at: Int, done: List<List<List<Machine.Cell>>>) -> List<List<List<Machine.Cell>>>
+fn lineLayouts(values: Vector<List<List<Worths.Cell>>>, at: Int, done: List<List<List<Worths.Cell>>>) -> List<List<List<Worths.Cell>>>
     match Vector.get(values, at)
         Option.None -> List.reverse(done)
         Option.Some(value) -> lineLayouts(values, at + 1, List.prepend(value, done))
@@ -805,15 +805,15 @@ fn answerPoolStep(rest: List<Machine.Spot>, work: PoolWork, payload: BytesAt) ->
     next = PoolWork(offsets = List.concat(work.offsets, little24(offset)), data = dataAt, ids = idsAt, state = payload.state)
     answerPool(rest, next)
 
-fn lineBytes(lines: List<List<Machine.Cell>>) -> List<Int>
+fn lineBytes(lines: List<List<Worths.Cell>>) -> List<Int>
     List.concat(unsigned(List.len(lines)), lineRowsBytes(lines))
 
-fn lineRowsBytes(lines: List<List<Machine.Cell>>) -> List<Int>
+fn lineRowsBytes(lines: List<List<Worths.Cell>>) -> List<Int>
     match lines
         [] -> []
         [first, ..rest] -> List.concat(unsigned(List.len(first)), List.concat(cellBytes(first), lineRowsBytes(rest)))
 
-fn cellBytes(values: List<Machine.Cell>) -> List<Int>
+fn cellBytes(values: List<Worths.Cell>) -> List<Int>
     match values
         [] -> []
         [first, ..rest] -> List.concat(signed(first.sum), List.concat(signed(first.part), List.concat(signed(first.times), cellBytes(rest))))
@@ -847,7 +847,7 @@ fn rawPoolAdd(rest: List<List<Int>>, work: PoolWork, payload: List<Int>) -> Pool
     next = PoolWork(offsets = List.concat(work.offsets, little24(offset)), data = dataAt, ids = idsAt, state = work.state)
     rawPool(rest, next)
 
-fn encodedLines(values: List<List<List<Machine.Cell>>>, done: List<List<Int>>) -> List<List<Int>>
+fn encodedLines(values: List<List<List<Worths.Cell>>>, done: List<List<Int>>) -> List<List<Int>>
     match values
         [] -> List.reverse(done)
         [first, ..rest] -> encodedLines(rest, List.prepend(lineBytes(first), done))
@@ -903,7 +903,7 @@ fn addRatCoordinate(values: Map<Tuple<Int, Int>, Rational>, key: Tuple<Int, Int>
         true -> Map.remove(values, key)
         false -> Map.set(values, key, next)
 
-fn cells(values: List<Machine.Cell>, done: Map<Tuple<Int, Int>, Int>) -> Map<Tuple<Int, Int>, Int>
+fn cells(values: List<Worths.Cell>, done: Map<Tuple<Int, Int>, Int>) -> Map<Tuple<Int, Int>, Int>
     match values
         [] -> done
         [first, ..rest] -> cells(rest, addCoordinate(done, (first.sum, first.part), first.times))
@@ -911,7 +911,7 @@ fn cells(values: List<Machine.Cell>, done: Map<Tuple<Int, Int>, Int>) -> Map<Tup
 fn moveAt(values: Vector<Program.Move>, at: Int) -> Program.Move
     Option.withDefault(Vector.get(values, at), Program.Move(side = 0, limits = [], gains = [], resets = [], makes = false, about = false, carries = [], hears = 0))
 
-fn lineAt(values: Vector<List<List<Machine.Cell>>>, at: Int) -> List<List<Machine.Cell>>
+fn lineAt(values: Vector<List<List<Worths.Cell>>>, at: Int) -> List<List<Worths.Cell>>
     Option.withDefault(Vector.get(values, at), [])
 
 fn boundsAt(values: Vector<Map<Int, Relative.Bound>>, at: Int) -> Map<Int, Relative.Bound>
@@ -941,12 +941,12 @@ fn participantPull(left: Int, sum: Int, weight: Int, done: Map<Tuple<Int, Int>, 
         true -> done
         false -> participantPull(left - 1, sum, weight, addCoordinate(done, (sum, left), weight))
 
-fn pullCells(values: List<Machine.Cell>, at: Int, step: Machine.Step, model: Machine.Machine, moveAtValue: Program.Move, done: Map<Tuple<Int, Int>, Int>) -> Map<Tuple<Int, Int>, Int>
+fn pullCells(values: List<Worths.Cell>, at: Int, step: Machine.Step, model: Machine.Machine, moveAtValue: Program.Move, done: Map<Tuple<Int, Int>, Int>) -> Map<Tuple<Int, Int>, Int>
     match values
         [] -> done
         [first, ..rest] -> pullCell(rest, at, step, model, moveAtValue, done, first)
 
-fn pullCell(rest: List<Machine.Cell>, at: Int, step: Machine.Step, model: Machine.Machine, moveAtValue: Program.Move, done: Map<Tuple<Int, Int>, Int>, cell: Machine.Cell) -> Map<Tuple<Int, Int>, Int>
+fn pullCell(rest: List<Worths.Cell>, at: Int, step: Machine.Step, model: Machine.Machine, moveAtValue: Program.Move, done: Map<Tuple<Int, Int>, Int>, cell: Worths.Cell) -> Map<Tuple<Int, Int>, Int>
     pageAt = model.world.page
     next = match cell.sum >= pageAt.sums
         true -> retiredPull(goneAt(model.world.gone, at), cell.sum, cell.times, step.event, pageAt.sums, model.world.spots, done)
@@ -959,27 +959,27 @@ fn pullCell(rest: List<Machine.Cell>, at: Int, step: Machine.Step, model: Machin
                 false -> addCoordinate(done, (cell.sum, cell.part), cell.times)
     pullCells(rest, at, step, model, moveAtValue, next)
 
-fn pull(line: List<Machine.Cell>, at: Int, step: Machine.Step, model: Machine.Machine) -> Map<Tuple<Int, Int>, Int>
+fn pull(line: List<Worths.Cell>, at: Int, step: Machine.Step, model: Machine.Machine) -> Map<Tuple<Int, Int>, Int>
     pullCells(line, at, step, model, moveAt(model.world.moves, step.event), {})
 
-fn rebuildCells(values: List<Machine.Cell>, coefficient: Rational, done: Map<Tuple<Int, Int>, Rational>) -> Map<Tuple<Int, Int>, Rational>
+fn rebuildCells(values: List<Worths.Cell>, coefficient: Rational, done: Map<Tuple<Int, Int>, Rational>) -> Map<Tuple<Int, Int>, Rational>
     match values
         [] -> done
         [first, ..rest] -> rebuildCells(rest, coefficient, addRatCoordinate(done, (first.sum, first.part), ratScale(coefficient, first.times)))
 
-fn coefficientRows(wanted: Map<Tuple<Int, Int>, Int>, layout: List<List<Machine.Cell>>, slot: Int, terms: List<NumericTerm>, rebuilt: Map<Tuple<Int, Int>, Rational>) -> Result<Tuple<List<NumericTerm>, Map<Tuple<Int, Int>, Rational>>, String>
+fn coefficientRows(wanted: Map<Tuple<Int, Int>, Int>, layout: List<List<Worths.Cell>>, slot: Int, terms: List<NumericTerm>, rebuilt: Map<Tuple<Int, Int>, Rational>) -> Result<Tuple<List<NumericTerm>, Map<Tuple<Int, Int>, Rational>>, String>
     match layout
         [] -> Result.Ok((List.reverse(terms), rebuilt))
         [line, ..rest] -> coefficientLine(wanted, rest, slot, terms, rebuilt, line)
 
-fn coefficientLine(wanted: Map<Tuple<Int, Int>, Int>, rest: List<List<Machine.Cell>>, slot: Int, terms: List<NumericTerm>, rebuilt: Map<Tuple<Int, Int>, Rational>, line: List<Machine.Cell>) -> Result<Tuple<List<NumericTerm>, Map<Tuple<Int, Int>, Rational>>, String>
+fn coefficientLine(wanted: Map<Tuple<Int, Int>, Int>, rest: List<List<Worths.Cell>>, slot: Int, terms: List<NumericTerm>, rebuilt: Map<Tuple<Int, Int>, Rational>, line: List<Worths.Cell>) -> Result<Tuple<List<NumericTerm>, Map<Tuple<Int, Int>, Rational>>, String>
     match line
         [] -> coefficientRows(wanted, rest, slot + 1, terms, rebuilt)
         [lead, .._] -> match lead.times == 0
             true -> Result.Err("zero numeric pivot")
             false -> coefficientRow(wanted, rest, slot, terms, rebuilt, line, lead)
 
-fn coefficientRow(wanted: Map<Tuple<Int, Int>, Int>, rest: List<List<Machine.Cell>>, slot: Int, terms: List<NumericTerm>, rebuilt: Map<Tuple<Int, Int>, Rational>, line: List<Machine.Cell>, lead: Machine.Cell) -> Result<Tuple<List<NumericTerm>, Map<Tuple<Int, Int>, Rational>>, String>
+fn coefficientRow(wanted: Map<Tuple<Int, Int>, Int>, rest: List<List<Worths.Cell>>, slot: Int, terms: List<NumericTerm>, rebuilt: Map<Tuple<Int, Int>, Rational>, line: List<Worths.Cell>, lead: Worths.Cell) -> Result<Tuple<List<NumericTerm>, Map<Tuple<Int, Int>, Rational>>, String>
     coefficient = rational(intCoordinate(wanted, (lead.sum, lead.part)), lead.times)
     match coefficient.top == 0
         true -> coefficientRows(wanted, rest, slot + 1, terms, rebuilt)
@@ -995,7 +995,7 @@ fn rebuiltMatches(values: List<Tuple<Tuple<Int, Int>, Rational>>, wanted: Map<Tu
         [] -> true
         [(key, value), ..rest] -> Bool.and(value == Rational(top = intCoordinate(wanted, key), bottom = 1), rebuiltMatches(rest, wanted))
 
-fn coefficients(wanted: Map<Tuple<Int, Int>, Int>, layout: List<List<Machine.Cell>>) -> Result<List<NumericTerm>, String>
+fn coefficients(wanted: Map<Tuple<Int, Int>, Int>, layout: List<List<Worths.Cell>>) -> Result<List<NumericTerm>, String>
     match coefficientRows(wanted, layout, 0, [], {})?
         (termsAt, rebuilt) -> match Bool.and(wantedMatches(Map.entries(wanted), rebuilt), rebuiltMatches(Map.entries(rebuilt), wanted))
             true -> Result.Ok(termsAt)
@@ -1059,19 +1059,19 @@ fn gainBytesSaid(rest: List<Machine.Add>, raw: Map<Tuple<Int, Int>, Int>, side: 
     bytes = List.concat(signed(times), unsigned(Result.withDefault(Int.fromString(one.value), 0)))
     gainByteItems(rest, raw, side, count, List.concat(List.reverse(bytes), done), one.state)
 
-fn capFor(line: List<Machine.Cell>, caps: Vector<Int>) -> Int
+fn capFor(line: List<Worths.Cell>, caps: Vector<Int>) -> Int
     match line
         [one] -> match Bool.and(one.part == 0, one.times == 1)
             true -> Option.withDefault(Vector.get(caps, one.sum), -1)
             false -> -1
         _ -> -1
 
-fn formulaBytes(lines: List<List<Machine.Cell>>, old: List<List<Machine.Cell>>, before: Map<Int, Relative.Bound>, at: Int, step: Machine.Step, model: Machine.Machine, done: List<Int>, state: State) -> Result<BytesAt, String>
+fn formulaBytes(lines: List<List<Worths.Cell>>, old: List<List<Worths.Cell>>, before: Map<Int, Relative.Bound>, at: Int, step: Machine.Step, model: Machine.Machine, done: List<Int>, state: State) -> Result<BytesAt, String>
     match lines
         [] -> Result.Ok(BytesAt(values = List.reverse(done), state = state))
         [first, ..rest] -> formulaOne(rest, old, before, at, step, model, done, state, first, coefficients(pull(first, at, step, model), old)?)
 
-fn formulaOne(rest: List<List<Machine.Cell>>, old: List<List<Machine.Cell>>, before: Map<Int, Relative.Bound>, at: Int, step: Machine.Step, model: Machine.Machine, done: List<Int>, state: State, line: List<Machine.Cell>, termsAt: List<NumericTerm>) -> Result<BytesAt, String>
+fn formulaOne(rest: List<List<Worths.Cell>>, old: List<List<Worths.Cell>>, before: Map<Int, Relative.Bound>, at: Int, step: Machine.Step, model: Machine.Machine, done: List<Int>, state: State, line: List<Worths.Cell>, termsAt: List<NumericTerm>) -> Result<BytesAt, String>
     denominator = termDenominator(termsAt, 1)
     moveAtValue = moveAt(model.world.moves, step.event)
     gainsAt = gainBytes(step.adds, cells(line, {}), moveAtValue.side, state)
@@ -1092,7 +1092,7 @@ fn compactPlan(model: Machine.Machine, at: Int, step: Machine.Step, state: State
         false -> Result.Err("relative default chain")
         true -> compactPlanFormulas(model, at, step, before, after, old, new, formulaBytes(new, old, before, at, step, model, [], state)?)
 
-fn compactPlanFormulas(model: Machine.Machine, at: Int, step: Machine.Step, before: Map<Int, Relative.Bound>, after: Map<Int, Relative.Bound>, old: List<List<Machine.Cell>>, new: List<List<Machine.Cell>>, formulas: BytesAt) -> Result<BytesAt, String>
+fn compactPlanFormulas(model: Machine.Machine, at: Int, step: Machine.Step, before: Map<Int, Relative.Bound>, after: Map<Int, Relative.Bound>, old: List<List<Worths.Cell>>, new: List<List<Worths.Cell>>, formulas: BytesAt) -> Result<BytesAt, String>
     payload = List.concat(unsigned(List.len(new)), List.concat(formulas.values, packBoundBytes(0, List.len(new), after)))
     Result.Ok(BytesAt(values = payload, state = formulas.state))
 
@@ -1204,7 +1204,7 @@ fn deadBytes(values: List<Bool>, at: Int, done: List<Int>) -> List<Int>
         true -> List.reverse(done)
         false -> deadBytes(values, at + 8, List.prepend(deadByte(values, at, 0, 1), done))
 
-fn anyLineRows(values: List<List<List<Machine.Cell>>>) -> Bool
+fn anyLineRows(values: List<List<List<Worths.Cell>>>) -> Bool
     match values
         [] -> false
         [first, ..rest] -> Bool.or(first != [], anyLineRows(rest))
