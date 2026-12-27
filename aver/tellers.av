@@ -1,0 +1,305 @@
+module Tellers
+    intent =
+        "Where people hear things from each other, everything the engine does with numbers is looked through once, when a program is opened."
+        "For every situation it works out who surely knows of more, and then asks the checks that are proved in Retold to be enough."
+    exposes [Event, Link, part, turn, voices, trusted]
+    depends [Chorus, Everyone, Facts, Follows, Gossip, Handing, Heardof, Newest, Passage, Relay, Roster, Turns]
+    effects []
+
+record Event
+    who: Int
+    to: Int
+    adds: Bool
+
+record Link
+    target: Int
+    event: Event
+    news: List<Int>
+
+record Known
+    tables: Map<Int, List<Facts.Fact>>
+    later: List<Int>
+    seen: Map<Tuple<List<Facts.Fact>, Event>, List<Facts.Fact>>
+
+record Passed
+    old: List<Facts.Fact>
+    new: List<Facts.Fact>
+    event: Event
+    news: List<Int>
+
+fn part(viewer: Int, origin: Int, people: Int) -> Int
+    ? "The part of a sum that came from one person, as another one knows it. Part 0 is what nobody in particular did."
+    1 + viewer * people + origin
+
+verify part
+    part(1, 0, 2) => 3
+
+fn upTo(count: Int, done: List<Int>) -> List<Int>
+    ? "From 0."
+    match count <= 0
+        true -> done
+        false -> upTo(count - 1, List.prepend(count - 1, done))
+
+verify upTo
+    upTo(3, []) => [0, 1, 2]
+
+fn deed(event: Event, gains: List<Relay.Own>, people: Int) -> Roster.Deed
+    ? "The event, as the proof sees it. When nobody in particular does it, all of them meet."
+    match event.who < 0
+        true -> Roster.Deed.All(upTo(people, []), gains)
+        false -> Roster.Deed.One(Relay.Act(who = event.who, to = event.to, adds = event.adds, gains = gains))
+
+verify deed
+    deed(Event(who = -1, to = -1, adds = false), [], 2) => Roster.Deed.All([0, 1], [])
+
+fn way(event: Event, news: List<Int>, people: Int) -> Handing.Way
+    ? "Which numbers are taken over from which, and which ones grow."
+    match event.who < 0
+        true -> Handing.Way(copies = met(upTo(people, []), people, []), parts = [0])
+        false -> match event.to < 0
+            true -> Handing.Way(copies = [], parts = growing(event, [], people))
+            false -> Handing.Way(copies = heard(news, event, people), parts = growing(event, news, people))
+
+verify way
+    way(Event(who = 0, to = 1, adds = true), [0], 2) => Handing.Way(copies = [Turns.Copy(part = 3, other = 1)], parts = [1, 3])
+    way(Event(who = -1, to = -1, adds = false), [], 2).copies => [Turns.Copy(part = 3, other = 1), Turns.Copy(part = 2, other = 4)]
+
+fn growing(event: Event, news: List<Int>, people: Int) -> List<Int>
+    ? "Whoever does it counts it, and so does the one who hears about it."
+    match event.adds
+        false -> []
+        true -> match List.contains(news, event.who)
+            true -> [part(event.who, event.who, people), part(event.to, event.who, people)]
+            false -> [part(event.who, event.who, people)]
+
+verify growing
+    growing(Event(who = 0, to = -1, adds = true), [], 2) => [1]
+
+fn heard(news: List<Int>, event: Event, people: Int) -> List<Turns.Copy>
+    ? "Whoever hears takes over what is new."
+    match news
+        [] -> []
+        [first, ..rest] -> List.prepend(Turns.Copy(part = part(event.to, first, people), other = part(event.who, first, people)), heard(rest, event, people))
+
+verify heard
+    heard([1], Event(who = 0, to = 1, adds = false), 2) => [Turns.Copy(part = 4, other = 2)]
+
+fn met(authors: List<Int>, people: Int, done: List<Turns.Copy>) -> List<Turns.Copy>
+    ? "At a meeting everybody takes over from the author."
+    match authors
+        [] -> List.reverse(done)
+        [first, ..rest] -> met(rest, people, fromAuthor(upTo(people, []), first, people, done))
+
+verify met
+    met([], 2, []) => []
+
+fn fromAuthor(viewers: List<Int>, author: Int, people: Int, done: List<Turns.Copy>) -> List<Turns.Copy>
+    ? "All but the author."
+    match viewers
+        [] -> done
+        [first, ..rest] -> match first == author
+            true -> fromAuthor(rest, author, people, done)
+            false -> fromAuthor(rest, author, people, List.prepend(Turns.Copy(part = part(first, author, people), other = part(author, author, people)), done))
+
+verify fromAuthor
+    fromAuthor([0, 1], 1, 2, []) => [Turns.Copy(part = 2, other = 4)]
+
+fn turn(event: Event, news: List<Int>, gains: List<Relay.Own>, people: Int) -> Turns.Turn
+    ? "One event, carried out on the numbers."
+    Handing.turnFor(way(event, news, people), gains, people)
+
+verify turn
+    turn(Event(who = 0, to = -1, adds = true), [], [Relay.Own(sum = 0, amount = 5)], 2).gains => [Turns.Gain(sum = 0, part = 1, amount = 5)]
+
+fn keys(people: Int) -> List<Roster.Key>
+    ? "Whom each part is about."
+    List.prepend(Roster.Key(part = 0, viewer = -1, origin = -1), keysFrom(upTo(people * people, []), people))
+
+verify keys
+    keys(1) => [Roster.Key(part = 0, viewer = -1, origin = -1), Roster.Key(part = 1, viewer = 0, origin = 0)]
+
+fn keysFrom(places: List<Int>, people: Int) -> List<Roster.Key>
+    ? "One for every two people."
+    match places
+        [] -> []
+        [first, ..rest] -> List.prepend(Roster.Key(part = 1 + first, viewer = Result.withDefault(Int.div(first, people), 0), origin = Result.withDefault(Int.mod(first, people), 0)), keysFrom(rest, people))
+
+verify keysFrom
+    keysFrom([2], 2) => [Roster.Key(part = 3, viewer = 1, origin = 0)]
+
+fn voices(viewer: Int, people: Int) -> List<Chorus.Voice>
+    ? "What this person's answers are added up from."
+    List.prepend(Chorus.Voice(part = 0, origin = -1), voicesFrom(upTo(people, []), viewer, people))
+
+verify voices
+    voices(1, 2) => [Chorus.Voice(part = 0, origin = -1), Chorus.Voice(part = 3, origin = 0), Chorus.Voice(part = 4, origin = 1)]
+
+fn voicesFrom(authors: List<Int>, viewer: Int, people: Int) -> List<Chorus.Voice>
+    ? "One for each author."
+    match authors
+        [] -> []
+        [first, ..rest] -> List.prepend(Chorus.Voice(part = part(viewer, first, people), origin = first), voicesFrom(rest, viewer, people))
+
+verify voicesFrom
+    voicesFrom([0], 1, 2) => [Chorus.Voice(part = 3, origin = 0)]
+
+fn beginning(people: Int) -> List<Facts.Fact>
+    ? "Nobody knows of more than anybody else, whoever it is about."
+    lines(upTo(people * people * people, []), people, [])
+
+verify beginning
+    List.len(beginning(3)) => 18
+    Follows.allNo(beginning(2)) => true
+
+fn lines(places: List<Int>, people: Int, done: List<Facts.Fact>) -> List<Facts.Fact>
+    ? "For every two people and every author."
+    match places
+        [] -> List.reverse(done)
+        [first, ..rest] -> lines(rest, people, lineFor(Result.withDefault(Int.div(first, people), 0), Result.withDefault(Int.mod(first, people), 0), people, done))
+
+verify lines
+    lines([], 2, []) => []
+
+fn lineFor(two: Int, about: Int, people: Int, done: List<Facts.Fact>) -> List<Facts.Fact>
+    ? "Nobody is compared with themselves."
+    who = Result.withDefault(Int.div(two, people), 0)
+    than = Result.withDefault(Int.mod(two, people), 0)
+    match who == than
+        true -> done
+        false -> List.prepend(Facts.Fact(who = who, than = than, about = about, so = false), done)
+
+verify lineFor
+    lineFor(1, 0, 2, []) => [Facts.Fact(who = 0, than = 1, about = 0, so = false)]
+    lineFor(0, 0, 2, []) => []
+
+fn trusted(links: Vector<List<Link>>, start: Int, people: Int) -> Bool
+    ? "Did everything that has to be checked pass?"
+    first = beginning(people)
+    all = keys(people)
+    match voicesRight(upTo(people, []), all, people)
+        false -> false
+        true -> allFine(Map.keys(toCheck(links, spread(links, Known(tables = {start => first}, later = [start], seen = {}), people), 0, {})), all, people)
+
+verify trusted
+    trusted(Vector.fromList([[Link(target = 0, event = Event(who = 0, to = -1, adds = true), news = [])]]), 0, 2) => true
+    trusted(Vector.fromList([[Link(target = 1, event = Event(who = 0, to = -1, adds = true), news = [])], [Link(target = 0, event = Event(who = 0, to = 1, adds = false), news = [0])]]), 0, 2) => true
+    trusted(Vector.fromList([[Link(target = 1, event = Event(who = 0, to = -1, adds = true), news = [])], [Link(target = 0, event = Event(who = 0, to = 1, adds = false), news = [])]]), 0, 2) => false
+
+fn voicesRight(viewers: List<Int>, all: List<Roster.Key>, people: Int) -> Bool
+    ? "Does everybody add up the right numbers, each author once?"
+    match viewers
+        [] -> Heardof.onlyOnce(Everyone.together(upTo(people, [])))
+        [first, ..rest] -> match Bool.and(Chorus.voiced(voices(first, people), all, first), Chorus.originsOf(voices(first, people)) == Everyone.together(upTo(people, [])))
+            true -> voicesRight(rest, all, people)
+            false -> false
+
+verify voicesRight
+    voicesRight([0, 1], keys(2), 2) => true
+
+fn spread(links: Vector<List<Link>>, known: Known, people: Int) -> Known
+    ? "From the start, until nothing changes. Only what is so on every way there stays in a table."
+    match known.later
+        [] -> known
+        [first, ..rest] -> spread(links, along(Option.withDefault(Vector.get(links, first), []), Option.withDefault(Map.get(known.tables, first), []), Known.update(known, later = rest), people), people)
+
+verify spread
+    spread(Vector.fromList([[]]), Known(tables = {}, later = [0], seen = {}), 2).later => []
+
+fn along(links: List<Link>, old: List<Facts.Fact>, known: Known, people: Int) -> Known
+    ? "After every event from here."
+    match links
+        [] -> known
+        [first, ..rest] -> along(rest, old, landed(first, old, known, people), people)
+
+verify along
+    along([], [], Known(tables = {}, later = [], seen = {}), 2).later => []
+
+fn landed(link: Link, old: List<Facts.Fact>, known: Known, people: Int) -> Known
+    ? "After one. The same event after the same table is worked out once."
+    match Map.get(known.seen, (old, link.event))
+        Option.Some(new) -> joined(link.target, new, known)
+        Option.None -> landedNew(link, old, derived(old, deed(link.event, [], people), beginning(people), []), known)
+
+verify landed
+    landed(Link(target = 1, event = Event(who = 0, to = -1, adds = true), news = []), beginning(2), Known(tables = {}, later = [], seen = {}), 2).later => [1]
+
+fn landedNew(link: Link, old: List<Facts.Fact>, new: List<Facts.Fact>, known: Known) -> Known
+    ? "And kept for the next time."
+    joined(link.target, new, Known.update(known, seen = Map.set(known.seen, (old, link.event), new)))
+
+verify landedNew
+    landedNew(Link(target = 1, event = Event(who = 0, to = -1, adds = true), news = []), [], [], Known(tables = {}, later = [], seen = {})).later => [1]
+
+fn joined(target: Int, new: List<Facts.Fact>, known: Known) -> Known
+    ? "A place reached for the first time, or one more way there."
+    match Map.get(known.tables, target)
+        Option.None -> Known.update(known, tables = Map.set(known.tables, target, new), later = List.prepend(target, known.later))
+        Option.Some(before) -> match before == new
+            true -> known
+            false -> narrowed(target, before, both(before, new, []), known)
+
+verify joined
+    joined(1, [], Known(tables = {1 => []}, later = [], seen = {})).later => []
+
+fn narrowed(target: Int, before: List<Facts.Fact>, now: List<Facts.Fact>, known: Known) -> Known
+    ? "When something had to go, everything after it is looked at again."
+    match before == now
+        true -> known
+        false -> Known.update(known, tables = Map.set(known.tables, target, now), later = List.prepend(target, known.later))
+
+verify narrowed
+    narrowed(1, [], [], Known(tables = {}, later = [], seen = {})).later => []
+
+fn both(one: List<Facts.Fact>, two: List<Facts.Fact>, done: List<Facts.Fact>) -> List<Facts.Fact>
+    ? "What both of them say."
+    match one
+        [] -> List.reverse(done)
+        [first, ..rest] -> match List.contains(two, first)
+            true -> both(rest, two, List.prepend(first, done))
+            false -> both(rest, two, done)
+
+verify both
+    both(beginning(2), [], []) => []
+
+fn derived(old: List<Facts.Fact>, done: Roster.Deed, left: List<Facts.Fact>, new: List<Facts.Fact>) -> List<Facts.Fact>
+    ? "Every line that follows. The others are left out."
+    match left
+        [] -> List.reverse(new)
+        [first, ..rest] -> match Follows.deedSays(done, old, first.who, first.than, first.about)
+            1 -> derived(old, done, rest, List.prepend(Facts.Fact.update(first, so = true), new))
+            0 -> derived(old, done, rest, List.prepend(Facts.Fact.update(first, so = false), new))
+            _ -> derived(old, done, rest, new)
+
+verify derived
+    derived([], deed(Event(who = -1, to = -1, adds = false), [], 2), beginning(2), []) => beginning(2)
+
+fn toCheck(links: Vector<List<Link>>, known: Known, at: Int, done: Map<Passed, Bool>) -> Map<Passed, Bool>
+    ? "Every event of every situation, each kind once."
+    match Vector.get(links, at)
+        Option.None -> done
+        Option.Some(here) -> match Map.get(known.tables, at)
+            Option.None -> toCheck(links, known, at + 1, done)
+            Option.Some(old) -> toCheck(links, known, at + 1, fromHere(here, old, known, done))
+
+verify toCheck
+    toCheck(Vector.fromList([]), Known(tables = {}, later = [], seen = {}), 0, {}) => {}
+
+fn fromHere(links: List<Link>, old: List<Facts.Fact>, known: Known, done: Map<Passed, Bool>) -> Map<Passed, Bool>
+    ? "From one situation."
+    match links
+        [] -> done
+        [first, ..rest] -> fromHere(rest, old, known, Map.set(done, Passed(old = old, new = Option.withDefault(Map.get(known.tables, first.target), []), event = first.event, news = first.news), true))
+
+verify fromHere
+    fromHere([], [], Known(tables = {}, later = [], seen = {}), {}) => {}
+
+fn allFine(left: List<Passed>, all: List<Roster.Key>, people: Int) -> Bool
+    ? "One by one."
+    match left
+        [] -> true
+        [first, ..rest] -> match Passage.fine(Passage.Step(went = Gossip.Went(deed = deed(first.event, [], people), way = way(first.event, first.news, people), news = first.news), facts = first.new), first.old, all, upTo(people, []))
+            true -> allFine(rest, all, people)
+            false -> false
+
+verify allFine
+    allFine([], [], 2) => true

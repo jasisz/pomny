@@ -4,7 +4,7 @@ module Machine
         "The engine answers yes or no. Here the marks are read back as answers, limits and amounts."
         "What all things share is one situation. Every thing made with 'new' has a small one of its own."
     exposes [World, boundsAt, capLine, linesAt, marksFor, Landed, glance, rawBegin, landing, lineMark, whyNot, allDead, isDead, retired, withRetirement, Machine, Memory, One, Spot, Step, Add, build, none, begin, may, happen, happenAllowed, answers, states, thingStates, Seen, textsKept, numbersKept]
-    depends [Brief, Gauge, Mark, MemorySituations, Mine, Numeric, Parts, Program, Rebuilt, Relative, Reply, Rows, Shelf, Shorter, Slots, Text, Turns, Worth, Worths]
+    depends [Brief, Gauge, Mark, MemorySituations, Mine, Numeric, Parts, Program, Quick, Rebuilt, Relative, Relay, Retold, Rows, Shelf, Shorter, Slots, Tellers, Text, Turns, Worth, Worths]
     effects []
 
 record Add
@@ -58,7 +58,7 @@ record Kinds
 
 type Claim
     Told(Int, Int, List<Program.Said>)
-    Goes(Int, Int, Int, List<Add>)
+    Goes(Int, Int, Int, List<Add>, List<Int>)
 
 record One
     name: String
@@ -140,11 +140,74 @@ fn build(page: Program.Page, small: Parts.Small) -> Result<Machine, String>
 verify build
     build(purse(), Parts.Small(rows = [], start = 0)) => Result.Ok(finished(Program.lean(purse()), [Spot(made = false, answers = [[Program.Said.Count([Program.Part(what = Program.Thing.Sum(0), times = 1)], 0)]], steps = [], flags = [])], 0))
 
-fn shortWays(page: Program.Page, world: World, lines: Vector<List<List<Worths.Cell>>>, bounds: Vector<Map<Int, Relative.Bound>>) -> Vector<Shorter.Stage>
+fn shortWays(page: Program.Page, world: World, lines: Vector<List<List<Worths.Cell>>>, bounds: Vector<Map<Int, Relative.Bound>>, start: Int) -> Vector<Shorter.Stage>
     ? "How numbers are cut in every situation, if every event and every question here passes the checks proved to be enough. Otherwise nothing, and the older, tested way counts."
-    match Bool.or(world.exact, Bool.or(page.tells != [], Bool.or(page.book.thing != "", page.book.comers != [])))
+    match Bool.or(world.exact, Bool.or(page.book.thing != "", page.book.comers != []))
         true -> Vector.fromList([])
-        false -> checkedStages(Vector.fromList(stagesFrom(lines, bounds, page.caps, 0, [])), world)
+        false -> match tellingChecked(page, world, start)
+            true -> checkedStages(Vector.fromList(stagesFrom(lines, bounds, page.caps, 0, [])), world)
+            false -> Vector.fromList([])
+
+fn tellingChecked(page: Program.Page, world: World, start: Int) -> Bool
+    ? "Where people tell each other things: does the engine always know what is new to whom? That these checks are enough is proved in Retold."
+    match page.tells
+        [] -> true
+        _ -> match startsAnew(page.moves)
+            true -> false
+            false -> Tellers.trusted(Vector.fromList(linksFrom(world, Vector.fromList(Program.adding(page)), 0, [])), start, page.program.people)
+
+verify tellingChecked
+    tellingChecked(purse(), none().world, 0) => true
+
+fn startsAnew(moves: List<Program.Move>) -> Bool
+    ? "Does any event start a sum anew?"
+    match moves
+        [] -> false
+        [first, ..rest] -> match first.resets
+            [] -> startsAnew(rest)
+            _ -> true
+
+verify startsAnew
+    startsAnew([]) => false
+
+fn linksFrom(world: World, adding: Vector<Bool>, at: Int, done: List<List<Tellers.Link>>) -> List<List<Tellers.Link>>
+    ? "Every event of every situation, with what it tells."
+    match Vector.get(world.spots, at)
+        Option.None -> List.reverse(done)
+        Option.Some(here) -> linksFrom(world, adding, at + 1, List.prepend(linksOf(here.steps, world, adding, at, []), done))
+
+verify linksFrom
+    linksFrom(none().world, Vector.fromList([]), 7, []) => []
+
+fn linksOf(steps: List<Step>, world: World, adding: Vector<Bool>, at: Int, done: List<Tellers.Link>) -> List<Tellers.Link>
+    ? "From one situation."
+    match steps
+        [] -> done
+        [first, ..rest] -> linksOf(rest, world, adding, at, List.prepend(Tellers.Link(target = first.target, event = doing(first.event, moveAt(world.moves, first.event).side, world, Bool.or(first.adds != [], Option.withDefault(Vector.get(adding, first.event), false))), news = newsAt(world, at, first.event, world.page.program.people - 1, [])), done))
+
+verify linksOf
+    linksOf([], none().world, Vector.fromList([]), 0, []) => []
+
+fn doing(event: Int, side: Int, world: World, brings: Bool) -> Tellers.Event
+    ? "Who does it, and who hears. Telling yourself something changes nothing."
+    to = toldIn(world.page.tells, event)
+    match to == side - 1
+        true -> Tellers.Event(who = side - 1, to = -1, adds = brings)
+        false -> Tellers.Event(who = side - 1, to = to, adds = brings)
+
+verify doing
+    doing(0, 1, none().world, true) => Tellers.Event(who = 0, to = -1, adds = true)
+
+fn newsAt(world: World, at: Int, event: Int, origin: Int, done: List<Int>) -> List<Int>
+    ? "Whose doings the event tells something new about."
+    match Bool.or(origin < 0, toldIn(world.page.tells, event) < 0)
+        true -> done
+        false -> match tellsNew(world, at, event, origin)
+            true -> newsAt(world, at, event, origin - 1, List.prepend(origin, done))
+            false -> newsAt(world, at, event, origin - 1, done)
+
+verify newsAt
+    newsAt(none().world, 0, 0, 3, []) => []
 
 fn checkedStages(stages: Vector<Shorter.Stage>, world: World) -> Vector<Shorter.Stage>
     ? "All or nothing."
@@ -198,7 +261,7 @@ fn toCheck(ids: Vector<Int>, world: World, at: Int, done: Map<Claim, Bool>) -> M
     ? "Every event and every question of every situation, each once."
     match Vector.get(ids, at)
         Option.None -> done
-        Option.Some(here) -> toCheck(ids, world, at + 1, stepClaims(spotIn(world.spots, at).steps, here, ids, world, askedClaims(spotIn(world.spots, at).answers, world.page.asked, here, done)))
+        Option.Some(here) -> toCheck(ids, world, at + 1, stepClaims(spotIn(world.spots, at).steps, here, at, ids, world, askedClaims(spotIn(world.spots, at).answers, world.page.asked, here, done)))
 
 fn askedClaims(left: List<List<Program.Said>>, asked: List<Program.Asked>, here: Int, done: Map<Claim, Bool>) -> Map<Claim, Bool>
     ? "Each question from its own side."
@@ -208,11 +271,11 @@ fn askedClaims(left: List<List<Program.Said>>, asked: List<Program.Asked>, here:
             [] -> done
             [one, ..others] -> askedClaims(rest, others, here, Map.set(done, Claim.Told(here, one.side, first), true))
 
-fn stepClaims(left: List<Step>, here: Int, ids: Vector<Int>, world: World, done: Map<Claim, Bool>) -> Map<Claim, Bool>
+fn stepClaims(left: List<Step>, here: Int, at: Int, ids: Vector<Int>, world: World, done: Map<Claim, Bool>) -> Map<Claim, Bool>
     ? "Every event from here, with its limits."
     match left
         [] -> done
-        [first, ..rest] -> stepClaims(rest, here, ids, world, Map.set(Map.set(done, Claim.Told(here, moveAt(world.moves, first.event).side, first.limits), true), Claim.Goes(here, Option.withDefault(Vector.get(ids, first.target), -1), first.event, first.adds), true))
+        [first, ..rest] -> stepClaims(rest, here, at, ids, world, Map.set(Map.set(done, Claim.Told(here, moveAt(world.moves, first.event).side, first.limits), true), Claim.Goes(here, Option.withDefault(Vector.get(ids, first.target), -1), first.event, first.adds, newsAt(world, at, first.event, world.page.program.people - 1, [])), true))
 
 fn allHold(left: List<Claim>, stages: Vector<Shorter.Stage>, world: World) -> Bool
     ? "One by one."
@@ -225,25 +288,41 @@ fn allHold(left: List<Claim>, stages: Vector<Shorter.Stage>, world: World) -> Bo
 fn claimHolds(claim: Claim, stages: Vector<Shorter.Stage>, world: World) -> Bool
     ? "The checks proved to be enough."
     match claim
-        Claim.Told(here, side, said) -> saidHold(said, side, keptIn(stages, here))
-        Claim.Goes(here, target, event, more) -> stepHolds(Step(event = event, target = target, names = [], limits = [], adds = more), moveAt(world.moves, event), keptIn(stages, here), keptIn(stages, target), world)
+        Claim.Told(here, side, said) -> saidHold(said, side, keptIn(stages, here), world)
+        Claim.Goes(here, target, event, more, news) -> stepHolds(Step(event = event, target = target, names = [], limits = [], adds = more), moveAt(world.moves, event), keptIn(stages, here), keptIn(stages, target), news, world)
 
 fn keptIn(stages: Vector<Shorter.Stage>, at: Int) -> List<Brief.Kept>
     ? "The numbers kept in this way."
-    Shorter.numbersOf(Option.withDefault(Vector.get(stages, at), Shorter.Stage(places = [])).places)
+    Quick.keptAll(Option.withDefault(Vector.get(stages, at), Shorter.Stage(places = [])).places)
 
 verify keptIn
     keptIn(Vector.fromList([]), 0) => []
 
-fn saidHold(left: List<Program.Said>, side: Int, all: List<Brief.Kept>) -> Bool
+fn saidHold(left: List<Program.Said>, side: Int, all: List<Brief.Kept>, world: World) -> Bool
     ? "A comparison may look at a cut number. Anything else may not."
     match left
         [] -> true
-        [Program.Said.All(more), ..rest] -> saidHold(List.concat(more, rest), side, all)
-        [Program.Said.Any(more), ..rest] -> saidHold(List.concat(more, rest), side, all)
-        [first, ..rest] -> match oneHolds(first, Mine.spelled(terms(partsOf(first)), side), all)
-            true -> saidHold(rest, side, all)
+        [Program.Said.All(more), ..rest] -> saidHold(List.concat(more, rest), side, all, world)
+        [Program.Said.Any(more), ..rest] -> saidHold(List.concat(more, rest), side, all, world)
+        [first, ..rest] -> match Bool.and(somebodys(terms(partsOf(first)), side, world), oneHolds(first, spelledHere(terms(partsOf(first)), side, world), all))
+            true -> saidHold(rest, side, all, world)
             false -> false
+
+fn somebodys(sums: List<Mine.Term>, side: Int, world: World) -> Bool
+    ? "Where people tell each other things, a number is always what one of them knows. What all of them together would say is not proved."
+    Bool.or(world.page.tells == [], Bool.or(sums == [], side > 0))
+
+verify somebodys
+    somebodys([Mine.Term(sum = 0, times = 1)], 0, none().world) => true
+
+fn spelledHere(sums: List<Mine.Term>, side: Int, world: World) -> List<Worths.Cell>
+    ? "The numbers an answer is counted from. Where people tell each other things, one for each author."
+    match world.page.tells
+        [] -> Mine.spelled(sums, side)
+        _ -> Retold.spelledFor(sums, Tellers.voices(side - 1, world.page.program.people))
+
+verify spelledHere
+    spelledHere([Mine.Term(sum = 0, times = 1)], 0, none().world) => [Worths.Cell(sum = 0, part = 0, times = 1)]
 
 fn oneHolds(said: Program.Said, line: List<Worths.Cell>, all: List<Brief.Kept>) -> Bool
     ? "What an event brings is not known here, so next to it only whole numbers will do."
@@ -265,11 +344,29 @@ verify onlySums
     onlySums([Program.Part(what = Program.Thing.Sum(0), times = 1)]) => true
     onlySums([Program.Part(what = Program.Thing.Given(0), times = 1)]) => false
 
-fn stepHolds(step: Step, move: Program.Move, all: List<Brief.Kept>, new: List<Brief.Kept>, world: World) -> Bool
+fn stepHolds(step: Step, move: Program.Move, all: List<Brief.Kept>, new: List<Brief.Kept>, news: List<Int>, world: World) -> Bool
     ? "What it adds to cut numbers is known now, and every number after it counts right."
     match knownNow(step.adds, new)
-        true -> Brief.allFine(new, turn(byRoad(step, move, step.event), world, bringing(step.adds, move.side, [])), all)
+        true -> Brief.allFine(new, turnHere(step, move, news, world, []), all)
         false -> false
+
+fn turnHere(step: Step, move: Program.Move, news: List<Int>, world: World, args: List<String>) -> Turns.Turn
+    ? "The event, as the proof sees it, also where somebody hears about it."
+    match world.page.tells
+        [] -> turn(byRoad(step, move, step.event), world, bringing(step.adds, move.side, args))
+        _ -> Tellers.turn(doing(step.event, move.side, world, step.adds != []), news, owning(step.adds, args), world.page.program.people)
+
+verify turnHere
+    turnHere(Step(event = 0, target = 0, names = [], limits = [], adds = []), moveAt(Vector.fromList([]), 0), [], none().world, []).gains => []
+
+fn owning(all: List<Add>, args: List<String>) -> List<Relay.Own>
+    ? "What the event adds, with the amounts read."
+    match all
+        [] -> []
+        [first, ..rest] -> List.prepend(Relay.Own(sum = first.sum, amount = amount(first.amount, args)), owning(rest, args))
+
+verify owning
+    owning([], []) => []
 
 fn knownNow(left: List<Add>, new: List<Brief.Kept>) -> Bool
     ? "Amounts that come with the event go only to numbers kept whole."
@@ -582,7 +679,7 @@ fn finished(page: Program.Page, spots: List<Spot>, start: Int) -> Machine
     lines = Vector.fromList(needed(spots, world, own(spots, world, pairs, 0, [])))
     rules = relativeRules(Relative.rules(page), lines)
     bounds = boundLayouts(lines, rules)
-    Machine(world = world, lines = lines, bounds = bounds, stages = shortWays(page, world, lines, bounds), futures = Vector.fromList(futures(stepsOf(spots, []), madeOnes(spots, []), moves, false)), start = start)
+    Machine(world = world, lines = lines, bounds = bounds, stages = shortWays(page, world, lines, bounds, start), futures = Vector.fromList(futures(stepsOf(spots, []), madeOnes(spots, []), moves, false)), start = start)
 
 verify finished
     finished(Program.empty(), [], 3).start => 3
@@ -1636,7 +1733,7 @@ verify cells
 
 fn heardPart(viewer: Int, origin: Int, people: Int) -> Int
     ? "The part of a sum that came from one person, as another one knows it. Part 0 is what came with the meetings."
-    1 + viewer * people + origin
+    Tellers.part(viewer, origin, people)
 
 verify heardPart
     heardPart(1, 0, 2) => 3
@@ -2632,16 +2729,16 @@ fn counted(parts: List<Program.Part>, side: Int, machine: Machine, memory: Memor
         true -> brought(parts, args) + Mine.answer(terms(parts), side, linesAt(machine, memory.at), memory.numbers)
         false -> match Vector.len(machine.stages)
             0 -> countedApart(parts, side, machine, memory, thing, args)
-            _ -> brought(parts, args) + countedShort(placesAt(machine, memory.at), terms(parts), side, memory.numbers)
+            _ -> brought(parts, args) + countedShort(placesAt(machine, memory.at), terms(parts), side, machine.world, memory.numbers)
 
-fn countedShort(places: List<Shorter.Place>, sums: List<Mine.Term>, side: Int, numbers: Map<Int, Int>) -> Int
-    ? "Some numbers are cut short. That every question checked when the program was opened gets the answer of the whole history is proved in Reply."
+fn countedShort(places: List<Shorter.Place>, sums: List<Mine.Term>, side: Int, world: World, numbers: Map<Int, Int>) -> Int
+    ? "Some numbers are cut short. That every question checked when the program was opened gets the answer of the whole history is proved in Reply, and in Retold where people tell each other things. Quick says the same without going deep."
     match sums
         [] -> 0
-        _ -> Reply.reply(sums, side, places, numbers)
+        _ -> Quick.reply(spelledHere(sums, side, world), places, numbers)
 
 verify countedShort
-    countedShort([placeFor([Worths.Cell(sum = 0, part = 0, times = 1)], Vector.fromList([]), Option.None, 4)], [Mine.Term(sum = 0, times = 1)], 0, {0 => 3}) => 3
+    countedShort([placeFor([Worths.Cell(sum = 0, part = 0, times = 1)], Vector.fromList([]), Option.None, 4)], [Mine.Term(sum = 0, times = 1)], 0, none().world, {0 => 3}) => 3
 
 fn terms(parts: List<Program.Part>) -> List<Mine.Term>
     ? "The sums in a word."
@@ -3021,13 +3118,13 @@ verify grown
     grown([[Worths.Cell(sum = 0, part = 0, times = 1)]], {0 => 5}, [Add(sum = 0, amount = Program.Said.Word("3"))], 0, [], Vector.fromList([]), 0, {}) => {0 => 8}
 
 fn after(machine: Machine, step: Step, at: Int, numbers: Map<Int, Int>, move: Program.Move, args: List<String>) -> Map<Int, Int>
-    ? "What each was before, and what the event adds. Where numbers are kept whole, this is the step proved in Slots, and where they are cut and every check passed, the one proved in Shorter."
+    ? "What each was before, and what the event adds. Where numbers are kept whole, this is the step proved in Slots, and where they are cut and every check passed, the one proved in Shorter, as Quick does it."
     way = byRoad(step, move, step.event)
     match Bool.and(machine.world.exact, Bool.and(usual(way, machine.world), allBelow(linesAt(machine, step.target), machine.world.page.sums)))
         true -> Slots.after(linesAt(machine, step.target), turn(way, machine.world, bringing(step.adds, move.side, args)), linesAt(machine, at), numbers)
         false -> match Vector.len(machine.stages)
             0 -> afterApart(machine, step, at, numbers, move, args)
-            _ -> Shorter.after(Shorter.Stage(places = placesAt(machine, step.target)), turn(way, machine.world, bringing(step.adds, move.side, args)), Shorter.Stage(places = placesAt(machine, at)), numbers)
+            _ -> Quick.after(Shorter.Stage(places = placesAt(machine, step.target)), turnHere(step, move, newsAt(machine.world, at, step.event, machine.world.page.program.people - 1, []), machine.world, args), Shorter.Stage(places = placesAt(machine, at)), numbers)
 
 fn usual(way: Road, world: World) -> Bool
     ? "Nobody tells anybody anything on their own, and nothing is made."
