@@ -1,0 +1,211 @@
+module Settled
+    intent =
+        "From the tour to the table. The table is handed out only when it passed the check, and then it is right."
+    exposes [chartOf, chartTells]
+    depends [Atlas, Chart, Glued, Journey, Lives, Rows, Tour, Trail, Verdict, Walks]
+    effects []
+
+fn chartOf(asks: List<Glued.Ask>, things: List<Walks.Thing>, skip: Int, events: List<Int>, stops: List<Tour.Stop>, leads: List<List<Int>>, classes: List<Int>) -> Option<List<Rows.Row>>
+    ? "One row for every class. Nothing when it can't be trusted."
+    ifFine(things, skip, events, inOrder(stops, []), leads, classes, rowsFrom(inOrder(stops, []), leads, classes, Vector.fromList(classes), 0, []))
+
+verify chartOf
+    chartOf([], [], 0, [], [], [], []) => Option.None
+
+fn inOrder(stops: List<Tour.Stop>, done: List<Tour.Stop>) -> List<Tour.Stop>
+    ? "The last one written down comes first, so turn them around."
+    match stops
+        [] -> done
+        [first, ..rest] -> inOrder(rest, List.prepend(first, done))
+
+verify inOrder
+    inOrder([], []) => []
+
+fn rowsFrom(stops: List<Tour.Stop>, leads: List<List<Int>>, own: List<Int>, classes: Vector<Int>, count: Int, done: List<Rows.Row>) -> List<Rows.Row>
+    ? "Classes are numbered in the order they come up."
+    match stops
+        [] -> List.reverse(done)
+        [stop, ..rest] -> match own
+            [] -> List.reverse(done)
+            [one, ..others] -> match one == count
+                true -> rowsFrom(rest, List.drop(leads, 1), others, classes, count + 1, List.prepend(rowOf(stop, List.take(leads, 1), classes), done))
+                false -> rowsFrom(rest, List.drop(leads, 1), others, classes, count, done)
+
+verify rowsFrom
+    rowsFrom([Tour.Stop(at = [0], shows = [true])], [[0]], [0], Vector.fromList([0]), 0, []) => [Rows.Row(shows = [true], ways = [Rows.Way(event = 0, target = 0)])]
+
+fn rowOf(stop: Tour.Stop, leads: List<List<Int>>, classes: Vector<Int>) -> Rows.Row
+    ? "Read off the first one of its class."
+    match leads
+        [] -> Rows.Row(shows = stop.shows, ways = [])
+        [targets, .._] -> Rows.Row(shows = stop.shows, ways = Chart.wayList(Glued.renamedQuick(targets, classes), 0))
+
+verify rowOf
+    rowOf(Tour.Stop(at = [0], shows = [true]), [[0]], Vector.fromList([0])) => Rows.Row(shows = [true], ways = [Rows.Way(event = 0, target = 0)])
+
+fn fine(things: List<Walks.Thing>, skip: Int, events: List<Int>, stops: List<Tour.Stop>, leads: List<List<Int>>, classes: List<Int>, rows: List<Rows.Row>) -> Bool
+    ? "What the theorem asks."
+    match Atlas.leadsFine(Vector.fromList(stops), things, stops, skip, events, leads)
+        false -> false
+        true -> match Chart.rowsFine(Vector.fromList(rows), stops, leads, classes, Vector.fromList(classes))
+            false -> false
+            true -> match Trail.number(classes, 0) == 0
+                false -> false
+                true -> Journey.startsWell(stops, things)
+
+fn ifFine(things: List<Walks.Thing>, skip: Int, events: List<Int>, stops: List<Tour.Stop>, leads: List<List<Int>>, classes: List<Int>, rows: List<Rows.Row>) -> Option<List<Rows.Row>>
+    ? "Hand it out, or not."
+    match fine(things, skip, events, stops, leads, classes, rows)
+        true -> Option.Some(rows)
+        false -> Option.None
+
+verify ifFine
+    ifFine([], 0, [], [], [], [], []) => Option.None
+
+fn orderRight(asks: List<Glued.Ask>, things: List<Walks.Thing>, stops: List<Tour.Stop>, done: List<Tour.Stop>) -> Bool
+    ? "Turning them around changes no answer."
+    match Tour.rightStops(asks, things, stops)
+        false -> true
+        true -> match Tour.rightStops(asks, things, done)
+            false -> true
+            true -> Tour.rightStops(asks, things, inOrder(stops, done))
+
+verify orderRight law longer
+    given asks: List<Glued.Ask> = [[Glued.Ask(word = Lives.Word.Known(true), seat = 0, sure = true, disputed = [])]]
+    given things: List<Walks.Thing> = [[Walks.Thing(tables = Vector.fromList([[[7], [7, 3]]]), ways = Vector.fromList([Vector.fromList([0])]))]]
+    given stop: Tour.Stop = [Tour.Stop(at = [0], shows = [true])]
+    given later: List<Tour.Stop> = [[], [Tour.Stop(at = [0], shows = [true])]]
+    given done: List<Tour.Stop> = [[], [Tour.Stop(at = [0], shows = [true])]]
+    when orderRight(asks, things, later, List.prepend(stop, done))
+    using []
+    orderRight(asks, things, List.prepend(stop, later), done) => true
+
+verify orderRight law always
+    given asks: List<Glued.Ask> = [[Glued.Ask(word = Lives.Word.Known(true), seat = 0, sure = true, disputed = [])]]
+    given things: List<Walks.Thing> = [[Walks.Thing(tables = Vector.fromList([[[7], [7, 3]]]), ways = Vector.fromList([Vector.fromList([0])]))]]
+    given stops: List<Tour.Stop> = [[], [Tour.Stop(at = [0], shows = [true])]]
+    given done: List<Tour.Stop> = [[], [Tour.Stop(at = [0], shows = [true])]]
+    because orderRightEnds(asks, things, stops, done)
+    using [orderRightEnds.always, orderRightEnds.endsHere]
+    orderRight(asks, things, stops, done) holds
+
+fn orderRightEnds(asks: List<Glued.Ask>, things: List<Walks.Thing>, stops: List<Tour.Stop>, done: List<Tour.Stop>) -> Bool
+    ? "One after another."
+    match stops
+        [] -> orderRight(asks, things, stops, done)
+        [first, ..rest] -> Bool.and(orderRightEnds(asks, things, rest, List.prepend(first, done)), orderRight(asks, things, stops, done))
+
+verify orderRightEnds law endsHere
+    given asks: List<Glued.Ask> = [[Glued.Ask(word = Lives.Word.Known(true), seat = 0, sure = true, disputed = [])]]
+    given things: List<Walks.Thing> = [[Walks.Thing(tables = Vector.fromList([[[7], [7, 3]]]), ways = Vector.fromList([Vector.fromList([0])]))]]
+    given stops: List<Tour.Stop> = [[], [Tour.Stop(at = [0], shows = [true])]]
+    given done: List<Tour.Stop> = [[], [Tour.Stop(at = [0], shows = [true])]]
+    when orderRightEnds(asks, things, stops, done)
+    using []
+    orderRight(asks, things, stops, done) holds
+
+verify orderRightEnds law always
+    given asks: List<Glued.Ask> = [[Glued.Ask(word = Lives.Word.Known(true), seat = 0, sure = true, disputed = [])]]
+    given things: List<Walks.Thing> = [[Walks.Thing(tables = Vector.fromList([[[7], [7, 3]]]), ways = Vector.fromList([Vector.fromList([0])]))]]
+    given stops: List<Tour.Stop> = [[], [Tour.Stop(at = [0], shows = [true])]]
+    given done: List<Tour.Stop> = [[], [Tour.Stop(at = [0], shows = [true])]]
+    using [orderRight.longer, orderRightEnds.endsHere]
+    induction stops
+    orderRightEnds(asks, things, stops, done) holds
+
+fn tellsRight(asks: List<Glued.Ask>, things: List<Walks.Thing>, skip: Int, events: List<Int>, rows: List<Rows.Row>, past: List<Int>) -> Bool
+    ? "The row people stand on shows what is so where they are."
+    Rows.row(rows, Rows.walk(rows, 0, past)).shows == Tour.showsAt(asks, Walks.tablesNow(Journey.nowAt(asks, things, skip, events, past), things))
+
+fn tellsHere(asks: List<Glued.Ask>, things: List<Walks.Thing>, skip: Int, events: List<Int>, stops: List<Tour.Stop>, leads: List<List<Int>>, classes: List<Int>, rows: List<Rows.Row>, past: List<Int>) -> Bool
+    ? "With everything that was checked at hand."
+    tellsRight(asks, things, skip, events, rows, past)
+
+verify tellsHere law always
+    given asks: List<Glued.Ask> = [[Glued.Ask(word = Lives.Word.Known(true), seat = 0, sure = true, disputed = [])]]
+    given things: List<Walks.Thing> = [[Walks.Thing(tables = Vector.fromList([[[7], [7, 3]]]), ways = Vector.fromList([Vector.fromList([0])]))]]
+    given skip: Int = [0]
+    given events: List<Int> = [[], [0]]
+    given stops: List<Tour.Stop> = [[], [Tour.Stop(at = [0], shows = [true])]]
+    given leads: List<List<Int>> = [[], [[0]]]
+    given classes: List<Int> = [[], [0]]
+    given rows: List<Rows.Row> = [[], [Rows.Row(shows = [true], ways = [Rows.Way(event = 0, target = 0)])]]
+    given past: List<Int> = [[], [0], [0, 0]]
+    when Atlas.leadsFine(Vector.fromList(stops), things, stops, skip, events, leads)
+    when Chart.rowsFine(Vector.fromList(rows), stops, leads, classes, Vector.fromList(classes))
+    when Trail.number(classes, 0) == 0
+    when Tour.rightStops(asks, things, stops)
+    when Journey.startsWell(stops, things)
+    when Journey.allTargets(events, past)
+    because Verdict.shown(asks, things, skip, events, stops, leads, classes, rows, past)
+    using [Verdict.shown.always]
+    tellsHere(asks, things, skip, events, stops, leads, classes, rows, past) => true
+
+fn told(found: Option<List<Rows.Row>>, asks: List<Glued.Ask>, things: List<Walks.Thing>, skip: Int, events: List<Int>, past: List<Int>) -> Bool
+    ? "If there is a table, it tells the truth."
+    match found
+        Option.None -> true
+        Option.Some(rows) -> tellsRight(asks, things, skip, events, rows, past)
+
+fn whenFine(asks: List<Glued.Ask>, things: List<Walks.Thing>, skip: Int, events: List<Int>, stops: List<Tour.Stop>, leads: List<List<Int>>, classes: List<Int>, rows: List<Rows.Row>, past: List<Int>) -> Bool
+    ? "When the check passed."
+    match fine(things, skip, events, stops, leads, classes, rows)
+        false -> true
+        true -> tellsHere(asks, things, skip, events, stops, leads, classes, rows, past)
+
+verify whenFine law always
+    given asks: List<Glued.Ask> = [[Glued.Ask(word = Lives.Word.Known(true), seat = 0, sure = true, disputed = [])]]
+    given things: List<Walks.Thing> = [[Walks.Thing(tables = Vector.fromList([[[7], [7, 3]]]), ways = Vector.fromList([Vector.fromList([0])]))]]
+    given skip: Int = [0]
+    given events: List<Int> = [[], [0]]
+    given stops: List<Tour.Stop> = [[], [Tour.Stop(at = [0], shows = [true])]]
+    given leads: List<List<Int>> = [[], [[0]]]
+    given classes: List<Int> = [[], [0]]
+    given rows: List<Rows.Row> = [[], [Rows.Row(shows = [true], ways = [Rows.Way(event = 0, target = 0)])]]
+    given past: List<Int> = [[], [0], [0, 0]]
+    when Tour.rightStops(asks, things, stops)
+    when Journey.allTargets(events, past)
+    using [tellsHere.always]
+    whenFine(asks, things, skip, events, stops, leads, classes, rows, past) => true
+
+fn handedOut(asks: List<Glued.Ask>, things: List<Walks.Thing>, skip: Int, events: List<Int>, stops: List<Tour.Stop>, leads: List<List<Int>>, classes: List<Int>, rows: List<Rows.Row>, past: List<Int>) -> Bool
+    ? "What is handed out tells the truth."
+    told(ifFine(things, skip, events, stops, leads, classes, rows), asks, things, skip, events, past)
+
+verify handedOut law always
+    given asks: List<Glued.Ask> = [[Glued.Ask(word = Lives.Word.Known(true), seat = 0, sure = true, disputed = [])]]
+    given things: List<Walks.Thing> = [[Walks.Thing(tables = Vector.fromList([[[7], [7, 3]]]), ways = Vector.fromList([Vector.fromList([0])]))]]
+    given skip: Int = [0]
+    given events: List<Int> = [[], [0]]
+    given stops: List<Tour.Stop> = [[], [Tour.Stop(at = [0], shows = [true])]]
+    given leads: List<List<Int>> = [[], [[0]]]
+    given classes: List<Int> = [[], [0]]
+    given rows: List<Rows.Row> = [[], [Rows.Row(shows = [true], ways = [Rows.Way(event = 0, target = 0)])]]
+    given past: List<Int> = [[], [0], [0, 0]]
+    when Tour.rightStops(asks, things, stops)
+    when Journey.allTargets(events, past)
+    because whenFine(asks, things, skip, events, stops, leads, classes, rows, past)
+    using [whenFine.always]
+    handedOut(asks, things, skip, events, stops, leads, classes, rows, past) => true
+
+fn chartTells(asks: List<Glued.Ask>, things: List<Walks.Thing>, skip: Int, events: List<Int>, stops: List<Tour.Stop>, leads: List<List<Int>>, classes: List<Int>, past: List<Int>) -> Bool
+    ? "Whatever table was handed out, it tells the truth."
+    told(chartOf(asks, things, skip, events, stops, leads, classes), asks, things, skip, events, past)
+
+verify chartTells law always
+    given asks: List<Glued.Ask> = [[Glued.Ask(word = Lives.Word.Known(true), seat = 0, sure = true, disputed = [])]]
+    given things: List<Walks.Thing> = [[Walks.Thing(tables = Vector.fromList([[[7], [7, 3]]]), ways = Vector.fromList([Vector.fromList([0])]))]]
+    given skip: Int = [0]
+    given events: List<Int> = [[], [0]]
+    given stops: List<Tour.Stop> = [[], [Tour.Stop(at = [0], shows = [true])]]
+    given leads: List<List<Int>> = [[], [[0]]]
+    given classes: List<Int> = [[], [0]]
+    given past: List<Int> = [[], [0], [0, 0]]
+    when Tour.rightStops(asks, things, stops)
+    when Journey.allTargets(events, past)
+    because orderRight(asks, things, stops, [])
+    because Tour.rightStops(asks, things, inOrder(stops, []))
+    because handedOut(asks, things, skip, events, inOrder(stops, []), leads, classes, rowsFrom(inOrder(stops, []), leads, classes, Vector.fromList(classes), 0, []), past)
+    because chartOf(asks, things, skip, events, stops, leads, classes) == ifFine(things, skip, events, inOrder(stops, []), leads, classes, rowsFrom(inOrder(stops, []), leads, classes, Vector.fromList(classes), 0, []))
+    using [orderRight.always, handedOut.always]
+    chartTells(asks, things, skip, events, stops, leads, classes, past) => true

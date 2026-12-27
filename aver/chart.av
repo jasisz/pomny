@@ -1,0 +1,302 @@
+module Chart
+    intent =
+        "The table people get: one row for all situations that look alike and lead to alike ones."
+        "Every situation is compared with its row, and then the table can be walked instead of the tour."
+    exposes [wayList, rowsFine, fits, rowRight, goRight]
+    depends [Atlas, Glued, Rows, Tour, Trail]
+    effects []
+
+fn wayList(targets: List<Int>, from: Int) -> List<Rows.Way>
+    ? "Where every event leads, by number."
+    match targets
+        [] -> []
+        [first, ..rest] -> List.prepend(Rows.Way(event = from, target = first), wayList(rest, from + 1))
+
+verify wayList
+    wayList([7], 0) => [Rows.Way(event = 0, target = 7)]
+
+fn rowFits(row: Option<Rows.Row>, stop: Tour.Stop, targets: List<Int>, classes: Vector<Int>) -> Bool
+    ? "Does the row say what is so here?"
+    row == Option.Some(Rows.Row(shows = stop.shows, ways = wayList(Glued.renamedQuick(targets, classes), 0)))
+
+fn rowsFine(rows: Vector<Rows.Row>, stops: List<Tour.Stop>, leads: List<List<Int>>, own: List<Int>, classes: Vector<Int>) -> Bool
+    ? "Everywhere?"
+    match stops
+        [] -> true
+        [stop, ..rest] -> match leads
+            [] -> false
+            [targets, ..others] -> match own
+                [] -> false
+                [one, ..more] -> match rowFits(Vector.get(rows, one), stop, targets, classes)
+                    true -> rowsFine(rows, rest, others, more, classes)
+                    false -> false
+
+verify rowsFine
+    rowsFine(Vector.fromList([Rows.Row(shows = [true], ways = [Rows.Way(event = 0, target = 0)])]), [Tour.Stop(at = [0], shows = [true])], [[0]], [0], Vector.fromList([0])) => true
+    rowsFine(Vector.fromList([Rows.Row(shows = [true], ways = [Rows.Way(event = 0, target = 0)])]), [Tour.Stop(at = [0], shows = [false])], [[0]], [0], Vector.fromList([0])) => false
+
+fn isRow(rows: List<Rows.Row>, at: Int) -> Bool
+    ? "Is there one?"
+    match rows
+        [] -> false
+        [_, ..rest] -> match at == 0
+            true -> true
+            false -> isRow(rest, at - 1)
+
+verify isRow
+    isRow([], 0) => false
+
+fn placedRow(rows: List<Rows.Row>, at: Int) -> Bool
+    ? "Looking it up at once finds the same one."
+    match isRow(rows, at)
+        true -> Vector.get(Vector.fromList(rows), at) == Option.Some(Rows.row(rows, at))
+        false -> Vector.get(Vector.fromList(rows), at) == Option.None
+
+verify placedRow law longer
+    given one: Rows.Row = [Rows.Row(shows = [true], ways = [Rows.Way(event = 0, target = 0)])]
+    given later: List<Rows.Row> = [[], [Rows.Row(shows = [true], ways = [Rows.Way(event = 0, target = 0)])]]
+    given at: Int = [-1, 0, 1]
+    when placedRow(later, at - 1)
+    using []
+    placedRow(List.prepend(one, later), at) => true
+
+verify placedRow law always
+    given rows: List<Rows.Row> = [[], [Rows.Row(shows = [true], ways = [Rows.Way(event = 0, target = 0)])]]
+    given at: Int = [-1, 0, 1]
+    because placedRowEnds(rows, at)
+    using [placedRowEnds.always, placedRowEnds.endsHere]
+    placedRow(rows, at) holds
+
+fn placedRowEnds(rows: List<Rows.Row>, at: Int) -> Bool
+    ? "One after another."
+    match rows
+        [] -> placedRow(rows, at)
+        [_, ..rest] -> Bool.and(placedRowEnds(rest, at - 1), placedRow(rows, at))
+
+verify placedRowEnds law endsHere
+    given rows: List<Rows.Row> = [[], [Rows.Row(shows = [true], ways = [Rows.Way(event = 0, target = 0)])]]
+    given at: Int = [-1, 0, 1]
+    when placedRowEnds(rows, at)
+    using []
+    placedRow(rows, at) holds
+
+verify placedRowEnds law always
+    given rows: List<Rows.Row> = [[], [Rows.Row(shows = [true], ways = [Rows.Way(event = 0, target = 0)])]]
+    given at: Int = [-1, 0, 1]
+    using [placedRow.longer, placedRowEnds.endsHere]
+    induction rows
+    placedRowEnds(rows, at) holds
+
+fn rowMade(rows: List<Rows.Row>, at: Int, made: Rows.Row) -> Bool
+    ? "Found at once means it is there."
+    match isRow(rows, at)
+        true -> match Vector.get(Vector.fromList(rows), at) == Option.Some(made)
+            false -> true
+            true -> Rows.row(rows, at) == made
+        false -> Bool.not(Vector.get(Vector.fromList(rows), at) == Option.Some(made))
+
+verify rowMade law always
+    given rows: List<Rows.Row> = [[], [Rows.Row(shows = [true], ways = [Rows.Way(event = 0, target = 0)])]]
+    given at: Int = [-1, 0, 1]
+    given made: Rows.Row = [Rows.Row(shows = [true], ways = [Rows.Way(event = 0, target = 0)])]
+    because placedRow(rows, at)
+    using [placedRow.always]
+    rowMade(rows, at, made) holds
+
+fn fits(rows: List<Rows.Row>, shows: List<Bool>, targets: List<Int>, one: Int, classes: List<Int>) -> Bool
+    ? "The row of this class says what is so here."
+    Rows.row(rows, one) == Rows.Row(shows = shows, ways = wayList(Trail.renamed(targets, classes), 0))
+
+verify fits law found
+    given rows: List<Rows.Row> = [[], [Rows.Row(shows = [true], ways = [Rows.Way(event = 0, target = 0)])]]
+    given shows: List<Bool> = [[true]]
+    given targets: List<Int> = [[], [0], [0, 1]]
+    given one: Int = [0]
+    given classes: List<Int> = [[], [0]]
+    when Vector.get(Vector.fromList(rows), one) == Option.Some(Rows.Row(shows = shows, ways = wayList(Glued.renamedQuick(targets, Vector.fromList(classes)), 0)))
+    because rowMade(rows, one, Rows.Row(shows = shows, ways = wayList(Glued.renamedQuick(targets, Vector.fromList(classes)), 0)))
+    because Rows.row(rows, one) == Rows.Row(shows = shows, ways = wayList(Glued.renamedQuick(targets, Vector.fromList(classes)), 0))
+    because Glued.renamedSame(targets, classes)
+    because sameWays(Glued.renamedQuick(targets, Vector.fromList(classes)), Trail.renamed(targets, classes), shows)
+    using [rowMade.always, Glued.renamedSame.always, sameWays.always]
+    fits(rows, shows, targets, one, classes) => true
+
+fn sameWays(one: List<Int>, two: List<Int>, shows: List<Bool>) -> Bool
+    ? "The same targets make the same row."
+    match one == two
+        false -> true
+        true -> Rows.Row(shows = shows, ways = wayList(one, 0)) == Rows.Row(shows = shows, ways = wayList(two, 0))
+
+verify sameWays law always
+    given one: List<Int> = [[], [0]]
+    given two: List<Int> = [[], [0]]
+    given shows: List<Bool> = [[]]
+    using []
+    sameWays(one, two, shows) holds
+
+fn rowRight(rows: List<Rows.Row>, stops: List<Tour.Stop>, leads: List<List<Int>>, own: List<Int>, classes: List<Int>, at: Int) -> Bool
+    ? "Every stop was compared, so this one was."
+    match rowsFine(Vector.fromList(rows), stops, leads, own, Vector.fromList(classes))
+        false -> true
+        true -> match Atlas.isStop(stops, at)
+            false -> true
+            true -> fits(rows, Atlas.stopOf(stops, at).shows, Trail.wayAt(leads, at), Trail.number(own, at), classes)
+
+verify rowRight law all
+    given rows: List<Rows.Row> = [[], [Rows.Row(shows = [true], ways = [Rows.Way(event = 0, target = 0)])]]
+    given stop: Tour.Stop = [Tour.Stop(at = [0], shows = [true])]
+    given later: List<Tour.Stop> = [[], [Tour.Stop(at = [0], shows = [true])]]
+    given targets: List<Int> = [[], [0], [0, 1]]
+    given others: List<List<Int>> = [[], [[0]]]
+    given one: Int = [0]
+    given more: List<Int> = [[], [0]]
+    given classes: List<Int> = [[], [0]]
+    given at: Int = [-1, 0, 1]
+    when rowRight(rows, later, lessLeads(List.prepend(targets, others)), lessOwn(List.prepend(one, more)), classes, at - 1)
+    because fitsWhen(rows, stop.shows, targets, one, classes)
+    using [fitsWhen.always]
+    rowRight(rows, List.prepend(stop, later), List.prepend(targets, others), List.prepend(one, more), classes, at) => true
+
+verify rowRight law owned
+    given rows: List<Rows.Row> = [[], [Rows.Row(shows = [true], ways = [Rows.Way(event = 0, target = 0)])]]
+    given stop: Tour.Stop = [Tour.Stop(at = [0], shows = [true])]
+    given later: List<Tour.Stop> = [[], [Tour.Stop(at = [0], shows = [true])]]
+    given targets: List<Int> = [[], [0], [0, 1]]
+    given others: List<List<Int>> = [[], [[0]]]
+    given own: List<Int> = [[], [0]]
+    given classes: List<Int> = [[], [0]]
+    given at: Int = [-1, 0, 1]
+    when rowRight(rows, later, lessLeads(List.prepend(targets, others)), lessOwn(own), classes, at - 1)
+    using [rowRight.all]
+    induction own
+    rowRight(rows, List.prepend(stop, later), List.prepend(targets, others), own, classes, at) => true
+
+verify rowRight law longer
+    given rows: List<Rows.Row> = [[], [Rows.Row(shows = [true], ways = [Rows.Way(event = 0, target = 0)])]]
+    given stop: Tour.Stop = [Tour.Stop(at = [0], shows = [true])]
+    given later: List<Tour.Stop> = [[], [Tour.Stop(at = [0], shows = [true])]]
+    given leads: List<List<Int>> = [[], [[0]]]
+    given own: List<Int> = [[], [0]]
+    given classes: List<Int> = [[], [0]]
+    given at: Int = [-1, 0, 1]
+    when rowRight(rows, later, lessLeads(leads), lessOwn(own), classes, at - 1)
+    using [rowRight.owned]
+    induction leads
+    rowRight(rows, List.prepend(stop, later), leads, own, classes, at) => true
+
+verify rowRight law always
+    given rows: List<Rows.Row> = [[], [Rows.Row(shows = [true], ways = [Rows.Way(event = 0, target = 0)])]]
+    given stops: List<Tour.Stop> = [[], [Tour.Stop(at = [0], shows = [true])]]
+    given leads: List<List<Int>> = [[], [[0]]]
+    given own: List<Int> = [[], [0]]
+    given classes: List<Int> = [[], [0]]
+    given at: Int = [-1, 0, 1]
+    because rowRightEnds(rows, stops, leads, own, classes, at)
+    using [rowRightEnds.always, rowRightEnds.endsHere]
+    rowRight(rows, stops, leads, own, classes, at) holds
+
+fn lessLeads(leads: List<List<Int>>) -> List<List<Int>>
+    ? "Without the first."
+    match leads
+        [] -> []
+        [_, ..rest] -> rest
+
+verify lessLeads
+    lessLeads([]) => []
+
+fn lessOwn(own: List<Int>) -> List<Int>
+    ? "Without the first."
+    match own
+        [] -> []
+        [_, ..rest] -> rest
+
+verify lessOwn
+    lessOwn([]) => []
+
+fn fitsWhen(rows: List<Rows.Row>, shows: List<Bool>, targets: List<Int>, one: Int, classes: List<Int>) -> Bool
+    ? "When it was compared."
+    match Vector.get(Vector.fromList(rows), one) == Option.Some(Rows.Row(shows = shows, ways = wayList(Glued.renamedQuick(targets, Vector.fromList(classes)), 0)))
+        false -> true
+        true -> fits(rows, shows, targets, one, classes)
+
+verify fitsWhen law always
+    given rows: List<Rows.Row> = [[], [Rows.Row(shows = [true], ways = [Rows.Way(event = 0, target = 0)])]]
+    given shows: List<Bool> = [[true]]
+    given targets: List<Int> = [[], [0], [0, 1]]
+    given one: Int = [0]
+    given classes: List<Int> = [[], [0]]
+    using [fits.found]
+    fitsWhen(rows, shows, targets, one, classes) holds
+
+fn rowRightEnds(rows: List<Rows.Row>, stops: List<Tour.Stop>, leads: List<List<Int>>, own: List<Int>, classes: List<Int>, at: Int) -> Bool
+    ? "One after another."
+    match stops
+        [] -> rowRight(rows, stops, leads, own, classes, at)
+        [_, ..rest] -> Bool.and(rowRightEnds(rows, rest, lessLeads(leads), lessOwn(own), classes, at - 1), rowRight(rows, stops, leads, own, classes, at))
+
+verify rowRightEnds law endsHere
+    given rows: List<Rows.Row> = [[], [Rows.Row(shows = [true], ways = [Rows.Way(event = 0, target = 0)])]]
+    given stops: List<Tour.Stop> = [[], [Tour.Stop(at = [0], shows = [true])]]
+    given leads: List<List<Int>> = [[], [[0]]]
+    given own: List<Int> = [[], [0]]
+    given classes: List<Int> = [[], [0]]
+    given at: Int = [-1, 0, 1]
+    when rowRightEnds(rows, stops, leads, own, classes, at)
+    using []
+    rowRight(rows, stops, leads, own, classes, at) holds
+
+verify rowRightEnds law always
+    given rows: List<Rows.Row> = [[], [Rows.Row(shows = [true], ways = [Rows.Way(event = 0, target = 0)])]]
+    given stops: List<Tour.Stop> = [[], [Tour.Stop(at = [0], shows = [true])]]
+    given leads: List<List<Int>> = [[], [[0]]]
+    given own: List<Int> = [[], [0]]
+    given classes: List<Int> = [[], [0]]
+    given at: Int = [-1, 0, 1]
+    using [rowRight.longer, rowRightEnds.endsHere]
+    induction stops
+    rowRightEnds(rows, stops, leads, own, classes, at) holds
+
+fn goRight(targets: List<Int>, from: Int, event: Int) -> Bool
+    ? "Reading a way is reading the target."
+    match Atlas.isTarget(targets, event - from)
+        false -> true
+        true -> Rows.go(wayList(targets, from), event) == Trail.number(targets, event - from)
+
+verify goRight law longer
+    given target: Int = [0, 7]
+    given later: List<Int> = [[], [0], [0, 1]]
+    given from: Int = [0, 1]
+    given event: Int = [0, 1, 2]
+    when goRight(later, from + 1, event)
+    using []
+    goRight(List.prepend(target, later), from, event) => true
+
+verify goRight law always
+    given targets: List<Int> = [[], [0], [0, 1]]
+    given from: Int = [0, 1]
+    given event: Int = [0, 1, 2]
+    because goRightEnds(targets, from, event)
+    using [goRightEnds.always, goRightEnds.endsHere]
+    goRight(targets, from, event) holds
+
+fn goRightEnds(targets: List<Int>, from: Int, event: Int) -> Bool
+    ? "One after another."
+    match targets
+        [] -> goRight(targets, from, event)
+        [_, ..rest] -> Bool.and(goRightEnds(rest, from + 1, event), goRight(targets, from, event))
+
+verify goRightEnds law endsHere
+    given targets: List<Int> = [[], [0], [0, 1]]
+    given from: Int = [0, 1]
+    given event: Int = [0, 1, 2]
+    when goRightEnds(targets, from, event)
+    using []
+    goRight(targets, from, event) holds
+
+verify goRightEnds law always
+    given targets: List<Int> = [[], [0], [0, 1]]
+    given from: Int = [0, 1]
+    given event: Int = [0, 1, 2]
+    using [goRight.longer, goRightEnds.endsHere]
+    induction targets
+    goRightEnds(targets, from, event) holds

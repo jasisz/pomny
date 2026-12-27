@@ -1,0 +1,199 @@
+module Charted
+    intent =
+        "The last step: the table shows what is so after everything people tried."
+    exposes [numbered, numberedNext]
+    depends [Atlas, Chart, Glued, Journey, Lives, Rows, Tour, Trail, Walks]
+    effects []
+
+fn asLong(nexts: List<List<Int>>, stops: Vector<Tour.Stop>, targets: List<Int>, event: Int) -> Bool
+    ? "There is a target for every event."
+    match Atlas.targetsFine(stops, nexts, targets)
+        false -> true
+        true -> match Atlas.isNext(nexts, event)
+            false -> true
+            true -> Atlas.isTarget(targets, event)
+
+verify asLong law both
+    given next: List<Int> = [[0]]
+    given others: List<List<Int>> = [[], [[0]], [[0], [1]]]
+    given stops: Vector<Tour.Stop> = [Vector.fromList([Tour.Stop(at = [0], shows = [true])])]
+    given target: Int = [0, 1]
+    given later: List<Int> = [[], [0], [0, 1]]
+    given event: Int = [0, 1]
+    when asLong(others, stops, lessTargets(List.prepend(target, later)), event - 1)
+    using []
+    asLong(List.prepend(next, others), stops, List.prepend(target, later), event) => true
+
+verify asLong law longer
+    given next: List<Int> = [[0]]
+    given others: List<List<Int>> = [[], [[0]], [[0], [1]]]
+    given stops: Vector<Tour.Stop> = [Vector.fromList([Tour.Stop(at = [0], shows = [true])])]
+    given targets: List<Int> = [[], [0], [0, 1]]
+    given event: Int = [0, 1]
+    when asLong(others, stops, lessTargets(targets), event - 1)
+    using [asLong.both]
+    induction targets
+    asLong(List.prepend(next, others), stops, targets, event) => true
+
+verify asLong law always
+    given nexts: List<List<Int>> = [[], [[0]], [[0], [1]]]
+    given stops: Vector<Tour.Stop> = [Vector.fromList([Tour.Stop(at = [0], shows = [true])])]
+    given targets: List<Int> = [[], [0], [0, 1]]
+    given event: Int = [0, 1]
+    because asLongEnds(nexts, stops, targets, event)
+    using [asLongEnds.always, asLongEnds.endsHere]
+    asLong(nexts, stops, targets, event) holds
+
+fn lessTargets(targets: List<Int>) -> List<Int>
+    ? "Without the first."
+    match targets
+        [] -> []
+        [_, ..rest] -> rest
+
+verify lessTargets
+    lessTargets([]) => []
+
+fn asLongEnds(nexts: List<List<Int>>, stops: Vector<Tour.Stop>, targets: List<Int>, event: Int) -> Bool
+    ? "One after another."
+    match nexts
+        [] -> asLong(nexts, stops, targets, event)
+        [_, ..rest] -> Bool.and(asLongEnds(rest, stops, lessTargets(targets), event - 1), asLong(nexts, stops, targets, event))
+
+verify asLongEnds law endsHere
+    given nexts: List<List<Int>> = [[], [[0]], [[0], [1]]]
+    given stops: Vector<Tour.Stop> = [Vector.fromList([Tour.Stop(at = [0], shows = [true])])]
+    given targets: List<Int> = [[], [0], [0, 1]]
+    given event: Int = [0, 1]
+    when asLongEnds(nexts, stops, targets, event)
+    using []
+    asLong(nexts, stops, targets, event) holds
+
+verify asLongEnds law always
+    given nexts: List<List<Int>> = [[], [[0]], [[0], [1]]]
+    given stops: Vector<Tour.Stop> = [Vector.fromList([Tour.Stop(at = [0], shows = [true])])]
+    given targets: List<Int> = [[], [0], [0, 1]]
+    given event: Int = [0, 1]
+    using [asLong.longer, asLongEnds.endsHere]
+    induction nexts
+    asLongEnds(nexts, stops, targets, event) holds
+
+fn stillTarget(targets: List<Int>, classes: List<Int>, event: Int) -> Bool
+    ? "New numbers, the same events."
+    match Atlas.isTarget(targets, event)
+        false -> true
+        true -> Atlas.isTarget(Trail.renamed(targets, classes), event)
+
+verify stillTarget law longer
+    given target: Int = [0, 1]
+    given later: List<Int> = [[], [0], [0, 1]]
+    given classes: List<Int> = [[], [0]]
+    given event: Int = [0, 1]
+    when stillTarget(later, classes, event - 1)
+    using []
+    stillTarget(List.prepend(target, later), classes, event) => true
+
+verify stillTarget law always
+    given targets: List<Int> = [[], [0], [0, 1]]
+    given classes: List<Int> = [[], [0]]
+    given event: Int = [0, 1]
+    because stillTargetEnds(targets, classes, event)
+    using [stillTargetEnds.always, stillTargetEnds.endsHere]
+    stillTarget(targets, classes, event) holds
+
+fn stillTargetEnds(targets: List<Int>, classes: List<Int>, event: Int) -> Bool
+    ? "One after another."
+    match targets
+        [] -> stillTarget(targets, classes, event)
+        [_, ..rest] -> Bool.and(stillTargetEnds(rest, classes, event - 1), stillTarget(targets, classes, event))
+
+verify stillTargetEnds law endsHere
+    given targets: List<Int> = [[], [0], [0, 1]]
+    given classes: List<Int> = [[], [0]]
+    given event: Int = [0, 1]
+    when stillTargetEnds(targets, classes, event)
+    using []
+    stillTarget(targets, classes, event) holds
+
+verify stillTargetEnds law always
+    given targets: List<Int> = [[], [0], [0, 1]]
+    given classes: List<Int> = [[], [0]]
+    given event: Int = [0, 1]
+    using [stillTarget.longer, stillTargetEnds.endsHere]
+    induction targets
+    stillTargetEnds(targets, classes, event) holds
+
+fn numbered(leads: List<List<Int>>, classes: List<Int>, rows: List<Rows.Row>, past: List<Int>) -> Bool
+    ? "Walking on the table is walking on the tour, in the numbers of the rows."
+    Rows.walk(rows, 0, past) == Trail.number(classes, Trail.trail(leads, past))
+
+fn sameWays(rows: List<Rows.Row>, one: Int, two: Int, shows: List<Bool>, targets: List<Int>, classes: List<Int>, event: Int) -> Bool
+    ? "The same row leads to the same place."
+    match one == two
+        false -> true
+        true -> match Chart.fits(rows, shows, targets, two, classes)
+            false -> true
+            true -> Rows.go(Rows.row(rows, one).ways, event) == Rows.go(Chart.wayList(Trail.renamed(targets, classes), 0), event)
+
+verify sameWays law always
+    given rows: List<Rows.Row> = [[], [Rows.Row(shows = [true], ways = [Rows.Way(event = 0, target = 0)])]]
+    given one: Int = [0]
+    given two: Int = [0]
+    given shows: List<Bool> = [[true]]
+    given targets: List<Int> = [[], [0], [0, 1]]
+    given classes: List<Int> = [[], [0]]
+    given event: Int = [0, 1]
+    using []
+    sameWays(rows, one, two, shows, targets, classes, event) holds
+
+fn goesTo(targets: List<Int>, classes: List<Int>, event: Int) -> Bool
+    ? "From the first number."
+    Rows.go(Chart.wayList(targets, 0), event) == Trail.number(targets, event)
+
+verify goesTo law always
+    given targets: List<Int> = [[], [0], [0, 1]]
+    given classes: List<Int> = [[], [0]]
+    given event: Int = [0, 1]
+    when Atlas.isTarget(targets, event)
+    because Chart.goRight(targets, 0, event)
+    using [Chart.goRight.always]
+    goesTo(targets, classes, event) => true
+
+fn numberedNext(asks: List<Glued.Ask>, things: List<Walks.Thing>, skip: Int, events: List<Int>, stops: List<Tour.Stop>, leads: List<List<Int>>, classes: List<Int>, rows: List<Rows.Row>, event: Int, past: List<Int>) -> Bool
+    ? "One attempt more."
+    numbered(leads, classes, rows, List.prepend(event, past))
+
+verify numberedNext law always
+    given asks: List<Glued.Ask> = [[Glued.Ask(word = Lives.Word.Known(true), seat = 0, sure = true, disputed = [])]]
+    given things: List<Walks.Thing> = [[Walks.Thing(tables = Vector.fromList([[[7], [7, 3]]]), ways = Vector.fromList([Vector.fromList([0])]))]]
+    given skip: Int = [0]
+    given events: List<Int> = [[], [0]]
+    given stops: List<Tour.Stop> = [[], [Tour.Stop(at = [0], shows = [true])]]
+    given leads: List<List<Int>> = [[], [[0]]]
+    given classes: List<Int> = [[], [0]]
+    given rows: List<Rows.Row> = [[], [Rows.Row(shows = [true], ways = [Rows.Way(event = 0, target = 0)])]]
+    given event: Int = [0, 1]
+    given past: List<Int> = [[], [0], [0, 0]]
+    when Atlas.leadsFine(Vector.fromList(stops), things, stops, skip, events, leads)
+    when Chart.rowsFine(Vector.fromList(rows), stops, leads, classes, Vector.fromList(classes))
+    when Trail.number(classes, 0) == 0
+    when Atlas.isTarget(events, event)
+    when Atlas.isStop(stops, Trail.trail(leads, past))
+    when numbered(leads, classes, rows, past)
+    because Chart.rowRight(rows, stops, leads, classes, classes, Trail.trail(leads, past))
+    because Chart.fits(rows, Atlas.stopOf(stops, Trail.trail(leads, past)).shows, Trail.wayAt(leads, Trail.trail(leads, past)), Trail.number(classes, Trail.trail(leads, past)), classes)
+    because Atlas.rowRight(stops, things, stops, skip, events, leads, Trail.trail(leads, past))
+    because Atlas.targetsFine(Vector.fromList(stops), Tour.onward(things, Atlas.stopOf(stops, Trail.trail(leads, past)), skip, events), Trail.wayAt(leads, Trail.trail(leads, past)))
+    because Atlas.onwardRight(things, Atlas.stopOf(stops, Trail.trail(leads, past)), skip, events, event)
+    because Atlas.isNext(Tour.onward(things, Atlas.stopOf(stops, Trail.trail(leads, past)), skip, events), event)
+    because asLong(Tour.onward(things, Atlas.stopOf(stops, Trail.trail(leads, past)), skip, events), Vector.fromList(stops), Trail.wayAt(leads, Trail.trail(leads, past)), event)
+    because Atlas.isTarget(Trail.wayAt(leads, Trail.trail(leads, past)), event)
+    because stillTarget(Trail.wayAt(leads, Trail.trail(leads, past)), classes, event)
+    because Atlas.isTarget(Trail.renamed(Trail.wayAt(leads, Trail.trail(leads, past)), classes), event)
+    because sameWays(rows, Rows.walk(rows, 0, past), Trail.number(classes, Trail.trail(leads, past)), Atlas.stopOf(stops, Trail.trail(leads, past)).shows, Trail.wayAt(leads, Trail.trail(leads, past)), classes, event)
+    because goesTo(Trail.renamed(Trail.wayAt(leads, Trail.trail(leads, past)), classes), classes, event)
+    because Trail.renamedAt(Trail.wayAt(leads, Trail.trail(leads, past)), classes, event)
+    because Rows.go(Rows.row(rows, Rows.walk(rows, 0, past)).ways, event) == Rows.go(Chart.wayList(Trail.renamed(Trail.wayAt(leads, Trail.trail(leads, past)), classes), 0), event)
+    because Rows.go(Chart.wayList(Trail.renamed(Trail.wayAt(leads, Trail.trail(leads, past)), classes), 0), event) == Trail.number(Trail.renamed(Trail.wayAt(leads, Trail.trail(leads, past)), classes), event)
+    because Trail.number(Trail.renamed(Trail.wayAt(leads, Trail.trail(leads, past)), classes), event) == Trail.number(classes, Trail.number(Trail.wayAt(leads, Trail.trail(leads, past)), event))
+    using [Chart.rowRight.always, Atlas.rowRight.always, Atlas.onwardRight.always, asLong.always, stillTarget.always, sameWays.always, goesTo.always, Trail.renamedAt.always]
+    numberedNext(asks, things, skip, events, stops, leads, classes, rows, event, past) => true

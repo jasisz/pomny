@@ -1,0 +1,371 @@
+module Atlas
+    intent =
+        "The tour written down as a table. Every step on it is checked, and then the table goes where people go."
+    exposes [stopOf, isStop, isTarget, isNext, nextOf, reached, targetsFine, leadsFine, targetRight, rowRight, onwardRight]
+    depends [Tour, Trail, Walks]
+    effects []
+
+fn stopOf(stops: List<Tour.Stop>, at: Int) -> Tour.Stop
+    ? "The stop with this number."
+    match stops
+        [] -> Tour.Stop(at = [], shows = [])
+        [first, ..rest] -> match at == 0
+            true -> first
+            false -> stopOf(rest, at - 1)
+
+verify stopOf
+    stopOf([], 0) => Tour.Stop(at = [], shows = [])
+
+fn isStop(stops: List<Tour.Stop>, at: Int) -> Bool
+    ? "Is there one?"
+    match stops
+        [] -> false
+        [_, ..rest] -> match at == 0
+            true -> true
+            false -> isStop(rest, at - 1)
+
+verify isStop
+    isStop([], 0) => false
+
+fn placedStop(stops: List<Tour.Stop>, at: Int) -> Bool
+    ? "Looking it up at once finds the same one."
+    match isStop(stops, at)
+        true -> Vector.get(Vector.fromList(stops), at) == Option.Some(stopOf(stops, at))
+        false -> Vector.get(Vector.fromList(stops), at) == Option.None
+
+verify placedStop law longer
+    given stop: Tour.Stop = [Tour.Stop(at = [0], shows = [true])]
+    given later: List<Tour.Stop> = [[], [Tour.Stop(at = [0], shows = [true]), Tour.Stop(at = [1], shows = [])]]
+    given at: Int = [-1, 0, 1]
+    when placedStop(later, at - 1)
+    using []
+    placedStop(List.prepend(stop, later), at) => true
+
+verify placedStop law always
+    given stops: List<Tour.Stop> = [[], [Tour.Stop(at = [0], shows = [true]), Tour.Stop(at = [1], shows = [])]]
+    given at: Int = [-1, 0, 1]
+    because placedStopEnds(stops, at)
+    using [placedStopEnds.always, placedStopEnds.endsHere]
+    placedStop(stops, at) holds
+
+fn placedStopEnds(stops: List<Tour.Stop>, at: Int) -> Bool
+    ? "One after another."
+    match stops
+        [] -> placedStop(stops, at)
+        [_, ..rest] -> Bool.and(placedStopEnds(rest, at - 1), placedStop(stops, at))
+
+verify placedStopEnds law endsHere
+    given stops: List<Tour.Stop> = [[], [Tour.Stop(at = [0], shows = [true]), Tour.Stop(at = [1], shows = [])]]
+    given at: Int = [-1, 0, 1]
+    when placedStopEnds(stops, at)
+    using []
+    placedStop(stops, at) holds
+
+verify placedStopEnds law always
+    given stops: List<Tour.Stop> = [[], [Tour.Stop(at = [0], shows = [true]), Tour.Stop(at = [1], shows = [])]]
+    given at: Int = [-1, 0, 1]
+    using [placedStop.longer, placedStopEnds.endsHere]
+    induction stops
+    placedStopEnds(stops, at) holds
+
+fn standsAt(found: Option<Tour.Stop>, at: List<Int>) -> Bool
+    ? "Is there a stop, and is it this one?"
+    match found
+        Option.None -> false
+        Option.Some(stop) -> stop.at == at
+
+verify standsAt
+    standsAt(Option.None, []) => false
+
+fn targetsFine(stops: Vector<Tour.Stop>, nexts: List<List<Int>>, targets: List<Int>) -> Bool
+    ? "Does every event lead to the right stop?"
+    match nexts
+        [] -> targets == []
+        [next, ..others] -> match targets
+            [] -> false
+            [first, ..rest] -> match standsAt(Vector.get(stops, first), next)
+                true -> targetsFine(stops, others, rest)
+                false -> false
+
+verify targetsFine
+    targetsFine(Vector.fromList([]), [], []) => true
+    targetsFine(Vector.fromList([]), [[0]], [1]) => false
+
+fn leadsFine(stops: Vector<Tour.Stop>, things: List<Walks.Thing>, left: List<Tour.Stop>, skip: Int, events: List<Int>, leads: List<List<Int>>) -> Bool
+    ? "And from every stop?"
+    match left
+        [] -> true
+        [first, ..rest] -> match leads
+            [] -> false
+            [targets, ..others] -> match targetsFine(stops, Tour.onward(things, first, skip, events), targets)
+                true -> leadsFine(stops, things, rest, skip, events, others)
+                false -> false
+
+verify leadsFine
+    leadsFine(Vector.fromList([]), [], [], 0, [], []) => true
+
+fn isTarget(targets: List<Int>, event: Int) -> Bool
+    ? "Is there an event with this number?"
+    match targets
+        [] -> false
+        [_, ..rest] -> match event == 0
+            true -> true
+            false -> isTarget(rest, event - 1)
+
+verify isTarget
+    isTarget([], 0) => false
+
+fn standing(stops: List<Tour.Stop>, target: Int, at: List<Int>) -> Bool
+    ? "Found at once means it is there."
+    match isStop(stops, target)
+        true -> match standsAt(Vector.get(Vector.fromList(stops), target), at)
+            false -> true
+            true -> stopOf(stops, target).at == at
+        false -> Bool.not(standsAt(Vector.get(Vector.fromList(stops), target), at))
+
+verify standing law always
+    given stops: List<Tour.Stop> = [[], [Tour.Stop(at = [0], shows = [true]), Tour.Stop(at = [1], shows = [])]]
+    given target: Int = [-1, 0, 1]
+    given at: List<Int> = [[0], [1]]
+    because placedStop(stops, target)
+    using [placedStop.always]
+    standing(stops, target, at) holds
+
+fn nextOf(nexts: List<List<Int>>, event: Int) -> List<Int>
+    ? "Where this event should lead."
+    match nexts
+        [] -> []
+        [first, ..rest] -> match event == 0
+            true -> first
+            false -> nextOf(rest, event - 1)
+
+verify nextOf
+    nextOf([[3]], 0) => [3]
+
+fn isNext(nexts: List<List<Int>>, event: Int) -> Bool
+    ? "Is there such an event?"
+    match nexts
+        [] -> false
+        [_, ..rest] -> match event == 0
+            true -> true
+            false -> isNext(rest, event - 1)
+
+verify isNext
+    isNext([], 0) => false
+
+fn reached(stops: List<Tour.Stop>, target: Int, next: List<Int>) -> Bool
+    ? "There is such a stop, and it is this one."
+    Bool.and(isStop(stops, target), stopOf(stops, target).at == next)
+
+fn targetRight(stops: List<Tour.Stop>, nexts: List<List<Int>>, targets: List<Int>, event: Int) -> Bool
+    ? "Every event was checked, so this one was."
+    match targetsFine(Vector.fromList(stops), nexts, targets)
+        false -> true
+        true -> match isNext(nexts, event)
+            false -> true
+            true -> reached(stops, Trail.number(targets, event), nextOf(nexts, event))
+
+verify targetRight law both
+    given stops: List<Tour.Stop> = [[], [Tour.Stop(at = [0], shows = [true]), Tour.Stop(at = [1], shows = [])]]
+    given next: List<Int> = [[0], [1]]
+    given others: List<List<Int>> = [[], [[0]], [[0], [1]]]
+    given target: Int = [0, 1]
+    given later: List<Int> = [[], [0], [0, 1]]
+    given event: Int = [-1, 0, 1]
+    when targetRight(stops, others, lessTargets(List.prepend(target, later)), event - 1)
+    because standing(stops, target, next)
+    using [standing.always]
+    targetRight(stops, List.prepend(next, others), List.prepend(target, later), event) => true
+
+verify targetRight law longer
+    given stops: List<Tour.Stop> = [[], [Tour.Stop(at = [0], shows = [true]), Tour.Stop(at = [1], shows = [])]]
+    given next: List<Int> = [[0], [1]]
+    given others: List<List<Int>> = [[], [[0]], [[0], [1]]]
+    given targets: List<Int> = [[], [0], [0, 1]]
+    given event: Int = [-1, 0, 1]
+    when targetRight(stops, others, lessTargets(targets), event - 1)
+    using [targetRight.both]
+    induction targets
+    targetRight(stops, List.prepend(next, others), targets, event) => true
+
+verify targetRight law always
+    given stops: List<Tour.Stop> = [[], [Tour.Stop(at = [0], shows = [true]), Tour.Stop(at = [1], shows = [])]]
+    given nexts: List<List<Int>> = [[], [[0]], [[0], [1]]]
+    given targets: List<Int> = [[], [0], [0, 1]]
+    given event: Int = [-1, 0, 1]
+    because targetRightEnds(stops, nexts, targets, event)
+    using [targetRightEnds.always, targetRightEnds.endsHere]
+    targetRight(stops, nexts, targets, event) holds
+
+fn lessTargets(targets: List<Int>) -> List<Int>
+    ? "Without the first."
+    match targets
+        [] -> []
+        [_, ..rest] -> rest
+
+verify lessTargets
+    lessTargets([]) => []
+
+fn targetRightEnds(stops: List<Tour.Stop>, nexts: List<List<Int>>, targets: List<Int>, event: Int) -> Bool
+    ? "One after another."
+    match nexts
+        [] -> targetRight(stops, nexts, targets, event)
+        [_, ..rest] -> Bool.and(targetRightEnds(stops, rest, lessTargets(targets), event - 1), targetRight(stops, nexts, targets, event))
+
+verify targetRightEnds law endsHere
+    given stops: List<Tour.Stop> = [[], [Tour.Stop(at = [0], shows = [true]), Tour.Stop(at = [1], shows = [])]]
+    given nexts: List<List<Int>> = [[], [[0]], [[0], [1]]]
+    given targets: List<Int> = [[], [0], [0, 1]]
+    given event: Int = [-1, 0, 1]
+    when targetRightEnds(stops, nexts, targets, event)
+    using []
+    targetRight(stops, nexts, targets, event) holds
+
+verify targetRightEnds law always
+    given stops: List<Tour.Stop> = [[], [Tour.Stop(at = [0], shows = [true]), Tour.Stop(at = [1], shows = [])]]
+    given nexts: List<List<Int>> = [[], [[0]], [[0], [1]]]
+    given targets: List<Int> = [[], [0], [0, 1]]
+    given event: Int = [-1, 0, 1]
+    using [targetRight.longer, targetRightEnds.endsHere]
+    induction nexts
+    targetRightEnds(stops, nexts, targets, event) holds
+
+fn rowRight(stops: List<Tour.Stop>, things: List<Walks.Thing>, left: List<Tour.Stop>, skip: Int, events: List<Int>, leads: List<List<Int>>, at: Int) -> Bool
+    ? "Every stop was checked, so this one was."
+    match leadsFine(Vector.fromList(stops), things, left, skip, events, leads)
+        false -> true
+        true -> match isStop(left, at)
+            false -> true
+            true -> targetsFine(Vector.fromList(stops), Tour.onward(things, stopOf(left, at), skip, events), Trail.wayAt(leads, at))
+
+verify rowRight law both
+    given stops: List<Tour.Stop> = [[], [Tour.Stop(at = [0], shows = [true]), Tour.Stop(at = [1], shows = [])]]
+    given things: List<Walks.Thing> = [[Walks.Thing(tables = Vector.fromList([[[7], [7, 3]]]), ways = Vector.fromList([Vector.fromList([0])]))]]
+    given stop: Tour.Stop = [Tour.Stop(at = [0], shows = [true])]
+    given later: List<Tour.Stop> = [[], [Tour.Stop(at = [0], shows = [true]), Tour.Stop(at = [1], shows = [])]]
+    given skip: Int = [0]
+    given events: List<Int> = [[], [0]]
+    given targets: List<Int> = [[], [0], [0, 1]]
+    given others: List<List<Int>> = [[], [[0], [0]]]
+    given at: Int = [-1, 0, 1]
+    when rowRight(stops, things, later, skip, events, lessLeads(List.prepend(targets, others)), at - 1)
+    using []
+    rowRight(stops, things, List.prepend(stop, later), skip, events, List.prepend(targets, others), at) => true
+
+verify rowRight law longer
+    given stops: List<Tour.Stop> = [[], [Tour.Stop(at = [0], shows = [true]), Tour.Stop(at = [1], shows = [])]]
+    given things: List<Walks.Thing> = [[Walks.Thing(tables = Vector.fromList([[[7], [7, 3]]]), ways = Vector.fromList([Vector.fromList([0])]))]]
+    given stop: Tour.Stop = [Tour.Stop(at = [0], shows = [true])]
+    given later: List<Tour.Stop> = [[], [Tour.Stop(at = [0], shows = [true]), Tour.Stop(at = [1], shows = [])]]
+    given skip: Int = [0]
+    given events: List<Int> = [[], [0]]
+    given leads: List<List<Int>> = [[], [[0], [0]]]
+    given at: Int = [-1, 0, 1]
+    when rowRight(stops, things, later, skip, events, lessLeads(leads), at - 1)
+    using [rowRight.both]
+    induction leads
+    rowRight(stops, things, List.prepend(stop, later), skip, events, leads, at) => true
+
+verify rowRight law always
+    given stops: List<Tour.Stop> = [[], [Tour.Stop(at = [0], shows = [true]), Tour.Stop(at = [1], shows = [])]]
+    given things: List<Walks.Thing> = [[Walks.Thing(tables = Vector.fromList([[[7], [7, 3]]]), ways = Vector.fromList([Vector.fromList([0])]))]]
+    given left: List<Tour.Stop> = [[], [Tour.Stop(at = [0], shows = [true]), Tour.Stop(at = [1], shows = [])]]
+    given skip: Int = [0]
+    given events: List<Int> = [[], [0]]
+    given leads: List<List<Int>> = [[], [[0], [0]]]
+    given at: Int = [-1, 0, 1]
+    because rowRightEnds(stops, things, left, skip, events, leads, at)
+    using [rowRightEnds.always, rowRightEnds.endsHere]
+    rowRight(stops, things, left, skip, events, leads, at) holds
+
+fn lessLeads(leads: List<List<Int>>) -> List<List<Int>>
+    ? "Without the first."
+    match leads
+        [] -> []
+        [_, ..rest] -> rest
+
+verify lessLeads
+    lessLeads([]) => []
+
+fn rowRightEnds(stops: List<Tour.Stop>, things: List<Walks.Thing>, left: List<Tour.Stop>, skip: Int, events: List<Int>, leads: List<List<Int>>, at: Int) -> Bool
+    ? "One after another."
+    match left
+        [] -> rowRight(stops, things, left, skip, events, leads, at)
+        [_, ..rest] -> Bool.and(rowRightEnds(stops, things, rest, skip, events, lessLeads(leads), at - 1), rowRight(stops, things, left, skip, events, leads, at))
+
+verify rowRightEnds law endsHere
+    given stops: List<Tour.Stop> = [[], [Tour.Stop(at = [0], shows = [true]), Tour.Stop(at = [1], shows = [])]]
+    given things: List<Walks.Thing> = [[Walks.Thing(tables = Vector.fromList([[[7], [7, 3]]]), ways = Vector.fromList([Vector.fromList([0])]))]]
+    given left: List<Tour.Stop> = [[], [Tour.Stop(at = [0], shows = [true]), Tour.Stop(at = [1], shows = [])]]
+    given skip: Int = [0]
+    given events: List<Int> = [[], [0]]
+    given leads: List<List<Int>> = [[], [[0], [0]]]
+    given at: Int = [-1, 0, 1]
+    when rowRightEnds(stops, things, left, skip, events, leads, at)
+    using []
+    rowRight(stops, things, left, skip, events, leads, at) holds
+
+verify rowRightEnds law always
+    given stops: List<Tour.Stop> = [[], [Tour.Stop(at = [0], shows = [true]), Tour.Stop(at = [1], shows = [])]]
+    given things: List<Walks.Thing> = [[Walks.Thing(tables = Vector.fromList([[[7], [7, 3]]]), ways = Vector.fromList([Vector.fromList([0])]))]]
+    given left: List<Tour.Stop> = [[], [Tour.Stop(at = [0], shows = [true]), Tour.Stop(at = [1], shows = [])]]
+    given skip: Int = [0]
+    given events: List<Int> = [[], [0]]
+    given leads: List<List<Int>> = [[], [[0], [0]]]
+    given at: Int = [-1, 0, 1]
+    using [rowRight.longer, rowRightEnds.endsHere]
+    induction left
+    rowRightEnds(stops, things, left, skip, events, leads, at) holds
+
+fn onwardRight(things: List<Walks.Thing>, stop: Tour.Stop, skip: Int, events: List<Int>, event: Int) -> Bool
+    ? "Where it should lead is one step."
+    match isTarget(events, event)
+        false -> true
+        true -> Bool.and(isNext(Tour.onward(things, stop, skip, events), event), nextOf(Tour.onward(things, stop, skip, events), event) == Tour.step(things, stop, skip, Trail.number(events, event)))
+
+verify onwardRight law longer
+    given things: List<Walks.Thing> = [[Walks.Thing(tables = Vector.fromList([[[7], [7, 3]]]), ways = Vector.fromList([Vector.fromList([0])]))]]
+    given stop: Tour.Stop = [Tour.Stop(at = [0], shows = [true])]
+    given skip: Int = [0]
+    given one: Int = [0]
+    given later: List<Int> = [[], [0]]
+    given event: Int = [-1, 0, 1]
+    when onwardRight(things, stop, skip, later, event - 1)
+    using []
+    onwardRight(things, stop, skip, List.prepend(one, later), event) => true
+
+verify onwardRight law always
+    given things: List<Walks.Thing> = [[Walks.Thing(tables = Vector.fromList([[[7], [7, 3]]]), ways = Vector.fromList([Vector.fromList([0])]))]]
+    given stop: Tour.Stop = [Tour.Stop(at = [0], shows = [true])]
+    given skip: Int = [0]
+    given events: List<Int> = [[], [0]]
+    given event: Int = [-1, 0, 1]
+    because onwardRightEnds(things, stop, skip, events, event)
+    using [onwardRightEnds.always, onwardRightEnds.endsHere]
+    onwardRight(things, stop, skip, events, event) holds
+
+fn onwardRightEnds(things: List<Walks.Thing>, stop: Tour.Stop, skip: Int, events: List<Int>, event: Int) -> Bool
+    ? "One after another."
+    match events
+        [] -> onwardRight(things, stop, skip, events, event)
+        [_, ..rest] -> Bool.and(onwardRightEnds(things, stop, skip, rest, event - 1), onwardRight(things, stop, skip, events, event))
+
+verify onwardRightEnds law endsHere
+    given things: List<Walks.Thing> = [[Walks.Thing(tables = Vector.fromList([[[7], [7, 3]]]), ways = Vector.fromList([Vector.fromList([0])]))]]
+    given stop: Tour.Stop = [Tour.Stop(at = [0], shows = [true])]
+    given skip: Int = [0]
+    given events: List<Int> = [[], [0]]
+    given event: Int = [-1, 0, 1]
+    when onwardRightEnds(things, stop, skip, events, event)
+    using []
+    onwardRight(things, stop, skip, events, event) holds
+
+verify onwardRightEnds law always
+    given things: List<Walks.Thing> = [[Walks.Thing(tables = Vector.fromList([[[7], [7, 3]]]), ways = Vector.fromList([Vector.fromList([0])]))]]
+    given stop: Tour.Stop = [Tour.Stop(at = [0], shows = [true])]
+    given skip: Int = [0]
+    given events: List<Int> = [[], [0]]
+    given event: Int = [-1, 0, 1]
+    using [onwardRight.longer, onwardRightEnds.endsHere]
+    induction events
+    onwardRightEnds(things, stop, skip, events, event) holds
