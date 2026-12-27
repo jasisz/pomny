@@ -1,0 +1,626 @@
+module Tour
+    intent =
+        "Every situation that can come up when people tell each other things, and the table made of them."
+        "Going around is not proved. What was written down on the way is checked, and that is enough."
+    exposes [Stop, Tour, tour, showsAt, answer, stopAt, rightStop, rightStops, tourRight, step, flagAt, quickly]
+    depends [Glued, Lives, Product, Rows, Tables, Walks]
+    effects []
+
+record Stop
+    at: List<Int>
+    shows: List<Bool>
+
+record Tour
+    wave: List<List<Int>>
+    later: List<List<Int>>
+    ids: Map<List<Int>, Int>
+    stops: List<Stop>
+    leads: List<List<Int>>
+
+fn answer(ask: Glued.Ask, tables: List<List<List<Int>>>) -> Bool
+    ? "Surely, or maybe."
+    match ask.sure
+        true -> Lives.surely(ask.word, Product.product(Tables.choices(tables, ask.seat, ask.disputed, 0)))
+        false -> Lives.surely(Lives.Word.Maybe(ask.word), Product.product(Tables.choices(tables, ask.seat, ask.disputed, 0)))
+
+verify answer
+    answer(Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = true, disputed = []), [[[7]]]) => true
+
+fn showsAt(asks: List<Glued.Ask>, tables: List<List<List<Int>>>) -> List<Bool>
+    ? "Everything that can be noticed: the questions, then what may happen."
+    match asks
+        [] -> []
+        [first, ..rest] -> List.prepend(answer(first, tables), showsAt(rest, tables))
+
+verify showsAt
+    showsAt([], []) => []
+
+fn linesFor(ask: Glued.Ask, tables: List<List<List<Int>>>) -> List<List<Int>>
+    ? "What whoever asks can't rule out."
+    Product.product(Tables.choices(tables, ask.seat, ask.disputed, 0))
+
+verify linesFor
+    linesFor(Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = true, disputed = []), [[[7]]]) => [[7]]
+
+fn answerFrom(ask: Glued.Ask, lines: List<List<Int>>) -> Bool
+    ? "The same answer, when this is known already."
+    match ask.sure
+        true -> Lives.surely(ask.word, lines)
+        false -> Lives.surely(Lives.Word.Maybe(ask.word), lines)
+
+verify answerFrom
+    answerFrom(Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = true, disputed = []), [[7]]) => true
+
+fn quickly(asks: List<Glued.Ask>, tables: List<List<List<Int>>>) -> List<Bool>
+    ? "The same, without looking twice for whoever just asked."
+    match asks
+        [] -> []
+        [first, ..rest] -> quicklyFrom(asks, tables, first, linesFor(first, tables))
+
+verify quickly
+    quickly([], []) => []
+
+fn quicklyFrom(asks: List<Glued.Ask>, tables: List<List<List<Int>>>, last: Glued.Ask, lines: List<List<Int>>) -> List<Bool>
+    ? "Lines are those of the last one who asked."
+    match asks
+        [] -> []
+        [first, ..rest] -> match Bool.and(first.seat == last.seat, first.disputed == last.disputed)
+            true -> List.prepend(answerFrom(first, lines), quicklyFrom(rest, tables, last, lines))
+            false -> lookedAgain(first, rest, tables, linesFor(first, tables))
+
+verify quicklyFrom
+    quicklyFrom([], [], Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = true, disputed = []), []) => []
+
+fn lookedAgain(first: Glued.Ask, rest: List<Glued.Ask>, tables: List<List<List<Int>>>, lines: List<List<Int>>) -> List<Bool>
+    ? "Somebody else asks."
+    List.prepend(answerFrom(first, lines), quicklyFrom(rest, tables, first, lines))
+
+verify lookedAgain
+    lookedAgain(Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = true, disputed = []), [], [], [[7]]) => [true]
+
+fn stopAt(asks: List<Glued.Ask>, things: List<Walks.Thing>, at: List<Int>) -> Stop
+    ? "One situation and what it shows."
+    Stop(at = at, shows = quickly(asks, Walks.tablesNow(at, things)))
+
+verify stopAt
+    stopAt([], [], []) => Stop(at = [], shows = [])
+
+fn flagAt(shows: List<Bool>, place: Int) -> Bool
+    ? "One of them. Outside there is nothing."
+    match shows
+        [] -> false
+        [first, ..rest] -> match place == 0
+            true -> first
+            false -> flagAt(rest, place - 1)
+
+verify flagAt
+    flagAt([false, true], 1) => true
+
+fn step(things: List<Walks.Thing>, stop: Stop, skip: Int, event: Int) -> List<Int>
+    ? "Where an event leads. One that may not happen changes nothing."
+    match flagAt(stop.shows, skip + event)
+        true -> Walks.went(stop.at, things, event)
+        false -> stop.at
+
+verify step
+    step([], Stop(at = [3], shows = [false]), 0, 0) => [3]
+
+fn tour(asks: List<Glued.Ask>, things: List<Walks.Thing>, skip: Int, events: List<Int>, most: Int) -> Tour
+    ? "Go around until nothing new comes up."
+    start = Walks.starts(things)
+    around(turnsUpTo(most, []), asks, things, skip, events, Tour(wave = [start], later = [], ids = Map.set({}, start, 0), stops = [], leads = []))
+
+verify tour
+    List.len(tour([], [], 0, [], 5).stops) => 1
+
+fn around(turns: List<Int>, asks: List<Glued.Ask>, things: List<Walks.Thing>, skip: Int, events: List<Int>, so: Tour) -> Tour
+    ? "One situation after another, until all were visited or there are no more turns. Then the check says no."
+    match nothingLeft(so)
+        true -> so
+        false -> match turns
+            [] -> so
+            [_, ..rest] -> around(rest, asks, things, skip, events, turn(asks, things, skip, events, so))
+
+verify around
+    around([], [], [], 0, [], Tour(wave = [], later = [], ids = {}, stops = [], leads = [])).stops => []
+
+fn nothingLeft(so: Tour) -> Bool
+    ? "Have we been everywhere?"
+    Bool.and(so.wave == [], so.later == [])
+
+verify nothingLeft
+    nothingLeft(Tour(wave = [], later = [], ids = {}, stops = [], leads = [])) => true
+
+fn turnsUpTo(count: Int, done: List<Int>) -> List<Int>
+    ? "That many turns."
+    match count <= 0
+        true -> done
+        false -> turnsUpTo(count - 1, List.prepend(0, done))
+
+verify turnsUpTo
+    turnsUpTo(2, []) => [0, 0]
+
+fn turn(asks: List<Glued.Ask>, things: List<Walks.Thing>, skip: Int, events: List<Int>, so: Tour) -> Tour
+    ? "Visit the next one, or turn to those met on the way."
+    turnWith(asks, things, skip, events, so.wave, so)
+
+verify turn
+    turn([], [], 0, [], Tour(wave = [], later = [[1], [0]], ids = {}, stops = [], leads = [])).wave => [[0], [1]]
+
+fn turnWith(asks: List<Glued.Ask>, things: List<Walks.Thing>, skip: Int, events: List<Int>, wave: List<List<Int>>, so: Tour) -> Tour
+    ? "With the waiting ones at hand."
+    match wave
+        [] -> Tour.update(so, wave = List.reverse(so.later), later = [])
+        [first, ..rest] -> visited(stopAt(asks, things, first), things, skip, events, Tour.update(so, wave = rest))
+
+verify turnWith
+    turnWith([], [], 0, [], [], Tour(wave = [], later = [], ids = {}, stops = [], leads = [])).wave => []
+
+fn visited(stop: Stop, things: List<Walks.Thing>, skip: Int, events: List<Int>, so: Tour) -> Tour
+    ? "Write it down, and remember those one event away."
+    greeted(onward(things, stop, skip, events), [], Tour.update(so, stops = List.prepend(stop, so.stops)))
+
+verify visited
+    List.len(visited(Stop(at = [], shows = []), [], 0, [], Tour(wave = [], later = [], ids = {}, stops = [], leads = [])).stops) => 1
+
+fn greeted(nexts: List<List<Int>>, leads: List<Int>, so: Tour) -> Tour
+    ? "Where every event leads."
+    match nexts
+        [] -> Tour.update(so, leads = List.prepend(List.reverse(leads), so.leads))
+        [next, ..rest] -> greeted(rest, List.prepend(numberOf(so, next), leads), known(so, next))
+
+verify greeted
+    greeted([], [], Tour(wave = [], later = [], ids = {}, stops = [], leads = [])).leads => [[]]
+
+fn onward(things: List<Walks.Thing>, stop: Stop, skip: Int, events: List<Int>) -> List<List<Int>>
+    ? "Everything one event away."
+    match events
+        [] -> []
+        [event, ..rest] -> List.prepend(step(things, stop, skip, event), onward(things, stop, skip, rest))
+
+verify onward
+    onward([], Stop(at = [], shows = []), 0, [0]) => [[]]
+
+fn numberOf(so: Tour, next: List<Int>) -> Int
+    ? "Its number, or the next free one."
+    Option.withDefault(Map.get(so.ids, next), Map.len(so.ids))
+
+verify numberOf
+    numberOf(Tour(wave = [], later = [], ids = {[5] => 3}, stops = [], leads = []), [5]) => 3
+
+fn known(so: Tour, next: List<Int>) -> Tour
+    ? "A new one is remembered, and visited later."
+    match Map.has(so.ids, next)
+        true -> so
+        false -> Tour.update(so, later = List.prepend(next, so.later), ids = Map.set(so.ids, next, Map.len(so.ids)))
+
+verify known
+    known(Tour(wave = [], later = [], ids = {}, stops = [], leads = []), [5]).later => [[5]]
+
+fn sameLines(one: Glued.Ask, last: Glued.Ask, tables: List<List<List<Int>>>) -> Bool
+    ? "Whoever sits in the same place sees the same."
+    match one.seat == last.seat
+        false -> true
+        true -> match one.disputed == last.disputed
+            false -> true
+            true -> linesFor(one, tables) == linesFor(last, tables)
+
+verify sameLines law always
+    given one: Glued.Ask = [Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = true, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = false, disputed = [])]
+    given last: Glued.Ask = [Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = true, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 1, sure = true, disputed = [0])]
+    given tables: List<List<List<Int>>> = [[[[7], [7, 3]]]]
+    using []
+    sameLines(one, last, tables) holds
+
+fn fromRight(asks: List<Glued.Ask>, tables: List<List<List<Int>>>, last: Glued.Ask) -> Bool
+    ? "Not looking twice changes nothing."
+    quicklyFrom(asks, tables, last, linesFor(last, tables)) == showsAt(asks, tables)
+
+verify fromRight law longer
+    given one: Glued.Ask = [Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = true, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 1, sure = true, disputed = [0])]
+    given later: List<Glued.Ask> = [[], [Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = true, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = false, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 1, sure = true, disputed = [0])]]
+    given tables: List<List<List<Int>>> = [[[[7], [7, 3]]]]
+    given last: Glued.Ask = [Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = true, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 1, sure = true, disputed = [0])]
+    when fromRight(later, tables, last)
+    when fromRight(later, tables, one)
+    because sameAnswer(one, last, tables)
+    because ownAnswer(one, tables)
+    because joinedUp(answerFrom(one, linesFor(last, tables)), answer(one, tables), quicklyFrom(later, tables, last, linesFor(last, tables)), showsAt(later, tables))
+    because joinedUp(answerFrom(one, linesFor(one, tables)), answer(one, tables), quicklyFrom(later, tables, one, linesFor(one, tables)), showsAt(later, tables))
+    using [sameAnswer.always, ownAnswer.always, joinedUp.always]
+    fromRight(List.prepend(one, later), tables, last) => true
+
+verify fromRight law always
+    given asks: List<Glued.Ask> = [[], [Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = true, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = false, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 1, sure = true, disputed = [0])]]
+    given tables: List<List<List<Int>>> = [[[[7], [7, 3]]]]
+    given last: Glued.Ask = [Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = true, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 1, sure = true, disputed = [0])]
+    because fromRightEnds(asks, tables, last)
+    using [fromRightEnds.always, fromRightEnds.endsHere]
+    fromRight(asks, tables, last) holds
+
+fn sameAnswer(one: Glued.Ask, last: Glued.Ask, tables: List<List<List<Int>>>) -> Bool
+    ? "And answers the same."
+    match one.seat == last.seat
+        false -> true
+        true -> match one.disputed == last.disputed
+            false -> true
+            true -> answerFrom(one, linesFor(last, tables)) == answer(one, tables)
+
+verify sameAnswer law always
+    given one: Glued.Ask = [Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = true, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 1, sure = true, disputed = [0])]
+    given last: Glued.Ask = [Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = true, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 1, sure = true, disputed = [0])]
+    given tables: List<List<List<Int>>> = [[[[7], [7, 3]]]]
+    using []
+    sameAnswer(one, last, tables) holds
+
+fn ownAnswer(one: Glued.Ask, tables: List<List<List<Int>>>) -> Bool
+    ? "From their own place it is just the answer."
+    answerFrom(one, linesFor(one, tables)) == answer(one, tables)
+
+verify ownAnswer law always
+    given one: Glued.Ask = [Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = true, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 1, sure = true, disputed = [0])]
+    given tables: List<List<List<Int>>> = [[[[7], [7, 3]]]]
+    using []
+    ownAnswer(one, tables) holds
+
+fn joinedUp(one: Bool, two: Bool, rest: List<Bool>, others: List<Bool>) -> Bool
+    ? "The same first and the same rest."
+    match one == two
+        false -> true
+        true -> match rest == others
+            false -> true
+            true -> List.prepend(one, rest) == List.prepend(two, others)
+
+verify joinedUp law always
+    given one: Bool = [true, false]
+    given two: Bool = [true, false]
+    given rest: List<Bool> = [[], [true]]
+    given others: List<Bool> = [[], [true]]
+    using []
+    joinedUp(one, two, rest, others) holds
+
+fn fromRightEnds(asks: List<Glued.Ask>, tables: List<List<List<Int>>>, last: Glued.Ask) -> Bool
+    ? "One after another."
+    match asks
+        [] -> fromRight(asks, tables, last)
+        [first, ..rest] -> Bool.and(Bool.and(fromRightEnds(rest, tables, last), fromRightEnds(rest, tables, first)), fromRight(asks, tables, last))
+
+verify fromRightEnds law endsHere
+    given asks: List<Glued.Ask> = [[], [Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = true, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = false, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 1, sure = true, disputed = [0])]]
+    given tables: List<List<List<Int>>> = [[[[7], [7, 3]]]]
+    given last: Glued.Ask = [Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = true, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 1, sure = true, disputed = [0])]
+    when fromRightEnds(asks, tables, last)
+    using []
+    fromRight(asks, tables, last) holds
+
+verify fromRightEnds law always
+    given asks: List<Glued.Ask> = [[], [Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = true, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = false, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 1, sure = true, disputed = [0])]]
+    given tables: List<List<List<Int>>> = [[[[7], [7, 3]]]]
+    given last: Glued.Ask = [Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = true, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 1, sure = true, disputed = [0])]
+    using [fromRight.longer, fromRightEnds.endsHere]
+    induction asks
+    fromRightEnds(asks, tables, last) holds
+
+fn quickRight(asks: List<Glued.Ask>, tables: List<List<List<Int>>>) -> Bool
+    ? "The quick way says the same."
+    quickly(asks, tables) == showsAt(asks, tables)
+
+verify quickRight law more
+    given one: Glued.Ask = [Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = true, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 1, sure = true, disputed = [0])]
+    given later: List<Glued.Ask> = [[], [Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = true, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = false, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 1, sure = true, disputed = [0])]]
+    given tables: List<List<List<Int>>> = [[[[7], [7, 3]]]]
+    because fromRight(List.prepend(one, later), tables, one)
+    using [fromRight.always]
+    quickRight(List.prepend(one, later), tables) => true
+
+verify quickRight law always
+    given asks: List<Glued.Ask> = [[], [Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = true, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = false, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 1, sure = true, disputed = [0])]]
+    given tables: List<List<List<Int>>> = [[[[7], [7, 3]]]]
+    using [quickRight.more]
+    induction asks
+    quickRight(asks, tables) holds
+
+fn knownKeeps(so: Tour, next: List<Int>) -> Bool
+    ? "Remembering a new one writes no answers."
+    known(so, next).stops == so.stops
+
+verify knownKeeps law always
+    given so: Tour = [Tour(wave = [[0]], later = [], ids = {[0] => 0}, stops = [], leads = [])]
+    given next: List<Int> = [[0], [1]]
+    using []
+    knownKeeps(so, next) holds
+
+fn greetedKeeps(nexts: List<List<Int>>, leads: List<Int>, so: Tour) -> Bool
+    ? "Neither does looking around."
+    greeted(nexts, leads, so).stops == so.stops
+
+verify greetedKeeps law none
+    given leads: List<Int> = [[]]
+    given so: Tour = [Tour(wave = [[0]], later = [], ids = {[0] => 0}, stops = [], leads = [])]
+    using []
+    greetedKeeps([], leads, so) => true
+
+verify greetedKeeps law oneMore
+    given next: List<Int> = [[0], [1]]
+    given rest: List<List<Int>> = [[], [[0], [1]]]
+    given leads: List<Int> = [[]]
+    given so: Tour = [Tour(wave = [[0]], later = [], ids = {[0] => 0}, stops = [], leads = [])]
+    when greetedKeeps(rest, List.prepend(numberOf(so, next), leads), known(so, next))
+    because knownKeeps(so, next)
+    using [knownKeeps.always]
+    greetedKeeps(List.prepend(next, rest), leads, so) => true
+
+verify greetedKeeps law always
+    given nexts: List<List<Int>> = [[], [[0], [1]]]
+    given leads: List<Int> = [[]]
+    given so: Tour = [Tour(wave = [[0]], later = [], ids = {[0] => 0}, stops = [], leads = [])]
+    because greetedKeepsEnds(nexts, leads, so)
+    using [greetedKeepsEnds.always, greetedKeepsEnds.endsHere]
+    greetedKeeps(nexts, leads, so) holds
+
+fn greetedKeepsEnds(nexts: List<List<Int>>, leads: List<Int>, so: Tour) -> Bool
+    ? "One after another."
+    match nexts
+        [] -> greetedKeeps(nexts, leads, so)
+        [next, ..rest] -> Bool.and(greetedKeepsEnds(rest, List.prepend(numberOf(so, next), leads), known(so, next)), greetedKeeps(nexts, leads, so))
+
+verify greetedKeepsEnds law endsHere
+    given nexts: List<List<Int>> = [[], [[0], [1]]]
+    given leads: List<Int> = [[]]
+    given so: Tour = [Tour(wave = [[0]], later = [], ids = {[0] => 0}, stops = [], leads = [])]
+    when greetedKeepsEnds(nexts, leads, so)
+    using []
+    greetedKeeps(nexts, leads, so) holds
+
+verify greetedKeepsEnds law always
+    given nexts: List<List<Int>> = [[], [[0], [1]]]
+    given leads: List<Int> = [[]]
+    given so: Tour = [Tour(wave = [[0]], later = [], ids = {[0] => 0}, stops = [], leads = [])]
+    using [greetedKeeps.none, greetedKeeps.oneMore, greetedKeepsEnds.endsHere]
+    induction nexts
+    greetedKeepsEnds(nexts, leads, so) holds
+
+fn rightStop(asks: List<Glued.Ask>, things: List<Walks.Thing>, stop: Stop) -> Bool
+    ? "Are the answers written down here the answers?"
+    stop.shows == showsAt(asks, Walks.tablesNow(stop.at, things))
+
+fn rightStops(asks: List<Glued.Ask>, things: List<Walks.Thing>, stops: List<Stop>) -> Bool
+    ? "Everywhere?"
+    match stops
+        [] -> true
+        [first, ..rest] -> Bool.and(rightStop(asks, things, first), rightStops(asks, things, rest))
+
+verify rightStops
+    rightStops([], [], [Stop(at = [], shows = [true])]) => false
+
+fn stopRight(asks: List<Glued.Ask>, things: List<Walks.Thing>, at: List<Int>) -> Bool
+    ? "What is written down is right."
+    rightStop(asks, things, stopAt(asks, things, at))
+
+verify stopRight law always
+    given asks: List<Glued.Ask> = [[], [Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = true, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = false, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 1, sure = true, disputed = [0])]]
+    given things: List<Walks.Thing> = [[Walks.Thing(tables = Vector.fromList([[[7], [7, 3]]]), ways = Vector.fromList([Vector.fromList([0])]))]]
+    given at: List<Int> = [[0], [1]]
+    because quickRight(asks, Walks.tablesNow(at, things))
+    using [quickRight.always]
+    stopRight(asks, things, at) holds
+
+fn visitRight(asks: List<Glued.Ask>, things: List<Walks.Thing>, skip: Int, events: List<Int>, first: List<Int>, so: Tour) -> Bool
+    ? "One more stop, and they are all still right."
+    given(rightStops(asks, things, so.stops), rightStops(asks, things, visited(stopAt(asks, things, first), things, skip, events, so).stops))
+
+verify visitRight law always
+    given asks: List<Glued.Ask> = [[], [Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = true, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = false, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 1, sure = true, disputed = [0])]]
+    given things: List<Walks.Thing> = [[Walks.Thing(tables = Vector.fromList([[[7], [7, 3]]]), ways = Vector.fromList([Vector.fromList([0])]))]]
+    given skip: Int = [2]
+    given events: List<Int> = [[], [0]]
+    given first: List<Int> = [[0]]
+    given so: Tour = [Tour(wave = [[0]], later = [], ids = {[0] => 0}, stops = [], leads = [])]
+    because stopRight(asks, things, first)
+    because rightStop(asks, things, stopAt(asks, things, first))
+    because onTopRight(asks, things, stopAt(asks, things, first), so.stops)
+    because greetedKeeps(onward(things, stopAt(asks, things, first), skip, events), [], Tour.update(so, stops = List.prepend(stopAt(asks, things, first), so.stops)))
+    because sameStops(asks, things, visited(stopAt(asks, things, first), things, skip, events, so).stops, List.prepend(stopAt(asks, things, first), so.stops))
+    using [stopRight.always, onTopRight.always, greetedKeeps.always, sameStops.always]
+    visitRight(asks, things, skip, events, first, so) holds
+
+fn onTopRight(asks: List<Glued.Ask>, things: List<Walks.Thing>, stop: Stop, stops: List<Stop>) -> Bool
+    ? "One right, the rest right."
+    match rightStop(asks, things, stop)
+        false -> true
+        true -> match rightStops(asks, things, stops)
+            false -> true
+            true -> rightStops(asks, things, List.prepend(stop, stops))
+
+verify onTopRight law always
+    given asks: List<Glued.Ask> = [[], [Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = true, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = false, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 1, sure = true, disputed = [0])]]
+    given things: List<Walks.Thing> = [[Walks.Thing(tables = Vector.fromList([[[7], [7, 3]]]), ways = Vector.fromList([Vector.fromList([0])]))]]
+    given stop: Stop = [Stop(at = [0], shows = [false, false, true])]
+    given stops: List<Stop> = [[]]
+    using []
+    onTopRight(asks, things, stop, stops) holds
+
+fn sameStops(asks: List<Glued.Ask>, things: List<Walks.Thing>, one: List<Stop>, two: List<Stop>) -> Bool
+    ? "The same stops are as right."
+    match one == two
+        false -> true
+        true -> rightStops(asks, things, one) == rightStops(asks, things, two)
+
+verify sameStops law always
+    given asks: List<Glued.Ask> = [[], [Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = true, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = false, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 1, sure = true, disputed = [0])]]
+    given things: List<Walks.Thing> = [[Walks.Thing(tables = Vector.fromList([[[7], [7, 3]]]), ways = Vector.fromList([Vector.fromList([0])]))]]
+    given one: List<Stop> = [[], [Stop(at = [0], shows = [true])]]
+    given two: List<Stop> = [[], [Stop(at = [0], shows = [true])]]
+    using []
+    sameStops(asks, things, one, two) holds
+
+fn turnRight(asks: List<Glued.Ask>, things: List<Walks.Thing>, skip: Int, events: List<Int>, so: Tour) -> Bool
+    ? "One turn, and all is still right."
+    match rightStops(asks, things, so.stops)
+        false -> true
+        true -> rightStops(asks, things, turn(asks, things, skip, events, so).stops)
+
+verify turnRight law always
+    given asks: List<Glued.Ask> = [[], [Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = true, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = false, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 1, sure = true, disputed = [0])]]
+    given things: List<Walks.Thing> = [[Walks.Thing(tables = Vector.fromList([[[7], [7, 3]]]), ways = Vector.fromList([Vector.fromList([0])]))]]
+    given skip: Int = [2]
+    given events: List<Int> = [[], [0]]
+    given so: Tour = [Tour(wave = [[0]], later = [], ids = {[0] => 0}, stops = [], leads = []), Tour(wave = [], later = [[0]], ids = {[0] => 0}, stops = [], leads = [])]
+    because turnedRight(asks, things, skip, events, so.wave, so)
+    using [turnedRight.always]
+    turnRight(asks, things, skip, events, so) holds
+
+fn turnedRight(asks: List<Glued.Ask>, things: List<Walks.Thing>, skip: Int, events: List<Int>, wave: List<List<Int>>, so: Tour) -> Bool
+    ? "The same, with the waiting ones at hand."
+    match rightStops(asks, things, so.stops)
+        false -> true
+        true -> rightStops(asks, things, turnWith(asks, things, skip, events, wave, so).stops)
+
+verify turnedRight law nobody
+    given asks: List<Glued.Ask> = [[], [Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = true, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = false, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 1, sure = true, disputed = [0])]]
+    given things: List<Walks.Thing> = [[Walks.Thing(tables = Vector.fromList([[[7], [7, 3]]]), ways = Vector.fromList([Vector.fromList([0])]))]]
+    given skip: Int = [2]
+    given events: List<Int> = [[], [0]]
+    given so: Tour = [Tour(wave = [[0]], later = [], ids = {[0] => 0}, stops = [], leads = []), Tour(wave = [], later = [[0]], ids = {[0] => 0}, stops = [], leads = [])]
+    using []
+    turnedRight(asks, things, skip, events, [], so) => true
+
+verify turnedRight law somebody
+    given asks: List<Glued.Ask> = [[], [Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = true, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = false, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 1, sure = true, disputed = [0])]]
+    given things: List<Walks.Thing> = [[Walks.Thing(tables = Vector.fromList([[[7], [7, 3]]]), ways = Vector.fromList([Vector.fromList([0])]))]]
+    given skip: Int = [2]
+    given events: List<Int> = [[], [0]]
+    given first: List<Int> = [[0]]
+    given rest: List<List<Int>> = [[]]
+    given so: Tour = [Tour(wave = [[0]], later = [], ids = {[0] => 0}, stops = [], leads = []), Tour(wave = [], later = [[0]], ids = {[0] => 0}, stops = [], leads = [])]
+    because visitRight(asks, things, skip, events, first, Tour.update(so, wave = rest))
+    because updatedStops(so, rest)
+    because sameStops(asks, things, so.stops, Tour.update(so, wave = rest).stops)
+    because carriedOver(rightStops(asks, things, so.stops), rightStops(asks, things, Tour.update(so, wave = rest).stops), rightStops(asks, things, visited(stopAt(asks, things, first), things, skip, events, Tour.update(so, wave = rest)).stops))
+    because given(rightStops(asks, things, so.stops), rightStops(asks, things, visited(stopAt(asks, things, first), things, skip, events, Tour.update(so, wave = rest)).stops))
+    because turnedRight(asks, things, skip, events, List.prepend(first, rest), so) == given(rightStops(asks, things, so.stops), rightStops(asks, things, visited(stopAt(asks, things, first), things, skip, events, Tour.update(so, wave = rest)).stops))
+    using [visitRight.always, updatedStops.always, sameStops.always, carriedOver.always]
+    turnedRight(asks, things, skip, events, List.prepend(first, rest), so) => true
+
+verify turnedRight law always
+    given asks: List<Glued.Ask> = [[], [Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = true, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = false, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 1, sure = true, disputed = [0])]]
+    given things: List<Walks.Thing> = [[Walks.Thing(tables = Vector.fromList([[[7], [7, 3]]]), ways = Vector.fromList([Vector.fromList([0])]))]]
+    given skip: Int = [2]
+    given events: List<Int> = [[], [0]]
+    given wave: List<List<Int>> = [[], [[0]]]
+    given so: Tour = [Tour(wave = [[0]], later = [], ids = {[0] => 0}, stops = [], leads = []), Tour(wave = [], later = [[0]], ids = {[0] => 0}, stops = [], leads = [])]
+    using [turnedRight.nobody, turnedRight.somebody]
+    induction wave
+    turnedRight(asks, things, skip, events, wave, so) holds
+
+fn updatedStops(so: Tour, rest: List<List<Int>>) -> Bool
+    ? "Waiting is not visiting."
+    Tour.update(so, wave = rest).stops == so.stops
+
+verify updatedStops law always
+    given so: Tour = [Tour(wave = [[0]], later = [], ids = {[0] => 0}, stops = [], leads = []), Tour(wave = [], later = [[0]], ids = {[0] => 0}, stops = [], leads = [])]
+    given rest: List<List<Int>> = [[]]
+    using []
+    updatedStops(so, rest) holds
+
+fn carriedOver(before: Bool, same: Bool, after: Bool) -> Bool
+    ? "Nothing but true and false."
+    match before == same
+        false -> true
+        true -> match given(same, after)
+            false -> true
+            true -> given(before, after)
+
+verify carriedOver law always
+    given before: Bool = [true, false]
+    given same: Bool = [true, false]
+    given after: Bool = [true, false]
+    using []
+    carriedOver(before, same, after) holds
+
+fn given(one: Bool, two: Bool) -> Bool
+    ? "The second when the first."
+    match one
+        false -> true
+        true -> two
+
+fn aroundRight(turns: List<Int>, asks: List<Glued.Ask>, things: List<Walks.Thing>, skip: Int, events: List<Int>, so: Tour) -> Bool
+    ? "After any number of turns every answer written down is right."
+    match rightStops(asks, things, so.stops)
+        false -> true
+        true -> rightStops(asks, things, around(turns, asks, things, skip, events, so).stops)
+
+verify aroundRight law atEnd
+    given asks: List<Glued.Ask> = [[], [Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = true, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = false, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 1, sure = true, disputed = [0])]]
+    given things: List<Walks.Thing> = [[Walks.Thing(tables = Vector.fromList([[[7], [7, 3]]]), ways = Vector.fromList([Vector.fromList([0])]))]]
+    given skip: Int = [2]
+    given events: List<Int> = [[], [0]]
+    given so: Tour = [Tour(wave = [[0]], later = [], ids = {[0] => 0}, stops = [], leads = []), Tour(wave = [], later = [[0]], ids = {[0] => 0}, stops = [], leads = [])]
+    using []
+    aroundRight([], asks, things, skip, events, so) => true
+
+verify aroundRight law oneMore
+    given one: Int = [0]
+    given rest: List<Int> = [[], [0]]
+    given asks: List<Glued.Ask> = [[], [Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = true, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = false, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 1, sure = true, disputed = [0])]]
+    given things: List<Walks.Thing> = [[Walks.Thing(tables = Vector.fromList([[[7], [7, 3]]]), ways = Vector.fromList([Vector.fromList([0])]))]]
+    given skip: Int = [2]
+    given events: List<Int> = [[], [0]]
+    given so: Tour = [Tour(wave = [[0]], later = [], ids = {[0] => 0}, stops = [], leads = []), Tour(wave = [], later = [[0]], ids = {[0] => 0}, stops = [], leads = [])]
+    when aroundRight(rest, asks, things, skip, events, turn(asks, things, skip, events, so))
+    because turnRight(asks, things, skip, events, so)
+    using [turnRight.always]
+    aroundRight(List.prepend(one, rest), asks, things, skip, events, so) => true
+
+verify aroundRight law always
+    given turns: List<Int> = [[], [0], [0, 0, 0]]
+    given asks: List<Glued.Ask> = [[], [Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = true, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = false, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 1, sure = true, disputed = [0])]]
+    given things: List<Walks.Thing> = [[Walks.Thing(tables = Vector.fromList([[[7], [7, 3]]]), ways = Vector.fromList([Vector.fromList([0])]))]]
+    given skip: Int = [2]
+    given events: List<Int> = [[], [0]]
+    given so: Tour = [Tour(wave = [[0]], later = [], ids = {[0] => 0}, stops = [], leads = []), Tour(wave = [], later = [[0]], ids = {[0] => 0}, stops = [], leads = [])]
+    because aroundRightEnds(turns, asks, things, skip, events, so)
+    using [aroundRightEnds.always, aroundRightEnds.endsHere]
+    aroundRight(turns, asks, things, skip, events, so) holds
+
+fn aroundRightEnds(turns: List<Int>, asks: List<Glued.Ask>, things: List<Walks.Thing>, skip: Int, events: List<Int>, so: Tour) -> Bool
+    ? "One turn after another."
+    match turns
+        [] -> aroundRight(turns, asks, things, skip, events, so)
+        [_, ..rest] -> Bool.and(aroundRightEnds(rest, asks, things, skip, events, turn(asks, things, skip, events, so)), aroundRight(turns, asks, things, skip, events, so))
+
+verify aroundRightEnds law endsHere
+    given turns: List<Int> = [[], [0], [0, 0, 0]]
+    given asks: List<Glued.Ask> = [[], [Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = true, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = false, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 1, sure = true, disputed = [0])]]
+    given things: List<Walks.Thing> = [[Walks.Thing(tables = Vector.fromList([[[7], [7, 3]]]), ways = Vector.fromList([Vector.fromList([0])]))]]
+    given skip: Int = [2]
+    given events: List<Int> = [[], [0]]
+    given so: Tour = [Tour(wave = [[0]], later = [], ids = {[0] => 0}, stops = [], leads = []), Tour(wave = [], later = [[0]], ids = {[0] => 0}, stops = [], leads = [])]
+    when aroundRightEnds(turns, asks, things, skip, events, so)
+    using []
+    aroundRight(turns, asks, things, skip, events, so) holds
+
+verify aroundRightEnds law always
+    given turns: List<Int> = [[], [0], [0, 0, 0]]
+    given asks: List<Glued.Ask> = [[], [Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = true, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = false, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 1, sure = true, disputed = [0])]]
+    given things: List<Walks.Thing> = [[Walks.Thing(tables = Vector.fromList([[[7], [7, 3]]]), ways = Vector.fromList([Vector.fromList([0])]))]]
+    given skip: Int = [2]
+    given events: List<Int> = [[], [0]]
+    given so: Tour = [Tour(wave = [[0]], later = [], ids = {[0] => 0}, stops = [], leads = []), Tour(wave = [], later = [[0]], ids = {[0] => 0}, stops = [], leads = [])]
+    using [aroundRight.atEnd, aroundRight.oneMore, aroundRightEnds.endsHere]
+    induction turns
+    aroundRightEnds(turns, asks, things, skip, events, so) holds
+
+fn tourRight(asks: List<Glued.Ask>, things: List<Walks.Thing>, skip: Int, events: List<Int>, most: Int) -> Bool
+    ? "Whatever the tour brings back, its answers are right."
+    rightStops(asks, things, tour(asks, things, skip, events, most).stops)
+
+verify tourRight law always
+    given asks: List<Glued.Ask> = [[], [Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = true, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 0, sure = false, disputed = []), Glued.Ask(word = Lives.Word.Is(0, 7), seat = 1, sure = true, disputed = [0])]]
+    given things: List<Walks.Thing> = [[Walks.Thing(tables = Vector.fromList([[[7], [7, 3]]]), ways = Vector.fromList([Vector.fromList([0])]))]]
+    given skip: Int = [2]
+    given events: List<Int> = [[], [0]]
+    given most: Int = [0, 3]
+    because aroundRight(turnsUpTo(most, []), asks, things, skip, events, Tour(wave = [Walks.starts(things)], later = [], ids = Map.set({}, Walks.starts(things), 0), stops = [], leads = []))
+    using [aroundRight.always]
+    tourRight(asks, things, skip, events, most) holds
