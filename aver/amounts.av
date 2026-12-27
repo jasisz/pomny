@@ -1,0 +1,560 @@
+module Amounts
+    intent =
+        "What somebody knows of the things one person added always goes from the first one up to some point, without gaps."
+        "So two people who know of equally many know of the same ones, and whoever knows of more knows all that the other does."
+        "That is why the engine may keep one sum for each person and author, and copy it when somebody hears more."
+    exposes [Gift, heard, sum, total, whole, upTo, afterTelling]
+    depends [Newest]
+    effects []
+
+record Gift
+    step: Newest.Step
+    amount: Int
+
+fn counts(step: Newest.Step, group: List<Int>, origin: Int) -> Bool
+    ? "Did this person add something just now, and does the group know their things?"
+    match step
+        Newest.Step.Wrote(person) -> Bool.and(person == origin, Newest.isIn(group, person))
+        Newest.Step.Told(_, _) -> false
+        Newest.Step.Idle -> false
+
+verify counts
+    counts(Newest.Step.Wrote(0), [0], 0) => true
+
+fn adds(step: Newest.Step, origin: Int) -> Bool
+    ? "Did this person add something just now?"
+    match step
+        Newest.Step.Wrote(person) -> person == origin
+        Newest.Step.Told(_, _) -> false
+        Newest.Step.Idle -> false
+
+verify adds
+    adds(Newest.Step.Wrote(0), 1) => false
+
+fn when(so: Bool, amount: Int) -> Int
+    ? "The amount, or nothing."
+    match so
+        true -> amount
+        false -> 0
+
+fn heard(history: List<Gift>, group: List<Int>, origin: Int) -> Int
+    ? "How many things of this person the group knows of."
+    match history
+        [] -> 0
+        [first, ..rest] -> when(counts(first.step, group, origin), 1) + heard(rest, Newest.before(first.step, group), origin)
+
+verify heard
+    heard([Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(0), amount = 5)], [1], 0) => 1
+
+fn sum(history: List<Gift>, group: List<Int>, origin: Int) -> Int
+    ? "What they come to."
+    match history
+        [] -> 0
+        [first, ..rest] -> when(counts(first.step, group, origin), first.amount) + sum(rest, Newest.before(first.step, group), origin)
+
+verify sum
+    sum([Gift(step = Newest.Step.Wrote(0), amount = 3), Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(0), amount = 5)], [1], 0) => 5
+
+fn total(history: List<Gift>, origin: Int) -> Int
+    ? "How many things this person added."
+    match history
+        [] -> 0
+        [first, ..rest] -> when(adds(first.step, origin), 1) + total(rest, origin)
+
+fn whole(history: List<Gift>, origin: Int) -> Int
+    ? "What all of them come to."
+    match history
+        [] -> 0
+        [first, ..rest] -> when(adds(first.step, origin), first.amount) + whole(rest, origin)
+
+fn stays(step: Newest.Step, group: List<Int>, person: Int) -> Bool
+    ? "Whoever is asked is still asked one event earlier."
+    match Newest.isIn(group, person)
+        false -> true
+        true -> Newest.isIn(Newest.before(step, group), person)
+
+fn staysAsked(group: List<Int>, from: Int, to: Int, person: Int) -> Bool
+    ? "The same when somebody told something."
+    match Newest.isIn(group, person)
+        false -> true
+        true -> Newest.isIn(Newest.asked(group, from, to), person)
+
+verify staysAsked law always
+    given group: List<Int> = [[], [0], [1], [1, 0]]
+    given from: Int = [0, 1]
+    given to: Int = [0, 1]
+    given person: Int = [0, 1]
+    induction group
+    using []
+    staysAsked(group, from, to, person) holds
+
+verify stays law always
+    given step: Newest.Step = [Newest.Step.Wrote(0), Newest.Step.Told(0, 1), Newest.Step.Idle]
+    given group: List<Int> = [[], [0], [1], [1, 0]]
+    given person: Int = [0, 1]
+    using [staysAsked.always]
+    stays(step, group, person) holds
+
+fn own(history: List<Gift>, group: List<Int>, origin: Int) -> Bool
+    ? "Everybody knows all their own."
+    match Newest.isIn(group, origin)
+        false -> true
+        true -> heard(history, group, origin) == total(history, origin)
+
+fn ownEnds(history: List<Gift>, group: List<Int>, origin: Int) -> Bool
+    ? "At every point on the way."
+    match history
+        [] -> own(history, group, origin)
+        [first, ..rest] -> Bool.and(ownEnds(rest, Newest.before(first.step, group), origin), own(history, group, origin))
+
+verify own law nothing
+    given group: List<Int> = [[], [0], [1], [1, 0]]
+    given origin: Int = [0, 1]
+    using []
+    own([], group, origin) => true
+
+verify own law oneMore
+    given first: Gift = [Gift(step = Newest.Step.Wrote(0), amount = 3), Gift(step = Newest.Step.Told(0, 1), amount = 0)]
+    given rest: List<Gift> = [[], [Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(0), amount = 3), Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Wrote(0), amount = -2), Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(1), amount = 9), Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given group: List<Int> = [[], [0], [1], [1, 0]]
+    given origin: Int = [0, 1]
+    when own(rest, Newest.before(first.step, group), origin)
+    because stays(first.step, group, origin)
+    using [stays.always]
+    own(List.prepend(first, rest), group, origin) => true
+
+verify ownEnds law endsHere
+    given history: List<Gift> = [[], [Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(0), amount = 3), Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Wrote(0), amount = -2), Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(1), amount = 9), Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given group: List<Int> = [[], [0], [1], [1, 0]]
+    given origin: Int = [0, 1]
+    when ownEnds(history, group, origin)
+    using []
+    own(history, group, origin) => true
+
+verify ownEnds law always
+    given history: List<Gift> = [[], [Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(0), amount = 3), Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Wrote(0), amount = -2), Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(1), amount = 9), Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given group: List<Int> = [[], [0], [1], [1, 0]]
+    given origin: Int = [0, 1]
+    induction history
+    using [own.nothing, own.oneMore, ownEnds.endsHere]
+    ownEnds(history, group, origin) holds
+
+verify own law always
+    given history: List<Gift> = [[], [Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(0), amount = 3), Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Wrote(0), amount = -2), Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(1), amount = 9), Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given group: List<Int> = [[], [0], [1], [1, 0]]
+    given origin: Int = [0, 1]
+    because ownEnds(history, group, origin)
+    using [ownEnds.always, ownEnds.endsHere]
+    own(history, group, origin) holds
+
+fn ownSum(history: List<Gift>, group: List<Int>, origin: Int) -> Bool
+    ? "And what they come to."
+    match Newest.isIn(group, origin)
+        false -> true
+        true -> sum(history, group, origin) == whole(history, origin)
+
+fn ownSumEnds(history: List<Gift>, group: List<Int>, origin: Int) -> Bool
+    ? "At every point on the way."
+    match history
+        [] -> ownSum(history, group, origin)
+        [first, ..rest] -> Bool.and(ownSumEnds(rest, Newest.before(first.step, group), origin), ownSum(history, group, origin))
+
+verify ownSum law nothing
+    given group: List<Int> = [[], [0], [1], [1, 0]]
+    given origin: Int = [0, 1]
+    using []
+    ownSum([], group, origin) => true
+
+verify ownSum law oneMore
+    given first: Gift = [Gift(step = Newest.Step.Wrote(0), amount = 3), Gift(step = Newest.Step.Told(0, 1), amount = 0)]
+    given rest: List<Gift> = [[], [Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(0), amount = 3), Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Wrote(0), amount = -2), Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(1), amount = 9), Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given group: List<Int> = [[], [0], [1], [1, 0]]
+    given origin: Int = [0, 1]
+    when ownSum(rest, Newest.before(first.step, group), origin)
+    because stays(first.step, group, origin)
+    using [stays.always]
+    ownSum(List.prepend(first, rest), group, origin) => true
+
+verify ownSumEnds law endsHere
+    given history: List<Gift> = [[], [Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(0), amount = 3), Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Wrote(0), amount = -2), Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(1), amount = 9), Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given group: List<Int> = [[], [0], [1], [1, 0]]
+    given origin: Int = [0, 1]
+    when ownSumEnds(history, group, origin)
+    using []
+    ownSum(history, group, origin) => true
+
+verify ownSumEnds law always
+    given history: List<Gift> = [[], [Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(0), amount = 3), Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Wrote(0), amount = -2), Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(1), amount = 9), Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given group: List<Int> = [[], [0], [1], [1, 0]]
+    given origin: Int = [0, 1]
+    induction history
+    using [ownSum.nothing, ownSum.oneMore, ownSumEnds.endsHere]
+    ownSumEnds(history, group, origin) holds
+
+verify ownSum law always
+    given history: List<Gift> = [[], [Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(0), amount = 3), Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Wrote(0), amount = -2), Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(1), amount = 9), Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given group: List<Int> = [[], [0], [1], [1, 0]]
+    given origin: Int = [0, 1]
+    because ownSumEnds(history, group, origin)
+    using [ownSumEnds.always, ownSumEnds.endsHere]
+    ownSum(history, group, origin) holds
+
+fn most(history: List<Gift>, group: List<Int>, origin: Int) -> Bool
+    ? "Nobody knows of more than there is."
+    Bool.and(heard(history, group, origin) >= 0, heard(history, group, origin) <= total(history, origin))
+
+fn mostEnds(history: List<Gift>, group: List<Int>, origin: Int) -> Bool
+    ? "At every point on the way."
+    match history
+        [] -> most(history, group, origin)
+        [first, ..rest] -> Bool.and(mostEnds(rest, Newest.before(first.step, group), origin), most(history, group, origin))
+
+verify most law nothing
+    given group: List<Int> = [[], [0], [1], [1, 0]]
+    given origin: Int = [0, 1]
+    using []
+    most([], group, origin) => true
+
+verify most law oneMore
+    given first: Gift = [Gift(step = Newest.Step.Wrote(0), amount = 3), Gift(step = Newest.Step.Told(0, 1), amount = 0)]
+    given rest: List<Gift> = [[], [Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(0), amount = 3), Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Wrote(0), amount = -2), Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(1), amount = 9), Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given group: List<Int> = [[], [0], [1], [1, 0]]
+    given origin: Int = [0, 1]
+    when most(rest, Newest.before(first.step, group), origin)
+    using []
+    most(List.prepend(first, rest), group, origin) => true
+
+verify mostEnds law endsHere
+    given history: List<Gift> = [[], [Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(0), amount = 3), Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Wrote(0), amount = -2), Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(1), amount = 9), Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given group: List<Int> = [[], [0], [1], [1, 0]]
+    given origin: Int = [0, 1]
+    when mostEnds(history, group, origin)
+    using []
+    most(history, group, origin) => true
+
+verify mostEnds law always
+    given history: List<Gift> = [[], [Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(0), amount = 3), Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Wrote(0), amount = -2), Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(1), amount = 9), Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given group: List<Int> = [[], [0], [1], [1, 0]]
+    given origin: Int = [0, 1]
+    induction history
+    using [most.nothing, most.oneMore, mostEnds.endsHere]
+    mostEnds(history, group, origin) holds
+
+verify most law always
+    given history: List<Gift> = [[], [Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(0), amount = 3), Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Wrote(0), amount = -2), Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(1), amount = 9), Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given group: List<Int> = [[], [0], [1], [1, 0]]
+    given origin: Int = [0, 1]
+    because mostEnds(history, group, origin)
+    using [mostEnds.always, mostEnds.endsHere]
+    most(history, group, origin) holds
+
+fn knownOwn(first: Gift, rest: List<Gift>, group: List<Int>, origin: Int) -> Bool
+    ? "One event earlier they knew all their own."
+    Bool.or(Bool.not(Newest.isIn(group, origin)), heard(rest, Newest.before(first.step, group), origin) == total(rest, origin))
+
+verify knownOwn law always
+    given first: Gift = [Gift(step = Newest.Step.Wrote(0), amount = 3), Gift(step = Newest.Step.Told(0, 1), amount = 0)]
+    given rest: List<Gift> = [[], [Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(0), amount = 3), Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Wrote(0), amount = -2), Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(1), amount = 9), Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given group: List<Int> = [[], [0], [1], [1, 0]]
+    given origin: Int = [0, 1]
+    because stays(first.step, group, origin)
+    because own(rest, Newest.before(first.step, group), origin)
+    using [stays.always, own.always]
+    Bool.or(Bool.not(Newest.isIn(group, origin)), heard(rest, Newest.before(first.step, group), origin) == total(rest, origin)) holds
+
+fn knownSum(first: Gift, rest: List<Gift>, group: List<Int>, origin: Int) -> Bool
+    ? "And what they come to."
+    Bool.or(Bool.not(Newest.isIn(group, origin)), sum(rest, Newest.before(first.step, group), origin) == whole(rest, origin))
+
+verify knownSum law always
+    given first: Gift = [Gift(step = Newest.Step.Wrote(0), amount = 3), Gift(step = Newest.Step.Told(0, 1), amount = 0)]
+    given rest: List<Gift> = [[], [Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(0), amount = 3), Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Wrote(0), amount = -2), Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(1), amount = 9), Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given group: List<Int> = [[], [0], [1], [1, 0]]
+    given origin: Int = [0, 1]
+    because stays(first.step, group, origin)
+    because ownSum(rest, Newest.before(first.step, group), origin)
+    using [stays.always, ownSum.always]
+    Bool.or(Bool.not(Newest.isIn(group, origin)), sum(rest, Newest.before(first.step, group), origin) == whole(rest, origin)) holds
+
+fn notMore(history: List<Gift>, group: List<Int>, origin: Int) -> Bool
+    ? "Never more than there is."
+    heard(history, group, origin) <= total(history, origin)
+
+verify notMore law always
+    given history: List<Gift> = [[], [Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(0), amount = 3), Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Wrote(0), amount = -2), Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(1), amount = 9), Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given group: List<Int> = [[], [0], [1], [1, 0]]
+    given origin: Int = [0, 1]
+    because most(history, group, origin)
+    using [most.always]
+    heard(history, group, origin) <= total(history, origin) holds
+
+fn countedBy(step: Newest.Step, group: List<Int>, origin: Int) -> Bool
+    ? "It counts when they added it and the group knows their things."
+    counts(step, group, origin) == Bool.and(adds(step, origin), Newest.isIn(group, origin))
+
+verify countedBy law always
+    given step: Newest.Step = [Newest.Step.Wrote(0), Newest.Step.Told(0, 1), Newest.Step.Idle]
+    given group: List<Int> = [[], [0], [1, 0]]
+    given origin: Int = [0, 1]
+    using []
+    countedBy(step, group, origin) holds
+
+fn bigger(added: Bool, mine: Bool, yours: Bool, x: Int, y: Int, all: Int) -> Bool
+    ? "One more on top, and the bigger one stays the bigger one."
+    when(Bool.and(added, Bool.or(mine, yours)), 1) + Int.max(x, y) == Int.max(when(Bool.and(added, mine), 1) + x, when(Bool.and(added, yours), 1) + y)
+
+verify bigger law always
+    given added: Bool = [true, false]
+    given mine: Bool = [true, false]
+    given yours: Bool = [true, false]
+    given x: Int = [0, 1, 2]
+    given y: Int = [0, 1, 2]
+    given all: Int = [0, 1, 2]
+    when x <= all
+    when y <= all
+    when Bool.or(Bool.not(mine), x == all)
+    when Bool.or(Bool.not(yours), y == all)
+    using []
+    bigger(added, mine, yours, x, y, all) => true
+
+fn joined(history: List<Gift>, one: List<Int>, two: List<Int>, origin: Int) -> Bool
+    ? "Two groups together know as much as the one that knows more."
+    heard(history, List.concat(one, two), origin) == Int.max(heard(history, one, origin), heard(history, two, origin))
+
+fn joinedEnds(history: List<Gift>, one: List<Int>, two: List<Int>, origin: Int) -> Bool
+    ? "At every point on the way."
+    match history
+        [] -> joined(history, one, two, origin)
+        [first, ..rest] -> Bool.and(joinedEnds(rest, Newest.before(first.step, one), Newest.before(first.step, two), origin), joined(history, one, two, origin))
+
+verify joined law nothing
+    given one: List<Int> = [[], [0], [1]]
+    given two: List<Int> = [[], [1], [2, 0]]
+    given origin: Int = [0, 1]
+    using []
+    joined([], one, two, origin) => true
+
+verify joined law oneMore
+    given first: Gift = [Gift(step = Newest.Step.Wrote(0), amount = 3), Gift(step = Newest.Step.Told(0, 1), amount = 0)]
+    given rest: List<Gift> = [[], [Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(0), amount = 3), Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Wrote(0), amount = -2), Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(1), amount = 9), Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given one: List<Int> = [[], [0], [1]]
+    given two: List<Int> = [[], [1], [2, 0]]
+    given origin: Int = [0, 1]
+    when joined(rest, Newest.before(first.step, one), Newest.before(first.step, two), origin)
+    because Newest.before(first.step, List.concat(one, two)) == List.concat(Newest.before(first.step, one), Newest.before(first.step, two))
+    because Newest.isIn(List.concat(one, two), origin) == Bool.or(Newest.isIn(one, origin), Newest.isIn(two, origin))
+    because countedBy(first.step, one, origin)
+    because countedBy(first.step, two, origin)
+    because countedBy(first.step, List.concat(one, two), origin)
+    because Bool.or(Bool.not(Newest.isIn(one, origin)), heard(rest, Newest.before(first.step, one), origin) == total(rest, origin))
+    because Bool.or(Bool.not(Newest.isIn(two, origin)), heard(rest, Newest.before(first.step, two), origin) == total(rest, origin))
+    because heard(rest, Newest.before(first.step, one), origin) <= total(rest, origin)
+    because heard(rest, Newest.before(first.step, two), origin) <= total(rest, origin)
+    because bigger(adds(first.step, origin), Newest.isIn(one, origin), Newest.isIn(two, origin), heard(rest, Newest.before(first.step, one), origin), heard(rest, Newest.before(first.step, two), origin), total(rest, origin))
+    using [Newest.before.joined, Newest.isIn.joined, countedBy.always, knownOwn.always, notMore.always, bigger.always]
+    joined(List.prepend(first, rest), one, two, origin) => true
+
+verify joinedEnds law endsHere
+    given history: List<Gift> = [[], [Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(0), amount = 3), Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Wrote(0), amount = -2), Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(1), amount = 9), Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given one: List<Int> = [[], [0], [1]]
+    given two: List<Int> = [[], [1], [2, 0]]
+    given origin: Int = [0, 1]
+    when joinedEnds(history, one, two, origin)
+    using []
+    joined(history, one, two, origin) => true
+
+verify joinedEnds law always
+    given history: List<Gift> = [[], [Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(0), amount = 3), Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Wrote(0), amount = -2), Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(1), amount = 9), Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given one: List<Int> = [[], [0], [1]]
+    given two: List<Int> = [[], [1], [2, 0]]
+    given origin: Int = [0, 1]
+    induction history
+    using [joined.nothing, joined.oneMore, joinedEnds.endsHere]
+    joinedEnds(history, one, two, origin) holds
+
+verify joined law always
+    given history: List<Gift> = [[], [Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(0), amount = 3), Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Wrote(0), amount = -2), Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(1), amount = 9), Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given one: List<Int> = [[], [0], [1]]
+    given two: List<Int> = [[], [1], [2, 0]]
+    given origin: Int = [0, 1]
+    because joinedEnds(history, one, two, origin)
+    using [joinedEnds.always, joinedEnds.endsHere]
+    joined(history, one, two, origin) holds
+
+fn upTo(history: List<Gift>, origin: Int, many: Int) -> Int
+    ? "What the first so many things of this person come to."
+    match history
+        [] -> 0
+        [first, ..rest] -> match adds(first.step, origin)
+            false -> upTo(rest, origin, many)
+            true -> match many > total(rest, origin)
+                true -> first.amount + whole(rest, origin)
+                false -> upTo(rest, origin, many)
+
+fn picked(added: Bool, mine: Bool, many: Int, all: Int, amount: Int, some: Int, full: Int, upper: Int) -> Bool
+    ? "Who knows of the newest one knows everything. Who does not has not got that far."
+    when(Bool.and(added, mine), amount) + some == topOf(added, when(Bool.and(added, mine), 1) + many, all, amount, full, upper)
+
+fn topOf(added: Bool, many: Int, all: Int, amount: Int, full: Int, upper: Int) -> Int
+    ? "The newest one counts when there are so many."
+    match added
+        false -> upper
+        true -> match many > all
+            true -> amount + full
+            false -> upper
+
+verify picked law always
+    given added: Bool = [true, false]
+    given mine: Bool = [true, false]
+    given many: Int = [0, 1, 2]
+    given all: Int = [0, 1, 2]
+    given amount: Int = [0, 1, 2]
+    given some: Int = [0, 1, 2]
+    given full: Int = [0, 1, 2]
+    given upper: Int = [0, 1, 2]
+    when many <= all
+    when Bool.or(Bool.not(mine), many == all)
+    when Bool.or(Bool.not(mine), some == full)
+    when Bool.or(Bool.and(added, mine), some == upper)
+    using []
+    picked(added, mine, many, all, amount, some, full, upper) => true
+
+fn noGaps(history: List<Gift>, group: List<Int>, origin: Int) -> Bool
+    ? "What a group knows is always the first so many."
+    sum(history, group, origin) == upTo(history, origin, heard(history, group, origin))
+
+fn noGapsEnds(history: List<Gift>, group: List<Int>, origin: Int) -> Bool
+    ? "At every point on the way."
+    match history
+        [] -> noGaps(history, group, origin)
+        [first, ..rest] -> Bool.and(noGapsEnds(rest, Newest.before(first.step, group), origin), noGaps(history, group, origin))
+
+verify noGaps law nothing
+    given group: List<Int> = [[], [0], [1], [1, 0]]
+    given origin: Int = [0, 1]
+    using []
+    noGaps([], group, origin) => true
+
+verify noGaps law oneMore
+    given first: Gift = [Gift(step = Newest.Step.Wrote(0), amount = 3), Gift(step = Newest.Step.Told(0, 1), amount = 0)]
+    given rest: List<Gift> = [[], [Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(0), amount = 3), Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Wrote(0), amount = -2), Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(1), amount = 9), Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given group: List<Int> = [[], [0], [1], [1, 0]]
+    given origin: Int = [0, 1]
+    when noGaps(rest, Newest.before(first.step, group), origin)
+    because countedBy(first.step, group, origin)
+    because Bool.or(Bool.not(Newest.isIn(group, origin)), heard(rest, Newest.before(first.step, group), origin) == total(rest, origin))
+    because Bool.or(Bool.not(Newest.isIn(group, origin)), sum(rest, Newest.before(first.step, group), origin) == whole(rest, origin))
+    because heard(rest, Newest.before(first.step, group), origin) <= total(rest, origin)
+    because picked(adds(first.step, origin), Newest.isIn(group, origin), heard(rest, Newest.before(first.step, group), origin), total(rest, origin), first.amount, sum(rest, Newest.before(first.step, group), origin), whole(rest, origin), upTo(rest, origin, heard(rest, Newest.before(first.step, group), origin)))
+    using [countedBy.always, knownOwn.always, knownSum.always, notMore.always, picked.always]
+    noGaps(List.prepend(first, rest), group, origin) => true
+
+verify noGapsEnds law endsHere
+    given history: List<Gift> = [[], [Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(0), amount = 3), Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Wrote(0), amount = -2), Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(1), amount = 9), Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given group: List<Int> = [[], [0], [1], [1, 0]]
+    given origin: Int = [0, 1]
+    when noGapsEnds(history, group, origin)
+    using []
+    noGaps(history, group, origin) => true
+
+verify noGapsEnds law always
+    given history: List<Gift> = [[], [Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(0), amount = 3), Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Wrote(0), amount = -2), Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(1), amount = 9), Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given group: List<Int> = [[], [0], [1], [1, 0]]
+    given origin: Int = [0, 1]
+    induction history
+    using [noGaps.nothing, noGaps.oneMore, noGapsEnds.endsHere]
+    noGapsEnds(history, group, origin) holds
+
+verify noGaps law always
+    given history: List<Gift> = [[], [Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(0), amount = 3), Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Wrote(0), amount = -2), Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(1), amount = 9), Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given group: List<Int> = [[], [0], [1], [1, 0]]
+    given origin: Int = [0, 1]
+    because noGapsEnds(history, group, origin)
+    using [noGapsEnds.always, noGapsEnds.endsHere]
+    noGaps(history, group, origin) holds
+
+fn afterTelling(history: List<Gift>, from: Int, to: Int, origin: Int) -> Int
+    ? "What the engine does: whoever hears takes the sum of the one who knows of more."
+    match heard(history, [from], origin) > heard(history, [to], origin)
+        true -> sum(history, [from], origin)
+        false -> sum(history, [to], origin)
+
+fn chosen(more: Bool, one: Int, two: Int) -> Int
+    ? "One of the two."
+    match more
+        true -> one
+        false -> two
+
+verify afterTelling law spelledOut
+    given history: List<Gift> = [[], [Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(0), amount = 3), Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Wrote(0), amount = -2), Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(1), amount = 9), Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given from: Int = [0, 1]
+    given to: Int = [0, 1]
+    given origin: Int = [0, 1]
+    using []
+    afterTelling(history, from, to, origin) == chosen(heard(history, [from], origin) > heard(history, [to], origin), sum(history, [from], origin), sum(history, [to], origin)) holds
+
+fn further(history: List<Gift>, origin: Int, one: Int, two: Int) -> Bool
+    ? "The first so many, for the bigger of two numbers."
+    upTo(history, origin, Int.max(two, one)) == chosen(one > two, upTo(history, origin, one), upTo(history, origin, two))
+
+verify further law bigger
+    given history: List<Gift> = [[], [Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(0), amount = 3), Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Wrote(0), amount = -2), Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(1), amount = 9), Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given origin: Int = [0, 1]
+    given one: Int = [0, 1, 2]
+    given two: Int = [0, 1, 2]
+    when one > two
+    because Int.max(two, one) == one
+    using []
+    further(history, origin, one, two) => true
+
+verify further law notBigger
+    given history: List<Gift> = [[], [Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(0), amount = 3), Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Wrote(0), amount = -2), Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(1), amount = 9), Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given origin: Int = [0, 1]
+    given one: Int = [0, 1, 2]
+    given two: Int = [0, 1, 2]
+    when Bool.not(one > two)
+    because Int.max(two, one) == two
+    using []
+    further(history, origin, one, two) => true
+
+verify further law always
+    given history: List<Gift> = [[], [Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(0), amount = 3), Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Wrote(0), amount = -2), Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(1), amount = 9), Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given origin: Int = [0, 1]
+    given one: Int = [0, 1, 2]
+    given two: Int = [0, 1, 2]
+    using [further.bigger, further.notBigger]
+    further(history, origin, one, two) holds
+
+fn both(history: List<Gift>, from: Int, to: Int, origin: Int) -> Bool
+    ? "What the two know together."
+    sum(history, [to, from], origin) == afterTelling(history, from, to, origin)
+
+verify both law always
+    given history: List<Gift> = [[], [Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(0), amount = 3), Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Wrote(0), amount = -2), Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(1), amount = 9), Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given from: Int = [0, 1]
+    given to: Int = [0, 1]
+    given origin: Int = [0, 1]
+    because noGaps(history, List.concat([to], [from]), origin)
+    because noGaps(history, [to], origin)
+    because noGaps(history, [from], origin)
+    because joined(history, [to], [from], origin)
+    because heard(history, [to, from], origin) == Int.max(heard(history, [to], origin), heard(history, [from], origin))
+    because sum(history, [to, from], origin) == upTo(history, origin, heard(history, [to, from], origin))
+    because upTo(history, origin, heard(history, [to, from], origin)) == upTo(history, origin, Int.max(heard(history, [to], origin), heard(history, [from], origin)))
+    because further(history, origin, heard(history, [from], origin), heard(history, [to], origin))
+    because sum(history, [from], origin) == upTo(history, origin, heard(history, [from], origin))
+    because sum(history, [to], origin) == upTo(history, origin, heard(history, [to], origin))
+    because sum(history, [to, from], origin) == chosen(heard(history, [from], origin) > heard(history, [to], origin), sum(history, [from], origin), sum(history, [to], origin))
+    because afterTelling(history, from, to, origin) == chosen(heard(history, [from], origin) > heard(history, [to], origin), sum(history, [from], origin), sum(history, [to], origin))
+    using [noGaps.always, joined.always, further.always, afterTelling.spelledOut]
+    both(history, from, to, origin) holds
+
+verify afterTelling law isTheTruth
+    given history: List<Gift> = [[], [Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(0), amount = 3), Gift(step = Newest.Step.Wrote(0), amount = 5)], [Gift(step = Newest.Step.Wrote(0), amount = -2), Gift(step = Newest.Step.Told(0, 1), amount = 0), Gift(step = Newest.Step.Wrote(1), amount = 9), Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given from: Int = [0, 1]
+    given to: Int = [0, 1]
+    given origin: Int = [0, 1]
+    because both(history, from, to, origin)
+    because Newest.before(Newest.Step.Told(from, to), [to]) == [to, from]
+    using [both.always]
+    afterTelling(history, from, to, origin) == sum(List.prepend(Gift(step = Newest.Step.Told(from, to), amount = 0), history), [to], origin) holds
