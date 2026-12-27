@@ -1,0 +1,137 @@
+module Overheard
+    intent =
+        "What one person may count: everything they have heard of, once each, whoever did it."
+        "The engine adds up a few of its numbers for it, one for each author. Here it is proved to be the same."
+    exposes [honest, allHonest, common, heardBy]
+    depends [Amounts, Gather, Heardof, Newest, Passing, Relay, Roster]
+    effects []
+
+fn honest(deed: Roster.Deed, people: List<Int>) -> Bool
+    ? "One of the people did it, nobody tells themselves, and all of them come to a meeting."
+    match deed
+        Roster.Deed.One(act) -> Bool.and(Relay.fair(act), Bool.and(Newest.isIn(people, act.who), act.who >= 0))
+        Roster.Deed.All(those, _) -> those == people
+
+verify honest
+    honest(Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = false, gains = [])), [0, 1]) => true
+    honest(Roster.Deed.All([0, 1], [Relay.Own(sum = 0, amount = 2)]), [0]) => false
+
+fn allHonest(deeds: List<Roster.Deed>, people: List<Int>) -> Bool
+    ? "Always?"
+    match deeds
+        [] -> true
+        [first, ..rest] -> Bool.and(honest(first, people), allHonest(rest, people))
+
+verify allHonest
+    allHonest([Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = false, gains = [])), Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))], [0, 1]) => true
+
+verify overAll law collected
+    given people: List<Int> = [[], [0, 1]]
+    given history: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given origin: Int = [-1, 0]
+    induction people
+    using []
+    Amounts.whole(Gather.collect(people, history), origin) => Amounts.whole(history, origin)
+
+verify overAll law shared
+    given people: List<Int> = [[], [0, 1]]
+    given history: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given origin: Int = [-1, 0]
+    induction people
+    using []
+    Amounts.whole(Gather.share(people, history), origin) => Amounts.whole(history, origin)
+
+fn overAll(history: List<Amounts.Gift>) -> Int
+    ? "What was done together, all of it."
+    Amounts.whole(history, Gather.nobody())
+
+verify overAll
+    overAll([Amounts.Gift(step = Newest.Step.Wrote(-1), amount = 2)]) => 2
+
+fn common(deeds: List<Roster.Deed>, people: List<Int>, sum: Int, viewer: Int) -> Bool
+    ? "Everybody knows of everything that was done together."
+    match Bool.and(allHonest(deeds, people), Gather.comes(people, viewer))
+        true -> Passing.known(deeds, sum, viewer, -1) == overAll(Roster.historyOf(deeds, sum))
+        false -> true
+
+verify common law sourceComes
+    given act: Relay.Act = [Relay.Act(who = 0, to = 1, adds = false, gains = []), Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]), Relay.Act(who = 0, to = 1, adds = true, gains = [Relay.Own(sum = 0, amount = 3)])]
+    given people: List<Int> = [[0, 1]]
+    given viewer: Int = [-1, 0, 1]
+    given new: Bool = [true, false]
+    when Bool.and(Newest.isIn(people, act.who), Gather.comes(people, viewer))
+    using []
+    Gather.comes(people, Relay.source(act, viewer, new)) holds
+
+verify overAll law afterOne
+    given act: Relay.Act = [Relay.Act(who = 0, to = 1, adds = false, gains = []), Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]), Relay.Act(who = 0, to = 1, adds = true, gains = [Relay.Own(sum = 0, amount = 3)])]
+    given rest: List<Roster.Deed> = [[], [Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))], [Roster.Deed.All([0, 1], [Relay.Own(sum = 0, amount = 2)]), Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))], [Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = false, gains = [])), Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))]]
+    given sum: Int = [0]
+    when Bool.not(act.who == -1)
+    using []
+    overAll(Roster.historyOf(List.prepend(Roster.Deed.One(act), rest), sum)) => overAll(Roster.historyOf(rest, sum))
+
+fn takesOver(act: Relay.Act, rest: List<Roster.Deed>, sum: Int, viewer: Int, new: Bool) -> Bool
+    ? "What was done together is only taken over."
+    Passing.known(List.prepend(Roster.Deed.One(act), rest), sum, viewer, -1) == Passing.known(rest, sum, Relay.source(act, viewer, new), -1)
+
+fn plainly(all: Int, more: Int, old: Int) -> Bool
+    ? "Nothing more, so it is the old one."
+    match Bool.and(all == more + old, more == 0)
+        true -> all == old
+        false -> true
+
+verify plainly law always
+    given all: Int = [3, 4]
+    given more: Int = [0, 1]
+    given old: Int = [3]
+    using []
+    plainly(all, more, old) holds
+
+verify takesOver law always
+    given act: Relay.Act = [Relay.Act(who = 0, to = 1, adds = false, gains = []), Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]), Relay.Act(who = 0, to = 1, adds = true, gains = [Relay.Own(sum = 0, amount = 3)])]
+    given rest: List<Roster.Deed> = [[], [Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))], [Roster.Deed.All([0, 1], [Relay.Own(sum = 0, amount = 2)]), Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))], [Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = false, gains = [])), Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))]]
+    given sum: Int = [0]
+    given viewer: Int = [-1, 0, 1]
+    given new: Bool = [true, false]
+    when Bool.and(Bool.not(act.who == -1), Relay.fair(act))
+    when new == Relay.news(act, Roster.historyOf(rest, sum), sum, -1)
+    because Bool.not(-1 == act.who)
+    because Passing.timesOf(Roster.Deed.One(act), viewer, -1, new) * Relay.amountFor(act.gains, sum) == 0
+    because plainly(Passing.known(List.prepend(Roster.Deed.One(act), rest), sum, viewer, -1), Passing.timesOf(Roster.Deed.One(act), viewer, -1, new) * Relay.amountFor(act.gains, sum), Passing.known(rest, sum, Relay.source(act, viewer, new), -1))
+    because Passing.oneRight(act, rest, sum, viewer, -1, new)
+    using [plainly.always, Passing.oneRight.always]
+    takesOver(act, rest, sum, viewer, new) holds
+
+verify common law afterOne
+    given act: Relay.Act = [Relay.Act(who = 0, to = 1, adds = false, gains = []), Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]), Relay.Act(who = 0, to = 1, adds = true, gains = [Relay.Own(sum = 0, amount = 3)])]
+    given rest: List<Roster.Deed> = [[], [Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))], [Roster.Deed.All([0, 1], [Relay.Own(sum = 0, amount = 2)]), Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))], [Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = false, gains = [])), Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))]]
+    given people: List<Int> = [[0, 1]]
+    given sum: Int = [0]
+    given viewer: Int = [-1, 0, 1]
+    when Bool.and(allHonest(List.prepend(Roster.Deed.One(act), rest), people), Gather.comes(people, viewer))
+    when common(rest, people, sum, Relay.source(act, viewer, Relay.news(act, Roster.historyOf(rest, sum), sum, -1)))
+    because Gather.comes(people, Relay.source(act, viewer, Relay.news(act, Roster.historyOf(rest, sum), sum, -1)))
+    because takesOver(act, rest, sum, viewer, Relay.news(act, Roster.historyOf(rest, sum), sum, -1))
+    because overAll(Roster.historyOf(List.prepend(Roster.Deed.One(act), rest), sum)) == overAll(Roster.historyOf(rest, sum))
+    using [common.sourceComes, takesOver.always, overAll.afterOne]
+    common(List.prepend(Roster.Deed.One(act), rest), people, sum, viewer) holds
+
+verify overAll law afterMeeting
+    given those: List<Int> = [[], [0, 1]]
+    given amount: Int = [0, 2]
+    given history: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    using [overAll.shared, overAll.collected]
+    Amounts.whole(Gather.meeting(those, amount, history), -1) => amount + Amounts.whole(history, -1)
+
+verify common law afterAll
+    given gains: List<Relay.Own> = [[], [Relay.Own(sum = 0, amount = 2)]]
+    given rest: List<Roster.Deed> = [[], [Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))], [Roster.Deed.All([0, 1], [Relay.Own(sum = 0, amount = 2)]), Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))], [Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = false, gains = [])), Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))]]
+    given people: List<Int> = [[0, 1]]
+    given sum: Int = [0]
+    given viewer: Int = [-1, 0, 1]
+    when Gather.comes(people, viewer)
+    because Passing.known(List.prepend(Roster.Deed.All(people, gains), rest), sum, viewer, -1) == Amounts.whole(Roster.historyOf(rest, sum), -1) + Amounts.when(-1 == Gather.nobody(), Relay.amountFor(gains, sum))
+    because overAll(Roster.historyOf(List.prepend(Roster.Deed.All(people, gains), rest), sum)) == Relay.amountFor(gains, sum) + Amounts.whole(Roster.historyOf(rest, sum), -1)
+    using [Gather.meeting.right, overAll.afterMeeting]
+    common(List.prepend(Roster.Deed.All(people, gains), rest), people, sum, viewer) holds

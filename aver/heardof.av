@@ -1,0 +1,274 @@
+module Heardof
+    intent =
+        "Everything somebody has heard of, once each, no matter how often they heard it."
+        "It is the same as going from author to author and adding up what they know of each."
+    exposes [author, everythingHeard, overAuthors, authorsIn, onlyOnce, together]
+    depends [Amounts, Newest]
+    effects []
+
+fn author(step: Newest.Step, group: List<Int>) -> Bool
+    ? "Did one of these add something just now?"
+    match step
+        Newest.Step.Wrote(person) -> Newest.isIn(group, person)
+        Newest.Step.Told(_, _) -> false
+        Newest.Step.Idle -> false
+
+verify author
+    author(Newest.Step.Wrote(0), [1, 0]) => true
+
+fn everythingHeard(history: List<Amounts.Gift>, group: List<Int>) -> Int
+    ? "Everything these have heard of, whoever did it, once each."
+    match history
+        [] -> 0
+        [first, ..rest] -> Amounts.when(author(first.step, group), first.amount) + everythingHeard(rest, Newest.before(first.step, group))
+
+verify everythingHeard
+    everythingHeard([Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [1]) => 5
+    everythingHeard([Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [1]) => 0
+
+fn overAuthors(origins: List<Int>, history: List<Amounts.Gift>, group: List<Int>) -> Int
+    ? "Author after author."
+    match origins
+        [] -> 0
+        [first, ..rest] -> Amounts.sum(history, group, first) + overAuthors(rest, history, group)
+
+verify overAuthors
+    overAuthors([0, 1], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [1]) => 5
+
+fn oneGift(origins: List<Int>, step: Newest.Step, amount: Int, group: List<Int>) -> Int
+    ? "One event, author after author."
+    match origins
+        [] -> 0
+        [first, ..rest] -> Amounts.when(Amounts.counts(step, group, first), amount) + oneGift(rest, step, amount, group)
+
+verify oneGift
+    oneGift([0, 1], Newest.Step.Wrote(0), 5, [0]) => 5
+
+fn onlyOnce(origins: List<Int>) -> Bool
+    ? "Nobody is there twice."
+    match origins
+        [] -> true
+        [first, ..rest] -> Bool.and(Bool.not(Newest.isIn(rest, first)), onlyOnce(rest))
+
+verify onlyOnce
+    onlyOnce([0, 1, 0]) => false
+
+fn authorIn(step: Newest.Step, origins: List<Int>) -> Bool
+    ? "Is whoever added it one of them?"
+    match step
+        Newest.Step.Wrote(person) -> Newest.isIn(origins, person)
+        Newest.Step.Told(_, _) -> true
+        Newest.Step.Idle -> true
+
+verify authorIn
+    authorIn(Newest.Step.Wrote(5), [0, 1]) => false
+
+fn authorsIn(history: List<Amounts.Gift>, origins: List<Int>) -> Bool
+    ? "Always?"
+    match history
+        [] -> true
+        [first, ..rest] -> Bool.and(authorIn(first.step, origins), authorsIn(rest, origins))
+
+verify authorsIn
+    authorsIn([Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [0, 1]) => true
+
+fn wroteOver(origins: List<Int>, person: Int, so: Bool, amount: Int) -> Int
+    ? "One author among all of them."
+    match origins
+        [] -> 0
+        [first, ..rest] -> Amounts.when(Bool.and(person == first, so), amount) + wroteOver(rest, person, so, amount)
+
+verify wroteOver
+    wroteOver([0, 1], 1, true, 4) => 4
+
+fn wroteRight(origins: List<Int>, person: Int, so: Bool, amount: Int) -> Bool
+    ? "Counted once when the author is there, never when not."
+    match onlyOnce(origins)
+        true -> wroteOver(origins, person, so, amount) == Amounts.when(Bool.and(Newest.isIn(origins, person), so), amount)
+        false -> true
+
+verify wroteRight law oneMore
+    given first: Int = [0, 1]
+    given origins: List<Int> = [[], [1], [-1, 2]]
+    given person: Int = [0, 1, 5]
+    given so: Bool = [true, false]
+    given amount: Int = [4]
+    when wroteRight(origins, person, so, amount)
+    because Bool.or(Bool.not(person == first), Newest.isIn(origins, first) == Newest.isIn(origins, person))
+    using []
+    wroteRight(List.prepend(first, origins), person, so, amount) holds
+
+verify wroteRight law always
+    given origins: List<Int> = [[], [0], [-1, 0, 1]]
+    given person: Int = [0, 1, 5]
+    given so: Bool = [true, false]
+    given amount: Int = [4]
+    induction origins
+    using [wroteRight.oneMore]
+    wroteRight(origins, person, so, amount) holds
+
+verify oneGift law wrote
+    given origins: List<Int> = [[], [0], [-1, 0, 1]]
+    given person: Int = [0, 1]
+    given amount: Int = [4]
+    given group: List<Int> = [[0], [1], [-1, 1]]
+    induction origins
+    using []
+    oneGift(origins, Newest.Step.Wrote(person), amount, group) => wroteOver(origins, person, Newest.isIn(group, person), amount)
+
+verify oneGift law told
+    given origins: List<Int> = [[], [0], [-1, 0, 1]]
+    given from: Int = [0]
+    given to: Int = [1]
+    given amount: Int = [4]
+    given group: List<Int> = [[0], [1], [-1, 1]]
+    induction origins
+    using []
+    oneGift(origins, Newest.Step.Told(from, to), amount, group) => 0
+
+verify oneGift law idle
+    given origins: List<Int> = [[], [0], [-1, 0, 1]]
+    given amount: Int = [4]
+    given group: List<Int> = [[0], [1], [-1, 1]]
+    induction origins
+    using []
+    oneGift(origins, Newest.Step.Idle, amount, group) => 0
+
+fn giftRight(step: Newest.Step, amount: Int, origins: List<Int>, group: List<Int>) -> Bool
+    ? "Over all authors it counts once."
+    match step
+        Newest.Step.Wrote(person) -> oneGift(origins, Newest.Step.Wrote(person), amount, group) == Amounts.when(Newest.isIn(group, person), amount)
+        Newest.Step.Told(from, to) -> oneGift(origins, Newest.Step.Told(from, to), amount, group) == 0
+        Newest.Step.Idle -> oneGift(origins, Newest.Step.Idle, amount, group) == 0
+
+fn wroteOnce(origins: List<Int>, person: Int, amount: Int, group: List<Int>) -> Bool
+    ? "The author is there once."
+    wroteOver(origins, person, Newest.isIn(group, person), amount) == Amounts.when(Newest.isIn(group, person), amount)
+
+verify wroteOnce law always
+    given origins: List<Int> = [[-1, 0, 1]]
+    given person: Int = [0, 1]
+    given amount: Int = [4]
+    given group: List<Int> = [[0], [1], [-1, 1]]
+    when Bool.and(onlyOnce(origins), Newest.isIn(origins, person))
+    because wroteRight(origins, person, Newest.isIn(group, person), amount)
+    using [wroteRight.always]
+    wroteOnce(origins, person, amount, group) holds
+
+verify oneGift law wroteOnce
+    given origins: List<Int> = [[-1, 0, 1]]
+    given person: Int = [0, 1]
+    given amount: Int = [4]
+    given group: List<Int> = [[0], [1], [-1, 1]]
+    when Bool.and(onlyOnce(origins), Newest.isIn(origins, person))
+    because oneGift(origins, Newest.Step.Wrote(person), amount, group) == wroteOver(origins, person, Newest.isIn(group, person), amount)
+    because wroteOnce(origins, person, amount, group)
+    using [oneGift.wrote, wroteOnce.always]
+    oneGift(origins, Newest.Step.Wrote(person), amount, group) => Amounts.when(Newest.isIn(group, person), amount)
+
+verify giftRight law always
+    given step: Newest.Step = [Newest.Step.Wrote(0), Newest.Step.Told(0, 1), Newest.Step.Idle]
+    given amount: Int = [4]
+    given origins: List<Int> = [[-1, 0, 1]]
+    given group: List<Int> = [[0], [1], [-1, 1]]
+    when Bool.and(onlyOnce(origins), authorIn(step, origins))
+    using [oneGift.wroteOnce, oneGift.told, oneGift.idle]
+    giftRight(step, amount, origins, group) holds
+
+verify oneGift law once
+    given first: Amounts.Gift = [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5), Amounts.Gift(step = Newest.Step.Wrote(-1), amount = 2), Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0)]
+    given origins: List<Int> = [[-1, 0, 1]]
+    given group: List<Int> = [[0], [1], [-1, 1]]
+    when Bool.and(onlyOnce(origins), authorIn(first.step, origins))
+    because giftRight(first.step, first.amount, origins, group)
+    using [giftRight.always]
+    oneGift(origins, first.step, first.amount, group) => Amounts.when(author(first.step, group), first.amount)
+
+verify overAuthors law oneMore
+    given first: Amounts.Gift = [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5), Amounts.Gift(step = Newest.Step.Wrote(-1), amount = 2), Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0)]
+    given rest: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(-1), amount = 2), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given origins: List<Int> = [[], [0], [-1, 0, 1]]
+    given group: List<Int> = [[0], [1], [-1, 1]]
+    induction origins
+    using []
+    overAuthors(origins, List.prepend(first, rest), group) => oneGift(origins, first.step, first.amount, group) + overAuthors(origins, rest, Newest.before(first.step, group))
+
+verify overAuthors law nothing
+    given origins: List<Int> = [[], [0], [-1, 0, 1]]
+    given group: List<Int> = [[0], [1], [-1, 1]]
+    induction origins
+    using []
+    overAuthors(origins, [], group) => 0
+
+fn together(history: List<Amounts.Gift>, origins: List<Int>, group: List<Int>) -> Bool
+    ? "Adding up author after author gives everything they have heard of."
+    match Bool.and(onlyOnce(origins), authorsIn(history, origins))
+        true -> overAuthors(origins, history, group) == everythingHeard(history, group)
+        false -> true
+
+fn togetherEnds(history: List<Amounts.Gift>, origins: List<Int>, group: List<Int>) -> Bool
+    ? "At every point on the way."
+    match history
+        [] -> together(history, origins, group)
+        [first, ..rest] -> Bool.and(togetherEnds(rest, origins, Newest.before(first.step, group)), together(history, origins, group))
+
+verify together law nothing
+    given origins: List<Int> = [[], [0], [-1, 0, 1]]
+    given group: List<Int> = [[0], [1], [-1, 1]]
+    using [overAuthors.nothing]
+    together([], origins, group) holds
+
+verify together law whenIn
+    given first: Amounts.Gift = [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5), Amounts.Gift(step = Newest.Step.Wrote(-1), amount = 2), Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0)]
+    given rest: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(-1), amount = 2), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given origins: List<Int> = [[-1, 0, 1]]
+    given group: List<Int> = [[0], [1], [-1, 1]]
+    when Bool.and(onlyOnce(origins), authorsIn(List.prepend(first, rest), origins))
+    when together(rest, origins, Newest.before(first.step, group))
+    because overAuthors(origins, List.prepend(first, rest), group) == oneGift(origins, first.step, first.amount, group) + overAuthors(origins, rest, Newest.before(first.step, group))
+    because oneGift(origins, first.step, first.amount, group) == Amounts.when(author(first.step, group), first.amount)
+    using [overAuthors.oneMore, oneGift.once]
+    together(List.prepend(first, rest), origins, group) holds
+
+verify together law whenNot
+    given first: Amounts.Gift = [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5), Amounts.Gift(step = Newest.Step.Wrote(-1), amount = 2), Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0)]
+    given rest: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(-1), amount = 2), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given origins: List<Int> = [[], [0], [-1, 0, 1]]
+    given group: List<Int> = [[0], [1], [-1, 1]]
+    when Bool.not(Bool.and(onlyOnce(origins), authorsIn(List.prepend(first, rest), origins)))
+    using []
+    together(List.prepend(first, rest), origins, group) holds
+
+verify together law oneMore
+    given first: Amounts.Gift = [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5), Amounts.Gift(step = Newest.Step.Wrote(-1), amount = 2), Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0)]
+    given rest: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(-1), amount = 2), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given origins: List<Int> = [[-1, 0, 1]]
+    given group: List<Int> = [[0], [1], [-1, 1]]
+    when together(rest, origins, Newest.before(first.step, group))
+    because Bool.or(Bool.and(onlyOnce(origins), authorsIn(List.prepend(first, rest), origins)), Bool.not(Bool.and(onlyOnce(origins), authorsIn(List.prepend(first, rest), origins))))
+    using [together.whenIn, together.whenNot]
+    together(List.prepend(first, rest), origins, group) holds
+
+verify togetherEnds law endsHere
+    given history: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(-1), amount = 2), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given origins: List<Int> = [[-1, 0, 1]]
+    given group: List<Int> = [[0], [1], [-1, 1]]
+    when togetherEnds(history, origins, group)
+    using []
+    together(history, origins, group) holds
+
+verify togetherEnds law always
+    given history: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(-1), amount = 2), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given origins: List<Int> = [[-1, 0, 1]]
+    given group: List<Int> = [[0], [1], [-1, 1]]
+    induction history
+    using [together.nothing, together.oneMore, togetherEnds.endsHere]
+    togetherEnds(history, origins, group) holds
+
+verify together law always
+    given history: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(-1), amount = 2), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given origins: List<Int> = [[-1, 0, 1]]
+    given group: List<Int> = [[0], [1], [-1, 1]]
+    because togetherEnds(history, origins, group)
+    using [togetherEnds.always, togetherEnds.endsHere]
+    together(history, origins, group) holds

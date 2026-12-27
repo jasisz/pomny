@@ -1,0 +1,184 @@
+module Newness
+    intent =
+        "Who knows of more that somebody did. After an event it follows from who knew of more before it."
+        "So the engine can keep a small table of yes and no, and check it once, when a program is opened."
+    exposes [more, orElse, andAlso, told, wrote]
+    depends [Amounts, Counted, Newest, Relay]
+    effects []
+
+fn more(history: List<Amounts.Gift>, who: Int, than: Int, about: Int) -> Bool
+    ? "Does this one know of more that the last one did than the other?"
+    Amounts.heard(history, [who], about) > Amounts.heard(history, [than], about)
+
+verify more
+    more([Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], 0, 1, 0) => true
+    more([Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], 0, 1, 0) => false
+
+fn added(act: Relay.Act, who: Int, than: Int, about: Int, before: Bool) -> Bool
+    ? "After somebody added something: they know of more of their own than anybody else."
+    match Bool.and(act.adds, about == act.who)
+        true -> match who == act.who
+            true -> Bool.not(than == act.who)
+            false -> match than == act.who
+                true -> false
+                false -> before
+        false -> before
+
+verify added
+    added(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]), 0, 1, 0, false) => true
+    added(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]), 1, 0, 0, false) => false
+
+fn wrote(person: Int, who: Int, than: Int, about: Int, before: Bool) -> Bool
+    ? "The same, for one who did add something."
+    match Bool.and(about == person, who == person)
+        true -> Bool.not(Bool.and(about == person, than == person))
+        false -> match Bool.and(about == person, than == person)
+            true -> false
+            false -> before
+
+verify wrote
+    wrote(0, 0, 1, 0, false) => true
+
+verify wrote law oneMore
+    given history: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5), Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given person: Int = [0, 1]
+    given amount: Int = [3]
+    given at: Int = [0, 1, 2]
+    given about: Int = [0, 1]
+    using []
+    Amounts.heard(List.prepend(Amounts.Gift(step = Newest.Step.Wrote(person), amount = amount), history), [at], about) => Amounts.when(Bool.and(about == person, at == person), 1) + Amounts.heard(history, [at], about)
+
+fn ordered(person: Int, who: Int, than: Int, about: Int, mine: Int, theirs: Int) -> Bool
+    ? "On plain numbers."
+    (Amounts.when(Bool.and(about == person, who == person), 1) + mine > Amounts.when(Bool.and(about == person, than == person), 1) + theirs) == wrote(person, who, than, about, mine > theirs)
+
+verify ordered law always
+    given person: Int = [0, 1]
+    given who: Int = [0, 1, 2]
+    given than: Int = [0, 1, 2]
+    given about: Int = [0, 1]
+    given mine: Int = [0, 1, 2]
+    given theirs: Int = [0, 1, 2]
+    given all: Int = [2]
+    when Bool.and(mine <= all, theirs <= all)
+    when Bool.and(Bool.or(Bool.not(who == about), mine == all), Bool.or(Bool.not(than == about), theirs == all))
+    using []
+    ordered(person, who, than, about, mine, theirs) holds
+
+fn knowsOwn(history: List<Amounts.Gift>, at: Int, about: Int) -> Bool
+    ? "Nobody knows of more than there is, and the author knows of all."
+    Bool.and(Amounts.heard(history, [at], about) <= Amounts.total(history, about), Bool.or(Bool.not(at == about), Amounts.heard(history, [at], about) == Amounts.total(history, about)))
+
+verify knowsOwn law always
+    given history: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5), Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given at: Int = [0, 1, 2]
+    given about: Int = [0, 1]
+    because Amounts.most(history, [at], about)
+    because Amounts.own(history, [at], about)
+    using [Amounts.most.always, Amounts.own.always]
+    knowsOwn(history, at, about) holds
+
+verify more law wrote
+    given history: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5), Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given person: Int = [0, 1]
+    given amount: Int = [3]
+    given who: Int = [0, 1, 2]
+    given than: Int = [0, 1, 2]
+    given about: Int = [0, 1]
+    because knowsOwn(history, who, about)
+    because knowsOwn(history, than, about)
+    because ordered(person, who, than, about, Amounts.heard(history, [who], about), Amounts.heard(history, [than], about))
+    using [wrote.oneMore, knowsOwn.always, ordered.always]
+    Amounts.heard(List.prepend(Amounts.Gift(step = Newest.Step.Wrote(person), amount = amount), history), [who], about) > Amounts.heard(List.prepend(Amounts.Gift(step = Newest.Step.Wrote(person), amount = amount), history), [than], about) => wrote(person, who, than, about, Amounts.heard(history, [who], about) > Amounts.heard(history, [than], about))
+
+fn orElse(one: Bool, two: Bool) -> Bool
+    ? "One of them is enough."
+    match one
+        true -> true
+        false -> two
+
+verify orElse
+    orElse(false, true) => true
+
+fn andAlso(one: Bool, two: Bool) -> Bool
+    ? "It takes both."
+    match one
+        true -> two
+        false -> false
+
+verify andAlso
+    andAlso(false, true) => false
+
+fn told(who: Int, than: Int, to: Int, whoAct: Bool, actThan: Bool, whoTo: Bool, toThan: Bool, plain: Bool) -> Bool
+    ? "After somebody heard: they know as much as the better of the two."
+    match who == than
+        true -> false
+        false -> match who == to
+            true -> orElse(actThan, toThan)
+            false -> match than == to
+                true -> andAlso(whoAct, whoTo)
+                false -> plain
+
+verify told
+    told(1, 2, 1, false, true, false, false, false) => true
+
+fn afterwards(at: Int, to: Int, mine: Int, theirs: Int, before: Int) -> Int
+    ? "What each knows of afterwards."
+    match to == at
+        true -> Int.max(theirs, mine)
+        false -> before
+
+verify afterwards
+    afterwards(1, 1, 2, 3, 0) => 3
+
+verify afterwards law right
+    given history: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5), Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given from: Int = [0, 1]
+    given to: Int = [1, 2]
+    given at: Int = [0, 1, 2]
+    given about: Int = [0, 1]
+    because Counted.hearsHere(history, about, from, to, at)
+    using [Counted.hearsHere.always]
+    Amounts.heard(List.prepend(Amounts.Gift(step = Newest.Step.Told(from, to), amount = 0), history), [at], about) => afterwards(at, to, Amounts.heard(history, [to], about), Amounts.heard(history, [from], about), Amounts.heard(history, [at], about))
+
+fn better(who: Int, than: Int, to: Int, one: Int, two: Int, teller: Int, hearer: Int) -> Bool
+    ? "On plain numbers."
+    (afterwards(who, to, hearer, teller, one) > afterwards(than, to, hearer, teller, two)) == told(who, than, to, one > teller, teller > two, one > hearer, hearer > two, one > two)
+
+verify better law always
+    given who: Int = [0, 1, 2]
+    given than: Int = [0, 1, 2]
+    given to: Int = [1, 2]
+    given one: Int = [0, 1, 2]
+    given two: Int = [0, 1, 2]
+    given teller: Int = [0, 1, 2]
+    given hearer: Int = [0, 1, 2]
+    when Bool.or(Bool.not(who == than), one == two)
+    using []
+    better(who, than, to, one, two, teller, hearer) holds
+
+fn sameKnow(history: List<Amounts.Gift>, who: Int, than: Int, about: Int) -> Bool
+    ? "The same person knows the same."
+    match who == than
+        true -> Amounts.heard(history, [who], about) == Amounts.heard(history, [than], about)
+        false -> true
+
+verify sameKnow law always
+    given history: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5), Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given who: Int = [0, 1, 2]
+    given than: Int = [0, 1, 2]
+    given about: Int = [0, 1]
+    using []
+    sameKnow(history, who, than, about) holds
+
+verify more law told
+    given history: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5), Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given from: Int = [0, 1]
+    given to: Int = [1, 2]
+    given who: Int = [0, 1, 2]
+    given than: Int = [0, 1, 2]
+    given about: Int = [0, 1]
+    because sameKnow(history, who, than, about)
+    because better(who, than, to, Amounts.heard(history, [who], about), Amounts.heard(history, [than], about), Amounts.heard(history, [from], about), Amounts.heard(history, [to], about))
+    using [afterwards.right, sameKnow.always, better.always]
+    Amounts.heard(List.prepend(Amounts.Gift(step = Newest.Step.Told(from, to), amount = 0), history), [who], about) > Amounts.heard(List.prepend(Amounts.Gift(step = Newest.Step.Told(from, to), amount = 0), history), [than], about) => told(who, than, to, Amounts.heard(history, [who], about) > Amounts.heard(history, [from], about), Amounts.heard(history, [from], about) > Amounts.heard(history, [than], about), Amounts.heard(history, [who], about) > Amounts.heard(history, [to], about), Amounts.heard(history, [to], about) > Amounts.heard(history, [than], about), Amounts.heard(history, [who], about) > Amounts.heard(history, [than], about))

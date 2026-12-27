@@ -1,0 +1,274 @@
+module Facts
+    intent =
+        "A small table of who knows of more that somebody did, as far as the engine can see it."
+        "What it does not say is not known, and then nothing is claimed."
+    exposes [Fact, lookup, agrees, allTrue, wroteSays, toldSays, mark]
+    depends [Amounts, Newest, Newness]
+    effects []
+
+record Fact
+    who: Int
+    than: Int
+    about: Int
+    so: Bool
+
+fn mark(so: Bool) -> Int
+    ? "1 for yes, 0 for no. -1 stands for not known."
+    match so
+        true -> 1
+        false -> 0
+
+verify mark
+    mark(true) => 1
+
+fn agrees(said: Int, so: Bool) -> Bool
+    ? "What was said is true, or nothing was said."
+    match said == -1
+        true -> true
+        false -> said == mark(so)
+
+verify agrees
+    agrees(-1, true) => true
+    agrees(0, true) => false
+
+fn lookup(facts: List<Fact>, who: Int, than: Int, about: Int) -> Int
+    ? "What the table says."
+    match facts
+        [] -> -1
+        [first, ..rest] -> match Bool.and(first.about == about, Bool.and(first.who == who, first.than == than))
+            true -> mark(first.so)
+            false -> lookup(rest, who, than, about)
+
+verify lookup
+    lookup([Fact(who = 0, than = 1, about = 0, so = true), Fact(who = 1, than = 0, about = 0, so = false)], 0, 1, 0) => 1
+    lookup([Fact(who = 0, than = 1, about = 0, so = true), Fact(who = 1, than = 0, about = 0, so = false)], 0, 2, 0) => -1
+
+fn allTrue(facts: List<Fact>, history: List<Amounts.Gift>) -> Bool
+    ? "Is every line of it true?"
+    match facts
+        [] -> true
+        [first, ..rest] -> Bool.and(first.so == Newness.more(history, first.who, first.than, first.about), allTrue(rest, history))
+
+verify allTrue
+    allTrue([Fact(who = 0, than = 1, about = 0, so = true), Fact(who = 1, than = 0, about = 0, so = false)], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]) => true
+    allTrue([Fact(who = 0, than = 1, about = 0, so = true), Fact(who = 1, than = 0, about = 0, so = false)], []) => false
+
+fn sameLine(first: Fact, history: List<Amounts.Gift>, who: Int, than: Int, about: Int) -> Bool
+    ? "A line about these."
+    match Bool.and(first.about == about, Bool.and(first.who == who, first.than == than))
+        true -> Newness.more(history, first.who, first.than, first.about) == Newness.more(history, who, than, about)
+        false -> true
+
+verify sameLine law always
+    given first: Fact = [Fact(who = 0, than = 1, about = 0, so = true), Fact(who = 1, than = 0, about = 0, so = false)]
+    given history: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5), Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given who: Int = [0, 1, 2]
+    given than: Int = [0, 1, 2]
+    given about: Int = [0, 1]
+    using []
+    sameLine(first, history, who, than, about) holds
+
+fn lookupTrue(facts: List<Fact>, history: List<Amounts.Gift>, who: Int, than: Int, about: Int) -> Bool
+    ? "What it says is true."
+    agrees(lookup(facts, who, than, about), Newness.more(history, who, than, about))
+
+verify lookupTrue law oneMore
+    given first: Fact = [Fact(who = 0, than = 1, about = 0, so = true), Fact(who = 1, than = 0, about = 0, so = false)]
+    given facts: List<Fact> = [[], [Fact(who = 0, than = 1, about = 0, so = true), Fact(who = 1, than = 0, about = 0, so = false)]]
+    given history: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5), Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given who: Int = [0, 1, 2]
+    given than: Int = [0, 1, 2]
+    given about: Int = [0, 1]
+    when Bool.and(first.so == Newness.more(history, first.who, first.than, first.about), lookupTrue(facts, history, who, than, about))
+    because sameLine(first, history, who, than, about)
+    using [sameLine.always]
+    lookupTrue(List.prepend(first, facts), history, who, than, about) holds
+
+verify lookupTrue law always
+    given facts: List<Fact> = [[], [Fact(who = 0, than = 1, about = 0, so = true), Fact(who = 1, than = 0, about = 0, so = false)]]
+    given history: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5), Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given who: Int = [0, 1, 2]
+    given than: Int = [0, 1, 2]
+    given about: Int = [0, 1]
+    when allTrue(facts, history)
+    induction facts
+    using [lookupTrue.oneMore]
+    lookupTrue(facts, history, who, than, about) holds
+
+fn wroteSays(person: Int, who: Int, than: Int, about: Int, old: Int) -> Int
+    ? "After somebody added something."
+    match Bool.and(about == person, who == person)
+        true -> mark(Bool.not(Bool.and(about == person, than == person)))
+        false -> match Bool.and(about == person, than == person)
+            true -> 0
+            false -> old
+
+verify wroteSays
+    wroteSays(0, 0, 1, 0, -1) => 1
+
+verify wroteSays law right
+    given person: Int = [0, 1]
+    given who: Int = [0, 1, 2]
+    given than: Int = [0, 1, 2]
+    given about: Int = [0, 1]
+    given old: Int = [-1, 0, 1]
+    given so: Bool = [true, false]
+    when agrees(old, so)
+    using []
+    agrees(wroteSays(person, who, than, about, old), Newness.wrote(person, who, than, about, so)) holds
+
+fn either(one: Int, two: Int) -> Int
+    ? "One of them is enough."
+    match one == 1
+        true -> 1
+        false -> match two == 1
+            true -> 1
+            false -> match Bool.and(one == 0, two == 0)
+                true -> 0
+                false -> -1
+
+verify either
+    either(-1, 1) => 1
+    either(-1, 0) => -1
+
+fn both(one: Int, two: Int) -> Int
+    ? "It takes both."
+    match one == 0
+        true -> 0
+        false -> match two == 0
+            true -> 0
+            false -> match Bool.and(one == 1, two == 1)
+                true -> 1
+                false -> -1
+
+verify both
+    both(-1, 0) => 0
+    both(-1, 1) => -1
+
+fn toldSays(who: Int, than: Int, to: Int, whoAct: Int, actThan: Int, whoTo: Int, toThan: Int, plain: Int) -> Int
+    ? "After somebody heard."
+    match who == than
+        true -> 0
+        false -> match who == to
+            true -> either(actThan, toThan)
+            false -> match than == to
+                true -> both(whoAct, whoTo)
+                false -> plain
+
+verify toldSays
+    toldSays(1, 2, 1, -1, 1, -1, -1, -1) => 1
+
+verify either law right
+    given one: Int = [-1, 0, 1]
+    given two: Int = [-1, 0, 1]
+    given a: Bool = [true, false]
+    given b: Bool = [true, false]
+    when Bool.and(agrees(one, a), agrees(two, b))
+    using []
+    agrees(either(one, two), Newness.orElse(a, b)) holds
+
+verify both law right
+    given one: Int = [-1, 0, 1]
+    given two: Int = [-1, 0, 1]
+    given a: Bool = [true, false]
+    given b: Bool = [true, false]
+    when Bool.and(agrees(one, a), agrees(two, b))
+    using []
+    agrees(both(one, two), Newness.andAlso(a, b)) holds
+
+verify toldSays law same
+    given who: Int = [0, 1]
+    given than: Int = [0, 1]
+    given to: Int = [1]
+    given one: Int = [-1, 1]
+    given two: Int = [0, 1]
+    given three: Int = [0]
+    given four: Int = [-1, 0]
+    given five: Int = [0]
+    given a: Bool = [true, false]
+    given b: Bool = [true, false]
+    given c: Bool = [false]
+    given d: Bool = [true, false]
+    given e: Bool = [false]
+    when who == than
+    when agrees(one, a)
+    using []
+    agrees(toldSays(who, than, to, one, two, three, four, five), Newness.told(who, than, to, a, b, c, d, e)) holds
+
+verify toldSays law hearer
+    given who: Int = [0, 1]
+    given than: Int = [0, 1]
+    given to: Int = [1]
+    given one: Int = [-1, 1]
+    given two: Int = [0, 1]
+    given three: Int = [0]
+    given four: Int = [-1, 0]
+    given five: Int = [0]
+    given a: Bool = [true, false]
+    given b: Bool = [true, false]
+    given c: Bool = [false]
+    given d: Bool = [true, false]
+    given e: Bool = [false]
+    when Bool.and(who != than, who == to)
+    when Bool.and(agrees(two, b), agrees(four, d))
+    using [either.right]
+    agrees(toldSays(who, than, to, one, two, three, four, five), Newness.told(who, than, to, a, b, c, d, e)) holds
+
+verify toldSays law others
+    given who: Int = [0, 1]
+    given than: Int = [0, 1]
+    given to: Int = [1]
+    given one: Int = [-1, 1]
+    given two: Int = [0, 1]
+    given three: Int = [0]
+    given four: Int = [-1, 0]
+    given five: Int = [0]
+    given a: Bool = [true, false]
+    given b: Bool = [true, false]
+    given c: Bool = [false]
+    given d: Bool = [true, false]
+    given e: Bool = [false]
+    when Bool.and(who != than, Bool.and(who != to, than == to))
+    when Bool.and(agrees(one, a), agrees(three, c))
+    using [both.right]
+    agrees(toldSays(who, than, to, one, two, three, four, five), Newness.told(who, than, to, a, b, c, d, e)) holds
+
+verify toldSays law plain
+    given who: Int = [0, 1]
+    given than: Int = [0, 1]
+    given to: Int = [1]
+    given one: Int = [-1, 1]
+    given two: Int = [0, 1]
+    given three: Int = [0]
+    given four: Int = [-1, 0]
+    given five: Int = [0]
+    given a: Bool = [true, false]
+    given b: Bool = [true, false]
+    given c: Bool = [false]
+    given d: Bool = [true, false]
+    given e: Bool = [false]
+    when Bool.and(who != than, Bool.and(who != to, than != to))
+    when agrees(five, e)
+    using []
+    agrees(toldSays(who, than, to, one, two, three, four, five), Newness.told(who, than, to, a, b, c, d, e)) holds
+
+verify toldSays law right
+    given who: Int = [0, 1]
+    given than: Int = [0, 1]
+    given to: Int = [1]
+    given one: Int = [-1, 1]
+    given two: Int = [0, 1]
+    given three: Int = [0]
+    given four: Int = [-1, 0]
+    given five: Int = [0]
+    given a: Bool = [true, false]
+    given b: Bool = [true, false]
+    given c: Bool = [false]
+    given d: Bool = [true, false]
+    given e: Bool = [false]
+    when Bool.and(Bool.and(agrees(one, a), agrees(two, b)), Bool.and(Bool.and(agrees(three, c), agrees(four, d)), agrees(five, e)))
+    because Bool.or(who == than, who != than)
+    because Bool.or(who == to, who != to)
+    because Bool.or(than == to, than != to)
+    using [toldSays.same, toldSays.hearer, toldSays.others, toldSays.plain]
+    agrees(toldSays(who, than, to, one, two, three, four, five), Newness.told(who, than, to, a, b, c, d, e)) holds

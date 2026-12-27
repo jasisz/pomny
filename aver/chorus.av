@@ -1,0 +1,156 @@
+module Chorus
+    intent =
+        "One person's answer is a few numbers added up, one voice for each author."
+        "Here it is proved that together they say everything this person has heard of, once each."
+    exposes [Voice, voiced, originsOf, sung, heardBy, chorusRight]
+    depends [Amounts, Everyone, Gossip, Handing, Heardof, Newest, Overheard, Passing, Relay, Roster, Turns, Worths]
+    effects []
+
+record Voice
+    part: Int
+    origin: Int
+
+fn fits(voice: Voice, keys: List<Roster.Key>, viewer: Int) -> Bool
+    ? "Is this what the viewer knows of this author? What was done together everybody knows, so there anybody will do."
+    Bool.and(Roster.has(keys, voice.part), Bool.and(Roster.keyOf(keys, voice.part).origin == voice.origin, Bool.or(Roster.keyOf(keys, voice.part).viewer == viewer, Bool.and(voice.origin == -1, Roster.keyOf(keys, voice.part).viewer == -1))))
+
+verify fits
+    fits(Voice(part = 3, origin = 0), [Roster.Key(part = 0, viewer = -1, origin = -1), Roster.Key(part = 1, viewer = 0, origin = 0), Roster.Key(part = 2, viewer = 0, origin = 1), Roster.Key(part = 3, viewer = 1, origin = 0), Roster.Key(part = 4, viewer = 1, origin = 1)], 1) => true
+    fits(Voice(part = 3, origin = 0), [Roster.Key(part = 0, viewer = -1, origin = -1), Roster.Key(part = 1, viewer = 0, origin = 0), Roster.Key(part = 2, viewer = 0, origin = 1), Roster.Key(part = 3, viewer = 1, origin = 0), Roster.Key(part = 4, viewer = 1, origin = 1)], 0) => false
+
+fn voiced(voices: List<Voice>, keys: List<Roster.Key>, viewer: Int) -> Bool
+    ? "All of them?"
+    match voices
+        [] -> true
+        [first, ..rest] -> Bool.and(fits(first, keys, viewer), voiced(rest, keys, viewer))
+
+verify voiced
+    voiced([Voice(part = 0, origin = -1), Voice(part = 3, origin = 0)], [Roster.Key(part = 0, viewer = -1, origin = -1), Roster.Key(part = 1, viewer = 0, origin = 0), Roster.Key(part = 2, viewer = 0, origin = 1), Roster.Key(part = 3, viewer = 1, origin = 0), Roster.Key(part = 4, viewer = 1, origin = 1)], 1) => true
+
+fn originsOf(voices: List<Voice>) -> List<Int>
+    ? "Whose doings they are about."
+    match voices
+        [] -> []
+        [first, ..rest] -> List.prepend(first.origin, originsOf(rest))
+
+verify originsOf
+    originsOf([Voice(part = 3, origin = 0)]) => [0]
+
+fn sung(voices: List<Voice>, store: List<Worths.Deed>, sum: Int) -> Int
+    ? "The engine's numbers, added up."
+    match voices
+        [] -> 0
+        [first, ..rest] -> Worths.now(store, sum, first.part) + sung(rest, store, sum)
+
+verify sung
+    sung([Voice(part = 3, origin = 0)], [Worths.Deed.Added(0, 3, 5)], 0) => 5
+
+fn heardBy(deeds: List<Roster.Deed>, sum: Int, viewer: Int) -> Int
+    ? "Everything this person has heard of, once each."
+    Heardof.everythingHeard(Roster.historyOf(deeds, sum), [viewer])
+
+verify heardBy
+    heardBy([Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = false, gains = [])), Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))], 0, 1) => 5
+
+fn ready(went: List<Gossip.Went>, keys: List<Roster.Key>, sum: Int, those: List<Int>, viewer: Int) -> Bool
+    ? "Everything was checked."
+    Bool.and(Gossip.right(went, keys, sum), Bool.and(Overheard.allHonest(Gossip.deedsOf(went), those), Newest.isIn(those, viewer)))
+
+fn valued(voice: Voice, went: List<Gossip.Went>, sum: Int, viewer: Int, people: Int) -> Bool
+    ? "One voice says what the viewer knows of one author."
+    Worths.now(Gossip.storeOf(went, people), sum, voice.part) == Amounts.sum(Roster.historyOf(Gossip.deedsOf(went), sum), [viewer], voice.origin)
+
+fn asCommon(deeds: List<Roster.Deed>, sum: Int, viewer: Int, other: Int, origin: Int) -> Bool
+    ? "What was done together both know of."
+    match Bool.or(other == viewer, Bool.and(origin == -1, other == -1))
+        true -> Passing.known(deeds, sum, other, origin) == Passing.known(deeds, sum, viewer, origin)
+        false -> true
+
+verify asCommon law always
+    given deeds: List<Roster.Deed> = [[], [Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))], [Roster.Deed.All([0, 1], [Relay.Own(sum = 0, amount = 2)])]]
+    given sum: Int = [0]
+    given viewer: Int = [1]
+    given other: Int = [-1, 1]
+    given origin: Int = [-1, 0]
+    given those: List<Int> = [[0, 1]]
+    when Bool.and(Overheard.allHonest(deeds, those), Newest.isIn(those, viewer))
+    because Everyone.always(deeds, those, sum, viewer)
+    because Everyone.always(deeds, those, sum, -1)
+    using [Everyone.always.right]
+    asCommonFor(those, deeds, sum, viewer, other, origin) holds
+
+fn asCommonFor(those: List<Int>, deeds: List<Roster.Deed>, sum: Int, viewer: Int, other: Int, origin: Int) -> Bool
+    ? "The same, with the people carried along for the proof."
+    asCommon(deeds, sum, viewer, other, origin)
+
+fn valuedFor(those: List<Int>, keys: List<Roster.Key>, voice: Voice, went: List<Gossip.Went>, sum: Int, viewer: Int, people: Int) -> Bool
+    ? "The same, with what was checked carried along for the proof."
+    valued(voice, went, sum, viewer, people)
+
+verify valued law always
+    given voice: Voice = [Voice(part = 0, origin = -1), Voice(part = 3, origin = 0)]
+    given went: List<Gossip.Went> = [[], [Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = [])], [Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = false, gains = [])), way = Handing.Way(copies = [Turns.Copy(part = 3, other = 1)], parts = []), news = [0]), Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = [])], [Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = true, gains = [Relay.Own(sum = 0, amount = 3)])), way = Handing.Way(copies = [Turns.Copy(part = 3, other = 1)], parts = [1, 3]), news = [0]), Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = [])]]
+    given keys: List<Roster.Key> = [[Roster.Key(part = 0, viewer = -1, origin = -1), Roster.Key(part = 1, viewer = 0, origin = 0), Roster.Key(part = 2, viewer = 0, origin = 1), Roster.Key(part = 3, viewer = 1, origin = 0), Roster.Key(part = 4, viewer = 1, origin = 1)]]
+    given sum: Int = [0]
+    given those: List<Int> = [[0, 1]]
+    given viewer: Int = [1]
+    given people: Int = [2]
+    when Bool.and(ready(went, keys, sum, those, viewer), fits(voice, keys, viewer))
+    because Gossip.known(went, keys, people, sum, voice.part)
+    because Worths.now(Gossip.storeOf(went, people), sum, voice.part) == Passing.known(Gossip.deedsOf(went), sum, Roster.keyOf(keys, voice.part).viewer, voice.origin)
+    because asCommonFor(those, Gossip.deedsOf(went), sum, viewer, Roster.keyOf(keys, voice.part).viewer, voice.origin)
+    because Passing.known(Gossip.deedsOf(went), sum, Roster.keyOf(keys, voice.part).viewer, voice.origin) == Passing.known(Gossip.deedsOf(went), sum, viewer, voice.origin)
+    using [Gossip.known.always, asCommon.always]
+    valuedFor(those, keys, voice, went, sum, viewer, people) holds
+
+fn sungRight(voices: List<Voice>, went: List<Gossip.Went>, keys: List<Roster.Key>, sum: Int, those: List<Int>, viewer: Int, people: Int) -> Bool
+    ? "All voices together."
+    sung(voices, Gossip.storeOf(went, people), sum) == Heardof.overAuthors(originsOf(voices), Roster.historyOf(Gossip.deedsOf(went), sum), [viewer])
+
+verify sungRight law oneMore
+    given voice: Voice = [Voice(part = 3, origin = 0)]
+    given voices: List<Voice> = [[], [Voice(part = 0, origin = -1), Voice(part = 3, origin = 0), Voice(part = 4, origin = 1)]]
+    given went: List<Gossip.Went> = [[], [Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = [])], [Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = false, gains = [])), way = Handing.Way(copies = [Turns.Copy(part = 3, other = 1)], parts = []), news = [0]), Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = [])], [Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = true, gains = [Relay.Own(sum = 0, amount = 3)])), way = Handing.Way(copies = [Turns.Copy(part = 3, other = 1)], parts = [1, 3]), news = [0]), Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = [])]]
+    given keys: List<Roster.Key> = [[Roster.Key(part = 0, viewer = -1, origin = -1), Roster.Key(part = 1, viewer = 0, origin = 0), Roster.Key(part = 2, viewer = 0, origin = 1), Roster.Key(part = 3, viewer = 1, origin = 0), Roster.Key(part = 4, viewer = 1, origin = 1)]]
+    given sum: Int = [0]
+    given those: List<Int> = [[0, 1]]
+    given viewer: Int = [1]
+    given people: Int = [2]
+    when Bool.and(ready(went, keys, sum, those, viewer), fits(voice, keys, viewer))
+    when sungRight(voices, went, keys, sum, those, viewer, people)
+    because valuedFor(those, keys, voice, went, sum, viewer, people)
+    using [valued.always]
+    sungRight(List.prepend(voice, voices), went, keys, sum, those, viewer, people) holds
+
+verify sungRight law always
+    given voices: List<Voice> = [[], [Voice(part = 0, origin = -1), Voice(part = 3, origin = 0), Voice(part = 4, origin = 1)]]
+    given went: List<Gossip.Went> = [[], [Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = [])], [Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = false, gains = [])), way = Handing.Way(copies = [Turns.Copy(part = 3, other = 1)], parts = []), news = [0]), Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = [])], [Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = true, gains = [Relay.Own(sum = 0, amount = 3)])), way = Handing.Way(copies = [Turns.Copy(part = 3, other = 1)], parts = [1, 3]), news = [0]), Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = [])]]
+    given keys: List<Roster.Key> = [[Roster.Key(part = 0, viewer = -1, origin = -1), Roster.Key(part = 1, viewer = 0, origin = 0), Roster.Key(part = 2, viewer = 0, origin = 1), Roster.Key(part = 3, viewer = 1, origin = 0), Roster.Key(part = 4, viewer = 1, origin = 1)]]
+    given sum: Int = [0]
+    given those: List<Int> = [[0, 1]]
+    given viewer: Int = [1]
+    given people: Int = [2]
+    when Bool.and(ready(went, keys, sum, those, viewer), voiced(voices, keys, viewer))
+    induction voices
+    using [sungRight.oneMore]
+    sungRight(voices, went, keys, sum, those, viewer, people) holds
+
+fn chorusRight(voices: List<Voice>, went: List<Gossip.Went>, keys: List<Roster.Key>, sum: Int, those: List<Int>, viewer: Int, people: Int) -> Bool
+    ? "The numbers the engine adds up say everything this person has heard of."
+    sung(voices, Gossip.storeOf(went, people), sum) == heardBy(Gossip.deedsOf(went), sum, viewer)
+
+verify chorusRight law always
+    given voices: List<Voice> = [[], [Voice(part = 0, origin = -1), Voice(part = 3, origin = 0), Voice(part = 4, origin = 1)]]
+    given went: List<Gossip.Went> = [[], [Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = [])], [Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = false, gains = [])), way = Handing.Way(copies = [Turns.Copy(part = 3, other = 1)], parts = []), news = [0]), Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = [])], [Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = true, gains = [Relay.Own(sum = 0, amount = 3)])), way = Handing.Way(copies = [Turns.Copy(part = 3, other = 1)], parts = [1, 3]), news = [0]), Gossip.Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = [])]]
+    given keys: List<Roster.Key> = [[Roster.Key(part = 0, viewer = -1, origin = -1), Roster.Key(part = 1, viewer = 0, origin = 0), Roster.Key(part = 2, viewer = 0, origin = 1), Roster.Key(part = 3, viewer = 1, origin = 0), Roster.Key(part = 4, viewer = 1, origin = 1)]]
+    given sum: Int = [0]
+    given those: List<Int> = [[0, 1]]
+    given viewer: Int = [1]
+    given people: Int = [2]
+    when Bool.and(ready(went, keys, sum, those, viewer), voiced(voices, keys, viewer))
+    when Bool.and(originsOf(voices) == Everyone.together(those), Heardof.onlyOnce(Everyone.together(those)))
+    because sungRight(voices, went, keys, sum, those, viewer, people)
+    because Everyone.authors(Gossip.deedsOf(went), those, sum)
+    because Heardof.together(Roster.historyOf(Gossip.deedsOf(went), sum), Everyone.together(those), [viewer])
+    using [sungRight.always, Everyone.authors.right, Heardof.together.always]
+    chorusRight(voices, went, keys, sum, those, viewer, people) holds
