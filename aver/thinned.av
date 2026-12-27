@@ -1,0 +1,308 @@
+module Thinned
+    intent =
+        "A part of a program sees the same events as the whole. It only does not see what they write elsewhere."
+        "So the orders things can have happened in are the same, and so is everything our places are worth."
+    exposes [deeds, sameSteps, sameDays]
+    depends [Apart, Deeds, Endings, Forget, Meeting, Newest, Orders, Split]
+    effects []
+
+fn deeds(places: List<Int>, all: List<Deeds.Deed>) -> List<Deeds.Deed>
+    ? "The same events, our places only."
+    match all
+        [] -> []
+        [first, ..rest] -> List.prepend(Deeds.Deed(who = first.who, to = first.to, writes = Split.day(places, first.writes)), deeds(places, rest))
+
+verify deeds
+    deeds([1], [Deeds.Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7)])]) => [Deeds.Deed(who = 0, to = 1, writes = [])]
+
+fn sameTells(tells: List<Meeting.Tell>, older: List<Orders.Event>, other: List<Orders.Event>) -> Bool
+    ? "Telling adds the same steps."
+    match Orders.steps(older) == Orders.steps(other)
+        false -> true
+        true -> Orders.steps(Deeds.tellsOf(tells, older)) == Orders.steps(Deeds.tellsOf(tells, other))
+
+verify sameTells law always
+    given tells: List<Meeting.Tell> = [[], [Meeting.Tell(from = 0, to = 1)]]
+    given older: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given other: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    using []
+    induction tells
+    sameTells(tells, older, other) holds
+
+fn tellsAt(tells: List<Meeting.Tell>, older: List<Orders.Event>, other: List<Orders.Event>, place: Int) -> Bool
+    ? "Telling changes nothing here in the same way."
+    match Endings.daysOf(older, place) == Endings.daysOf(other, place)
+        false -> true
+        true -> Endings.daysOf(Deeds.tellsOf(tells, older), place) == Endings.daysOf(Deeds.tellsOf(tells, other), place)
+
+verify tellsAt law always
+    given tells: List<Meeting.Tell> = [[], [Meeting.Tell(from = 0, to = 1)]]
+    given older: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given other: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given place: Int = [0, 1]
+    using []
+    induction tells
+    tellsAt(tells, older, other, place) holds
+
+fn findHere(places: List<Int>, writes: List<Apart.Write>, place: Int) -> Bool
+    ? "What was written in our place is still found there."
+    match Forget.has(places, place)
+        false -> true
+        true -> Apart.find(Split.day(places, writes), place) == Apart.find(writes, place)
+
+verify findHere law always
+    given places: List<Int> = [[], [0], [1], [0, 1]]
+    given writes: List<Apart.Write> = [[], [Apart.Write(place = 0, value = 7)], [Apart.Write(place = 1, value = 3), Apart.Write(place = 0, value = 7)]]
+    given place: Int = [0, 1]
+    using []
+    induction writes
+    findHere(places, writes, place) holds
+
+fn topSteps(who: Int, one: List<Apart.Write>, two: List<Apart.Write>, older: List<Orders.Event>, other: List<Orders.Event>) -> Bool
+    ? "One event on top is the same step, whatever it writes."
+    match Orders.steps(older) == Orders.steps(other)
+        false -> true
+        true -> Orders.steps(List.prepend(Orders.Event(step = Newest.Step.Wrote(who), writes = one), older)) == Orders.steps(List.prepend(Orders.Event(step = Newest.Step.Wrote(who), writes = two), other))
+
+verify topSteps law always
+    given who: Int = [0, 1]
+    given one: List<Apart.Write> = [[], [Apart.Write(place = 0, value = 7)]]
+    given two: List<Apart.Write> = [[], [Apart.Write(place = 0, value = 7)], [Apart.Write(place = 0, value = 7), Apart.Write(place = 1, value = 3)]]
+    given older: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given other: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    using []
+    topSteps(who, one, two, older, other) holds
+
+fn aroundSteps(before: List<Meeting.Tell>, after: List<Meeting.Tell>, who: Int, one: List<Apart.Write>, two: List<Apart.Write>, older: List<Orders.Event>, other: List<Orders.Event>) -> Bool
+    ? "Tells, one event, and tells again: the same steps."
+    match Orders.steps(older) == Orders.steps(other)
+        false -> true
+        true -> Orders.steps(Deeds.tellsOf(before, List.prepend(Orders.Event(step = Newest.Step.Wrote(who), writes = one), Deeds.tellsOf(after, older)))) == Orders.steps(Deeds.tellsOf(before, List.prepend(Orders.Event(step = Newest.Step.Wrote(who), writes = two), Deeds.tellsOf(after, other))))
+
+verify aroundSteps law always
+    given before: List<Meeting.Tell> = [[], [Meeting.Tell(from = 0, to = 1)]]
+    given after: List<Meeting.Tell> = [[], [Meeting.Tell(from = 0, to = 1)]]
+    given who: Int = [0, 1]
+    given one: List<Apart.Write> = [[], [Apart.Write(place = 0, value = 7)]]
+    given two: List<Apart.Write> = [[], [Apart.Write(place = 0, value = 7)], [Apart.Write(place = 0, value = 7), Apart.Write(place = 1, value = 3)]]
+    given older: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given other: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    because sameTells(after, older, other)
+    because topSteps(who, one, two, Deeds.tellsOf(after, older), Deeds.tellsOf(after, other))
+    because sameTells(before, List.prepend(Orders.Event(step = Newest.Step.Wrote(who), writes = one), Deeds.tellsOf(after, older)), List.prepend(Orders.Event(step = Newest.Step.Wrote(who), writes = two), Deeds.tellsOf(after, other)))
+    using [sameTells.always, topSteps.always]
+    aroundSteps(before, after, who, one, two, older, other) holds
+
+fn topAt(who: Int, one: List<Apart.Write>, two: List<Apart.Write>, older: List<Orders.Event>, other: List<Orders.Event>, place: Int) -> Bool
+    ? "One event on top, with the same found here."
+    match Apart.find(one, place) == Apart.find(two, place)
+        false -> true
+        true -> match Endings.daysOf(older, place) == Endings.daysOf(other, place)
+            false -> true
+            true -> Endings.daysOf(List.prepend(Orders.Event(step = Newest.Step.Wrote(who), writes = one), older), place) == Endings.daysOf(List.prepend(Orders.Event(step = Newest.Step.Wrote(who), writes = two), other), place)
+
+verify topAt law always
+    given who: Int = [0, 1]
+    given one: List<Apart.Write> = [[], [Apart.Write(place = 0, value = 7)]]
+    given two: List<Apart.Write> = [[], [Apart.Write(place = 0, value = 7)], [Apart.Write(place = 0, value = 7), Apart.Write(place = 1, value = 3)]]
+    given older: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given other: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given place: Int = [0, 1]
+    using []
+    topAt(who, one, two, older, other, place) holds
+
+fn aroundAt(before: List<Meeting.Tell>, after: List<Meeting.Tell>, who: Int, one: List<Apart.Write>, two: List<Apart.Write>, older: List<Orders.Event>, other: List<Orders.Event>, place: Int) -> Bool
+    ? "Tells, one event, and tells again: the same here."
+    match Apart.find(one, place) == Apart.find(two, place)
+        false -> true
+        true -> match Endings.daysOf(older, place) == Endings.daysOf(other, place)
+            false -> true
+            true -> Endings.daysOf(Deeds.tellsOf(before, List.prepend(Orders.Event(step = Newest.Step.Wrote(who), writes = one), Deeds.tellsOf(after, older))), place) == Endings.daysOf(Deeds.tellsOf(before, List.prepend(Orders.Event(step = Newest.Step.Wrote(who), writes = two), Deeds.tellsOf(after, other))), place)
+
+verify aroundAt law always
+    given before: List<Meeting.Tell> = [[], [Meeting.Tell(from = 0, to = 1)]]
+    given after: List<Meeting.Tell> = [[], [Meeting.Tell(from = 0, to = 1)]]
+    given who: Int = [0, 1]
+    given one: List<Apart.Write> = [[], [Apart.Write(place = 0, value = 7)]]
+    given two: List<Apart.Write> = [[], [Apart.Write(place = 0, value = 7)], [Apart.Write(place = 0, value = 7), Apart.Write(place = 1, value = 3)]]
+    given older: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given other: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given place: Int = [0, 1]
+    because tellsAt(after, older, other, place)
+    because topAt(who, one, two, Deeds.tellsOf(after, older), Deeds.tellsOf(after, other), place)
+    because tellsAt(before, List.prepend(Orders.Event(step = Newest.Step.Wrote(who), writes = one), Deeds.tellsOf(after, older)), List.prepend(Orders.Event(step = Newest.Step.Wrote(who), writes = two), Deeds.tellsOf(after, other)), place)
+    using [tellsAt.always, topAt.always]
+    aroundAt(before, after, who, one, two, older, other, place) holds
+
+fn eventSteps(places: List<Int>, people: Int, deed: Deeds.Deed, older: List<Orders.Event>, other: List<Orders.Event>) -> Bool
+    ? "One event of the program adds the same steps."
+    match Orders.steps(older) == Orders.steps(other)
+        false -> true
+        true -> Orders.steps(Deeds.eventsOf(people, Deeds.Deed(who = deed.who, to = deed.to, writes = Split.day(places, deed.writes)), older)) == Orders.steps(Deeds.eventsOf(people, deed, other))
+
+verify eventSteps law always
+    given places: List<Int> = [[], [0], [1], [0, 1]]
+    given people: Int = [2]
+    given deed: Deeds.Deed = [Deeds.Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7)]), Deeds.Deed(who = -1, to = -1, writes = [Apart.Write(place = 1, value = 3)])]
+    given older: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given other: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    because aroundSteps(Meeting.meeting(people), Meeting.meeting(people), 0, Split.day(places, deed.writes), deed.writes, older, other)
+    because aroundSteps(Deeds.heardBy(deed.who, deed.to), [], deed.who, Split.day(places, deed.writes), deed.writes, older, other)
+    using [aroundSteps.always]
+    eventSteps(places, people, deed, older, other) holds
+
+fn eventAt(places: List<Int>, people: Int, deed: Deeds.Deed, older: List<Orders.Event>, other: List<Orders.Event>, place: Int) -> Bool
+    ? "One event of the program looks the same from our place."
+    match Forget.has(places, place)
+        false -> true
+        true -> match Endings.daysOf(older, place) == Endings.daysOf(other, place)
+            false -> true
+            true -> Endings.daysOf(Deeds.eventsOf(people, Deeds.Deed(who = deed.who, to = deed.to, writes = Split.day(places, deed.writes)), older), place) == Endings.daysOf(Deeds.eventsOf(people, deed, other), place)
+
+verify eventAt law met
+    given places: List<Int> = [[], [0], [1], [0, 1]]
+    given people: Int = [2]
+    given deed: Deeds.Deed = [Deeds.Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7)]), Deeds.Deed(who = -1, to = -1, writes = [Apart.Write(place = 1, value = 3)])]
+    given older: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given other: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given place: Int = [0, 1]
+    when Forget.has(places, place)
+    when Endings.daysOf(older, place) == Endings.daysOf(other, place)
+    when deed.who < 0
+    because findHere(places, deed.writes, place)
+    because Apart.find(Split.day(places, deed.writes), place) == Apart.find(deed.writes, place)
+    because aroundAt(Meeting.meeting(people), Meeting.meeting(people), 0, Split.day(places, deed.writes), deed.writes, older, other, place)
+    using [findHere.always, aroundAt.always]
+    eventAt(places, people, deed, older, other, place) => true
+
+verify eventAt law alone
+    given places: List<Int> = [[], [0], [1], [0, 1]]
+    given people: Int = [2]
+    given deed: Deeds.Deed = [Deeds.Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7)]), Deeds.Deed(who = -1, to = -1, writes = [Apart.Write(place = 1, value = 3)])]
+    given older: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given other: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given place: Int = [0, 1]
+    when Forget.has(places, place)
+    when Endings.daysOf(older, place) == Endings.daysOf(other, place)
+    when Bool.not(deed.who < 0)
+    because findHere(places, deed.writes, place)
+    because Apart.find(Split.day(places, deed.writes), place) == Apart.find(deed.writes, place)
+    because aroundAt(Deeds.heardBy(deed.who, deed.to), [], deed.who, Split.day(places, deed.writes), deed.writes, older, other, place)
+    using [findHere.always, aroundAt.always]
+    eventAt(places, people, deed, older, other, place) => true
+
+fn flag(said: Bool, so: Bool, claim: Bool) -> Bool
+    ? "The claim, when the flag says what is so."
+    match said
+        false -> match so
+            true -> true
+            false -> claim
+        true -> match so
+            false -> true
+            true -> claim
+
+verify flag law itself
+    given said: Bool = [true, false]
+    given claim: Bool = [true, false]
+    using []
+    flag(said, said, claim) => claim
+
+verify eventAt law elsewhere
+    given places: List<Int> = [[], [0], [1], [0, 1]]
+    given people: Int = [2]
+    given deed: Deeds.Deed = [Deeds.Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7)]), Deeds.Deed(who = -1, to = -1, writes = [Apart.Write(place = 1, value = 3)])]
+    given older: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given other: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given place: Int = [0, 1]
+    when Bool.not(Forget.has(places, place))
+    using []
+    eventAt(places, people, deed, older, other, place) => true
+
+verify eventAt law different
+    given places: List<Int> = [[], [0], [1], [0, 1]]
+    given people: Int = [2]
+    given deed: Deeds.Deed = [Deeds.Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7)]), Deeds.Deed(who = -1, to = -1, writes = [Apart.Write(place = 1, value = 3)])]
+    given older: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given other: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given place: Int = [0, 1]
+    when Forget.has(places, place)
+    when Bool.not(Endings.daysOf(older, place) == Endings.daysOf(other, place))
+    using []
+    eventAt(places, people, deed, older, other, place) => true
+
+fn eventSide(places: List<Int>, people: Int, deed: Deeds.Deed, older: List<Orders.Event>, other: List<Orders.Event>, place: Int, ours: Bool, same: Bool, meets: Bool) -> Bool
+    ? "Case by case."
+    flag(ours, Forget.has(places, place), flag(same, Endings.daysOf(older, place) == Endings.daysOf(other, place), flag(meets, deed.who < 0, eventAt(places, people, deed, older, other, place))))
+
+verify eventSide law always
+    given places: List<Int> = [[], [0], [1], [0, 1]]
+    given people: Int = [2]
+    given deed: Deeds.Deed = [Deeds.Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7)]), Deeds.Deed(who = -1, to = -1, writes = [Apart.Write(place = 1, value = 3)])]
+    given older: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given other: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given place: Int = [0, 1]
+    given ours: Bool = [true, false]
+    given same: Bool = [true, false]
+    given meets: Bool = [true, false]
+    using [eventAt.met, eventAt.alone, eventAt.elsewhere, eventAt.different]
+    eventSide(places, people, deed, older, other, place, ours, same, meets) holds
+
+verify eventAt law always
+    given places: List<Int> = [[], [0], [1], [0, 1]]
+    given people: Int = [2]
+    given deed: Deeds.Deed = [Deeds.Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7)]), Deeds.Deed(who = -1, to = -1, writes = [Apart.Write(place = 1, value = 3)])]
+    given older: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given other: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given place: Int = [0, 1]
+    because eventSide(places, people, deed, older, other, place, Forget.has(places, place), Endings.daysOf(older, place) == Endings.daysOf(other, place), deed.who < 0)
+    because flag(Forget.has(places, place), Forget.has(places, place), flag(Endings.daysOf(older, place) == Endings.daysOf(other, place), Endings.daysOf(older, place) == Endings.daysOf(other, place), flag(deed.who < 0, deed.who < 0, eventAt(places, people, deed, older, other, place)))) == eventAt(places, people, deed, older, other, place)
+    using [eventSide.always, flag.itself]
+    eventAt(places, people, deed, older, other, place) holds
+
+fn sameSteps(places: List<Int>, people: Int, all: List<Deeds.Deed>) -> Bool
+    ? "Who did what and who heard about it is the same in a part."
+    Orders.steps(Deeds.historyOf(people, deeds(places, all))) == Orders.steps(Deeds.historyOf(people, all))
+
+verify sameSteps law oneMore
+    given places: List<Int> = [[], [0], [1], [0, 1]]
+    given people: Int = [2]
+    given deed: Deeds.Deed = [Deeds.Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7)])]
+    given rest: List<Deeds.Deed> = [[], [Deeds.Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7), Apart.Write(place = 1, value = 3)])], [Deeds.Deed(who = -1, to = -1, writes = [Apart.Write(place = 1, value = 3)]), Deeds.Deed(who = 1, to = 0, writes = [Apart.Write(place = 0, value = 7)])]]
+    when sameSteps(places, people, rest)
+    because eventSteps(places, people, deed, Deeds.historyOf(people, deeds(places, rest)), Deeds.historyOf(people, rest))
+    using [eventSteps.always]
+    sameSteps(places, people, List.prepend(deed, rest)) => true
+
+verify sameSteps law always
+    given places: List<Int> = [[], [0], [1], [0, 1]]
+    given people: Int = [2]
+    given all: List<Deeds.Deed> = [[], [Deeds.Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7), Apart.Write(place = 1, value = 3)])], [Deeds.Deed(who = -1, to = -1, writes = [Apart.Write(place = 1, value = 3)]), Deeds.Deed(who = 1, to = 0, writes = [Apart.Write(place = 0, value = 7)])]]
+    using [sameSteps.oneMore]
+    induction all
+    sameSteps(places, people, all) holds
+
+fn sameDays(places: List<Int>, people: Int, all: List<Deeds.Deed>, place: Int) -> Bool
+    ? "What happened to our things is the same in a part."
+    match Forget.has(places, place)
+        false -> true
+        true -> Endings.daysOf(Deeds.historyOf(people, deeds(places, all)), place) == Endings.daysOf(Deeds.historyOf(people, all), place)
+
+verify sameDays law oneMore
+    given places: List<Int> = [[], [0], [1], [0, 1]]
+    given people: Int = [2]
+    given deed: Deeds.Deed = [Deeds.Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7)])]
+    given rest: List<Deeds.Deed> = [[], [Deeds.Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7), Apart.Write(place = 1, value = 3)])], [Deeds.Deed(who = -1, to = -1, writes = [Apart.Write(place = 1, value = 3)]), Deeds.Deed(who = 1, to = 0, writes = [Apart.Write(place = 0, value = 7)])]]
+    given place: Int = [0, 1]
+    when sameDays(places, people, rest, place)
+    because eventAt(places, people, deed, Deeds.historyOf(people, deeds(places, rest)), Deeds.historyOf(people, rest), place)
+    using [eventAt.always]
+    sameDays(places, people, List.prepend(deed, rest), place) => true
+
+verify sameDays law always
+    given places: List<Int> = [[], [0], [1], [0, 1]]
+    given people: Int = [2]
+    given all: List<Deeds.Deed> = [[], [Deeds.Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7), Apart.Write(place = 1, value = 3)])], [Deeds.Deed(who = -1, to = -1, writes = [Apart.Write(place = 1, value = 3)]), Deeds.Deed(who = 1, to = 0, writes = [Apart.Write(place = 0, value = 7)])]]
+    given place: Int = [0, 1]
+    using [sameDays.oneMore]
+    induction all
+    sameDays(places, people, all, place) holds

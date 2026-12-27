@@ -1,0 +1,86 @@
+module Sliced
+    intent =
+        "What our things are worth at the end can be read from their own days."
+        "So a part and the whole say the same about them, in every order."
+    exposes [worthSame]
+    depends [Apart, Closing, Deeds, Endings, Forget, Newest, Orders, Reading, Split, Thinned, Values]
+    effects []
+
+fn wrote(step: Newest.Step) -> Bool
+    ? "Did somebody write here?"
+    match step
+        Newest.Step.Wrote(_) -> true
+        Newest.Step.Told(_, _) -> false
+        Newest.Step.Idle -> false
+
+verify wrote
+    wrote(Newest.Step.Idle) => false
+
+fn writtenHere(days: List<Reading.Day>, day: Int) -> Bool
+    ? "Was it written on that day?"
+    match days
+        [] -> false
+        [first, ..rest] -> match day == List.len(rest)
+            true -> wrote(first.step)
+            false -> writtenHere(rest, day)
+
+verify writtenHere law asLong
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given place: Int = [0, 1]
+    induction history
+    using []
+    List.len(Endings.daysOf(history, place)) => List.len(history)
+
+verify writtenHere law theSame
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Told(1, 0), writes = []), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given day: Int = [0, 1]
+    given place: Int = [0, 1]
+    induction history
+    using [writtenHere.asLong]
+    writtenHere(Endings.daysOf(history, place), day) => Orders.written(history, day, place)
+
+fn lastHere(days: List<Reading.Day>, order: List<Int>) -> Option<Int>
+    ? "The day it was written last."
+    match order
+        [] -> Option.None
+        [first, ..rest] -> match writtenHere(days, first)
+            true -> Option.Some(first)
+            false -> lastHere(days, rest)
+
+verify lastHere law theSame
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Told(1, 0), writes = []), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given order: List<Int> = [[], [0], [1, 0]]
+    given place: Int = [0, 1]
+    induction order
+    using [writtenHere.theSame]
+    lastHere(Endings.daysOf(history, place), order) => Orders.lastIn(history, order, place)
+
+fn worthHere(days: List<Reading.Day>, order: List<Int>) -> Int
+    ? "What it is worth at the end of this order."
+    match lastHere(days, order)
+        Option.Some(day) -> Values.valueOn(days, day)
+        Option.None -> 0
+
+verify worthHere law theSame
+    given history: List<Orders.Event> = [[], [Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])], [Orders.Event(step = Newest.Step.Told(1, 0), writes = []), Orders.Event(step = Newest.Step.Wrote(1), writes = [Apart.Write(place = 0, value = 7)])]]
+    given order: List<Int> = [[], [0], [1, 0]]
+    given place: Int = [0, 1]
+    because lastHere(Endings.daysOf(history, place), order) == Orders.lastIn(history, order, place)
+    using [lastHere.theSame]
+    worthHere(Endings.daysOf(history, place), order) => Endings.worth(history, order, place)
+
+fn worthSame(places: List<Int>, people: Int, all: List<Deeds.Deed>, order: List<Int>, place: Int) -> Bool
+    ? "Our thing is worth the same in the part and in the whole."
+    Split.ours(Forget.has(places, place), Endings.worth(Deeds.historyOf(people, Thinned.deeds(places, all)), order, place)) == Split.ours(Forget.has(places, place), Endings.worth(Deeds.historyOf(people, all), order, place))
+
+verify worthSame law always
+    given places: List<Int> = [[], [0], [1], [0, 1]]
+    given people: Int = [2]
+    given all: List<Deeds.Deed> = [[], [Deeds.Deed(who = 0, to = 1, writes = [Apart.Write(place = 0, value = 7), Apart.Write(place = 1, value = 3)])], [Deeds.Deed(who = -1, to = -1, writes = [Apart.Write(place = 1, value = 3)]), Deeds.Deed(who = 1, to = 0, writes = [Apart.Write(place = 0, value = 7)])]]
+    given order: List<Int> = [[], [0], [1, 0], [0, 1]]
+    given place: Int = [0, 1]
+    because Thinned.sameDays(places, people, all, place)
+    because worthHere(Endings.daysOf(Deeds.historyOf(people, Thinned.deeds(places, all)), place), order) == Endings.worth(Deeds.historyOf(people, Thinned.deeds(places, all)), order, place)
+    because worthHere(Endings.daysOf(Deeds.historyOf(people, all), place), order) == Endings.worth(Deeds.historyOf(people, all), order, place)
+    using [Thinned.sameDays.always, worthHere.theSame]
+    worthSame(places, people, all, order, place) holds

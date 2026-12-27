@@ -1,0 +1,330 @@
+module Veiled
+    intent =
+        "Cover everything that is not ours. Then the part and the whole leave the same possibilities open."
+        "Whatever else happens in the whole only makes some of them come up more often."
+    exposes [veil, agree, spot, sameOpen]
+    depends [Forget, Pasts, Product, Split]
+    effects []
+
+fn veil(places: List<Int>, lines: List<List<Int>>, from: Int) -> List<List<Int>>
+    ? "Every line with 0 in the places that are not ours."
+    match lines
+        [] -> []
+        [first, ..rest] -> List.prepend(Split.mask(places, first, from), veil(places, rest, from))
+
+verify veil law asMasks
+    given places: List<Int> = [[], [0], [1], [0, 1]]
+    given lines: List<List<Int>> = [[], [[1], [2]], [[2], [1], [1]]]
+    induction lines
+    using []
+    veil(places, lines, 0) => Split.masks(places, lines)
+
+verify veil law joined
+    given places: List<Int> = [[], [0], [1], [0, 1]]
+    given one: List<List<Int>> = [[], [[1], [2]], [[2], [1], [1]]]
+    given two: List<List<Int>> = [[], [[1], [2]], [[2], [1], [1]]]
+    given from: Int = [0, 1]
+    induction one
+    using []
+    veil(places, List.concat(one, two), from) => List.concat(veil(places, one, from), veil(places, two, from))
+
+verify veil law onTop
+    given places: List<Int> = [[], [0], [1], [0, 1]]
+    given value: Int = [1, 2]
+    given lines: List<List<Int>> = [[], [[1], [2]], [[2], [1], [1]]]
+    given from: Int = [0, 1]
+    induction lines
+    using []
+    veil(places, Product.onTop(value, lines), from) => Product.onTop(Split.ours(Forget.has(places, from), value), veil(places, lines, from + 1))
+
+fn blank(mine: Bool, values: List<Int>) -> List<Int>
+    ? "What is left to see of these values."
+    match values
+        [] -> []
+        [first, ..rest] -> List.prepend(Split.ours(mine, first), blank(mine, rest))
+
+verify blank law nothingHidden
+    given values: List<Int> = [[], [1], [2, 1], [1, 2, 2]]
+    induction values
+    using []
+    blank(true, values) => values
+
+verify veil law each
+    given places: List<Int> = [[], [0], [1], [0, 1]]
+    given values: List<Int> = [[], [1], [2, 1], [1, 2, 2]]
+    given lines: List<List<Int>> = [[], [[1], [2]], [[2], [1], [1]]]
+    given from: Int = [0, 1]
+    induction values
+    using [veil.joined, veil.onTop]
+    veil(places, Product.each(values, lines), from) => Product.each(blank(Forget.has(places, from), values), veil(places, lines, from + 1))
+
+fn topHas(value: Int, lines: List<List<Int>>, one: List<Int>) -> Bool
+    ? "With the same value in front it is still there."
+    match Pasts.has(lines, one)
+        false -> true
+        true -> Pasts.has(Product.onTop(value, lines), List.prepend(value, one))
+
+verify topHas law always
+    given value: Int = [1, 2]
+    given lines: List<List<Int>> = [[], [[1], [2]], [[2], [1], [1]]]
+    given one: List<Int> = [[], [1], [2, 1], [1, 2, 2]]
+    induction lines
+    using []
+    topHas(value, lines, one) holds
+
+fn eachHas(values: List<Int>, value: Int, lines: List<List<Int>>, one: List<Int>) -> Bool
+    ? "One of the values in front of one of the lines."
+    match Product.holds(values, value)
+        false -> true
+        true -> match Pasts.has(lines, one)
+            false -> true
+            true -> Pasts.has(Product.each(values, lines), List.prepend(value, one))
+
+verify eachHas law oneMore
+    given first: Int = [1, 2]
+    given rest: List<Int> = [[], [1], [2, 1], [1, 2, 2]]
+    given value: Int = [1, 2]
+    given lines: List<List<Int>> = [[], [[1], [2]], [[2], [1], [1]]]
+    given one: List<Int> = [[], [1], [2, 1], [1, 2, 2]]
+    when eachHas(rest, value, lines, one)
+    because topHas(value, lines, one)
+    because Pasts.has(List.concat(Product.onTop(first, lines), Product.each(rest, lines)), List.prepend(value, one)) == Bool.or(Pasts.has(Product.onTop(first, lines), List.prepend(value, one)), Pasts.has(Product.each(rest, lines), List.prepend(value, one)))
+    using [topHas.always, Pasts.has.joined]
+    eachHas(List.prepend(first, rest), value, lines, one) => true
+
+verify eachHas law always
+    given values: List<Int> = [[], [1], [2, 1], [1, 2, 2]]
+    given value: Int = [1, 2]
+    given lines: List<List<Int>> = [[], [[1], [2]], [[2], [1], [1]]]
+    given one: List<Int> = [[], [1], [2, 1], [1, 2, 2]]
+    induction values
+    using [eachHas.oneMore]
+    eachHas(values, value, lines, one) holds
+
+fn topWithin(values: List<Int>, value: Int, one: List<List<Int>>, two: List<List<Int>>) -> Bool
+    ? "The same for all lines."
+    match Product.holds(values, value)
+        false -> true
+        true -> match Pasts.within(one, two)
+            false -> true
+            true -> Pasts.within(Product.onTop(value, one), Product.each(values, two))
+
+verify topWithin law oneMore
+    given values: List<Int> = [[], [1], [2, 1], [1, 2, 2]]
+    given value: Int = [1, 2]
+    given first: List<Int> = [[], [1], [2, 1], [1, 2, 2]]
+    given rest: List<List<Int>> = [[], [[1], [2]], [[2], [1], [1]]]
+    given two: List<List<Int>> = [[], [[1], [2]], [[2], [1], [1]]]
+    when topWithin(values, value, rest, two)
+    because eachHas(values, value, two, first)
+    using [eachHas.always]
+    topWithin(values, value, List.prepend(first, rest), two) => true
+
+verify topWithin law always
+    given values: List<Int> = [[], [1], [2, 1], [1, 2, 2]]
+    given value: Int = [1, 2]
+    given one: List<List<Int>> = [[], [[1], [2]], [[2], [1], [1]]]
+    given two: List<List<Int>> = [[], [[1], [2]], [[2], [1], [1]]]
+    induction one
+    using [topWithin.oneMore]
+    topWithin(values, value, one, two) holds
+
+fn allHeld(one: List<Int>, two: List<Int>) -> Bool
+    ? "Every value of the first is one of the second."
+    match one
+        [] -> true
+        [first, ..rest] -> Bool.and(Product.holds(two, first), allHeld(rest, two))
+
+fn eachWithin(some: List<Int>, more: List<Int>, one: List<List<Int>>, two: List<List<Int>>) -> Bool
+    ? "More values and more lines make no less."
+    match allHeld(some, more)
+        false -> true
+        true -> match Pasts.within(one, two)
+            false -> true
+            true -> Pasts.within(Product.each(some, one), Product.each(more, two))
+
+verify eachWithin law oneMore
+    given first: Int = [1, 2]
+    given rest: List<Int> = [[], [1], [2, 1], [1, 2, 2]]
+    given more: List<Int> = [[], [1], [2, 1], [1, 2, 2]]
+    given one: List<List<Int>> = [[], [[1], [2]], [[2], [1], [1]]]
+    given two: List<List<Int>> = [[], [[1], [2]], [[2], [1], [1]]]
+    when eachWithin(rest, more, one, two)
+    because topWithin(more, first, one, two)
+    because Pasts.within(List.concat(Product.onTop(first, one), Product.each(rest, one)), Product.each(more, two)) == Bool.and(Pasts.within(Product.onTop(first, one), Product.each(more, two)), Pasts.within(Product.each(rest, one), Product.each(more, two)))
+    using [topWithin.always, Pasts.within.joined]
+    eachWithin(List.prepend(first, rest), more, one, two) => true
+
+verify eachWithin law always
+    given some: List<Int> = [[], [1], [2, 1], [1, 2, 2]]
+    given more: List<Int> = [[], [1], [2, 1], [1, 2, 2]]
+    given one: List<List<Int>> = [[], [[1], [2]], [[2], [1], [1]]]
+    given two: List<List<Int>> = [[], [[1], [2]], [[2], [1], [1]]]
+    induction some
+    using [eachWithin.oneMore]
+    eachWithin(some, more, one, two) holds
+
+fn heldMore(first: Int, one: List<Int>, two: List<Int>) -> Bool
+    ? "One more to choose from."
+    match allHeld(one, two)
+        false -> true
+        true -> allHeld(one, List.prepend(first, two))
+
+verify heldMore law always
+    given first: Int = [1, 2]
+    given one: List<Int> = [[], [1], [2, 1], [1, 2, 2]]
+    given two: List<Int> = [[], [1], [2, 1], [1, 2, 2]]
+    induction one
+    using []
+    heldMore(first, one, two) holds
+
+verify allHeld law oneMore
+    given first: Int = [1, 2]
+    given rest: List<Int> = [[], [1], [2, 1], [1, 2, 2]]
+    when allHeld(rest, rest)
+    because heldMore(first, rest, rest)
+    using [heldMore.always]
+    allHeld(List.prepend(first, rest), List.prepend(first, rest)) => true
+
+verify allHeld law itself
+    given values: List<Int> = [[], [1], [2, 1], [1, 2, 2]]
+    induction values
+    using [allHeld.oneMore]
+    allHeld(values, values) holds
+
+fn hidden(one: List<Int>, two: List<Int>) -> Bool
+    ? "All covered values look alike."
+    match two
+        [] -> true
+        _ -> allHeld(blank(false, one), blank(false, two))
+
+verify hidden law always
+    given one: List<Int> = [[], [1], [2, 1], [1, 2, 2]]
+    given two: List<Int> = [[], [1], [2, 1], [1, 2, 2]]
+    induction one
+    using []
+    hidden(one, two) holds
+
+fn spot(mine: Bool, one: List<Int>, two: List<Int>) -> Bool
+    ? "Our things have the same values open. The others have some."
+    match mine
+        true -> one == two
+        false -> Bool.and(Bool.not(one == []), Bool.not(two == []))
+
+fn spotHeld(mine: Bool, one: List<Int>, two: List<Int>) -> Bool
+    ? "Then nothing new can be seen."
+    match spot(mine, one, two)
+        false -> true
+        true -> Bool.and(allHeld(blank(mine, one), blank(mine, two)), allHeld(blank(mine, two), blank(mine, one)))
+
+verify spotHeld law always
+    given mine: Bool = [true, false]
+    given one: List<Int> = [[], [1], [2, 1], [1, 2, 2]]
+    given two: List<Int> = [[], [1], [2, 1], [1, 2, 2]]
+    because hidden(one, two)
+    because hidden(two, one)
+    because allHeld(one, one)
+    because blank(true, one) == one
+    because blank(true, two) == two
+    using [hidden.always, allHeld.itself, blank.nothingHidden]
+    spotHeld(mine, one, two) holds
+
+fn agree(places: List<Int>, one: List<List<Int>>, two: List<List<Int>>, from: Int) -> Bool
+    ? "Thing by thing."
+    match one
+        [] -> two == []
+        [first, ..rest] -> match two
+            [] -> false
+            [other, ..more] -> Bool.and(spot(Forget.has(places, from), first, other), agree(places, rest, more, from + 1))
+
+fn sameOpen(places: List<Int>, one: List<List<Int>>, two: List<List<Int>>, from: Int) -> Bool
+    ? "The same possibilities, as far as we can see."
+    match agree(places, one, two, from)
+        false -> true
+        true -> Pasts.alike(veil(places, Product.product(one), from), veil(places, Product.product(two), from))
+
+fn longer(places: List<Int>, first: List<Int>, rest: List<List<Int>>, other: List<Int>, more: List<List<Int>>, from: Int) -> Bool
+    ? "One more thing in front."
+    match spot(Forget.has(places, from), first, other)
+        false -> true
+        true -> match Pasts.alike(veil(places, Product.product(rest), from + 1), veil(places, Product.product(more), from + 1))
+            false -> true
+            true -> Pasts.alike(veil(places, Product.each(first, Product.product(rest)), from), veil(places, Product.each(other, Product.product(more)), from))
+
+verify longer law always
+    given places: List<Int> = [[], [0], [1], [0, 1]]
+    given first: List<Int> = [[1], [2, 1]]
+    given rest: List<List<Int>> = [[], [[1, 2], [3]], [[7], [3]]]
+    given other: List<Int> = [[1], [2, 1], [3]]
+    given more: List<List<Int>> = [[], [[1, 2], [3]], [[1, 2], [4, 5]]]
+    given from: Int = [0, 1]
+    because spotHeld(Forget.has(places, from), first, other)
+    because veil(places, Product.each(first, Product.product(rest)), from) == Product.each(blank(Forget.has(places, from), first), veil(places, Product.product(rest), from + 1))
+    because veil(places, Product.each(other, Product.product(more)), from) == Product.each(blank(Forget.has(places, from), other), veil(places, Product.product(more), from + 1))
+    because eachWithin(blank(Forget.has(places, from), first), blank(Forget.has(places, from), other), veil(places, Product.product(rest), from + 1), veil(places, Product.product(more), from + 1))
+    because eachWithin(blank(Forget.has(places, from), other), blank(Forget.has(places, from), first), veil(places, Product.product(more), from + 1), veil(places, Product.product(rest), from + 1))
+    using [spotHeld.always, veil.each, eachWithin.always]
+    longer(places, first, rest, other, more, from) holds
+
+fn tail(all: List<List<Int>>) -> List<List<Int>>
+    ? "Without the first one."
+    match all
+        [] -> []
+        [_, ..rest] -> rest
+
+verify sameOpen law nothing
+    given places: List<Int> = [[], [0]]
+    given two: List<List<Int>> = [[], [[1]]]
+    given from: Int = [0, 1]
+    using []
+    sameOpen(places, [], two, from) => true
+
+verify sameOpen law oneMore
+    given places: List<Int> = [[], [0], [1], [0, 1]]
+    given first: List<Int> = [[1], [2, 1]]
+    given rest: List<List<Int>> = [[], [[1, 2], [3]], [[7], [3]]]
+    given two: List<List<Int>> = [[], [[1], [1, 2], [3]], [[2, 1], [1, 2], [4, 5]]]
+    given from: Int = [0, 1]
+    when sameOpen(places, rest, tail(two), from + 1)
+    because longer(places, first, rest, front(two), tail(two), from)
+    using [longer.always]
+    sameOpen(places, List.prepend(first, rest), two, from) => true
+
+fn front(all: List<List<Int>>) -> List<Int>
+    ? "The first one."
+    match all
+        [] -> []
+        [first, .._] -> first
+
+fn sameEnds(places: List<Int>, one: List<List<Int>>, two: List<List<Int>>, from: Int) -> Bool
+    ? "At every point on the way."
+    match one
+        [] -> sameOpen(places, one, two, from)
+        [_, ..rest] -> Bool.and(sameEnds(places, rest, tail(two), from + 1), sameOpen(places, one, two, from))
+
+verify sameEnds law endsHere
+    given places: List<Int> = [[], [0], [1], [0, 1]]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[7], [3]]]
+    given two: List<List<Int>> = [[], [[1, 2], [3]], [[1, 2], [4, 5]]]
+    given from: Int = [0, 1]
+    when sameEnds(places, one, two, from)
+    using []
+    sameOpen(places, one, two, from) => true
+
+verify sameEnds law always
+    given places: List<Int> = [[], [0], [1], [0, 1]]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[7], [3]]]
+    given two: List<List<Int>> = [[], [[1, 2], [3]], [[1, 2], [4, 5]]]
+    given from: Int = [0, 1]
+    induction one
+    using [sameOpen.nothing, sameOpen.oneMore, sameEnds.endsHere]
+    sameEnds(places, one, two, from) holds
+
+verify sameOpen law always
+    given places: List<Int> = [[], [0], [1], [0, 1]]
+    given one: List<List<Int>> = [[], [[1, 2], [3]], [[7], [3]]]
+    given two: List<List<Int>> = [[], [[1, 2], [3]], [[1, 2], [4, 5]]]
+    given from: Int = [0, 1]
+    because sameEnds(places, one, two, from)
+    using [sameEnds.always, sameEnds.endsHere]
+    sameOpen(places, one, two, from) holds
