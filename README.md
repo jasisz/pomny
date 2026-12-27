@@ -529,7 +529,9 @@ Pomny is an alpha, and the language may still change. It is written in [Aver](ht
 - when `surely` says no or `maybe` says yes, there is an order that shows it,
 - when an event is allowed, what it needs is so in every order, and for every refusal there is an order that shows why.
 
-That is [`aver/throughout.av`](aver/throughout.av), and `aver proof aver/throughout.av --module-root aver --backend aver` runs it. When a check fails, the engine goes a longer way, which is only tested. When such a program is split into parts, each part is covered, but that the parts together say what the whole program would is only tested too.
+That is [`aver/throughout.av`](aver/throughout.av), and `aver proof aver/throughout.av --module-root aver --backend aver` runs it. When a check fails, the engine goes a longer way, which is only tested.
+
+When such a program is split into parts, each part has its own table. What the table says about a part is so in the whole program, and what an event needs is so exactly when every part says that its share is. That is [`aver/wholly.av`](aver/wholly.av) and [`aver/apiece.av`](aver/apiece.av).
 
 The rest is only tested: reading `.pomny` files, turning the checked tables into the answers you see, `still possible`, numbers and texts in a whole program, things made with `new`, questions that end with `until`, and programs too big for a list of situations. `unless tell` needs a list of situations and can't count things made with `new` yet.
 
