@@ -4,7 +4,7 @@ module Machine
         "The engine answers yes or no. Here the marks are read back as answers, limits and amounts."
         "What all things share is one situation. Every thing made with 'new' has a small one of its own."
     exposes [World, boundsAt, capLine, linesAt, marksFor, Landed, glance, rawBegin, landing, lineMark, whyNot, allDead, isDead, retired, withRetirement, Machine, Memory, One, Spot, Step, Add, build, none, begin, may, happen, happenAllowed, answers, states, thingStates, Seen, textsKept, numbersKept]
-    depends [Mark, MemorySituations, Mine, Numeric, Parts, Program, Rebuilt, Relative, Rows, Slots, Text, Turns, Worth, Worths]
+    depends [Brief, Gauge, Mark, MemorySituations, Mine, Numeric, Parts, Program, Rebuilt, Relative, Reply, Rows, Shelf, Shorter, Slots, Text, Turns, Worth, Worths]
     effects []
 
 record Add
@@ -47,8 +47,18 @@ record Machine
     world: World
     lines: Vector<List<List<Worths.Cell>>>
     bounds: Vector<Map<Int, Relative.Bound>>
+    stages: Vector<Shorter.Stage>
     futures: Vector<List<Bool>>
     start: Int
+
+record Kinds
+    ids: List<Int>
+    known: Map<Shorter.Stage, Int>
+    all: List<Shorter.Stage>
+
+type Claim
+    Told(Int, Int, List<Program.Said>)
+    Goes(Int, Int, Int, List<Add>)
 
 record One
     name: String
@@ -129,6 +139,166 @@ fn build(page: Program.Page, small: Parts.Small) -> Result<Machine, String>
 
 verify build
     build(purse(), Parts.Small(rows = [], start = 0)) => Result.Ok(finished(Program.lean(purse()), [Spot(made = false, answers = [[Program.Said.Count([Program.Part(what = Program.Thing.Sum(0), times = 1)], 0)]], steps = [], flags = [])], 0))
+
+fn shortWays(page: Program.Page, world: World, lines: Vector<List<List<Worths.Cell>>>, bounds: Vector<Map<Int, Relative.Bound>>) -> Vector<Shorter.Stage>
+    ? "How numbers are cut in every situation, if every event and every question here passes the checks proved to be enough. Otherwise nothing, and the older, tested way counts."
+    match Bool.or(world.exact, Bool.or(page.tells != [], Bool.or(page.book.thing != "", page.book.comers != [])))
+        true -> Vector.fromList([])
+        false -> checkedStages(Vector.fromList(stagesFrom(lines, bounds, page.caps, 0, [])), world)
+
+fn checkedStages(stages: Vector<Shorter.Stage>, world: World) -> Vector<Shorter.Stage>
+    ? "All or nothing."
+    found = kinds(stages, 0, Kinds(ids = [], known = {}, all = []))
+    match Bool.and(allFitted(found.all), allHold(Map.keys(toCheck(Vector.fromList(List.reverse(found.ids)), world, 0, {})), Vector.fromList(List.reverse(found.all)), world))
+        true -> stages
+        false -> Vector.fromList([])
+
+fn kinds(stages: Vector<Shorter.Stage>, at: Int, done: Kinds) -> Kinds
+    ? "Many situations keep their numbers in the same way."
+    match Vector.get(stages, at)
+        Option.None -> done
+        Option.Some(here) -> match Map.get(done.known, here)
+            Option.Some(id) -> kinds(stages, at + 1, Kinds.update(done, ids = List.prepend(id, done.ids)))
+            Option.None -> kinds(stages, at + 1, Kinds(ids = List.prepend(Map.len(done.known), done.ids), known = Map.set(done.known, here, Map.len(done.known)), all = List.prepend(here, done.all)))
+
+fn allFitted(all: List<Shorter.Stage>) -> Bool
+    ? "What is put away comes back."
+    match all
+        [] -> true
+        [first, ..rest] -> match Shorter.fitted(first)
+            true -> allFitted(rest)
+            false -> false
+
+verify allFitted
+    allFitted([]) => true
+
+fn stagesFrom(lines: Vector<List<List<Worths.Cell>>>, bounds: Vector<Map<Int, Relative.Bound>>, caps: Vector<Int>, at: Int, done: List<Shorter.Stage>) -> List<Shorter.Stage>
+    ? "Situation by situation."
+    match Vector.get(lines, at)
+        Option.None -> List.reverse(done)
+        Option.Some(here) -> stagesFrom(lines, bounds, caps, at + 1, List.prepend(Shorter.Stage(places = placesFrom(here, Vector.fromList(here), Option.withDefault(Vector.get(bounds, at), {}), caps, 0, [])), done))
+
+fn placesFrom(left: List<List<Worths.Cell>>, all: Vector<List<Worths.Cell>>, bounds: Map<Int, Relative.Bound>, caps: Vector<Int>, at: Int, done: List<Shorter.Place>) -> List<Shorter.Place>
+    ? "Cut at another number, at a constant, or not at all."
+    match left
+        [] -> List.reverse(done)
+        [first, ..rest] -> placesFrom(rest, all, bounds, caps, at + 1, List.prepend(placeFor(first, all, Map.get(bounds, at), capLine(first, caps)), done))
+
+fn placeFor(line: List<Worths.Cell>, all: Vector<List<Worths.Cell>>, bound: Option<Relative.Bound>, cap: Int) -> Shorter.Place
+    ? "One number."
+    plain = Shelf.Mark(cut = false, slot = 0, room = 0)
+    match bound
+        Option.Some(found) -> Shorter.Place(one = Brief.Kept(line = line, cut = true, by = Option.withDefault(Vector.get(all, found.threshold), []), room = found.ceiling), mark = Shelf.Mark(cut = true, slot = found.threshold, room = found.ceiling))
+        Option.None -> Shorter.Place(one = Brief.Kept(line = line, cut = cap >= 0, by = [], room = cap), mark = plain)
+
+verify placeFor
+    placeFor([Worths.Cell(sum = 0, part = 0, times = 1)], Vector.fromList([]), Option.None, 4) => Shorter.Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [], room = 4), mark = Shelf.Mark(cut = false, slot = 0, room = 0))
+
+fn toCheck(ids: Vector<Int>, world: World, at: Int, done: Map<Claim, Bool>) -> Map<Claim, Bool>
+    ? "Every event and every question of every situation, each once."
+    match Vector.get(ids, at)
+        Option.None -> done
+        Option.Some(here) -> toCheck(ids, world, at + 1, stepClaims(spotIn(world.spots, at).steps, here, ids, world, askedClaims(spotIn(world.spots, at).answers, world.page.asked, here, done)))
+
+fn askedClaims(left: List<List<Program.Said>>, asked: List<Program.Asked>, here: Int, done: Map<Claim, Bool>) -> Map<Claim, Bool>
+    ? "Each question from its own side."
+    match left
+        [] -> done
+        [first, ..rest] -> match asked
+            [] -> done
+            [one, ..others] -> askedClaims(rest, others, here, Map.set(done, Claim.Told(here, one.side, first), true))
+
+fn stepClaims(left: List<Step>, here: Int, ids: Vector<Int>, world: World, done: Map<Claim, Bool>) -> Map<Claim, Bool>
+    ? "Every event from here, with its limits."
+    match left
+        [] -> done
+        [first, ..rest] -> stepClaims(rest, here, ids, world, Map.set(Map.set(done, Claim.Told(here, moveAt(world.moves, first.event).side, first.limits), true), Claim.Goes(here, Option.withDefault(Vector.get(ids, first.target), -1), first.event, first.adds), true))
+
+fn allHold(left: List<Claim>, stages: Vector<Shorter.Stage>, world: World) -> Bool
+    ? "One by one."
+    match left
+        [] -> true
+        [first, ..rest] -> match claimHolds(first, stages, world)
+            true -> allHold(rest, stages, world)
+            false -> false
+
+fn claimHolds(claim: Claim, stages: Vector<Shorter.Stage>, world: World) -> Bool
+    ? "The checks proved to be enough."
+    match claim
+        Claim.Told(here, side, said) -> saidHold(said, side, keptIn(stages, here))
+        Claim.Goes(here, target, event, more) -> stepHolds(Step(event = event, target = target, names = [], limits = [], adds = more), moveAt(world.moves, event), keptIn(stages, here), keptIn(stages, target), world)
+
+fn keptIn(stages: Vector<Shorter.Stage>, at: Int) -> List<Brief.Kept>
+    ? "The numbers kept in this way."
+    Shorter.numbersOf(Option.withDefault(Vector.get(stages, at), Shorter.Stage(places = [])).places)
+
+verify keptIn
+    keptIn(Vector.fromList([]), 0) => []
+
+fn saidHold(left: List<Program.Said>, side: Int, all: List<Brief.Kept>) -> Bool
+    ? "A comparison may look at a cut number. Anything else may not."
+    match left
+        [] -> true
+        [Program.Said.All(more), ..rest] -> saidHold(List.concat(more, rest), side, all)
+        [Program.Said.Any(more), ..rest] -> saidHold(List.concat(more, rest), side, all)
+        [first, ..rest] -> match oneHolds(first, Mine.spelled(terms(partsOf(first)), side), all)
+            true -> saidHold(rest, side, all)
+            false -> false
+
+fn oneHolds(said: Program.Said, line: List<Worths.Cell>, all: List<Brief.Kept>) -> Bool
+    ? "What an event brings is not known here, so next to it only whole numbers will do."
+    match said
+        Program.Said.Check(_, parts, known) -> match onlySums(parts)
+            true -> Gauge.comparable(line, known, all)
+            false -> Gauge.exactly(line, all)
+        _ -> Gauge.exactly(line, all)
+
+fn onlySums(parts: List<Program.Part>) -> Bool
+    ? "Nothing else is added."
+    match parts
+        [] -> true
+        [first, ..rest] -> match first.what
+            Program.Thing.Sum(_) -> onlySums(rest)
+            _ -> false
+
+verify onlySums
+    onlySums([Program.Part(what = Program.Thing.Sum(0), times = 1)]) => true
+    onlySums([Program.Part(what = Program.Thing.Given(0), times = 1)]) => false
+
+fn stepHolds(step: Step, move: Program.Move, all: List<Brief.Kept>, new: List<Brief.Kept>, world: World) -> Bool
+    ? "What it adds to cut numbers is known now, and every number after it counts right."
+    match knownNow(step.adds, new)
+        true -> Brief.allFine(new, turn(byRoad(step, move, step.event), world, bringing(step.adds, move.side, [])), all)
+        false -> false
+
+fn knownNow(left: List<Add>, new: List<Brief.Kept>) -> Bool
+    ? "Amounts that come with the event go only to numbers kept whole."
+    match left
+        [] -> true
+        [first, ..rest] -> match first.amount
+            Program.Said.Word(_) -> knownNow(rest, new)
+            _ -> match cutTouches(first.sum, new)
+                true -> false
+                false -> knownNow(rest, new)
+
+fn cutTouches(sum: Int, new: List<Brief.Kept>) -> Bool
+    ? "Does a cut number, or the one it is cut by, count this?"
+    match new
+        [] -> false
+        [first, ..rest] -> match Bool.and(first.cut, Bool.or(touchesLine(first.line, [sum]), touchesLine(first.by, [sum])))
+            true -> true
+            false -> cutTouches(sum, rest)
+
+verify cutTouches
+    cutTouches(0, [Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [], room = 4)]) => true
+    cutTouches(0, [Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = false, by = [], room = 0)]) => false
+
+fn placesAt(machine: Machine, at: Int) -> List<Shorter.Place>
+    ? "How numbers are kept in this situation, where some are cut."
+    Option.withDefault(Vector.get(machine.stages, at), Shorter.Stage(places = [])).places
+
+verify placesAt
+    placesAt(none(), 0) => []
 
 fn countsBack(machine: Machine) -> Bool
     ? "Every number needed after an event or in an answer can be counted from those kept. That this check is enough is proved in Mine."
@@ -353,7 +523,7 @@ fn glance(page: Program.Page, marks: List<Bool>, future: List<Bool>) -> Result<M
     steps = stepsHere(Rows.Row(shows = marks, ways = []), false, page, {})?
     plain = spotOf(false, marks, rawSteps(steps, moves, page.apart, keeps, upTo(List.len(keeps), []), []), factsOf(page.aheads, future, []), page)?
     world = World(page = Program.lean(page), moves = moves, spots = Vector.fromList([Spot.update(plain, answers = rawTexts(plain.answers, keeps, inAnswers(plain.answers, keeps, upTo(List.len(keeps), []), []), []))]), gone = Vector.fromList([goneIn(none().world, 0)]), dead = Vector.fromList([false]), endings = {}, compiledEventCount = 0, compiledSteps = Vector.fromList([]), exact = everyday(page), overOwn = page.own, overAll = Vector.fromList([]), overMe = Vector.fromList([]), overYou = Vector.fromList([]))
-    Result.Ok(Machine(world = world, lines = Vector.fromList([rawLines(page)]), bounds = Vector.fromList([]), futures = Vector.fromList([future]), start = 0))
+    Result.Ok(Machine(world = world, lines = Vector.fromList([rawLines(page)]), bounds = Vector.fromList([]), stages = Vector.fromList([]), futures = Vector.fromList([future]), start = 0))
 
 verify glance
     Result.withDefault(glance(purse(), [true, true, true, true, true, true, true], [true]), none()).lines => Vector.fromList([rawLines(purse())])
@@ -411,7 +581,8 @@ fn finished(page: Program.Page, spots: List<Spot>, start: Int) -> Machine
     world = World(page = lean, moves = moves, spots = at, dead = lost, gone = Vector.fromList(goneAt(pairs, lost, size, 0, [])), endings = MemorySituations.cache(page.asked, endings(spots, 0, [])), compiledEventCount = eventCount, compiledSteps = indexed, exact = everyday(page), overOwn = page.own, overAll = retirement(spots, page.asked, page.own, ""), overMe = retirement(spots, page.asked, page.own, "#me__"), overYou = retirement(spots, page.asked, page.own, "#you__"))
     lines = Vector.fromList(needed(spots, world, own(spots, world, pairs, 0, [])))
     rules = relativeRules(Relative.rules(page), lines)
-    Machine(world = world, lines = lines, bounds = boundLayouts(lines, rules), futures = Vector.fromList(futures(stepsOf(spots, []), madeOnes(spots, []), moves, false)), start = start)
+    bounds = boundLayouts(lines, rules)
+    Machine(world = world, lines = lines, bounds = bounds, stages = shortWays(page, world, lines, bounds), futures = Vector.fromList(futures(stepsOf(spots, []), madeOnes(spots, []), moves, false)), start = start)
 
 verify finished
     finished(Program.empty(), [], 3).start => 3
@@ -2459,7 +2630,18 @@ fn counted(parts: List<Program.Part>, side: Int, machine: Machine, memory: Memor
     ? "What came with the event, and what is remembered. Where numbers are kept whole, that this is what the word means is proved in Mine."
     match machine.world.exact
         true -> brought(parts, args) + Mine.answer(terms(parts), side, linesAt(machine, memory.at), memory.numbers)
-        false -> countedApart(parts, side, machine, memory, thing, args)
+        false -> match Vector.len(machine.stages)
+            0 -> countedApart(parts, side, machine, memory, thing, args)
+            _ -> brought(parts, args) + countedShort(placesAt(machine, memory.at), terms(parts), side, memory.numbers)
+
+fn countedShort(places: List<Shorter.Place>, sums: List<Mine.Term>, side: Int, numbers: Map<Int, Int>) -> Int
+    ? "Some numbers are cut short. That every question checked when the program was opened gets the answer of the whole history is proved in Reply."
+    match sums
+        [] -> 0
+        _ -> Reply.reply(sums, side, places, numbers)
+
+verify countedShort
+    countedShort([placeFor([Worths.Cell(sum = 0, part = 0, times = 1)], Vector.fromList([]), Option.None, 4)], [Mine.Term(sum = 0, times = 1)], 0, {0 => 3}) => 3
 
 fn terms(parts: List<Program.Part>) -> List<Mine.Term>
     ? "The sums in a word."
@@ -2839,11 +3021,13 @@ verify grown
     grown([[Worths.Cell(sum = 0, part = 0, times = 1)]], {0 => 5}, [Add(sum = 0, amount = Program.Said.Word("3"))], 0, [], Vector.fromList([]), 0, {}) => {0 => 8}
 
 fn after(machine: Machine, step: Step, at: Int, numbers: Map<Int, Int>, move: Program.Move, args: List<String>) -> Map<Int, Int>
-    ? "What each was before, and what the event adds. Where numbers are kept whole, this is the step proved in Slots."
+    ? "What each was before, and what the event adds. Where numbers are kept whole, this is the step proved in Slots, and where they are cut and every check passed, the one proved in Shorter."
     way = byRoad(step, move, step.event)
     match Bool.and(machine.world.exact, Bool.and(usual(way, machine.world), allBelow(linesAt(machine, step.target), machine.world.page.sums)))
         true -> Slots.after(linesAt(machine, step.target), turn(way, machine.world, bringing(step.adds, move.side, args)), linesAt(machine, at), numbers)
-        false -> afterApart(machine, step, at, numbers, move, args)
+        false -> match Vector.len(machine.stages)
+            0 -> afterApart(machine, step, at, numbers, move, args)
+            _ -> Shorter.after(Shorter.Stage(places = placesAt(machine, step.target)), turn(way, machine.world, bringing(step.adds, move.side, args)), Shorter.Stage(places = placesAt(machine, at)), numbers)
 
 fn usual(way: Road, world: World) -> Bool
     ? "Nobody tells anybody anything on their own, and nothing is made."
