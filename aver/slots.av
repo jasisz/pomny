@@ -1,0 +1,226 @@
+module Slots
+    intent =
+        "The engine keeps its numbers under their places, and a zero takes no room."
+        "Counting from there is the same as counting from the plain list, and putting the list away loses nothing."
+    exposes [listed, counting, after, kept]
+    depends [Numeric, Rebuilt, Recipe, Tally, Turns, Worths]
+    effects []
+
+fn listed(lines: List<List<Worths.Cell>>, numbers: Map<Int, Int>, at: Int) -> List<Int>
+    ? "The numbers of these lines, taken out one by one."
+    match lines
+        [] -> []
+        [_, ..rest] -> List.prepend(Numeric.get(numbers, at), listed(rest, numbers, at + 1))
+
+verify listed
+    listed([[], []], {1 => 4}, 0) => [0, 4]
+
+fn counting(line: List<Worths.Cell>, lines: List<List<Worths.Cell>>, numbers: Map<Int, Int>, top: Int, bottom: Int, at: Int) -> Int
+    ? "A fraction on the way, a whole number in the end."
+    match lines
+        [] -> Recipe.halved(top, bottom)
+        [first, ..rest] -> counting(line, rest, numbers, Rebuilt.sumAfter(line, first, Numeric.get(numbers, at), top, bottom), Rebuilt.bottomAfter(line, first, bottom), at + 1)
+
+verify counting
+    counting([], [], {}, 6, 2, 0) => 3
+
+fn alike(line: List<Worths.Cell>, lines: List<List<Worths.Cell>>, numbers: Map<Int, Int>, top: Int, bottom: Int, at: Int) -> Bool
+    ? "Line after line: the count from the places is the count from the list."
+    match lines
+        [] -> true
+        [first, ..rest] -> Bool.and(alike(line, rest, numbers, Rebuilt.sumAfter(line, first, Numeric.get(numbers, at), top, bottom), Rebuilt.bottomAfter(line, first, bottom), at + 1), counting(line, lines, numbers, top, bottom, at) == Tally.countedOut(line, lines, listed(lines, numbers, at), top, bottom))
+
+verify alike law endsHere
+    given line: List<Worths.Cell> = [[], [Worths.Cell(sum = 0, part = 1, times = 1)]]
+    given lines: List<List<Worths.Cell>> = [[], [[Worths.Cell(sum = 0, part = 0, times = 1)], [Worths.Cell(sum = 0, part = 1, times = 1)]]]
+    given numbers: Map<Int, Int> = [{}, {0 => 5, 1 => 3}]
+    given top: Int = [0, 4]
+    given bottom: Int = [1, 2]
+    given at: Int = [0, 1]
+    when alike(line, lines, numbers, top, bottom, at)
+    using []
+    counting(line, lines, numbers, top, bottom, at) => Tally.countedOut(line, lines, listed(lines, numbers, at), top, bottom)
+
+verify alike law always
+    given line: List<Worths.Cell> = [[], [Worths.Cell(sum = 0, part = 1, times = 1)]]
+    given lines: List<List<Worths.Cell>> = [[], [[Worths.Cell(sum = 0, part = 0, times = 1)], [Worths.Cell(sum = 0, part = 1, times = 1)]]]
+    given numbers: Map<Int, Int> = [{}, {0 => 5, 1 => 3}]
+    given top: Int = [0, 4]
+    given bottom: Int = [1, 2]
+    given at: Int = [0, 1]
+    induction lines
+    using [alike.endsHere]
+    alike(line, lines, numbers, top, bottom, at) holds
+
+verify counting law asList
+    given line: List<Worths.Cell> = [[], [Worths.Cell(sum = 0, part = 1, times = 1)]]
+    given lines: List<List<Worths.Cell>> = [[], [[Worths.Cell(sum = 0, part = 0, times = 1)], [Worths.Cell(sum = 0, part = 1, times = 1)]]]
+    given numbers: Map<Int, Int> = [{}, {0 => 5, 1 => 3}]
+    given top: Int = [0, 4]
+    given bottom: Int = [1, 2]
+    given at: Int = [0, 1]
+    because alike(line, lines, numbers, top, bottom, at)
+    using [alike.always, alike.endsHere]
+    counting(line, lines, numbers, top, bottom, at) => Tally.countedOut(line, lines, listed(lines, numbers, at), top, bottom)
+
+fn empty(numbers: Map<Int, Int>, lines: List<List<Worths.Cell>>, at: Int) -> Bool
+    ? "Nothing is kept in these places yet."
+    match lines
+        [] -> true
+        [_, ..rest] -> Bool.and(Numeric.get(numbers, at) == 0, empty(numbers, rest, at + 1))
+
+verify empty
+    empty({0 => 4}, [[]], 1) => true
+
+verify empty law still
+    given numbers: Map<Int, Int> = [{}, {0 => 5}]
+    given lines: List<List<Worths.Cell>> = [[], [[], []]]
+    given at: Int = [1, 2]
+    given place: Int = [0]
+    given value: Int = [0, 7]
+    when Bool.and(place < at, empty(numbers, lines, at))
+    induction lines
+    using [Numeric.put.higher]
+    empty(Numeric.put(numbers, place, value), lines, at) holds
+
+verify empty law nothing
+    given lines: List<List<Worths.Cell>> = [[], [[], []]]
+    given at: Int = [0, 2]
+    induction lines
+    using []
+    empty(Numeric.none(), lines, at) holds
+
+fn paired(lines: List<List<Worths.Cell>>, values: List<Int>) -> Bool
+    ? "One number for each line."
+    match lines
+        [] -> values == []
+        [_, ..rest] -> match values
+            [] -> false
+            [_, ..more] -> paired(rest, more)
+
+verify paired
+    paired([[]], [3]) => true
+    paired([[]], []) => false
+
+fn keeps(lines: List<List<Worths.Cell>>, values: List<Int>, at: Int, done: Map<Int, Int>) -> Bool
+    ? "Line after line: what was put away comes back."
+    match lines
+        [] -> true
+        [_, ..rest] -> match values
+            [] -> true
+            [first, ..more] -> Bool.and(keeps(rest, more, at + 1, Numeric.put(done, at, first)), listed(lines, Numeric.entries(values, at, done), at) == values)
+
+verify keeps
+    keeps([[]], [3], 0, {}) => true
+
+verify keeps law endsHere
+    given lines: List<List<Worths.Cell>> = [[], [[]], [[], []]]
+    given values: List<Int> = [[], [3], [0, 4]]
+    given at: Int = [0, 1]
+    given done: Map<Int, Int> = [{}, {0 => 5}]
+    when Bool.and(paired(lines, values), keeps(lines, values, at, done))
+    using []
+    listed(lines, Numeric.entries(values, at, done), at) => values
+
+verify keeps law oneMore
+    given lines: List<List<Worths.Cell>> = [[], [[]], [[], []]]
+    given values: List<Int> = [[], [3], [0, 4]]
+    given first: Int = [0, 6]
+    given at: Int = [0, 1]
+    given done: Map<Int, Int> = [{}, {0 => 5}]
+    when Bool.and(Numeric.get(done, at) == 0, listed(lines, Numeric.entries(values, at + 1, Numeric.put(done, at, first)), at + 1) == values)
+    using [Numeric.entries.below, Numeric.put.same]
+    List.prepend(Numeric.get(Numeric.entries(values, at + 1, Numeric.put(done, at, first)), at), listed(lines, Numeric.entries(values, at + 1, Numeric.put(done, at, first)), at + 1)) => List.prepend(first, values)
+
+verify keeps law always
+    given lines: List<List<Worths.Cell>> = [[], [[]], [[], []]]
+    given values: List<Int> = [[], [3], [0, 4]]
+    given at: Int = [0, 1]
+    given done: Map<Int, Int> = [{}, {0 => 5}]
+    when Bool.and(paired(lines, values), empty(done, lines, at))
+    induction lines
+    using [keeps.endsHere, keeps.oneMore, empty.still, Numeric.entries.below, Numeric.put.same]
+    keeps(lines, values, at, done) holds
+
+verify listed law onto
+    given lines: List<List<Worths.Cell>> = [[], [[]], [[], []]]
+    given values: List<Int> = [[], [3], [0, 4]]
+    given done: Map<Int, Int> = [{}, {9 => 5}]
+    when Bool.and(paired(lines, values), empty(done, lines, 0))
+    because keeps(lines, values, 0, done)
+    using [keeps.always, keeps.endsHere]
+    listed(lines, Numeric.entries(values, 0, done), 0) => values
+
+verify listed law back
+    given lines: List<List<Worths.Cell>> = [[], [[]], [[], []]]
+    given values: List<Int> = [[], [3], [0, 4]]
+    when paired(lines, values)
+    using [listed.onto, empty.nothing]
+    listed(lines, Numeric.store(values), 0) => values
+
+fn stepped(lines: List<List<Worths.Cell>>, turn: Turns.Turn, before: List<List<Worths.Cell>>, numbers: Map<Int, Int>) -> List<Int>
+    ? "The numbers after an event, from the places kept before it."
+    match lines
+        [] -> []
+        [first, ..rest] -> List.prepend(counting(Turns.before(first, turn), before, numbers, 0, 1, 0) + Turns.gained(first, turn.gains), stepped(rest, turn, before, numbers))
+
+verify stepped
+    stepped([[Worths.Cell(sum = 0, part = 1, times = 1)]], Turns.Turn(resets = [], meeting = false, people = 2, gains = [Turns.Gain(sum = 0, part = 1, amount = 3)]), [[Worths.Cell(sum = 0, part = 1, times = 1)]], {0 => 5}) => [8]
+
+verify stepped law asList
+    given lines: List<List<Worths.Cell>> = [[], [[Worths.Cell(sum = 0, part = 1, times = 1)]], [[Worths.Cell(sum = 0, part = 0, times = 1)], [Worths.Cell(sum = 0, part = 1, times = 1)]]]
+    given turn: Turns.Turn = [Turns.Turn(resets = [], meeting = true, people = 2, gains = []), Turns.Turn(resets = [], meeting = false, people = 2, gains = [Turns.Gain(sum = 0, part = 1, amount = 3)])]
+    given before: List<List<Worths.Cell>> = [[], [[Worths.Cell(sum = 0, part = 0, times = 1)], [Worths.Cell(sum = 0, part = 1, times = 1)], [Worths.Cell(sum = 0, part = 2, times = 1)]]]
+    given numbers: Map<Int, Int> = [{}, {0 => 5, 1 => 3}]
+    induction lines
+    using [counting.asList]
+    stepped(lines, turn, before, numbers) => Tally.stepped(lines, turn, before, listed(before, numbers, 0))
+
+fn after(lines: List<List<Worths.Cell>>, turn: Turns.Turn, before: List<List<Worths.Cell>>, numbers: Map<Int, Int>) -> Map<Int, Int>
+    ? "One event: the engine takes the numbers out, counts, and puts the new ones away."
+    Numeric.store(stepped(lines, turn, before, numbers))
+
+verify after
+    after([[Worths.Cell(sum = 0, part = 1, times = 1)]], Turns.Turn(resets = [], meeting = false, people = 2, gains = [Turns.Gain(sum = 0, part = 1, amount = 3)]), [[Worths.Cell(sum = 0, part = 1, times = 1)]], {0 => 5}) => {0 => 8}
+
+fn kept(legs: List<Tally.Leg>, start: List<List<Worths.Cell>>) -> Map<Int, Int>
+    ? "What the engine keeps after these events, newest first. It starts with nothing."
+    match legs
+        [] -> Numeric.none()
+        [first, ..rest] -> after(first.lines, first.turn, Tally.linesAfter(rest, start), kept(rest, start))
+
+verify kept
+    kept([Tally.Leg(turn = Turns.Turn(resets = [], meeting = false, people = 2, gains = [Turns.Gain(sum = 0, part = 1, amount = 3)]), lines = [[Worths.Cell(sum = 0, part = 1, times = 1)]])], [[Worths.Cell(sum = 0, part = 1, times = 1)]]) => {0 => 3}
+
+verify listed law nothing
+    given lines: List<List<Worths.Cell>> = [[], [[Worths.Cell(sum = 0, part = 0, times = 1)], [Worths.Cell(sum = 0, part = 1, times = 1)]]]
+    given at: Int = [0, 1]
+    induction lines
+    using [Worths.worth.fromNothing]
+    listed(lines, Numeric.none(), at) => Tally.truths(lines, [])
+
+verify paired law stepped
+    given lines: List<List<Worths.Cell>> = [[], [[Worths.Cell(sum = 0, part = 1, times = 1)]], [[Worths.Cell(sum = 0, part = 0, times = 1)], [Worths.Cell(sum = 0, part = 1, times = 1)]]]
+    given turn: Turns.Turn = [Turns.Turn(resets = [], meeting = true, people = 2, gains = []), Turns.Turn(resets = [], meeting = false, people = 2, gains = [Turns.Gain(sum = 0, part = 1, amount = 3)])]
+    given before: List<List<Worths.Cell>> = [[], [[Worths.Cell(sum = 0, part = 0, times = 1)], [Worths.Cell(sum = 0, part = 1, times = 1)], [Worths.Cell(sum = 0, part = 2, times = 1)]]]
+    given numbers: Map<Int, Int> = [{}, {0 => 5, 1 => 3}]
+    induction lines
+    using []
+    paired(lines, stepped(lines, turn, before, numbers)) holds
+
+verify after law asList
+    given lines: List<List<Worths.Cell>> = [[], [[Worths.Cell(sum = 0, part = 1, times = 1)]], [[Worths.Cell(sum = 0, part = 0, times = 1)], [Worths.Cell(sum = 0, part = 1, times = 1)]]]
+    given turn: Turns.Turn = [Turns.Turn(resets = [], meeting = true, people = 2, gains = []), Turns.Turn(resets = [], meeting = false, people = 2, gains = [Turns.Gain(sum = 0, part = 1, amount = 3)])]
+    given before: List<List<Worths.Cell>> = [[], [[Worths.Cell(sum = 0, part = 0, times = 1)], [Worths.Cell(sum = 0, part = 1, times = 1)], [Worths.Cell(sum = 0, part = 2, times = 1)]]]
+    given numbers: Map<Int, Int> = [{}, {0 => 5, 1 => 3}]
+    because paired(lines, stepped(lines, turn, before, numbers))
+    using [paired.stepped, listed.back, stepped.asList]
+    listed(lines, after(lines, turn, before, numbers), 0) => Tally.stepped(lines, turn, before, listed(before, numbers, 0))
+
+verify kept law agree
+    given legs: List<Tally.Leg> = [[], [Tally.Leg(turn = Turns.Turn(resets = [], meeting = true, people = 2, gains = []), lines = [[Worths.Cell(sum = 0, part = 0, times = 1)]]), Tally.Leg(turn = Turns.Turn(resets = [], meeting = false, people = 2, gains = [Turns.Gain(sum = 0, part = 1, amount = 3)]), lines = [[Worths.Cell(sum = 0, part = 0, times = 1)], [Worths.Cell(sum = 0, part = 1, times = 1)], [Worths.Cell(sum = 0, part = 2, times = 1)]])]]
+    given start: List<List<Worths.Cell>> = [[[Worths.Cell(sum = 0, part = 0, times = 1)], [Worths.Cell(sum = 0, part = 1, times = 1)], [Worths.Cell(sum = 0, part = 2, times = 1)]]]
+    when Tally.allChecked(legs, start)
+    induction legs
+    using [after.asList, Tally.stepped.right, listed.nothing]
+    listed(Tally.linesAfter(legs, start), kept(legs, start), 0) => Tally.truths(Tally.linesAfter(legs, start), Tally.history(legs))

@@ -4,7 +4,7 @@ module Machine
         "The engine answers yes or no. Here the marks are read back as answers, limits and amounts."
         "What all things share is one situation. Every thing made with 'new' has a small one of its own."
     exposes [World, boundsAt, capLine, linesAt, marksFor, Landed, glance, rawBegin, landing, lineMark, whyNot, allDead, isDead, retired, withRetirement, Machine, Memory, One, Spot, Step, Add, build, none, begin, may, happen, happenAllowed, answers, states, thingStates, Seen, textsKept, numbersKept]
-    depends [Mark, MemorySituations, Numeric, Parts, Program, Rebuilt, Recipe, Relative, Rows, Text, Worth, Worths]
+    depends [Mark, MemorySituations, Mine, Numeric, Parts, Program, Rebuilt, Relative, Rows, Slots, Text, Turns, Worth, Worths]
     effects []
 
 record Add
@@ -130,16 +130,56 @@ verify build
     build(purse(), Parts.Small(rows = [], start = 0)) => Result.Ok(finished(Program.lean(purse()), [Spot(made = false, answers = [[Program.Said.Count([Program.Part(what = Program.Thing.Sum(0), times = 1)], 0)]], steps = [], flags = [])], 0))
 
 fn countsBack(machine: Machine) -> Bool
-    ? "Every number needed after an event can be counted from those kept before it. That this check is enough is proved in Rebuilt."
+    ? "Every number needed after an event or in an answer can be counted from those kept. That this check is enough is proved in Mine."
     spotsCount(machine, 0)
 
 fn spotsCount(machine: Machine, at: Int) -> Bool
     ? "In every situation."
     match Vector.get(machine.world.spots, at)
         Option.None -> true
-        Option.Some(first) -> match rebuiltAll(Map.keys(wantedAfter(first.steps, machine, at, {})), linesAt(machine, at))
+        Option.Some(first) -> match rebuiltAll(Map.keys(wantedHere(first, machine.world, wantedAfter(first.steps, machine, at, {}))), linesAt(machine, at))
             true -> spotsCount(machine, at + 1)
             false -> false
+
+fn wantedHere(spot: Spot, world: World, done: Map<List<Worths.Cell>, Bool>) -> Map<List<Worths.Cell>, Bool>
+    ? "What answers and limits here are counted from."
+    match everyday(world.page)
+        true -> fromLimits(spot.steps, world, fromAnswers(spot.answers, world.page.asked, done))
+        false -> done
+
+fn fromAnswers(all: List<List<Program.Said>>, asked: List<Program.Asked>, done: Map<List<Worths.Cell>, Bool>) -> Map<List<Worths.Cell>, Bool>
+    ? "Each question from its own side."
+    match all
+        [] -> done
+        [first, ..rest] -> match asked
+            [] -> done
+            [one, ..others] -> fromAnswers(rest, others, fromSaid(first, one.side, done))
+
+verify fromAnswers
+    fromAnswers([], [], {}) => {}
+
+fn fromLimits(steps: List<Step>, world: World, done: Map<List<Worths.Cell>, Bool>) -> Map<List<Worths.Cell>, Bool>
+    ? "From the side of whoever does it."
+    match steps
+        [] -> done
+        [first, ..rest] -> fromLimits(rest, world, fromSaid(first.limits, moveAt(world.moves, first.event).side, done))
+
+verify fromLimits
+    fromLimits([], none().world, {}) => {}
+
+fn fromSaid(all: List<Program.Said>, side: Int, done: Map<List<Worths.Cell>, Bool>) -> Map<List<Worths.Cell>, Bool>
+    ? "One line for each number."
+    match all
+        [] -> done
+        [Program.Said.All(more), ..rest] -> fromSaid(List.concat(more, rest), side, done)
+        [Program.Said.Any(more), ..rest] -> fromSaid(List.concat(more, rest), side, done)
+        [first, ..rest] -> fromSaid(rest, side, Map.set(done, Mine.spelled(terms(partsOf(first)), side), true))
+
+verify fromSaid
+    fromSaid([Program.Said.Count([Program.Part(what = Program.Thing.Sum(0), times = 1)], 0)], 0, {}) => {[Worths.Cell(sum = 0, part = 0, times = 1)] => true}
+
+verify wantedHere
+    wantedHere(Spot(made = false, answers = [], steps = [], flags = []), none().world, {}) => {}
 
 fn wantedAfter(steps: List<Step>, machine: Machine, at: Int, done: Map<List<Worths.Cell>, Bool>) -> Map<List<Worths.Cell>, Bool>
     ? "What the events from here want to know, written with what there is here. Each once."
@@ -1415,7 +1455,7 @@ fn cells(parts: List<Program.Part>, side: Int, world: World, at: Int) -> List<Wo
             Program.Thing.Sum(sum) -> match List.contains(world.page.own, sum)
                 true -> cells(rest, side, world, at)
                 false -> match world.page.tells
-                    [] -> twice(cells(rest, side, world, at), sum, side, first.times)
+                    [] -> Mine.twice(cells(rest, side, world, at), sum, side, first.times)
                     _ -> fromEach(Worths.insert(cells(rest, side, world, at), sum, 0, first.times), sum, side, world.page.program.people - 1, world.page.program.people, first.times)
 
 verify cells
@@ -1465,22 +1505,13 @@ fn toldIn(tells: List<Int>, event: Int) -> Int
 verify toldIn
     toldIn([-1, 1], 1) => 1
 
-fn twice(line: List<Worths.Cell>, sum: Int, side: Int, many: Int) -> List<Worths.Cell>
-    ? "Once for what was shared, once for my own."
-    match side
-        0 -> Worths.insert(line, sum, 0, many)
-        _ -> Worths.insert(Worths.insert(line, sum, 0, many), sum, side, many)
-
-verify twice
-    twice([], 0, 0, 1) => [Worths.Cell(sum = 0, part = 0, times = 1)]
-
 fn ownCells(parts: List<Program.Part>, side: Int, world: World) -> List<Worths.Cell>
     ? "What the thing carries itself."
     match parts
         [] -> []
         [first, ..rest] -> match first.what
             Program.Thing.Sum(sum) -> match List.contains(world.page.own, sum)
-                true -> twice(ownCells(rest, side, world), sum, side, first.times)
+                true -> Mine.twice(ownCells(rest, side, world), sum, side, first.times)
                 false -> ownCells(rest, side, world)
             _ -> ownCells(rest, side, world)
 
@@ -1874,24 +1905,53 @@ verify longer
     longer([], Growth(known = {}, fresh = [])).fresh => []
 
 fn pulled(line: List<Worths.Cell>, way: Road, world: World, at: Int) -> List<Worths.Cell>
-    ? "The same number, written with what there was just before the event. After a meeting everything is shared."
+    ? "The same number, written with what there was just before the event. The usual way is proved in Turns."
+    match Bool.and(usual(way, world), below(line, world.page.sums))
+        true -> Turns.before(line, turn(way, world, []))
+        false -> pulledApart(line, way, world, at)
+
+fn turn(way: Road, world: World, gains: List<Turns.Gain>) -> Turns.Turn
+    ? "The event, as the proof sees it."
+    Turns.Turn(resets = way.resets, meeting = Bool.and(world.page.apart, way.meeting), people = world.page.program.people, gains = gains)
+
+verify turn
+    turn(Road(target = 0, resets = [1], meeting = true, birth = false, event = -1), none().world, []).resets => [1]
+
+fn below(line: List<Worths.Cell>, sums: Int) -> Bool
+    ? "Only sums, no things counted in it."
+    match line
+        [] -> true
+        [first, ..rest] -> match first.sum < sums
+            true -> below(rest, sums)
+            false -> false
+
+verify below
+    below([Worths.Cell(sum = 1, part = 0, times = 1)], 2) => true
+    below([Worths.Cell(sum = 2, part = 0, times = 1)], 2) => false
+
+fn pulledApart(line: List<Worths.Cell>, way: Road, world: World, at: Int) -> List<Worths.Cell>
+    ? "Where people tell each other things, or things are made. After a meeting everything is shared."
     match line
         [] -> []
         [first, ..rest] -> match first.sum >= world.page.sums
-            true -> cameFrom(goneIn(world, at), first, way.event, world, pulled(rest, way, world, at))
+            true -> cameFrom(goneIn(world, at), first, way.event, world, pulledApart(rest, way, world, at))
             false -> match Bool.or(List.contains(way.resets, first.sum), Bool.and(way.birth, Bool.not(List.contains(world.page.early, first.sum))))
-                true -> pulled(rest, way, world, at)
+                true -> pulledApart(rest, way, world, at)
                 false -> match world.page.tells
-                    [_, .._] -> passedOn(pulled(rest, way, world, at), first, way, world, at)
+                    [_, .._] -> passedOn(pulledApart(rest, way, world, at), first, way, world, at)
                     [] -> match Bool.and(world.page.apart, way.meeting)
-                        false -> Worths.insert(pulled(rest, way, world, at), first.sum, first.part, first.times)
+                        false -> Worths.insert(pulledApart(rest, way, world, at), first.sum, first.part, first.times)
                         true -> match first.part
-                            0 -> Worths.everyone(Worths.insert(pulled(rest, way, world, at), first.sum, 0, first.times), first.sum, first.times, world.page.program.people)
-                            _ -> pulled(rest, way, world, at)
+                            0 -> Worths.everyone(Worths.insert(pulledApart(rest, way, world, at), first.sum, 0, first.times), first.sum, first.times, world.page.program.people)
+                            _ -> pulledApart(rest, way, world, at)
 
 verify pulled
     pulled([Worths.Cell(sum = 0, part = 0, times = 1)], Road(target = 0, resets = [], meeting = true, birth = false, event = -1), working().world, 0) => [Worths.Cell(sum = 0, part = 0, times = 1)]
     pulled([Worths.Cell(sum = 0, part = 0, times = 1)], Road(target = 0, resets = [], meeting = true, birth = true, event = -1), working().world, 0) => []
+
+verify pulledApart
+    pulledApart([Worths.Cell(sum = 0, part = 0, times = 1)], Road(target = 0, resets = [], meeting = true, birth = false, event = -1), working().world, 0) => [Worths.Cell(sum = 0, part = 0, times = 1)]
+    pulledApart([Worths.Cell(sum = 0, part = 0, times = 1)], Road(target = 0, resets = [], meeting = true, birth = true, event = -1), working().world, 0) => []
 
 fn cameFrom(gone: List<Int>, cell: Worths.Cell, event: Int, world: World, line: List<Worths.Cell>) -> List<Worths.Cell>
     ? "Forgotten things move too when something shared happens."
@@ -2352,20 +2412,11 @@ verify stepAt
 
 fn value(line: List<Worths.Cell>, lines: List<List<Worths.Cell>>, numbers: Map<Int, Int>) -> Int
     ? "Counted back from the numbers kept."
-    valueFrom(line, lines, numbers, 0, 1, 0)
+    Slots.counting(line, lines, numbers, 0, 1, 0)
 
 verify value
     value([Worths.Cell(sum = 0, part = 0, times = 1), Worths.Cell(sum = 1, part = 0, times = 1)], [[Worths.Cell(sum = 0, part = 0, times = 1)], [Worths.Cell(sum = 1, part = 0, times = 1)]], {0 => 7, 1 => 2}) => 9
     value([Worths.Cell(sum = 0, part = 0, times = 1), Worths.Cell(sum = 1, part = 0, times = 1)], [[Worths.Cell(sum = 0, part = 0, times = 2), Worths.Cell(sum = 1, part = 0, times = 2)]], {0 => 8}) => 4
-
-fn valueFrom(line: List<Worths.Cell>, lines: List<List<Worths.Cell>>, numbers: Map<Int, Int>, top: Int, bottom: Int, at: Int) -> Int
-    ? "A fraction on the way, a whole number in the end."
-    match lines
-        [] -> Recipe.halved(top, bottom)
-        [first, ..rest] -> valueFrom(line, rest, numbers, Rebuilt.sumAfter(line, first, Numeric.get(numbers, at), top, bottom), Rebuilt.bottomAfter(line, first, bottom), at + 1)
-
-verify valueFrom
-    valueFrom([], [], {}, 6, 2, 0) => 3
 
 fn brought(parts: List<Program.Part>, args: List<String>) -> Int
     ? "What came with the event."
@@ -2404,11 +2455,38 @@ verify nth
     nth([5, 6], 1) => 6
 
 fn counted(parts: List<Program.Part>, side: Int, machine: Machine, memory: Memory, thing: Option<One>, args: List<String>) -> Int
+    ? "What came with the event, and what is remembered. Where people work apart until they meet, that this is what the word means is proved in Mine."
+    match everyday(machine.world.page)
+        true -> brought(parts, args) + Mine.answer(terms(parts), side, linesAt(machine, memory.at), memory.numbers)
+        false -> countedApart(parts, side, machine, memory, thing, args)
+
+fn terms(parts: List<Program.Part>) -> List<Mine.Term>
+    ? "The sums in a word."
+    match parts
+        [] -> []
+        [first, ..rest] -> match first.what
+            Program.Thing.Sum(sum) -> List.prepend(Mine.Term(sum = sum, times = first.times), terms(rest))
+            _ -> terms(rest)
+
+verify terms
+    terms([Program.Part(what = Program.Thing.Sum(2), times = -1), Program.Part(what = Program.Thing.Given(0), times = 1)]) => [Mine.Term(sum = 2, times = -1)]
+
+fn everyday(page: Program.Page) -> Bool
+    ? "People work apart until they all meet, and nothing is made."
+    Bool.and(Bool.and(page.apart, page.tells == []), page.book.thing == "")
+
+verify everyday
+    everyday(none().world.page) => false
+
+fn countedApart(parts: List<Program.Part>, side: Int, machine: Machine, memory: Memory, thing: Option<One>, args: List<String>) -> Int
     ? "What came with the event, what is shared, what the thing carries, and the things that count."
     brought(parts, args) + relativeValue(cells(parts, side, machine.world, memory.at), linesAt(machine, memory.at), memory.numbers, boundsAt(machine, memory.at), 0, 1, 0) + ofThing(parts, side, machine, thing) + living(parts, side, machine.world, memory.things)
 
 verify counted
     counted([Program.Part(what = Program.Thing.Sum(0), times = 2)], 0, working(), Memory.update(begin(working()), numbers = Numeric.store([4])), Option.None, []) => 8
+
+verify countedApart
+    countedApart([Program.Part(what = Program.Thing.Sum(0), times = 2)], 0, working(), Memory.update(begin(working()), numbers = Numeric.store([4])), Option.None, []) => 8
 
 fn ofThing(parts: List<Program.Part>, side: Int, machine: Machine, thing: Option<One>) -> Int
     ? "Nothing when it is not about one."
@@ -2748,7 +2826,34 @@ verify grown
     grown([[Worths.Cell(sum = 0, part = 0, times = 1)]], {0 => 5}, [Add(sum = 0, amount = Program.Said.Word("3"))], 0, [], Vector.fromList([]), 0, {}) => {0 => 8}
 
 fn after(machine: Machine, step: Step, at: Int, numbers: Map<Int, Int>, move: Program.Move, args: List<String>) -> Map<Int, Int>
-    ? "What each was before, and what the event adds."
+    ? "What each was before, and what the event adds. Where people work apart until they meet, this is the step proved in Slots."
+    way = byRoad(step, move, step.event)
+    match Bool.and(everyday(machine.world.page), Bool.and(usual(way, machine.world), allBelow(linesAt(machine, step.target), machine.world.page.sums)))
+        true -> Slots.after(linesAt(machine, step.target), turn(way, machine.world, bringing(step.adds, move.side, args)), linesAt(machine, at), numbers)
+        false -> afterApart(machine, step, at, numbers, move, args)
+
+fn usual(way: Road, world: World) -> Bool
+    ? "Nobody tells anybody anything on their own, and nothing is made."
+    Bool.and(world.page.tells == [], Bool.not(way.birth))
+
+verify usual
+    usual(Road(target = 0, resets = [], meeting = true, birth = false, event = -1), none().world) => true
+    usual(Road(target = 0, resets = [], meeting = true, birth = true, event = -1), none().world) => false
+
+fn allBelow(lines: List<List<Worths.Cell>>, sums: Int) -> Bool
+    ? "No things counted in any of them."
+    match lines
+        [] -> true
+        [first, ..rest] -> match below(first, sums)
+            true -> allBelow(rest, sums)
+            false -> false
+
+verify allBelow
+    allBelow([[Worths.Cell(sum = 1, part = 0, times = 1)]], 2) => true
+    allBelow([[Worths.Cell(sum = 2, part = 0, times = 1)]], 2) => false
+
+fn afterApart(machine: Machine, step: Step, at: Int, numbers: Map<Int, Int>, move: Program.Move, args: List<String>) -> Map<Int, Int>
+    ? "Where numbers are cut short, told or counted from things."
     Relative.pack(afterEach(linesAt(machine, step.target), step, machine.world, at, linesAt(machine, at), Relative.expand(numbers, boundsAt(machine, at)), move, args, []), boundsAt(machine, step.target))
 
 verify after
@@ -2759,6 +2864,9 @@ fn afterEach(new: List<List<Worths.Cell>>, step: Step, world: World, at: Int, ol
     match new
         [] -> List.reverse(done)
         [first, ..rest] -> afterEach(rest, step, world, at, old, numbers, move, args, List.prepend(cut(first, world.page.caps, value(pulled(first, byRoad(step, move, step.event), world, at), old, numbers) + gainedHere(first, step, world, at, move.side, args)), done))
+
+verify afterApart
+    afterApart(none(), Step(event = 0, target = 0, names = [], limits = [], adds = []), 0, {}, moveAt(Vector.fromList([]), 0), []) => {}
 
 verify afterEach
     afterEach([], Step(event = 0, target = 0, names = [], limits = [], adds = []), none().world, 0, [], {}, moveAt(Vector.fromList([]), 0), [], []) => []
@@ -2812,9 +2920,16 @@ verify textsAfter
 
 fn gained(line: List<Worths.Cell>, all: List<Add>, side: Int, args: List<String>) -> Int
     ? "Only what belongs to this number."
+    Turns.gained(line, bringing(all, side, args))
+
+fn bringing(all: List<Add>, side: Int, args: List<String>) -> List<Turns.Gain>
+    ? "What the event adds, with the amounts read."
     match all
-        [] -> 0
-        [first, ..rest] -> timesOf(line, first.sum, side) * amount(first.amount, args) + gained(line, rest, side, args)
+        [] -> []
+        [first, ..rest] -> List.prepend(Turns.Gain(sum = first.sum, part = side, amount = amount(first.amount, args)), bringing(rest, side, args))
+
+verify bringing
+    bringing([Add(sum = 0, amount = Program.Said.Word("3"))], 1, []) => [Turns.Gain(sum = 0, part = 1, amount = 3)]
 
 verify gained
     gained([Worths.Cell(sum = 0, part = 0, times = -1)], [Add(sum = 0, amount = Program.Said.Word("3"))], 0, []) => -3

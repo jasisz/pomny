@@ -1,7 +1,14 @@
 module Numeric
     intent = "Sparse numeric fields. Every absent layout index means exactly zero."
-    exposes [get, put, store]
+    exposes [none, get, put, store, entries]
     effects []
+
+fn none() -> Map<Int, Int>
+    ? "Nothing kept."
+    {}
+
+verify none
+    none() => {}
 
 fn get(values: Map<Int, Int>, at: Int) -> Int
     ? "The proved initial value of every linear combination, also the value before reset-event gains."
@@ -15,7 +22,7 @@ fn put(values: Map<Int, Int>, at: Int, value: Int) -> Map<Int, Int>
 
 fn store(values: List<Int>) -> Map<Int, Int>
     ? "Convert a dense calculation to retained non-default entries."
-    entries(values, 0, {})
+    entries(values, 0, none())
 
 fn entries(values: List<Int>, at: Int, done: Map<Int, Int>) -> Map<Int, Int>
     ? "Tail recursion bounds the stack even for a large family."
@@ -36,3 +43,64 @@ verify entries
 verify put
     put({}, 0, 0) => {}
     put({}, 3, 5) => {3 => 5}
+
+verify put law same
+    given values: Map<Int, Int> = [{}, {0 => 5}]
+    given at: Int = [0, 3]
+    given value: Int = [0, 7]
+    when get(values, at) == 0
+    get(put(values, at, value), at) => value
+
+verify put law lower
+    given values: Map<Int, Int> = [{}, {0 => 5}]
+    given at: Int = [0, 3]
+    given other: Int = [-1, 0, 2]
+    given value: Int = [0, 7]
+    when other < at
+    Map.get(put(values, at, value), other) => Map.get(values, other)
+
+verify put law higher
+    given values: Map<Int, Int> = [{}, {0 => 5}]
+    given at: Int = [0, 3]
+    given other: Int = [1, 4]
+    given value: Int = [0, 7]
+    when at < other
+    Map.get(put(values, at, value), other) => Map.get(values, other)
+
+fn untouched(values: List<Int>, at: Int, done: Map<Int, Int>, below: Int) -> Bool
+    ? "Entry after entry: what lies below keeps its number."
+    match values
+        [] -> true
+        [first, ..rest] -> Bool.and(untouched(rest, at + 1, put(done, at, first), below), Map.get(entries(values, at, done), below) == Map.get(done, below))
+
+verify untouched
+    untouched([4], 1, {}, 0) => true
+
+verify untouched law endsHere
+    given values: List<Int> = [[], [5], [0, 5]]
+    given at: Int = [1, 3]
+    given done: Map<Int, Int> = [{}, {0 => 5}]
+    given below: Int = [0]
+    when untouched(values, at, done, below)
+    using []
+    Map.get(entries(values, at, done), below) => Map.get(done, below)
+
+verify untouched law always
+    given values: List<Int> = [[], [5], [0, 5]]
+    given at: Int = [1, 3]
+    given done: Map<Int, Int> = [{}, {0 => 5}]
+    given below: Int = [0]
+    when below < at
+    induction values
+    using [untouched.endsHere, put.lower]
+    untouched(values, at, done, below) holds
+
+verify entries law below
+    given values: List<Int> = [[], [5], [0, 5]]
+    given at: Int = [1, 3]
+    given done: Map<Int, Int> = [{}, {0 => 5}]
+    given below: Int = [0]
+    when below < at
+    because untouched(values, at, done, below)
+    using [untouched.always, untouched.endsHere]
+    Map.get(entries(values, at, done), below) => Map.get(done, below)

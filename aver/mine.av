@@ -1,0 +1,330 @@
+module Mine
+    intent =
+        "What one person can count: what they did themselves, and what anybody did before the last meeting."
+        "The engine adds two numbers for it, the shared one and their own. Here it is proved to be the same, for whole words like 'left'."
+        "And so what the engine answers from the few numbers it keeps is what the whole history says."
+    exposes [Term, everything, seen, fair, twice, spelled, means, answer, present]
+    depends [Rebuilt, Slots, Tally, Turns, Worths]
+    effects []
+
+record Term
+    sum: Int
+    times: Int
+
+fn everything(store: List<Worths.Deed>, sum: Int) -> Int
+    ? "Added up over the whole history, whoever did it."
+    match store
+        [] -> 0
+        [first, ..rest] -> match first
+            Worths.Deed.Added(which, _, amount) -> Worths.also(sum == which, amount) + everything(rest, sum)
+            Worths.Deed.Met(_) -> everything(rest, sum)
+            Worths.Deed.Cleared(which) -> Worths.also(Bool.not(sum == which), everything(rest, sum))
+
+verify everything
+    everything([Worths.Deed.Added(0, 1, 5), Worths.Deed.Met(2), Worths.Deed.Added(0, 2, 7)], 0) => 12
+
+fn step(deed: Worths.Deed, sum: Int, side: Int, before: Int, all: Int) -> Int
+    ? "What one deed makes of it."
+    match deed
+        Worths.Deed.Added(which, by, amount) -> Worths.also(Bool.and(sum == which, Bool.or(by == 0, by == side)), amount) + before
+        Worths.Deed.Met(_) -> all
+        Worths.Deed.Cleared(which) -> Worths.also(Bool.not(sum == which), before)
+
+verify step
+    step(Worths.Deed.Added(0, 1, 5), 0, 1, 2, 9) => 7
+    step(Worths.Deed.Met(2), 0, 1, 2, 9) => 9
+    step(Worths.Deed.Cleared(0), 0, 1, 2, 9) => 0
+
+fn seen(store: List<Worths.Deed>, sum: Int, side: Int) -> Int
+    ? "What this person knows of: their own, and everything from before the last meeting. Side 0 is what everybody knows."
+    match store
+        [] -> 0
+        [first, ..rest] -> step(first, sum, side, seen(rest, sum, side), everything(rest, sum))
+
+verify seen
+    seen([Worths.Deed.Added(0, 1, 5), Worths.Deed.Added(0, 2, 7)], 0, 1) => 5
+    seen([Worths.Deed.Added(0, 1, 5), Worths.Deed.Met(2), Worths.Deed.Added(0, 2, 7)], 0, 1) => 12
+
+fn fair(store: List<Worths.Deed>, people: Int) -> Bool
+    ? "Whoever did something is one of the people, and all of them come to a meeting."
+    match store
+        [] -> true
+        [first, ..rest] -> match first
+            Worths.Deed.Added(_, by, _) -> Bool.and(Worths.within(by, 0, people), fair(rest, people))
+            Worths.Deed.Met(many) -> Bool.and(many == people, fair(rest, people))
+            Worths.Deed.Cleared(_) -> fair(rest, people)
+
+verify fair
+    fair([Worths.Deed.Added(0, 1, 5)], 2) => true
+    fair([Worths.Deed.Added(0, 3, 5)], 2) => false
+
+verify everything law asParts
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 1, 5)], [Worths.Deed.Added(0, 1, 5), Worths.Deed.Met(2), Worths.Deed.Added(0, 2, 7)], [Worths.Deed.Cleared(0), Worths.Deed.Added(0, 0, 3)]]
+    given sum: Int = [0, 1]
+    given people: Int = [2]
+    when Bool.and(people >= 0, fair(store, people))
+    induction store
+    using []
+    Worths.between(store, sum, 0, people) => everything(store, sum)
+
+fn seenBy(store: List<Worths.Deed>, sum: Int, side: Int, people: Int) -> Int
+    ? "The same as seen, with the number of people carried along for the proof."
+    match store
+        [] -> 0
+        [first, ..rest] -> match first
+            Worths.Deed.Added(which, by, amount) -> Worths.also(Bool.and(sum == which, Bool.or(by == 0, by == side)), amount) + seenBy(rest, sum, side, people)
+            Worths.Deed.Met(_) -> everything(rest, sum)
+            Worths.Deed.Cleared(which) -> Worths.also(Bool.not(sum == which), seenBy(rest, sum, side, people))
+
+verify seenBy
+    seenBy([Worths.Deed.Added(0, 1, 5), Worths.Deed.Added(0, 2, 7)], 0, 1, 2) => 5
+
+verify seenBy law same
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 1, 5)], [Worths.Deed.Added(0, 1, 5), Worths.Deed.Met(2), Worths.Deed.Added(0, 2, 7)], [Worths.Deed.Cleared(0), Worths.Deed.Added(0, 0, 3)]]
+    given sum: Int = [0, 1]
+    given side: Int = [1, 2]
+    given people: Int = [2]
+    induction store
+    using []
+    seenBy(store, sum, side, people) => seen(store, sum, side)
+
+verify seenBy law shared
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 1, 5)], [Worths.Deed.Added(0, 1, 5), Worths.Deed.Met(2), Worths.Deed.Added(0, 2, 7)], [Worths.Deed.Cleared(0), Worths.Deed.Added(0, 0, 3)]]
+    given sum: Int = [0, 1]
+    given people: Int = [2]
+    when Bool.and(people >= 0, fair(store, people))
+    induction store
+    using [everything.asParts]
+    seenBy(store, sum, 0, people) => Worths.between(store, sum, 0, 0)
+
+verify seenBy law own
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 1, 5)], [Worths.Deed.Added(0, 1, 5), Worths.Deed.Met(2), Worths.Deed.Added(0, 2, 7)], [Worths.Deed.Cleared(0), Worths.Deed.Added(0, 0, 3)]]
+    given sum: Int = [0, 1]
+    given side: Int = [1, 2]
+    given people: Int = [2]
+    when Bool.and(Bool.and(people >= 0, side > 0), fair(store, people))
+    induction store
+    using [everything.asParts]
+    seenBy(store, sum, side, people) => Worths.between(store, sum, 0, 0) + Worths.between(store, sum, side, side)
+
+fn twice(line: List<Worths.Cell>, sum: Int, side: Int, many: Int) -> List<Worths.Cell>
+    ? "Once for what was shared, once for my own."
+    match side
+        0 -> Worths.insert(line, sum, 0, many)
+        _ -> Worths.insert(Worths.insert(line, sum, 0, many), sum, side, many)
+
+verify twice
+    twice([], 0, 2, 1) => [Worths.Cell(sum = 0, part = 0, times = 1), Worths.Cell(sum = 0, part = 2, times = 1)]
+
+fn parts(store: List<Worths.Deed>, sum: Int, side: Int) -> Int
+    ? "The shared number and, for a person, their own."
+    match side
+        0 -> Worths.now(store, sum, 0)
+        _ -> Worths.now(store, sum, 0) + Worths.now(store, sum, side)
+
+verify parts
+    parts([Worths.Deed.Added(0, 1, 5), Worths.Deed.Added(0, 0, 2)], 0, 1) => 7
+
+fn known(store: List<Worths.Deed>, sum: Int, side: Int, people: Int) -> Bool
+    ? "What this person knows of is exactly these numbers."
+    parts(store, sum, side) == seen(store, sum, side)
+
+verify known law shared
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 1, 5), Worths.Deed.Met(2), Worths.Deed.Added(0, 2, 7)]]
+    given sum: Int = [0, 1]
+    given side: Int = [0, 1]
+    given people: Int = [2]
+    when Bool.and(side == 0, Bool.and(people >= 0, fair(store, people)))
+    because seenBy(store, sum, 0, people) == seen(store, sum, 0)
+    because seenBy(store, sum, 0, people) == Worths.between(store, sum, 0, 0)
+    using [seenBy.same, seenBy.shared]
+    known(store, sum, side, people) holds
+
+verify known law own
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 1, 5), Worths.Deed.Met(2), Worths.Deed.Added(0, 2, 7)]]
+    given sum: Int = [0, 1]
+    given side: Int = [1, 2]
+    given people: Int = [2]
+    when Bool.and(Bool.and(people >= 0, side > 0), fair(store, people))
+    because seenBy(store, sum, side, people) == seen(store, sum, side)
+    because seenBy(store, sum, side, people) == Worths.between(store, sum, 0, 0) + Worths.between(store, sum, side, side)
+    using [seenBy.same, seenBy.own]
+    known(store, sum, side, people) holds
+
+verify known law always
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 1, 5), Worths.Deed.Met(2), Worths.Deed.Added(0, 2, 7)]]
+    given sum: Int = [0, 1]
+    given side: Int = [0, 1, 2]
+    given people: Int = [2]
+    when Bool.and(Bool.and(people >= 0, side >= 0), fair(store, people))
+    because Bool.or(side == 0, side > 0)
+    using [known.shared, known.own]
+    known(store, sum, side, people) holds
+
+verify twice law asParts
+    given line: List<Worths.Cell> = [[], [Worths.Cell(sum = 0, part = 1, times = 2)]]
+    given sum: Int = [0, 1]
+    given side: Int = [0, 1, 2]
+    given many: Int = [-1, 2]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 1, 5), Worths.Deed.Met(2), Worths.Deed.Added(0, 2, 7)]]
+    using [Worths.insert.adds]
+    Worths.worth(twice(line, sum, side, many), store) => many * parts(store, sum, side) + Worths.worth(line, store)
+
+fn spelled(terms: List<Term>, side: Int) -> List<Worths.Cell>
+    ? "A whole word, like all that came minus all that was sold."
+    match terms
+        [] -> []
+        [first, ..rest] -> twice(spelled(rest, side), first.sum, side, first.times)
+
+verify spelled
+    spelled([Term(sum = 0, times = 1), Term(sum = 1, times = -1)], 0) => [Worths.Cell(sum = 0, part = 0, times = 1), Worths.Cell(sum = 1, part = 0, times = -1)]
+
+fn means(terms: List<Term>, side: Int, store: List<Worths.Deed>) -> Int
+    ? "What the word means to this person."
+    match terms
+        [] -> 0
+        [first, ..rest] -> first.times * seen(store, first.sum, side) + means(rest, side, store)
+
+verify means
+    means([Term(sum = 0, times = 1), Term(sum = 1, times = -1)], 1, [Worths.Deed.Added(1, 1, 2), Worths.Deed.Added(0, 1, 5)]) => 3
+
+fn meansOf(terms: List<Term>, side: Int, store: List<Worths.Deed>) -> Int
+    ? "The same, from the engine's numbers."
+    match terms
+        [] -> 0
+        [first, ..rest] -> first.times * parts(store, first.sum, side) + meansOf(rest, side, store)
+
+verify meansOf
+    meansOf([Term(sum = 0, times = 2)], 1, [Worths.Deed.Added(0, 1, 5)]) => 10
+
+verify spelled law asParts
+    given terms: List<Term> = [[], [Term(sum = 0, times = 1), Term(sum = 1, times = -1)]]
+    given side: Int = [0, 1, 2]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 1, 5), Worths.Deed.Met(2), Worths.Deed.Added(0, 2, 7)]]
+    induction terms
+    using [twice.asParts]
+    Worths.worth(spelled(terms, side), store) => meansOf(terms, side, store)
+
+fn sameMeaning(terms: List<Term>, side: Int, store: List<Worths.Deed>, people: Int) -> Bool
+    ? "Sum after sum."
+    meansOf(terms, side, store) == means(terms, side, store)
+
+fn allKnown(terms: List<Term>, side: Int, store: List<Worths.Deed>, people: Int) -> Bool
+    ? "True of every sum in the word."
+    match terms
+        [] -> true
+        [first, ..rest] -> Bool.and(known(store, first.sum, side, people), allKnown(rest, side, store, people))
+
+verify allKnown law always
+    given terms: List<Term> = [[], [Term(sum = 0, times = 1), Term(sum = 1, times = -1)]]
+    given side: Int = [0, 1, 2]
+    given people: Int = [2]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 1, 5), Worths.Deed.Met(2), Worths.Deed.Added(0, 2, 7)]]
+    when Bool.and(Bool.and(people >= 0, side >= 0), fair(store, people))
+    induction terms
+    using [known.always]
+    allKnown(terms, side, store, people) holds
+
+verify sameMeaning law fromKnown
+    given terms: List<Term> = [[], [Term(sum = 0, times = 1), Term(sum = 1, times = -1)]]
+    given side: Int = [0, 1, 2]
+    given people: Int = [2]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 1, 5), Worths.Deed.Met(2), Worths.Deed.Added(0, 2, 7)]]
+    when allKnown(terms, side, store, people)
+    induction terms
+    using []
+    sameMeaning(terms, side, store, people) holds
+
+verify sameMeaning law always
+    given terms: List<Term> = [[], [Term(sum = 0, times = 1), Term(sum = 1, times = -1)]]
+    given side: Int = [0, 1, 2]
+    given people: Int = [2]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 1, 5), Worths.Deed.Met(2), Worths.Deed.Added(0, 2, 7)]]
+    when Bool.and(Bool.and(people >= 0, side >= 0), fair(store, people))
+    because allKnown(terms, side, store, people)
+    using [allKnown.always, sameMeaning.fromKnown]
+    sameMeaning(terms, side, store, people) holds
+
+verify spelled law right
+    given terms: List<Term> = [[], [Term(sum = 0, times = 1), Term(sum = 1, times = -1)]]
+    given side: Int = [0, 1, 2]
+    given people: Int = [2]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 1, 5), Worths.Deed.Met(2), Worths.Deed.Added(0, 2, 7)]]
+    when Bool.and(Bool.and(people >= 0, side >= 0), fair(store, people))
+    because sameMeaning(terms, side, store, people)
+    using [sameMeaning.always, spelled.asParts]
+    Worths.worth(spelled(terms, side), store) => means(terms, side, store)
+
+fn everybodyIn(gains: List<Turns.Gain>, people: Int) -> Bool
+    ? "Whoever adds something is one of the people."
+    match gains
+        [] -> true
+        [first, ..rest] -> Bool.and(Worths.within(first.part, 0, people), everybodyIn(rest, people))
+
+verify everybodyIn
+    everybodyIn([Turns.Gain(sum = 0, part = 3, amount = 1)], 2) => false
+
+verify fair law afterAdding
+    given gains: List<Turns.Gain> = [[], [Turns.Gain(sum = 0, part = 1, amount = 3)]]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 1, 5), Worths.Deed.Met(2), Worths.Deed.Added(0, 2, 7)]]
+    given people: Int = [2]
+    when Bool.and(everybodyIn(gains, people), fair(store, people))
+    induction gains
+    using []
+    fair(Turns.added(gains, store), people) holds
+
+verify fair law afterClearing
+    given resets: List<Int> = [[], [0, 1]]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 1, 5), Worths.Deed.Met(2), Worths.Deed.Added(0, 2, 7)]]
+    given people: Int = [2]
+    induction resets
+    using []
+    fair(Turns.cleared(resets, store), people) => fair(store, people)
+
+fn present(legs: List<Tally.Leg>, people: Int) -> Bool
+    ? "All events are by these people."
+    match legs
+        [] -> true
+        [first, ..rest] -> Bool.and(Bool.and(first.turn.people == people, everybodyIn(first.turn.gains, people)), present(rest, people))
+
+verify present
+    present([Tally.Leg(turn = Turns.Turn(resets = [], meeting = false, people = 2, gains = [Turns.Gain(sum = 0, part = 1, amount = 3)]), lines = [])], 2) => true
+    present([Tally.Leg(turn = Turns.Turn(resets = [], meeting = false, people = 2, gains = [Turns.Gain(sum = 0, part = 1, amount = 3)]), lines = [])], 3) => false
+
+verify fair law afterTurn
+    given turn: Turns.Turn = [Turns.Turn(resets = [0], meeting = true, people = 2, gains = []), Turns.Turn(resets = [], meeting = false, people = 2, gains = [Turns.Gain(sum = 0, part = 1, amount = 3)])]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 1, 5), Worths.Deed.Met(2), Worths.Deed.Added(0, 2, 7)]]
+    given people: Int = [2]
+    when Bool.and(Bool.and(turn.people == people, everybodyIn(turn.gains, people)), fair(store, people))
+    because fair(Turns.gathered(turn.meeting, turn.people, store), people)
+    because fair(Turns.cleared(turn.resets, Turns.gathered(turn.meeting, turn.people, store)), people)
+    using [fair.afterAdding, fair.afterClearing]
+    fair(Turns.deeds(turn, store), people) holds
+
+verify present law fair
+    given legs: List<Tally.Leg> = [[], [Tally.Leg(turn = Turns.Turn(resets = [], meeting = true, people = 2, gains = []), lines = [[Worths.Cell(sum = 0, part = 0, times = 1)], [Worths.Cell(sum = 0, part = 1, times = 1)], [Worths.Cell(sum = 0, part = 2, times = 1)]]), Tally.Leg(turn = Turns.Turn(resets = [], meeting = false, people = 2, gains = [Turns.Gain(sum = 0, part = 1, amount = 3)]), lines = [[Worths.Cell(sum = 0, part = 0, times = 1)], [Worths.Cell(sum = 0, part = 1, times = 1)], [Worths.Cell(sum = 0, part = 2, times = 1)]])]]
+    given people: Int = [2]
+    when present(legs, people)
+    induction legs
+    using [fair.afterTurn]
+    fair(Tally.history(legs), people) holds
+
+fn answer(terms: List<Term>, side: Int, lines: List<List<Worths.Cell>>, numbers: Map<Int, Int>) -> Int
+    ? "What the engine says, counted from the numbers it keeps."
+    Slots.counting(spelled(terms, side), lines, numbers, 0, 1, 0)
+
+verify answer
+    answer([Term(sum = 0, times = 1)], 1, [[Worths.Cell(sum = 0, part = 0, times = 1)], [Worths.Cell(sum = 0, part = 1, times = 1)]], {0 => 4, 1 => 3}) => 7
+
+verify answer law right
+    given terms: List<Term> = [[], [Term(sum = 0, times = 1)]]
+    given side: Int = [0, 1, 2]
+    given people: Int = [2]
+    given legs: List<Tally.Leg> = [[], [Tally.Leg(turn = Turns.Turn(resets = [], meeting = true, people = 2, gains = []), lines = [[Worths.Cell(sum = 0, part = 0, times = 1)], [Worths.Cell(sum = 0, part = 1, times = 1)], [Worths.Cell(sum = 0, part = 2, times = 1)]]), Tally.Leg(turn = Turns.Turn(resets = [], meeting = false, people = 2, gains = [Turns.Gain(sum = 0, part = 1, amount = 3)]), lines = [[Worths.Cell(sum = 0, part = 0, times = 1)], [Worths.Cell(sum = 0, part = 1, times = 1)], [Worths.Cell(sum = 0, part = 2, times = 1)]])]]
+    given start: List<List<Worths.Cell>> = [[[Worths.Cell(sum = 0, part = 0, times = 1)], [Worths.Cell(sum = 0, part = 1, times = 1)], [Worths.Cell(sum = 0, part = 2, times = 1)]]]
+    when Bool.and(Bool.and(people >= 0, side >= 0), present(legs, people))
+    when Bool.and(Tally.allChecked(legs, start), Rebuilt.rebuilds(spelled(terms, side), Tally.linesAfter(legs, start), [], 1))
+    because fair(Tally.history(legs), people)
+    because sameMeaning(terms, side, Tally.history(legs), people)
+    using [present.fair, Slots.counting.asList, Slots.kept.agree, Tally.countedOut.right, Rebuilt.rebuilt.fromNothing, spelled.asParts, sameMeaning.always]
+    answer(terms, side, Tally.linesAfter(legs, start), Slots.kept(legs, start)) => means(terms, side, Tally.history(legs))
