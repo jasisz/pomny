@@ -1,0 +1,165 @@
+module Worths
+    intent =
+        "A number the engine keeps is a few sums added together, each of them counted some number of times."
+        "Putting one more sum into such a line changes its worth by exactly that sum."
+    exposes [Cell, Raw, now, insert, dropZero, worth, count, raised, shared, everyone, met]
+    effects []
+
+record Cell
+    sum: Int
+    part: Int
+    times: Int
+
+record Raw
+    sum: Int
+    part: Int
+    value: Int
+
+fn now(store: List<Raw>, sum: Int, part: Int) -> Int
+    ? "What this part of this sum comes to."
+    match store
+        [] -> 0
+        [first, ..rest] -> match Bool.and(first.sum == sum, first.part == part)
+            true -> first.value
+            false -> now(rest, sum, part)
+
+verify now
+    now([Raw(sum = 0, part = 1, value = 5)], 0, 1) => 5
+    now([Raw(sum = 0, part = 1, value = 5)], 0, 0) => 0
+
+fn worth(line: List<Cell>, store: List<Raw>) -> Int
+    ? "What the whole line comes to."
+    match line
+        [] -> 0
+        [first, ..rest] -> first.times * now(store, first.sum, first.part) + worth(rest, store)
+
+verify worth
+    worth([Cell(sum = 0, part = 1, times = -2)], [Raw(sum = 0, part = 1, value = 5)]) => -10
+
+fn dropZero(cell: Cell, rest: List<Cell>) -> List<Cell>
+    ? "Nothing counted no times."
+    match cell.times
+        0 -> rest
+        _ -> List.prepend(cell, rest)
+
+verify dropZero law same
+    given cell: Cell = [Cell(sum = 0, part = 1, times = 0), Cell(sum = 0, part = 1, times = 2)]
+    given rest: List<Cell> = [[], [Cell(sum = 1, part = 0, times = 1)]]
+    given store: List<Raw> = [[], [Raw(sum = 0, part = 1, value = 5), Raw(sum = 1, part = 0, value = 3)]]
+    using []
+    worth(dropZero(cell, rest), store) => cell.times * now(store, cell.sum, cell.part) + worth(rest, store)
+
+fn insert(line: List<Cell>, sum: Int, part: Int, times: Int) -> List<Cell>
+    ? "Always in the same order, so that equal lines look the same."
+    match line
+        [] -> [Cell(sum = sum, part = part, times = times)]
+        [first, ..rest] -> match Bool.and(first.sum == sum, first.part == part)
+            true -> dropZero(Cell(sum = sum, part = part, times = first.times + times), rest)
+            false -> match Bool.or(first.sum < sum, Bool.and(first.sum == sum, first.part < part))
+                true -> List.prepend(first, insert(rest, sum, part, times))
+                false -> List.prepend(Cell(sum = sum, part = part, times = times), line)
+
+verify insert law adds
+    given line: List<Cell> = [[], [Cell(sum = 0, part = 1, times = 2)], [Cell(sum = 0, part = 0, times = 1), Cell(sum = 1, part = 0, times = 1)]]
+    given sum: Int = [0, 1]
+    given part: Int = [0, 1]
+    given times: Int = [-2, 1]
+    given store: List<Raw> = [[], [Raw(sum = 0, part = 1, value = 5), Raw(sum = 1, part = 0, value = 3)]]
+    induction line
+    using [dropZero.same]
+    worth(insert(line, sum, part, times), store) => times * now(store, sum, part) + worth(line, store)
+
+fn count(line: List<Cell>, sum: Int, part: Int) -> Int
+    ? "How many times this sum counts here."
+    match line
+        [] -> 0
+        [first, ..rest] -> match Bool.and(first.sum == sum, first.part == part)
+            true -> first.times + count(rest, sum, part)
+            false -> count(rest, sum, part)
+
+verify count
+    count([Cell(sum = 0, part = 1, times = 2)], 0, 1) => 2
+
+fn raised(store: List<Raw>, sum: Int, part: Int, amount: Int) -> List<Raw>
+    ? "Somebody added something."
+    List.prepend(Raw(sum = sum, part = part, value = now(store, sum, part) + amount), store)
+
+fn also(here: Bool, amount: Int) -> Int
+    ? "The amount, or nothing."
+    match here
+        true -> amount
+        false -> 0
+
+verify also
+    also(true, 3) => 3
+
+verify raised law reads
+    given store: List<Raw> = [[], [Raw(sum = 0, part = 1, value = 5), Raw(sum = 1, part = 0, value = 3)]]
+    given sum: Int = [0, 1]
+    given part: Int = [0, 1]
+    given amount: Int = [0, 4]
+    given otherSum: Int = [0, 1]
+    given otherPart: Int = [0, 1]
+    using []
+    now(raised(store, sum, part, amount), otherSum, otherPart) => now(store, otherSum, otherPart) + also(Bool.and(otherSum == sum, otherPart == part), amount)
+
+verify raised law grows
+    given line: List<Cell> = [[], [Cell(sum = 0, part = 1, times = 2)], [Cell(sum = 0, part = 0, times = 1), Cell(sum = 1, part = 0, times = 1)]]
+    given store: List<Raw> = [[], [Raw(sum = 0, part = 1, value = 5), Raw(sum = 1, part = 0, value = 3)]]
+    given sum: Int = [0, 1]
+    given part: Int = [0, 1]
+    given amount: Int = [0, 4]
+    induction line
+    using [raised.reads]
+    worth(line, raised(store, sum, part, amount)) => count(line, sum, part) * amount + worth(line, store)
+
+fn shared(store: List<Raw>, sum: Int, people: Int) -> Int
+    ? "What everybody added on their own since the last meeting."
+    match people <= 0
+        true -> 0
+        false -> now(store, sum, people) + shared(store, sum, people - 1)
+
+verify shared
+    shared([Raw(sum = 0, part = 1, value = 5), Raw(sum = 0, part = 2, value = 1)], 0, 2) => 6
+
+fn everyone(line: List<Cell>, sum: Int, times: Int, people: Int) -> List<Cell>
+    ? "What each person added on their own since the last meeting."
+    match people <= 0
+        true -> line
+        false -> everyone(insert(line, sum, people, times), sum, times, people - 1)
+
+verify everyone law adds
+    given line: List<Cell> = [[], [Cell(sum = 0, part = 1, times = 2)]]
+    given sum: Int = [0, 1]
+    given times: Int = [-2, 1]
+    given people: Int = [0, 1, 2]
+    given store: List<Raw> = [[], [Raw(sum = 0, part = 1, value = 5), Raw(sum = 0, part = 2, value = 3)]]
+    using [insert.adds]
+    worth(everyone(line, sum, times, people), store) => times * shared(store, sum, people) + worth(line, store)
+
+fn met(line: List<Cell>, people: Int) -> List<Cell>
+    ? "A line after a meeting, written with what there was before it."
+    match line
+        [] -> []
+        [first, ..rest] -> match first.part
+            0 -> everyone(insert(met(rest, people), first.sum, 0, first.times), first.sum, first.times, people)
+            _ -> met(rest, people)
+
+fn afterMeeting(line: List<Cell>, store: List<Raw>, people: Int) -> Int
+    ? "Everything is shared now, and nobody has anything of their own."
+    match line
+        [] -> 0
+        [first, ..rest] -> match first.part
+            0 -> first.times * (now(store, first.sum, 0) + shared(store, first.sum, people)) + afterMeeting(rest, store, people)
+            _ -> afterMeeting(rest, store, people)
+
+verify afterMeeting
+    afterMeeting([Cell(sum = 0, part = 0, times = 1), Cell(sum = 0, part = 1, times = 1)], [Raw(sum = 0, part = 1, value = 5)], 2) => 5
+
+verify met law right
+    given line: List<Cell> = [[], [Cell(sum = 0, part = 0, times = 1), Cell(sum = 0, part = 1, times = 2)]]
+    given people: Int = [0, 1, 2]
+    given store: List<Raw> = [[], [Raw(sum = 0, part = 0, value = 7), Raw(sum = 0, part = 1, value = 5), Raw(sum = 0, part = 2, value = 3)]]
+    induction line
+    using [insert.adds, everyone.adds]
+    worth(met(line, people), store) => afterMeeting(line, store, people)
