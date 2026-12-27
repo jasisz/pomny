@@ -1,0 +1,315 @@
+module Shares
+    intent =
+        "What an event needs is shared out among the parts, and every side of an and goes to whoever knows about it."
+        "When all the parts say yes, all of it is so. When one of them says no, it is not."
+    exposes [truth, share, sharesAll]
+    depends [Lives, Split]
+    effects []
+
+fn truth(word: Lives.Word, lines: List<List<Int>>, store: List<Int>) -> Bool
+    ? "Is it so in the end, when these are the possibilities?"
+    Lives.flat(Lives.settle(word, lines), store)
+
+verify truth law ofAnd
+    given one: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.Surely(Lives.Word.Is(0, 1))]
+    given two: Lives.Word = [Lives.Word.Is(1, 1), Lives.Word.Not(Lives.Word.Is(0, 1))]
+    given lines: List<List<Int>> = [[], [[0, 1], [1, 1]]]
+    given store: List<Int> = [[], [1, 1], [0, 1]]
+    when Lives.foundedWord(one)
+    when Lives.foundedWord(two)
+    because Lives.foundedWord(Lives.settle(one, lines))
+    because Lives.foundedWord(Lives.settle(two, lines))
+    because Lives.flat(Lives.Word.And(Lives.settle(one, lines), Lives.settle(two, lines)), store) == Bool.and(Lives.flat(Lives.settle(one, lines), store), Lives.flat(Lives.settle(two, lines), store))
+    using [Lives.settle.founded, Lives.flat.andAnswer]
+    truth(Lives.Word.And(one, two), lines, store) => Bool.and(truth(one, lines, store), truth(two, lines, store))
+
+verify truth law ofAlways
+    given lines: List<List<Int>> = [[], [[0, 1], [1, 1]]]
+    given store: List<Int> = [[], [1, 1], [0, 1]]
+    using [Lives.flat.alwaysTrue, Lives.settle.alwaysWord]
+    truth(Lives.always(), lines, store) => true
+
+fn pick(mine: Bool, word: Lives.Word) -> Lives.Word
+    ? "Ours stays, somebody else's is always met."
+    match mine
+        true -> word
+        false -> Lives.always()
+
+verify pick law isOwned
+    given places: List<Int> = [[], [0], [0, 1]]
+    given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.Surely(Lives.Word.Is(1, 1)), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Is(1, 1))]
+    using []
+    Split.owned(places, word) => pick(Split.looks(places, word), word)
+
+fn pickedRight(mine: Bool, word: Lives.Word, lines: List<List<Int>>, store: List<Int>) -> Bool
+    ? "What a part says about it."
+    match mine
+        true -> truth(pick(mine, word), lines, store) == truth(word, lines, store)
+        false -> truth(pick(mine, word), lines, store)
+
+verify pickedRight law always
+    given mine: Bool = [true, false]
+    given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.Surely(Lives.Word.Is(1, 1)), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Is(1, 1))]
+    given lines: List<List<Int>> = [[], [[0, 1], [1, 1]]]
+    given store: List<Int> = [[], [1, 1], [0, 1]]
+    because truth(Lives.always(), lines, store)
+    using [truth.ofAlways]
+    pickedRight(mine, word, lines, store) holds
+
+verify truth law ofOwned
+    given places: List<Int> = [[], [0], [0, 1]]
+    given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.Surely(Lives.Word.Is(1, 1))]
+    given lines: List<List<Int>> = [[], [[0, 1], [1, 1]]]
+    given store: List<Int> = [[], [1, 1], [0, 1]]
+    because pickedRight(Split.looks(places, word), word, lines, store)
+    because Split.owned(places, word) == pick(Split.looks(places, word), word)
+    using [pickedRight.always, pick.isOwned]
+    truth(Split.owned(places, word), lines, store) == Bool.or(Bool.not(Split.looks(places, word)), truth(word, lines, store)) holds
+
+fn share(places: List<Int>, word: Lives.Word, lines: List<List<Int>>, store: List<Int>) -> Bool
+    ? "What one part says about a condition."
+    match word
+        Lives.Word.And(one, two) -> Bool.and(share(places, one, lines, store), share(places, two, lines, store))
+        Lives.Word.Is(place, value) -> Bool.or(Bool.not(Split.looks(places, Lives.Word.Is(place, value))), truth(Lives.Word.Is(place, value), lines, store))
+        Lives.Word.Not(inner) -> Bool.or(Bool.not(Split.looks(places, Lives.Word.Not(inner))), truth(Lives.Word.Not(inner), lines, store))
+        Lives.Word.Or(one, two) -> Bool.or(Bool.not(Split.looks(places, Lives.Word.Or(one, two))), truth(Lives.Word.Or(one, two), lines, store))
+        Lives.Word.Surely(inner) -> Bool.or(Bool.not(Split.looks(places, Lives.Word.Surely(inner))), truth(Lives.Word.Surely(inner), lines, store))
+        Lives.Word.Maybe(inner) -> Bool.or(Bool.not(Split.looks(places, Lives.Word.Maybe(inner))), truth(Lives.Word.Maybe(inner), lines, store))
+        Lives.Word.Known(answer) -> Bool.or(Bool.not(Split.looks(places, Lives.Word.Known(answer))), truth(Lives.Word.Known(answer), lines, store))
+        Lives.Word.Fix(root, graph, asks) -> Bool.or(Bool.not(Split.looks(places, Lives.Word.Fix(root, graph, asks))), truth(Lives.Word.Fix(root, graph, asks), lines, store))
+        Lives.Word.Line(one) -> Bool.or(Bool.not(Split.looks(places, Lives.Word.Line(one))), truth(Lives.Word.Line(one), lines, store))
+
+verify share law ofPart
+    given places: List<Int> = [[], [1], [0, 1]]
+    given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Is(1, 1))]
+    given lines: List<List<Int>> = [[], [[0, 1], [1, 1]]]
+    given store: List<Int> = [[], [1, 1], [0, 1]]
+    when Lives.foundedWord(word)
+    induction word
+    using [Lives.foundedWord.andParts, Split.needsOf.founded, truth.ofAnd, truth.ofOwned]
+    share(places, word, lines, store) == truth(Split.needsOf(places, word), lines, store) holds
+
+fn sharesAll(groups: List<List<Int>>, word: Lives.Word, lines: List<List<Int>>, store: List<Int>) -> Bool
+    ? "What all the parts say about it."
+    match groups
+        [] -> true
+        [first, ..rest] -> Bool.and(share(first, word, lines, store), sharesAll(rest, word, lines, store))
+
+verify sharesAll law ofAnd
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given one: Lives.Word = [Lives.Word.Is(0, 1)]
+    given two: Lives.Word = [Lives.Word.Is(1, 1)]
+    given lines: List<List<Int>> = [[], [[0, 1], [1, 1]]]
+    given store: List<Int> = [[], [1, 1], [0, 1]]
+    induction groups
+    using [Split.crossed.sorted]
+    sharesAll(groups, Lives.Word.And(one, two), lines, store) => Bool.and(sharesAll(groups, one, lines, store), sharesAll(groups, two, lines, store))
+
+fn sideAll(groups: List<List<Int>>, word: Lives.Word, lines: List<List<Int>>, store: List<Int>) -> Bool
+    ? "The same, side by side."
+    match word
+        Lives.Word.And(one, two) -> Bool.and(sideAll(groups, one, lines, store), sideAll(groups, two, lines, store))
+        Lives.Word.Is(place, value) -> Split.said(groups, Lives.Word.Is(place, value), truth(Lives.Word.Is(place, value), lines, store))
+        Lives.Word.Not(inner) -> Split.said(groups, Lives.Word.Not(inner), truth(Lives.Word.Not(inner), lines, store))
+        Lives.Word.Or(one, two) -> Split.said(groups, Lives.Word.Or(one, two), truth(Lives.Word.Or(one, two), lines, store))
+        Lives.Word.Surely(inner) -> Split.said(groups, Lives.Word.Surely(inner), truth(Lives.Word.Surely(inner), lines, store))
+        Lives.Word.Maybe(inner) -> Split.said(groups, Lives.Word.Maybe(inner), truth(Lives.Word.Maybe(inner), lines, store))
+        Lives.Word.Known(answer) -> Split.said(groups, Lives.Word.Known(answer), truth(Lives.Word.Known(answer), lines, store))
+        Lives.Word.Fix(root, graph, asks) -> Split.said(groups, Lives.Word.Fix(root, graph, asks), truth(Lives.Word.Fix(root, graph, asks), lines, store))
+        Lives.Word.Line(one) -> Split.said(groups, Lives.Word.Line(one), truth(Lives.Word.Line(one), lines, store))
+
+verify sharesAll law ofIs
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given place: Int = [0]
+    given value: Int = [1]
+    given lines: List<List<Int>> = [[], [[0, 1], [1, 1]]]
+    given store: List<Int> = [[], [1, 1], [0, 1]]
+    induction groups
+    using []
+    sharesAll(groups, Lives.Word.Is(place, value), lines, store) => Split.said(groups, Lives.Word.Is(place, value), truth(Lives.Word.Is(place, value), lines, store))
+
+verify sharesAll law ofNot
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given inner: Lives.Word = [Lives.Word.Is(0, 1)]
+    given lines: List<List<Int>> = [[], [[0, 1], [1, 1]]]
+    given store: List<Int> = [[], [1, 1], [0, 1]]
+    induction groups
+    using []
+    sharesAll(groups, Lives.Word.Not(inner), lines, store) => Split.said(groups, Lives.Word.Not(inner), truth(Lives.Word.Not(inner), lines, store))
+
+verify sharesAll law ofOr
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given one: Lives.Word = [Lives.Word.Is(0, 1)]
+    given two: Lives.Word = [Lives.Word.Is(1, 1)]
+    given lines: List<List<Int>> = [[], [[0, 1], [1, 1]]]
+    given store: List<Int> = [[], [1, 1], [0, 1]]
+    induction groups
+    using []
+    sharesAll(groups, Lives.Word.Or(one, two), lines, store) => Split.said(groups, Lives.Word.Or(one, two), truth(Lives.Word.Or(one, two), lines, store))
+
+verify sharesAll law ofSurely
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given inner: Lives.Word = [Lives.Word.Is(0, 1)]
+    given lines: List<List<Int>> = [[], [[0, 1], [1, 1]]]
+    given store: List<Int> = [[], [1, 1], [0, 1]]
+    induction groups
+    using []
+    sharesAll(groups, Lives.Word.Surely(inner), lines, store) => Split.said(groups, Lives.Word.Surely(inner), truth(Lives.Word.Surely(inner), lines, store))
+
+verify sharesAll law ofMaybe
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given inner: Lives.Word = [Lives.Word.Is(0, 1)]
+    given lines: List<List<Int>> = [[], [[0, 1], [1, 1]]]
+    given store: List<Int> = [[], [1, 1], [0, 1]]
+    induction groups
+    using []
+    sharesAll(groups, Lives.Word.Maybe(inner), lines, store) => Split.said(groups, Lives.Word.Maybe(inner), truth(Lives.Word.Maybe(inner), lines, store))
+
+verify sharesAll law ofKnown
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given answer: Bool = [true, false]
+    given lines: List<List<Int>> = [[], [[0, 1], [1, 1]]]
+    given store: List<Int> = [[], [1, 1], [0, 1]]
+    induction groups
+    using []
+    sharesAll(groups, Lives.Word.Known(answer), lines, store) => Split.said(groups, Lives.Word.Known(answer), truth(Lives.Word.Known(answer), lines, store))
+
+verify sharesAll law ofFix
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given root: Int = [0]
+    given graph: Vector<Lives.Word> = [Vector.fromList([Lives.Word.Is(0, 1)])]
+    given asks: Bool = [false, true]
+    given lines: List<List<Int>> = [[], [[0, 1], [1, 1]]]
+    given store: List<Int> = [[], [1, 1], [0, 1]]
+    induction groups
+    using []
+    sharesAll(groups, Lives.Word.Fix(root, graph, asks), lines, store) => Split.said(groups, Lives.Word.Fix(root, graph, asks), truth(Lives.Word.Fix(root, graph, asks), lines, store))
+
+verify sharesAll law ofLine
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given one: Int = [0, 1]
+    given lines: List<List<Int>> = [[], [[0, 1], [1, 1]]]
+    given store: List<Int> = [[], [1, 1], [0, 1]]
+    induction groups
+    using []
+    sharesAll(groups, Lives.Word.Line(one), lines, store) => Split.said(groups, Lives.Word.Line(one), truth(Lives.Word.Line(one), lines, store))
+
+verify sideAll law sideBySide
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Is(1, 1))]
+    given lines: List<List<Int>> = [[], [[0, 1], [1, 1]]]
+    given store: List<Int> = [[], [1, 1], [0, 1]]
+    induction word
+    using [sharesAll.ofAnd, sharesAll.ofIs, sharesAll.ofNot, sharesAll.ofOr, sharesAll.ofSurely, sharesAll.ofMaybe, sharesAll.ofKnown, sharesAll.ofFix, sharesAll.ofLine]
+    sharesAll(groups, word, lines, store) => sideAll(groups, word, lines, store)
+
+verify sideAll law ofAnd
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given one: Lives.Word = [Lives.Word.Is(0, 1)]
+    given two: Lives.Word = [Lives.Word.Is(1, 1)]
+    given lines: List<List<Int>> = [[], [[0, 1], [1, 1]]]
+    given store: List<Int> = [[], [1, 1], [0, 1]]
+    when Lives.foundedWord(one)
+    when Lives.foundedWord(two)
+    when sideAll(groups, one, lines, store) == truth(one, lines, store)
+    when sideAll(groups, two, lines, store) == truth(two, lines, store)
+    because truth(Lives.Word.And(one, two), lines, store) == Bool.and(truth(one, lines, store), truth(two, lines, store))
+    using [truth.ofAnd]
+    sideAll(groups, Lives.Word.And(one, two), lines, store) => truth(Lives.Word.And(one, two), lines, store)
+
+verify sideAll law ofIs
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given place: Int = [0, 1]
+    given value: Int = [0, 1]
+    given lines: List<List<Int>> = [[], [[0, 1], [1, 1]]]
+    given store: List<Int> = [[], [1, 1], [0, 1]]
+    when Split.covered(groups, Lives.Word.Is(place, value))
+    using [Split.said.whole]
+    sideAll(groups, Lives.Word.Is(place, value), lines, store) => truth(Lives.Word.Is(place, value), lines, store)
+
+verify sideAll law ofNot
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given inner: Lives.Word = [Lives.Word.Is(0, 1)]
+    given lines: List<List<Int>> = [[], [[0, 1], [1, 1]]]
+    given store: List<Int> = [[], [1, 1], [0, 1]]
+    when Split.covered(groups, Lives.Word.Not(inner))
+    using [Split.said.whole]
+    sideAll(groups, Lives.Word.Not(inner), lines, store) => truth(Lives.Word.Not(inner), lines, store)
+
+verify sideAll law ofOr
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given one: Lives.Word = [Lives.Word.Is(0, 1)]
+    given two: Lives.Word = [Lives.Word.Is(0, 1)]
+    given lines: List<List<Int>> = [[], [[0, 1], [1, 1]]]
+    given store: List<Int> = [[], [1, 1], [0, 1]]
+    when Split.covered(groups, Lives.Word.Or(one, two))
+    using [Split.said.whole]
+    sideAll(groups, Lives.Word.Or(one, two), lines, store) => truth(Lives.Word.Or(one, two), lines, store)
+
+verify sideAll law ofSurely
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given inner: Lives.Word = [Lives.Word.Is(0, 1)]
+    given lines: List<List<Int>> = [[], [[0, 1], [1, 1]]]
+    given store: List<Int> = [[], [1, 1], [0, 1]]
+    when Split.covered(groups, Lives.Word.Surely(inner))
+    using [Split.said.whole]
+    sideAll(groups, Lives.Word.Surely(inner), lines, store) => truth(Lives.Word.Surely(inner), lines, store)
+
+verify sideAll law ofMaybe
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given inner: Lives.Word = [Lives.Word.Is(0, 1)]
+    given lines: List<List<Int>> = [[], [[0, 1], [1, 1]]]
+    given store: List<Int> = [[], [1, 1], [0, 1]]
+    when Split.covered(groups, Lives.Word.Maybe(inner))
+    using [Split.said.whole]
+    sideAll(groups, Lives.Word.Maybe(inner), lines, store) => truth(Lives.Word.Maybe(inner), lines, store)
+
+verify sideAll law ofKnown
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given answer: Bool = [false, true]
+    given lines: List<List<Int>> = [[], [[0, 1], [1, 1]]]
+    given store: List<Int> = [[], [1, 1], [0, 1]]
+    when Split.covered(groups, Lives.Word.Known(answer))
+    using [Split.said.whole]
+    sideAll(groups, Lives.Word.Known(answer), lines, store) => truth(Lives.Word.Known(answer), lines, store)
+
+verify sideAll law ofFix
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given root: Int = [0, 1]
+    given graph: Vector<Lives.Word> = [Vector.fromList([Lives.Word.Is(0, 1)])]
+    given asks: Bool = [false, true]
+    given lines: List<List<Int>> = [[], [[0, 1], [1, 1]]]
+    given store: List<Int> = [[], [1, 1], [0, 1]]
+    when Split.covered(groups, Lives.Word.Fix(root, graph, asks))
+    using [Split.said.whole]
+    sideAll(groups, Lives.Word.Fix(root, graph, asks), lines, store) => truth(Lives.Word.Fix(root, graph, asks), lines, store)
+
+verify sideAll law ofLine
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given one: Int = [0, 1]
+    given lines: List<List<Int>> = [[], [[0, 1], [1, 1]]]
+    given store: List<Int> = [[], [1, 1], [0, 1]]
+    when Split.covered(groups, Lives.Word.Line(one))
+    using [Split.said.whole]
+    sideAll(groups, Lives.Word.Line(one), lines, store) => truth(Lives.Word.Line(one), lines, store)
+
+verify sideAll law isWhole
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Is(1, 1))]
+    given lines: List<List<Int>> = [[], [[0, 1], [1, 1]]]
+    given store: List<Int> = [[], [1, 1], [0, 1]]
+    when Split.covered(groups, word)
+    when Lives.foundedWord(word)
+    induction word
+    using [sideAll.ofIs, sideAll.ofNot, sideAll.ofOr, sideAll.ofSurely, sideAll.ofMaybe, sideAll.ofKnown, sideAll.ofFix, sideAll.ofLine, Split.covered.andParts, sideAll.ofAnd, Lives.foundedWord.andParts]
+    sideAll(groups, word, lines, store) => truth(word, lines, store)
+
+verify sharesAll law theWhole
+    given groups: List<List<Int>> = [[], [[1], [0]]]
+    given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Is(1, 1))]
+    given lines: List<List<Int>> = [[], [[0, 1], [1, 1]]]
+    given store: List<Int> = [[], [1, 1], [0, 1]]
+    when Split.covered(groups, word)
+    when Lives.foundedWord(word)
+    using [sideAll.sideBySide, sideAll.isWhole]
+    sharesAll(groups, word, lines, store) => truth(word, lines, store)
