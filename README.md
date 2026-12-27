@@ -533,6 +533,14 @@ That is [`aver/throughout.av`](aver/throughout.av), and `aver proof aver/through
 
 When such a program is split into parts, each part has its own table. What the table says about a part is so in the whole program, and what an event needs is so exactly when every part says that its share is. That is [`aver/wholly.av`](aver/wholly.av) and [`aver/apiece.av`](aver/apiece.av).
 
+Numbers are proved in pieces, not yet as a whole:
+
+- With `unless tell`, somebody who hears more may simply copy the sum of the one who told them. The engine finds out who knows more from a few small numbers, and that is proved to give the right answer ([`aver/amounts.av`](aver/amounts.av), [`aver/ledger.av`](aver/ledger.av)).
+- After a meeting everybody has the same sum as the one who did the adding ([`aver/synced.av`](aver/synced.av)).
+- The engine keeps a number as a few sums added together. Putting a sum in, an event that adds an amount, and a meeting all change it by exactly what they should ([`aver/worths.av`](aver/worths.av)).
+
+What is missing is one theorem that joins them: that a number like `left` in `servers` always agrees with the full history.
+
 The rest is only tested: reading `.pomny` files, turning the checked tables into the answers you see, `still possible`, numbers and texts in a whole program, things made with `new`, questions that end with `until`, and programs too big for a list of situations. `unless tell` needs a list of situations and can't count things made with `new` yet.
 
 The page keeps what a program remembers in your browser, unless the program is too big for a list, so it is still there the next day. In `examples/bills.pomny` friends pay for each other: after a thousand bills among five of them that is 700 bytes, and the bills are gone. Only the same program can read it back. The terminal version saves nothing, and there is no network. Pomny simulates both sides of a missing link in one process. Memory is not promised to be minimal, and it can grow with the number of live things and the length of their texts. Where things can meet, a pair that nothing has happened to costs nothing. In a library of 200 members and 200 books with twenty loans out, Pomny keeps twenty pair memories, not forty thousand. A pair that is finished for good keeps a small mark, so what was refused stays refused. Asking about every pair can still take time and output proportional to their number.
