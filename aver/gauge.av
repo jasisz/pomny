@@ -1,0 +1,208 @@
+module Gauge
+    intent =
+        "A question may look at a number that is cut short, as long as it only compares it with the one it is cut by."
+        "Such a question gets the same answer as from the whole numbers."
+    exposes [less, exactly, comparable, says]
+    depends [Brief, Rebuilt, Tally, Worth, Worths]
+    effects []
+
+fn less(line: List<Worths.Cell>, by: List<Worths.Cell>) -> List<Worths.Cell>
+    ? "One line without the other."
+    match by
+        [] -> line
+        [first, ..rest] -> Worths.insert(less(line, rest), first.sum, first.part, 0 - first.times)
+
+verify less
+    less([Worths.Cell(sum = 0, part = 0, times = 1)], [Worths.Cell(sum = 1, part = 0, times = 1)]) => [Worths.Cell(sum = 0, part = 0, times = 1), Worths.Cell(sum = 1, part = 0, times = -1)]
+    less([], [Worths.Cell(sum = 1, part = 0, times = 1)]) => [Worths.Cell(sum = 1, part = 0, times = -1)]
+
+verify less law worth
+    given line: List<Worths.Cell> = [[], [Worths.Cell(sum = 1, part = 0, times = 1)], [Worths.Cell(sum = 0, part = 0, times = 1), Worths.Cell(sum = 1, part = 0, times = -1)], [Worths.Cell(sum = 0, part = 0, times = -1), Worths.Cell(sum = 1, part = 0, times = 1)]]
+    given by: List<Worths.Cell> = [[], [Worths.Cell(sum = 1, part = 0, times = 1)], [Worths.Cell(sum = 0, part = 0, times = 1), Worths.Cell(sum = 1, part = 0, times = -1)]]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 0, 9), Worths.Deed.Added(1, 0, 3)]]
+    induction by
+    using [Worths.insert.adds]
+    Worths.worth(less(line, by), store) => Worths.worth(line, store) - Worths.worth(by, store)
+
+fn exactly(line: List<Worths.Cell>, all: List<Brief.Kept>) -> Bool
+    ? "It can be counted from numbers kept whole."
+    Bool.and(Brief.clear(line, all), Rebuilt.rebuilds(line, Brief.linesOf(all), [], 1))
+
+verify exactly
+    exactly([Worths.Cell(sum = 1, part = 0, times = 1)], [Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]) => true
+    exactly([Worths.Cell(sum = 0, part = 0, times = 1), Worths.Cell(sum = 1, part = 0, times = -1)], [Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]) => false
+
+fn whole(line: List<Worths.Cell>, all: List<Brief.Kept>, numbers: List<Int>) -> Int
+    ? "Counted from numbers kept whole."
+    Tally.countedOut(line, Brief.linesOf(all), numbers, 0, 1)
+
+verify whole
+    whole([Worths.Cell(sum = 1, part = 0, times = 1)], [Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)], [5, 3]) => 3
+
+verify whole law right
+    given line: List<Worths.Cell> = [[], [Worths.Cell(sum = 1, part = 0, times = 1)], [Worths.Cell(sum = 0, part = 0, times = 1), Worths.Cell(sum = 1, part = 0, times = -1)], [Worths.Cell(sum = 0, part = 0, times = -1), Worths.Cell(sum = 1, part = 0, times = 1)]]
+    given all: List<Brief.Kept> = [[], [Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 0, 9), Worths.Deed.Added(1, 0, 3)]]
+    when exactly(line, all)
+    because Brief.asWhole(line, all, store, 0, 1)
+    using [Brief.asWhole.always, Brief.asWhole.endsHere, Tally.countedOut.right, Rebuilt.rebuilt.fromNothing]
+    whole(line, all, Brief.values(all, store)) => Worths.worth(line, store)
+
+fn difference(one: Brief.Kept, forward: Bool) -> List<Worths.Cell>
+    ? "How far the cut number is past the one it is cut by, or the other way round."
+    match forward
+        true -> less(one.line, one.by)
+        false -> less(one.by, one.line)
+
+verify difference
+    difference(Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), true) => [Worths.Cell(sum = 0, part = 0, times = 1), Worths.Cell(sum = 1, part = 0, times = -1)]
+    difference(Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), false) => [Worths.Cell(sum = 0, part = 0, times = -1), Worths.Cell(sum = 1, part = 0, times = 1)]
+
+verify difference law right
+    given one: Brief.Kept = [Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]
+    given forward: Bool = [true, false]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 0, 9), Worths.Deed.Added(1, 0, 3)]]
+    using [less.worth]
+    Worths.worth(difference(one, forward), store) => Brief.apart(Worths.worth(one.line, store), Worths.worth(one.by, store), forward)
+
+fn usable(one: Brief.Kept, forward: Bool, known: Int, all: List<Brief.Kept>) -> Bool
+    ? "It is cut far enough for this comparison, and the other number is there."
+    Bool.and(Bool.and(one.cut, Brief.holding(one, all)), Bool.and(Brief.enough(known, forward, one.room), exactly(one.by, all)))
+
+verify usable
+    usable(Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), true, -1, [Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]) => true
+    usable(Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), true, -2, [Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]) => false
+
+fn between(one: Brief.Kept, forward: Bool, all: List<Brief.Kept>, numbers: List<Int>) -> Int
+    ? "The difference, from the shortened number."
+    Brief.apart(Brief.direct(one.line, all, numbers), whole(one.by, all, numbers), forward)
+
+verify between
+    between(Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), true, [Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)], [5, 3]) => 2
+
+verify between law right
+    given one: Brief.Kept = [Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]
+    given forward: Bool = [true, false]
+    given known: Int = [-1, 0, 1]
+    given sign: String = [">=", "<=", ">", "<"]
+    given all: List<Brief.Kept> = [[], [Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 0, 9), Worths.Deed.Added(1, 0, 3)]]
+    when usable(one, forward, known, all)
+    because Brief.direct(one.line, all, Brief.values(all, store)) == Brief.valueOf(one, store)
+    because whole(one.by, all, Brief.values(all, store)) == Worths.worth(one.by, store)
+    using [Brief.direct.right, whole.right, Brief.short.compares, difference.right]
+    Worth.met(sign, known + between(one, forward, all, Brief.values(all, store))) => Worth.met(sign, known + Worths.worth(difference(one, forward), store))
+
+verify between law forLine
+    given line: List<Worths.Cell> = [[], [Worths.Cell(sum = 1, part = 0, times = 1)], [Worths.Cell(sum = 0, part = 0, times = 1), Worths.Cell(sum = 1, part = 0, times = -1)], [Worths.Cell(sum = 0, part = 0, times = -1), Worths.Cell(sum = 1, part = 0, times = 1)]]
+    given one: Brief.Kept = [Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]
+    given forward: Bool = [true, false]
+    given known: Int = [-1, 0, 1]
+    given sign: String = [">=", "<=", ">", "<"]
+    given all: List<Brief.Kept> = [[], [Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 0, 9), Worths.Deed.Added(1, 0, 3)]]
+    when Bool.and(difference(one, forward) == line, usable(one, forward, known, all))
+    because Worth.met(sign, known + between(one, forward, all, Brief.values(all, store))) == Worth.met(sign, known + Worths.worth(difference(one, forward), store))
+    using [between.right]
+    Worth.met(sign, known + between(one, forward, all, Brief.values(all, store))) => Worth.met(sign, known + Worths.worth(line, store))
+
+record Way
+    one: Brief.Kept
+    forward: Bool
+
+fn way(line: List<Worths.Cell>, left: List<Brief.Kept>) -> Way
+    ? "Which cut number is this question about, and which way round? What it finds is checked, so finding needs no proof."
+    match left
+        [] -> Way(one = Brief.Kept(line = [], cut = false, by = [], room = 0), forward = true)
+        [first, ..rest] -> match Bool.and(first.cut, difference(first, true) == line)
+            true -> Way(one = first, forward = true)
+            false -> match Bool.and(first.cut, difference(first, false) == line)
+                true -> Way(one = first, forward = false)
+                false -> way(line, rest)
+
+verify way
+    way([Worths.Cell(sum = 0, part = 0, times = 1), Worths.Cell(sum = 1, part = 0, times = -1)], [Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0), Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2)]) => Way(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), forward = true)
+    way([Worths.Cell(sum = 1, part = 0, times = 1)], [Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0), Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2)]).one.cut => false
+
+fn good(found: Way, line: List<Worths.Cell>, amount: Int, all: List<Brief.Kept>) -> Bool
+    ? "It is about this line, and cut far enough."
+    Bool.and(difference(found.one, found.forward) == line, usable(found.one, found.forward, amount, all))
+
+verify good
+    good(Way(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), forward = true), [Worths.Cell(sum = 0, part = 0, times = 1), Worths.Cell(sum = 1, part = 0, times = -1)], -1, [Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]) => true
+    good(Way(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), forward = true), [Worths.Cell(sum = 0, part = 0, times = 1), Worths.Cell(sum = 1, part = 0, times = -1)], -2, [Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]) => false
+
+fn along(found: Way, all: List<Brief.Kept>, numbers: List<Int>) -> Int
+    ? "The difference it stands for."
+    between(found.one, found.forward, all, numbers)
+
+verify along
+    along(Way(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), forward = true), [Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)], [5, 3]) => 2
+
+verify along law right
+    given found: Way = [Way(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), forward = true), Way(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), forward = false)]
+    given line: List<Worths.Cell> = [[], [Worths.Cell(sum = 1, part = 0, times = 1)], [Worths.Cell(sum = 0, part = 0, times = 1), Worths.Cell(sum = 1, part = 0, times = -1)], [Worths.Cell(sum = 0, part = 0, times = -1), Worths.Cell(sum = 1, part = 0, times = 1)]]
+    given amount: Int = [-1, 0, 1]
+    given sign: String = [">=", "<=", ">", "<"]
+    given all: List<Brief.Kept> = [[], [Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 0, 9), Worths.Deed.Added(1, 0, 3)]]
+    when good(found, line, amount, all)
+    because Worths.worth(difference(found.one, found.forward), store) == Worths.worth(line, store)
+    because Worth.met(sign, amount + between(found.one, found.forward, all, Brief.values(all, store))) == Worth.met(sign, amount + Worths.worth(difference(found.one, found.forward), store))
+    using [between.right]
+    Worth.met(sign, amount + along(found, all, Brief.values(all, store))) => Worth.met(sign, amount + Worths.worth(line, store))
+
+fn says(line: List<Worths.Cell>, all: List<Brief.Kept>, numbers: List<Int>) -> Int
+    ? "What the engine puts into the question."
+    match exactly(line, all)
+        true -> whole(line, all, numbers)
+        false -> along(way(line, all), all, numbers)
+
+verify says
+    says([Worths.Cell(sum = 0, part = 0, times = 1), Worths.Cell(sum = 1, part = 0, times = -1)], [Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)], [5, 3]) => 2
+    says([Worths.Cell(sum = 0, part = 0, times = -1), Worths.Cell(sum = 1, part = 0, times = 1)], [Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)], [5, 3]) => -2
+    says([Worths.Cell(sum = 1, part = 0, times = 1)], [Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)], [5, 3]) => 3
+
+fn comparable(line: List<Worths.Cell>, amount: Int, all: List<Brief.Kept>) -> Bool
+    ? "Asked for every comparison, when the program is opened."
+    match exactly(line, all)
+        true -> true
+        false -> good(way(line, all), line, amount, all)
+
+verify comparable
+    comparable([Worths.Cell(sum = 0, part = 0, times = 1), Worths.Cell(sum = 1, part = 0, times = -1)], -1, [Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]) => true
+    comparable([Worths.Cell(sum = 0, part = 0, times = 1), Worths.Cell(sum = 1, part = 0, times = -1)], -2, [Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]) => false
+    comparable([Worths.Cell(sum = 0, part = 0, times = 1)], 0, [Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]) => false
+
+verify says law whole
+    given line: List<Worths.Cell> = [[], [Worths.Cell(sum = 1, part = 0, times = 1)], [Worths.Cell(sum = 0, part = 0, times = 1), Worths.Cell(sum = 1, part = 0, times = -1)], [Worths.Cell(sum = 0, part = 0, times = -1), Worths.Cell(sum = 1, part = 0, times = 1)]]
+    given all: List<Brief.Kept> = [[], [Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 0, 9), Worths.Deed.Added(1, 0, 3)]]
+    when exactly(line, all)
+    using [whole.right]
+    says(line, all, Brief.values(all, store)) => Worths.worth(line, store)
+
+verify says law past
+    given line: List<Worths.Cell> = [[], [Worths.Cell(sum = 1, part = 0, times = 1)], [Worths.Cell(sum = 0, part = 0, times = 1), Worths.Cell(sum = 1, part = 0, times = -1)], [Worths.Cell(sum = 0, part = 0, times = -1), Worths.Cell(sum = 1, part = 0, times = 1)]]
+    given amount: Int = [-1, 0, 1]
+    given sign: String = [">=", "<=", ">", "<"]
+    given all: List<Brief.Kept> = [[], [Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 0, 9), Worths.Deed.Added(1, 0, 3)]]
+    when Bool.and(comparable(line, amount, all), Bool.not(exactly(line, all)))
+    because good(way(line, all), line, amount, all)
+    because says(line, all, Brief.values(all, store)) == along(way(line, all), all, Brief.values(all, store))
+    because Worths.worth(difference(way(line, all).one, way(line, all).forward), store) == Worths.worth(line, store)
+    because Worth.met(sign, amount + between(way(line, all).one, way(line, all).forward, all, Brief.values(all, store))) == Worth.met(sign, amount + Worths.worth(difference(way(line, all).one, way(line, all).forward), store))
+    using [between.right]
+    Worth.met(sign, amount + says(line, all, Brief.values(all, store))) => Worth.met(sign, amount + Worths.worth(line, store))
+
+verify says law right
+    given line: List<Worths.Cell> = [[], [Worths.Cell(sum = 1, part = 0, times = 1)], [Worths.Cell(sum = 0, part = 0, times = 1), Worths.Cell(sum = 1, part = 0, times = -1)], [Worths.Cell(sum = 0, part = 0, times = -1), Worths.Cell(sum = 1, part = 0, times = 1)]]
+    given amount: Int = [-1, 0, 1]
+    given sign: String = [">=", "<=", ">", "<"]
+    given all: List<Brief.Kept> = [[], [Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 0, 9), Worths.Deed.Added(1, 0, 3)]]
+    when comparable(line, amount, all)
+    because Bool.or(Bool.not(exactly(line, all)), says(line, all, Brief.values(all, store)) == Worths.worth(line, store))
+    using [says.whole, says.past]
+    Worth.met(sign, amount + says(line, all, Brief.values(all, store))) => Worth.met(sign, amount + Worths.worth(line, store))
