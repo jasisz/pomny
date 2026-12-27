@@ -4,7 +4,7 @@ module Machine
         "The engine answers yes or no. Here the marks are read back as answers, limits and amounts."
         "What all things share is one situation. Every thing made with 'new' has a small one of its own."
     exposes [World, boundsAt, capLine, linesAt, marksFor, Landed, glance, rawBegin, landing, lineMark, whyNot, allDead, isDead, retired, withRetirement, Machine, Memory, One, Spot, Step, Add, build, none, begin, may, happen, happenAllowed, answers, states, thingStates, Seen, textsKept, numbersKept]
-    depends [Mark, MemorySituations, Numeric, Parts, Program, Relative, Rows, Text, Worth, Worths]
+    depends [Mark, MemorySituations, Numeric, Parts, Program, Rebuilt, Recipe, Relative, Rows, Text, Worth, Worths]
     effects []
 
 record Add
@@ -121,10 +121,52 @@ verify working
 
 fn build(page: Program.Page, small: Parts.Small) -> Result<Machine, String>
     ? "Read every situation back, find what lies ahead, make one of those that are the same, and see what they need to keep."
-    Result.Ok(built(page, small, -1)?.machine)
+    machine = built(page, small, -1)?.machine
+    match countsBack(machine)
+        true -> Result.Ok(machine)
+        false -> Result.Err("I can't count some of the numbers in this program back from the ones I keep. That is a mistake in Pomny, not in your program")
 
 verify build
     build(purse(), Parts.Small(rows = [], start = 0)) => Result.Ok(finished(Program.lean(purse()), [Spot(made = false, answers = [[Program.Said.Count([Program.Part(what = Program.Thing.Sum(0), times = 1)], 0)]], steps = [], flags = [])], 0))
+
+fn countsBack(machine: Machine) -> Bool
+    ? "Every number needed after an event can be counted from those kept before it. That this check is enough is proved in Rebuilt."
+    spotsCount(machine, 0)
+
+fn spotsCount(machine: Machine, at: Int) -> Bool
+    ? "In every situation."
+    match Vector.get(machine.world.spots, at)
+        Option.None -> true
+        Option.Some(first) -> match rebuiltAll(Map.keys(wantedAfter(first.steps, machine, at, {})), linesAt(machine, at))
+            true -> spotsCount(machine, at + 1)
+            false -> false
+
+fn wantedAfter(steps: List<Step>, machine: Machine, at: Int, done: Map<List<Worths.Cell>, Bool>) -> Map<List<Worths.Cell>, Bool>
+    ? "What the events from here want to know, written with what there is here. Each once."
+    match steps
+        [] -> done
+        [first, ..rest] -> wantedAfter(rest, machine, at, wantedLines(linesAt(machine, first.target), byRoad(first, moveAt(machine.world.moves, first.event), first.event), machine.world, at, done))
+
+fn wantedLines(lines: List<List<Worths.Cell>>, way: Road, world: World, at: Int, done: Map<List<Worths.Cell>, Bool>) -> Map<List<Worths.Cell>, Bool>
+    ? "After one event."
+    match lines
+        [] -> done
+        [first, ..rest] -> wantedLines(rest, way, world, at, Map.set(done, pulled(first, way, world, at), true))
+
+fn rebuiltAll(wanted: List<List<Worths.Cell>>, basis: List<List<Worths.Cell>>) -> Bool
+    ? "Can each of them be counted from what is kept?"
+    match wanted
+        [] -> true
+        [first, ..rest] -> match Rebuilt.rebuilds(first, basis, [], 1)
+            true -> rebuiltAll(rest, basis)
+            false -> false
+
+verify rebuiltAll
+    rebuiltAll([[Worths.Cell(sum = 0, part = 0, times = 1)]], [[Worths.Cell(sum = 0, part = 0, times = 2)]]) => true
+    rebuiltAll([[Worths.Cell(sum = 0, part = 0, times = 1)]], [[Worths.Cell(sum = 1, part = 0, times = 1)]]) => false
+
+verify countsBack
+    countsBack(none()) => true
 
 fn built(page: Program.Page, small: Parts.Small, since: Int) -> Result<Built, String>
     ? "When something was written before the start, 0, no two texts are taken for the same one there. Says as well which texts the start keeps. Otherwise -1."
@@ -2319,12 +2361,8 @@ verify value
 fn valueFrom(line: List<Worths.Cell>, lines: List<List<Worths.Cell>>, numbers: Map<Int, Int>, top: Int, bottom: Int, at: Int) -> Int
     ? "A fraction on the way, a whole number in the end."
     match lines
-        [] -> Result.withDefault(Int.div(top, bottom), 0)
-        [first, ..rest] -> match first
-            [] -> valueFrom(line, rest, numbers, top, bottom, at + 1)
-            [lead, .._] -> match timesOf(line, lead.sum, lead.part)
-                0 -> valueFrom(line, rest, numbers, top, bottom, at + 1)
-                coefficient -> valueFrom(line, rest, numbers, top * lead.times + coefficient * Numeric.get(numbers, at) * bottom, bottom * lead.times, at + 1)
+        [] -> Recipe.halved(top, bottom)
+        [first, ..rest] -> valueFrom(line, rest, numbers, Rebuilt.sumAfter(line, first, Numeric.get(numbers, at), top, bottom), Rebuilt.bottomAfter(line, first, bottom), at + 1)
 
 verify valueFrom
     valueFrom([], [], {}, 6, 2, 0) => 3

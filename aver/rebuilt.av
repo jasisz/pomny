@@ -1,0 +1,164 @@
+module Rebuilt
+    intent =
+        "The engine counts a number back from the kept ones, line after line, as a fraction."
+        "The same steps, done once on the lines themselves, show whether the right line comes out. If it does, the number is right too."
+    exposes [times, sumAfter, bottomAfter, rebuilds, rebuilt, right]
+    depends [Recipe, Worths]
+    effects []
+
+fn times(line: List<Worths.Cell>, sum: Int, part: Int) -> Int
+    ? "How many times this sum counts here."
+    match line
+        [] -> 0
+        [first, ..rest] -> match Bool.and(first.sum == sum, first.part == part)
+            true -> first.times
+            false -> times(rest, sum, part)
+
+verify times
+    times([Worths.Cell(sum = 1, part = 0, times = 2)], 1, 0) => 2
+
+fn topped(top: List<Worths.Cell>, bottom: Int, lead: Int, coefficient: Int, first: List<Worths.Cell>) -> List<Worths.Cell>
+    ? "One more kept line in the fraction."
+    Recipe.poured(first, coefficient * bottom, Recipe.scaled(top, lead))
+
+verify topped law worth
+    given top: List<Worths.Cell> = [[], [Worths.Cell(sum = 0, part = 1, times = 2)]]
+    given bottom: Int = [1, 2]
+    given lead: Int = [1, 3]
+    given coefficient: Int = [-1, 2]
+    given first: List<Worths.Cell> = [[], [Worths.Cell(sum = 0, part = 1, times = 1)]]
+    given store: List<Worths.Raw> = [[], [Worths.Raw(sum = 0, part = 1, value = 5)]]
+    using [Recipe.poured.adds, Recipe.scaled.worth]
+    Worths.worth(topped(top, bottom, lead, coefficient, first), store) => Worths.worth(top, store) * lead + coefficient * Worths.worth(first, store) * bottom
+
+fn topAfter(line: List<Worths.Cell>, first: List<Worths.Cell>, top: List<Worths.Cell>, bottom: Int) -> List<Worths.Cell>
+    ? "The upper part of the fraction after one kept line, as a line."
+    match first
+        [] -> top
+        [lead, .._] -> match times(line, lead.sum, lead.part)
+            0 -> top
+            coefficient -> topped(top, bottom, lead.times, coefficient, first)
+
+fn sumAfter(line: List<Worths.Cell>, first: List<Worths.Cell>, number: Int, top: Int, bottom: Int) -> Int
+    ? "The same as a number."
+    match first
+        [] -> top
+        [lead, .._] -> match times(line, lead.sum, lead.part)
+            0 -> top
+            coefficient -> top * lead.times + coefficient * number * bottom
+
+fn bottomAfter(line: List<Worths.Cell>, first: List<Worths.Cell>, bottom: Int) -> Int
+    ? "The lower part."
+    match first
+        [] -> bottom
+        [lead, .._] -> match times(line, lead.sum, lead.part)
+            0 -> bottom
+            _ -> bottom * lead.times
+
+verify bottomAfter
+    bottomAfter([Worths.Cell(sum = 0, part = 0, times = 1)], [Worths.Cell(sum = 0, part = 0, times = 3)], 2) => 6
+
+verify topAfter law worth
+    given line: List<Worths.Cell> = [[], [Worths.Cell(sum = 0, part = 1, times = 1)]]
+    given first: List<Worths.Cell> = [[], [Worths.Cell(sum = 0, part = 1, times = 2)]]
+    given top: List<Worths.Cell> = [[], [Worths.Cell(sum = 0, part = 1, times = 2)]]
+    given bottom: Int = [0, 1, 2]
+    given store: List<Worths.Raw> = [[], [Worths.Raw(sum = 0, part = 1, value = 5)]]
+    using [topped.worth]
+    Worths.worth(topAfter(line, first, top, bottom), store) => sumAfter(line, first, Worths.worth(first, store), Worths.worth(top, store), bottom)
+
+fn rebuilds(line: List<Worths.Cell>, lines: List<List<Worths.Cell>>, top: List<Worths.Cell>, bottom: Int) -> Bool
+    ? "Does the right line come out? Asked once, when the program is built."
+    match lines
+        [] -> match bottom > 0
+            true -> Recipe.scaled(line, bottom) == top
+            false -> false
+        [first, ..rest] -> rebuilds(line, rest, topAfter(line, first, top, bottom), bottomAfter(line, first, bottom))
+
+verify rebuilds
+    rebuilds([Worths.Cell(sum = 0, part = 0, times = 1)], [[Worths.Cell(sum = 0, part = 0, times = 2)]], [], 1) => true
+    rebuilds([Worths.Cell(sum = 0, part = 0, times = 1)], [], [], 1) => false
+
+fn rebuilt(line: List<Worths.Cell>, lines: List<List<Worths.Cell>>, store: List<Worths.Raw>, top: Int, bottom: Int) -> Int
+    ? "What the engine counts, when every kept number is true."
+    match lines
+        [] -> Recipe.halved(top, bottom)
+        [first, ..rest] -> rebuilt(line, rest, store, sumAfter(line, first, Worths.worth(first, store), top, bottom), bottomAfter(line, first, bottom))
+
+fn right(line: List<Worths.Cell>, lines: List<List<Worths.Cell>>, store: List<Worths.Raw>, top: List<Worths.Cell>, bottom: Int) -> Bool
+    ? "If the right line comes out, so does the right number."
+    match rebuilds(line, lines, top, bottom)
+        true -> rebuilt(line, lines, store, Worths.worth(top, store), bottom) == Worths.worth(line, store)
+        false -> true
+
+fn ends(line: List<Worths.Cell>, store: List<Worths.Raw>, top: List<Worths.Cell>, bottom: Int) -> Bool
+    ? "When no kept line is left."
+    match bottom > 0
+        true -> match Recipe.scaled(line, bottom) == top
+            true -> Recipe.evenly(Worths.worth(top, store), bottom, Worths.worth(line, store))
+            false -> true
+        false -> true
+
+verify ends law always
+    given line: List<Worths.Cell> = [[], [Worths.Cell(sum = 0, part = 1, times = 1)]]
+    given store: List<Worths.Raw> = [[], [Worths.Raw(sum = 0, part = 1, value = 5)]]
+    given top: List<Worths.Cell> = [[], [Worths.Cell(sum = 0, part = 1, times = 2)]]
+    given bottom: Int = [0, 1, 2]
+    using [Recipe.evenly.always, Recipe.scaled.worth]
+    ends(line, store, top, bottom) holds
+
+verify right law endsHere
+    given line: List<Worths.Cell> = [[], [Worths.Cell(sum = 0, part = 1, times = 1)]]
+    given store: List<Worths.Raw> = [[], [Worths.Raw(sum = 0, part = 1, value = 5)]]
+    given top: List<Worths.Cell> = [[], [Worths.Cell(sum = 0, part = 1, times = 2)]]
+    given bottom: Int = [0, 1, 2]
+    using [ends.always]
+    because ends(line, store, top, bottom)
+    right(line, [], store, top, bottom) holds
+
+verify right law oneMore
+    given line: List<Worths.Cell> = [[], [Worths.Cell(sum = 0, part = 1, times = 1)]]
+    given first: List<Worths.Cell> = [[], [Worths.Cell(sum = 0, part = 1, times = 2)]]
+    given rest: List<List<Worths.Cell>> = [[], [[Worths.Cell(sum = 0, part = 1, times = 2)]]]
+    given store: List<Worths.Raw> = [[], [Worths.Raw(sum = 0, part = 1, value = 5)]]
+    given top: List<Worths.Cell> = [[], [Worths.Cell(sum = 0, part = 1, times = 2)]]
+    given bottom: Int = [0, 1, 2]
+    when right(line, rest, store, topAfter(line, first, top, bottom), bottomAfter(line, first, bottom))
+    using [topAfter.worth]
+    right(line, List.prepend(first, rest), store, top, bottom) => true
+
+fn everywhere(line: List<Worths.Cell>, lines: List<List<Worths.Cell>>, store: List<Worths.Raw>, top: List<Worths.Cell>, bottom: Int) -> Bool
+    ? "Line after line."
+    match lines
+        [] -> right(line, lines, store, top, bottom)
+        [first, ..rest] -> Bool.and(everywhere(line, rest, store, topAfter(line, first, top, bottom), bottomAfter(line, first, bottom)), right(line, lines, store, top, bottom))
+
+verify everywhere law endsHere
+    given line: List<Worths.Cell> = [[], [Worths.Cell(sum = 0, part = 1, times = 1)]]
+    given lines: List<List<Worths.Cell>> = [[], [[Worths.Cell(sum = 0, part = 1, times = 2)]], [[], [Worths.Cell(sum = 0, part = 1, times = 1)]]]
+    given store: List<Worths.Raw> = [[], [Worths.Raw(sum = 0, part = 1, value = 5)]]
+    given top: List<Worths.Cell> = [[], [Worths.Cell(sum = 0, part = 1, times = 2)]]
+    given bottom: Int = [0, 1, 2]
+    when everywhere(line, lines, store, top, bottom)
+    using []
+    right(line, lines, store, top, bottom) holds
+
+verify everywhere law always
+    given line: List<Worths.Cell> = [[], [Worths.Cell(sum = 0, part = 1, times = 1)]]
+    given lines: List<List<Worths.Cell>> = [[], [[Worths.Cell(sum = 0, part = 1, times = 2)]], [[], [Worths.Cell(sum = 0, part = 1, times = 1)]]]
+    given store: List<Worths.Raw> = [[], [Worths.Raw(sum = 0, part = 1, value = 5)]]
+    given top: List<Worths.Cell> = [[], [Worths.Cell(sum = 0, part = 1, times = 2)]]
+    given bottom: Int = [0, 1, 2]
+    induction lines
+    using [right.oneMore, right.endsHere, everywhere.endsHere]
+    everywhere(line, lines, store, top, bottom) holds
+
+verify right law always
+    given line: List<Worths.Cell> = [[], [Worths.Cell(sum = 0, part = 1, times = 1)]]
+    given lines: List<List<Worths.Cell>> = [[], [[Worths.Cell(sum = 0, part = 1, times = 2)]], [[], [Worths.Cell(sum = 0, part = 1, times = 1)]]]
+    given store: List<Worths.Raw> = [[], [Worths.Raw(sum = 0, part = 1, value = 5)]]
+    given top: List<Worths.Cell> = [[], [Worths.Cell(sum = 0, part = 1, times = 2)]]
+    given bottom: Int = [0, 1, 2]
+    because everywhere(line, lines, store, top, bottom)
+    using [everywhere.always, everywhere.endsHere]
+    right(line, lines, store, top, bottom) holds
