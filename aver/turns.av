@@ -1,0 +1,94 @@
+module Turns
+    intent =
+        "One event may make sums start again, may be a meeting, and may add amounts."
+        "The engine writes each number with what there was before, counts it back from the numbers kept, and adds what is new. The result is what the longer history says."
+    exposes [Gain, Turn, deeds, before, gained]
+    depends [Worths]
+    effects []
+
+record Gain
+    sum: Int
+    part: Int
+    amount: Int
+
+record Turn
+    resets: List<Int>
+    meeting: Bool
+    people: Int
+    gains: List<Gain>
+
+fn added(gains: List<Gain>, store: List<Worths.Deed>) -> List<Worths.Deed>
+    ? "The history with what was added."
+    match gains
+        [] -> store
+        [first, ..rest] -> List.prepend(Worths.Deed.Added(first.sum, first.part, first.amount), added(rest, store))
+
+fn gained(line: List<Worths.Cell>, gains: List<Gain>) -> Int
+    ? "What the engine adds to this number."
+    match gains
+        [] -> 0
+        [first, ..rest] -> Worths.count(line, first.sum, first.part) * first.amount + gained(line, rest)
+
+verify gained law right
+    given line: List<Worths.Cell> = [[], [Worths.Cell(sum = 0, part = 1, times = 2)]]
+    given gains: List<Gain> = [[], [Gain(sum = 0, part = 1, amount = 3)]]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 1, 5)]]
+    induction gains
+    using [Worths.worth.grows]
+    Worths.worth(line, added(gains, store)) => gained(line, gains) + Worths.worth(line, store)
+
+fn cleared(resets: List<Int>, store: List<Worths.Deed>) -> List<Worths.Deed>
+    ? "The history with the sums that start again."
+    match resets
+        [] -> store
+        [first, ..rest] -> cleared(rest, List.prepend(Worths.Deed.Cleared(first), store))
+
+fn uncleared(line: List<Worths.Cell>, resets: List<Int>) -> List<Worths.Cell>
+    ? "The number, written with what there was before they started again."
+    match resets
+        [] -> line
+        [first, ..rest] -> Worths.without(uncleared(line, rest), first)
+
+verify uncleared law right
+    given line: List<Worths.Cell> = [[], [Worths.Cell(sum = 0, part = 1, times = 2), Worths.Cell(sum = 1, part = 0, times = 1)]]
+    given resets: List<Int> = [[], [0], [0, 1]]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 1, 5)]]
+    using [Worths.without.right]
+    Worths.worth(uncleared(line, resets), store) => Worths.worth(line, cleared(resets, store))
+
+fn gathered(meeting: Bool, people: Int, store: List<Worths.Deed>) -> List<Worths.Deed>
+    ? "The history with the meeting, if there was one."
+    match meeting
+        true -> List.prepend(Worths.Deed.Met(people), store)
+        false -> store
+
+fn ungathered(line: List<Worths.Cell>, meeting: Bool, people: Int) -> List<Worths.Cell>
+    ? "The number, written with what there was before the meeting."
+    match meeting
+        true -> Worths.met(line, people)
+        false -> line
+
+verify ungathered law right
+    given line: List<Worths.Cell> = [[], [Worths.Cell(sum = 0, part = 0, times = 2)]]
+    given meeting: Bool = [true, false]
+    given people: Int = [0, 2]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 1, 5)]]
+    when people >= 0
+    using [Worths.met.right]
+    Worths.worth(ungathered(line, meeting, people), store) => Worths.worth(line, gathered(meeting, people, store))
+
+fn deeds(turn: Turn, store: List<Worths.Deed>) -> List<Worths.Deed>
+    ? "The history after this event."
+    added(turn.gains, cleared(turn.resets, gathered(turn.meeting, turn.people, store)))
+
+fn before(line: List<Worths.Cell>, turn: Turn) -> List<Worths.Cell>
+    ? "The number, written with what there was before the event."
+    ungathered(uncleared(line, turn.resets), turn.meeting, turn.people)
+
+verify before law right
+    given line: List<Worths.Cell> = [[], [Worths.Cell(sum = 0, part = 0, times = 2)]]
+    given turn: Turn = [Turn(resets = [], meeting = true, people = 2, gains = []), Turn(resets = [0], meeting = false, people = 2, gains = [Gain(sum = 0, part = 1, amount = 3)])]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 1, 5)]]
+    when turn.people >= 0
+    using [ungathered.right, uncleared.right, gained.right]
+    Worths.worth(before(line, turn), store) + gained(line, turn.gains) => Worths.worth(line, deeds(turn, store))

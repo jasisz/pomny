@@ -2,7 +2,7 @@ module Worths
     intent =
         "A number the engine keeps is a few sums added together, each of them counted some number of times."
         "Putting one more sum into such a line changes its worth by exactly that sum."
-    exposes [Cell, Raw, now, insert, dropZero, worth, count, raised, shared, everyone, met]
+    exposes [Cell, Deed, also, within, between, now, shared, insert, dropZero, worth, count, everyone, met, without]
     effects []
 
 record Cell
@@ -10,31 +10,153 @@ record Cell
     part: Int
     times: Int
 
-record Raw
-    sum: Int
-    part: Int
-    value: Int
+type Deed
+    Added(Int, Int, Int)
+    Met(Int)
+    Cleared(Int)
 
-fn now(store: List<Raw>, sum: Int, part: Int) -> Int
-    ? "What this part of this sum comes to."
+fn also(here: Bool, amount: Int) -> Int
+    ? "The amount, or nothing."
+    match here
+        true -> amount
+        false -> 0
+
+verify also
+    also(true, 3) => 3
+
+fn within(part: Int, from: Int, to: Int) -> Bool
+    ? "Is this one of them?"
+    Bool.and(from <= part, part <= to)
+
+verify within
+    within(1, 0, 2) => true
+
+fn crowd(deed: Deed) -> Int
+    ? "How many people met."
+    match deed
+        Deed.Added(_, _, _) -> 0
+        Deed.Met(people) -> people
+        Deed.Cleared(_) -> 0
+
+verify crowd
+    crowd(Deed.Met(2)) => 2
+
+fn after(deed: Deed, sum: Int, from: Int, to: Int, before: Int, everybody: Int) -> Int
+    ? "What one deed makes of it. At a meeting everything goes to part 0."
+    match deed
+        Deed.Added(which, side, amount) -> also(Bool.and(sum == which, within(side, from, to)), amount) + before
+        Deed.Met(_) -> also(within(0, from, to), everybody)
+        Deed.Cleared(which) -> also(Bool.not(sum == which), before)
+
+verify after law split
+    given first: Deed = [Deed.Added(0, 1, 5), Deed.Added(0, 0, 3), Deed.Met(2), Deed.Cleared(0)]
+    given sum: Int = [0, 1]
+    given from: Int = [0, 1]
+    given middle: Int = [0, 1]
+    given to: Int = [1, 2]
+    given one: Int = [0, 4]
+    given two: Int = [0, 7]
+    given everybody: Int = [0, 9]
+    when Bool.and(from <= middle + 1, middle <= to)
+    using []
+    after(first, sum, from, to, one + two, everybody) => after(first, sum, from, middle, one, everybody) + after(first, sum, middle + 1, to, two, everybody)
+
+verify after law nobody
+    given first: Deed = [Deed.Added(0, 1, 5), Deed.Added(0, 0, 3), Deed.Met(2), Deed.Cleared(0)]
+    given sum: Int = [0, 1]
+    given from: Int = [1, 2]
+    given to: Int = [0, 1]
+    given everybody: Int = [0, 9]
+    when to < from
+    using []
+    after(first, sum, from, to, 0, everybody) => 0
+
+fn between(store: List<Deed>, sum: Int, from: Int, to: Int) -> Int
+    ? "What these parts of this sum come to, after everything that was done, newest first. Part 0 is what everybody knows, the others are what each did on their own since they met."
     match store
         [] -> 0
-        [first, ..rest] -> match Bool.and(first.sum == sum, first.part == part)
-            true -> first.value
-            false -> now(rest, sum, part)
+        [first, ..rest] -> after(first, sum, from, to, between(rest, sum, from, to), between(rest, sum, 0, crowd(first)))
+
+verify between
+    between([Deed.Met(2), Deed.Added(0, 1, 5), Deed.Added(0, 2, 1)], 0, 0, 0) => 6
+    between([Deed.Met(2), Deed.Added(0, 1, 5), Deed.Added(0, 2, 1)], 0, 1, 2) => 0
+
+fn splits(store: List<Deed>, sum: Int, from: Int, middle: Int, to: Int) -> Bool
+    ? "The parts can be counted in two groups."
+    match Bool.and(from <= middle + 1, middle <= to)
+        true -> between(store, sum, from, to) == between(store, sum, from, middle) + between(store, sum, middle + 1, to)
+        false -> true
+
+verify splits law always
+    given store: List<Deed> = [[], [Deed.Added(0, 1, 5), Deed.Added(0, 0, 3)], [Deed.Met(2), Deed.Added(0, 2, 4)]]
+    given sum: Int = [0, 1]
+    given from: Int = [0, 1]
+    given middle: Int = [0, 1]
+    given to: Int = [1, 2]
+    induction store
+    using [after.split]
+    splits(store, sum, from, middle, to) holds
+
+verify between law nobody
+    given store: List<Deed> = [[], [Deed.Added(0, 1, 5), Deed.Added(0, 0, 3)], [Deed.Met(2), Deed.Added(0, 2, 4)]]
+    given sum: Int = [0, 1]
+    given from: Int = [1, 2]
+    given to: Int = [0, 1]
+    when to < from
+    induction store
+    using [after.nobody]
+    between(store, sum, from, to) => 0
+
+fn now(store: List<Deed>, sum: Int, part: Int) -> Int
+    ? "One part."
+    between(store, sum, part, part)
+
+fn shared(store: List<Deed>, sum: Int, people: Int) -> Int
+    ? "What everybody added on their own since the last meeting."
+    match people <= 0
+        true -> 0
+        false -> now(store, sum, people) + shared(store, sum, people - 1)
+
+verify between law lastOne
+    given store: List<Deed> = [[], [Deed.Added(0, 1, 5)], [Deed.Met(2), Deed.Added(0, 2, 4)]]
+    given sum: Int = [0, 1]
+    given people: Int = [0, 1, 2]
+    when people > 0
+    because splits(store, sum, 1, people - 1, people)
+    using [splits.always]
+    between(store, sum, people, people) + between(store, sum, 1, people - 1) => between(store, sum, 1, people)
+
+verify shared law asRange
+    given store: List<Deed> = [[], [Deed.Added(0, 1, 5)], [Deed.Met(2), Deed.Added(0, 2, 4)]]
+    given sum: Int = [0, 1]
+    given people: Int = [0, 1, 2]
+    when people >= 0
+    using [between.lastOne, between.nobody]
+    shared(store, sum, people) => between(store, sum, 1, people)
+
+verify shared law together
+    given store: List<Deed> = [[], [Deed.Added(0, 1, 5)], [Deed.Met(2), Deed.Added(0, 2, 4)]]
+    given sum: Int = [0, 1]
+    given people: Int = [0, 1, 2]
+    when people >= 0
+    because splits(store, sum, 0, 0, people)
+    using [splits.always, between.nobody, shared.asRange]
+    between(store, sum, 0, people) => between(store, sum, 0, 0) + shared(store, sum, people)
 
 verify now
-    now([Raw(sum = 0, part = 1, value = 5)], 0, 1) => 5
-    now([Raw(sum = 0, part = 1, value = 5)], 0, 0) => 0
+    now([Deed.Added(0, 1, 5)], 0, 1) => 5
 
-fn worth(line: List<Cell>, store: List<Raw>) -> Int
+verify shared
+    shared([Deed.Added(0, 1, 5), Deed.Added(0, 2, 1)], 0, 2) => 6
+
+fn worth(line: List<Cell>, store: List<Deed>) -> Int
     ? "What the whole line comes to."
     match line
         [] -> 0
         [first, ..rest] -> first.times * now(store, first.sum, first.part) + worth(rest, store)
 
 verify worth
-    worth([Cell(sum = 0, part = 1, times = -2)], [Raw(sum = 0, part = 1, value = 5)]) => -10
+    worth([Cell(sum = 0, part = 1, times = -2)], [Deed.Added(0, 1, 5)]) => -10
 
 fn dropZero(cell: Cell, rest: List<Cell>) -> List<Cell>
     ? "Nothing counted no times."
@@ -45,7 +167,7 @@ fn dropZero(cell: Cell, rest: List<Cell>) -> List<Cell>
 verify dropZero law same
     given cell: Cell = [Cell(sum = 0, part = 1, times = 0), Cell(sum = 0, part = 1, times = 2)]
     given rest: List<Cell> = [[], [Cell(sum = 1, part = 0, times = 1)]]
-    given store: List<Raw> = [[], [Raw(sum = 0, part = 1, value = 5), Raw(sum = 1, part = 0, value = 3)]]
+    given store: List<Deed> = [[], [Deed.Added(0, 1, 5), Deed.Added(1, 0, 3)]]
     using []
     worth(dropZero(cell, rest), store) => cell.times * now(store, cell.sum, cell.part) + worth(rest, store)
 
@@ -64,7 +186,7 @@ verify insert law adds
     given sum: Int = [0, 1]
     given part: Int = [0, 1]
     given times: Int = [-2, 1]
-    given store: List<Raw> = [[], [Raw(sum = 0, part = 1, value = 5), Raw(sum = 1, part = 0, value = 3)]]
+    given store: List<Deed> = [[], [Deed.Added(0, 1, 5), Deed.Added(1, 0, 3)]]
     induction line
     using [dropZero.same]
     worth(insert(line, sum, part, times), store) => times * now(store, sum, part) + worth(line, store)
@@ -80,47 +202,15 @@ fn count(line: List<Cell>, sum: Int, part: Int) -> Int
 verify count
     count([Cell(sum = 0, part = 1, times = 2)], 0, 1) => 2
 
-fn raised(store: List<Raw>, sum: Int, part: Int, amount: Int) -> List<Raw>
-    ? "Somebody added something."
-    List.prepend(Raw(sum = sum, part = part, value = now(store, sum, part) + amount), store)
-
-fn also(here: Bool, amount: Int) -> Int
-    ? "The amount, or nothing."
-    match here
-        true -> amount
-        false -> 0
-
-verify also
-    also(true, 3) => 3
-
-verify raised law reads
-    given store: List<Raw> = [[], [Raw(sum = 0, part = 1, value = 5), Raw(sum = 1, part = 0, value = 3)]]
-    given sum: Int = [0, 1]
-    given part: Int = [0, 1]
-    given amount: Int = [0, 4]
-    given otherSum: Int = [0, 1]
-    given otherPart: Int = [0, 1]
-    using []
-    now(raised(store, sum, part, amount), otherSum, otherPart) => now(store, otherSum, otherPart) + also(Bool.and(otherSum == sum, otherPart == part), amount)
-
-verify raised law grows
+verify worth law grows
     given line: List<Cell> = [[], [Cell(sum = 0, part = 1, times = 2)], [Cell(sum = 0, part = 0, times = 1), Cell(sum = 1, part = 0, times = 1)]]
-    given store: List<Raw> = [[], [Raw(sum = 0, part = 1, value = 5), Raw(sum = 1, part = 0, value = 3)]]
+    given store: List<Deed> = [[], [Deed.Added(0, 1, 5), Deed.Added(1, 0, 3)]]
     given sum: Int = [0, 1]
     given part: Int = [0, 1]
     given amount: Int = [0, 4]
     induction line
-    using [raised.reads]
-    worth(line, raised(store, sum, part, amount)) => count(line, sum, part) * amount + worth(line, store)
-
-fn shared(store: List<Raw>, sum: Int, people: Int) -> Int
-    ? "What everybody added on their own since the last meeting."
-    match people <= 0
-        true -> 0
-        false -> now(store, sum, people) + shared(store, sum, people - 1)
-
-verify shared
-    shared([Raw(sum = 0, part = 1, value = 5), Raw(sum = 0, part = 2, value = 1)], 0, 2) => 6
+    using []
+    worth(line, List.prepend(Deed.Added(sum, part, amount), store)) => count(line, sum, part) * amount + worth(line, store)
 
 fn everyone(line: List<Cell>, sum: Int, times: Int, people: Int) -> List<Cell>
     ? "What each person added on their own since the last meeting."
@@ -133,7 +223,7 @@ verify everyone law adds
     given sum: Int = [0, 1]
     given times: Int = [-2, 1]
     given people: Int = [0, 1, 2]
-    given store: List<Raw> = [[], [Raw(sum = 0, part = 1, value = 5), Raw(sum = 0, part = 2, value = 3)]]
+    given store: List<Deed> = [[], [Deed.Added(0, 1, 5), Deed.Added(0, 2, 3)]]
     using [insert.adds]
     worth(everyone(line, sum, times, people), store) => times * shared(store, sum, people) + worth(line, store)
 
@@ -145,21 +235,27 @@ fn met(line: List<Cell>, people: Int) -> List<Cell>
             0 -> everyone(insert(met(rest, people), first.sum, 0, first.times), first.sum, first.times, people)
             _ -> met(rest, people)
 
-fn afterMeeting(line: List<Cell>, store: List<Raw>, people: Int) -> Int
-    ? "Everything is shared now, and nobody has anything of their own."
-    match line
-        [] -> 0
-        [first, ..rest] -> match first.part
-            0 -> first.times * (now(store, first.sum, 0) + shared(store, first.sum, people)) + afterMeeting(rest, store, people)
-            _ -> afterMeeting(rest, store, people)
-
-verify afterMeeting
-    afterMeeting([Cell(sum = 0, part = 0, times = 1), Cell(sum = 0, part = 1, times = 1)], [Raw(sum = 0, part = 1, value = 5)], 2) => 5
-
 verify met law right
     given line: List<Cell> = [[], [Cell(sum = 0, part = 0, times = 1), Cell(sum = 0, part = 1, times = 2)]]
     given people: Int = [0, 1, 2]
-    given store: List<Raw> = [[], [Raw(sum = 0, part = 0, value = 7), Raw(sum = 0, part = 1, value = 5), Raw(sum = 0, part = 2, value = 3)]]
+    given store: List<Deed> = [[], [Deed.Added(0, 0, 7), Deed.Added(0, 1, 5), Deed.Added(0, 2, 3)]]
+    when people >= 0
     induction line
-    using [insert.adds, everyone.adds]
-    worth(met(line, people), store) => afterMeeting(line, store, people)
+    using [insert.adds, everyone.adds, shared.together]
+    worth(met(line, people), store) => worth(line, List.prepend(Deed.Met(people), store))
+
+fn without(line: List<Cell>, sum: Int) -> List<Cell>
+    ? "A line after this sum starts again from nothing, written with what there was before."
+    match line
+        [] -> []
+        [first, ..rest] -> match first.sum == sum
+            true -> without(rest, sum)
+            false -> insert(without(rest, sum), first.sum, first.part, first.times)
+
+verify without law right
+    given line: List<Cell> = [[], [Cell(sum = 0, part = 0, times = 1), Cell(sum = 1, part = 1, times = 2)]]
+    given sum: Int = [0, 1]
+    given store: List<Deed> = [[], [Deed.Added(0, 0, 7), Deed.Added(1, 1, 5)]]
+    induction line
+    using [insert.adds]
+    worth(without(line, sum), store) => worth(line, List.prepend(Deed.Cleared(sum), store))

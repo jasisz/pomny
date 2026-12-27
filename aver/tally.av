@@ -1,0 +1,135 @@
+module Tally
+    intent =
+        "The engine keeps a short list of numbers and forgets everything else about amounts."
+        "After any number of events, each of them is what the whole history says, if the check passed on every step."
+    exposes [Leg, truths, countedOut, stepped, checked, remembered, history, linesAfter, allChecked]
+    depends [Rebuilt, Recipe, Turns, Worths]
+    effects []
+
+record Leg
+    turn: Turns.Turn
+    lines: List<List<Worths.Cell>>
+
+fn truths(lines: List<List<Worths.Cell>>, store: List<Worths.Deed>) -> List<Int>
+    ? "What the history says about each number."
+    match lines
+        [] -> []
+        [first, ..rest] -> List.prepend(Worths.worth(first, store), truths(rest, store))
+
+fn head(numbers: List<Int>) -> Int
+    ? "The first, or nothing."
+    match numbers
+        [] -> 0
+        [first, .._] -> first
+
+fn tail(numbers: List<Int>) -> List<Int>
+    ? "The others."
+    match numbers
+        [] -> []
+        [_, ..rest] -> rest
+
+fn countedOut(line: List<Worths.Cell>, lines: List<List<Worths.Cell>>, numbers: List<Int>, top: Int, bottom: Int) -> Int
+    ? "Counted back from the numbers kept."
+    match lines
+        [] -> Recipe.halved(top, bottom)
+        [first, ..rest] -> countedOut(line, rest, tail(numbers), Rebuilt.sumAfter(line, first, head(numbers), top, bottom), Rebuilt.bottomAfter(line, first, bottom))
+
+fn same(line: List<Worths.Cell>, lines: List<List<Worths.Cell>>, store: List<Worths.Deed>, top: Int, bottom: Int) -> Bool
+    ? "Line after line: with true numbers it is the count from Rebuilt."
+    match lines
+        [] -> true
+        [first, ..rest] -> Bool.and(same(line, rest, store, Rebuilt.sumAfter(line, first, Worths.worth(first, store), top, bottom), Rebuilt.bottomAfter(line, first, bottom)), countedOut(line, lines, truths(lines, store), top, bottom) == Rebuilt.rebuilt(line, lines, store, top, bottom))
+
+verify same law endsHere
+    given line: List<Worths.Cell> = [[], [Worths.Cell(sum = 0, part = 1, times = 1)]]
+    given lines: List<List<Worths.Cell>> = [[], [[Worths.Cell(sum = 0, part = 1, times = 2)]], [[Worths.Cell(sum = 0, part = 0, times = 1)], [Worths.Cell(sum = 0, part = 1, times = 1)]]]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 1, 5)]]
+    given top: Int = [0, 4]
+    given bottom: Int = [1, 2]
+    when same(line, lines, store, top, bottom)
+    using []
+    countedOut(line, lines, truths(lines, store), top, bottom) => Rebuilt.rebuilt(line, lines, store, top, bottom)
+
+verify same law always
+    given line: List<Worths.Cell> = [[], [Worths.Cell(sum = 0, part = 1, times = 1)]]
+    given lines: List<List<Worths.Cell>> = [[], [[Worths.Cell(sum = 0, part = 1, times = 2)]], [[Worths.Cell(sum = 0, part = 0, times = 1)], [Worths.Cell(sum = 0, part = 1, times = 1)]]]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 1, 5)]]
+    given top: Int = [0, 4]
+    given bottom: Int = [1, 2]
+    induction lines
+    using [same.endsHere]
+    same(line, lines, store, top, bottom) holds
+
+verify countedOut law right
+    given line: List<Worths.Cell> = [[], [Worths.Cell(sum = 0, part = 1, times = 1)]]
+    given lines: List<List<Worths.Cell>> = [[], [[Worths.Cell(sum = 0, part = 1, times = 2)]], [[Worths.Cell(sum = 0, part = 0, times = 1)], [Worths.Cell(sum = 0, part = 1, times = 1)]]]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 1, 5)]]
+    given top: Int = [0, 4]
+    given bottom: Int = [1, 2]
+    because same(line, lines, store, top, bottom)
+    using [same.always, same.endsHere]
+    countedOut(line, lines, truths(lines, store), top, bottom) => Rebuilt.rebuilt(line, lines, store, top, bottom)
+
+fn stepped(lines: List<List<Worths.Cell>>, turn: Turns.Turn, kept: List<List<Worths.Cell>>, numbers: List<Int>) -> List<Int>
+    ? "The numbers after an event, from the numbers before it."
+    match lines
+        [] -> []
+        [first, ..rest] -> List.prepend(countedOut(Turns.before(first, turn), kept, numbers, 0, 1) + Turns.gained(first, turn.gains), stepped(rest, turn, kept, numbers))
+
+fn checked(lines: List<List<Worths.Cell>>, turn: Turns.Turn, kept: List<List<Worths.Cell>>) -> Bool
+    ? "Can each of them be counted back? Asked when the program is built."
+    match lines
+        [] -> turn.people >= 0
+        [first, ..rest] -> Bool.and(Rebuilt.rebuilds(Turns.before(first, turn), kept, [], 1), checked(rest, turn, kept))
+
+verify checked law people
+    given lines: List<List<Worths.Cell>> = [[], [[Worths.Cell(sum = 0, part = 1, times = 2)]], [[Worths.Cell(sum = 0, part = 0, times = 1)], [Worths.Cell(sum = 0, part = 1, times = 1)]]]
+    given turn: Turns.Turn = [Turns.Turn(resets = [], meeting = true, people = 2, gains = []), Turns.Turn(resets = [], meeting = false, people = 2, gains = [Turns.Gain(sum = 0, part = 1, amount = 3)])]
+    given kept: List<List<Worths.Cell>> = [[], [[Worths.Cell(sum = 0, part = 1, times = 2)]], [[Worths.Cell(sum = 0, part = 0, times = 1)], [Worths.Cell(sum = 0, part = 1, times = 1)]]]
+    when checked(lines, turn, kept)
+    induction lines
+    using []
+    turn.people >= 0 holds
+
+verify stepped law right
+    given lines: List<List<Worths.Cell>> = [[], [[Worths.Cell(sum = 0, part = 1, times = 2)]], [[Worths.Cell(sum = 0, part = 0, times = 1)], [Worths.Cell(sum = 0, part = 1, times = 1)]]]
+    given turn: Turns.Turn = [Turns.Turn(resets = [], meeting = true, people = 2, gains = []), Turns.Turn(resets = [], meeting = false, people = 2, gains = [Turns.Gain(sum = 0, part = 1, amount = 3)])]
+    given kept: List<List<Worths.Cell>> = [[], [[Worths.Cell(sum = 0, part = 1, times = 2)]], [[Worths.Cell(sum = 0, part = 0, times = 1)], [Worths.Cell(sum = 0, part = 1, times = 1)]]]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 1, 5)]]
+    when checked(lines, turn, kept)
+    induction lines
+    because turn.people >= 0
+    using [checked.people, countedOut.right, Rebuilt.rebuilt.fromNothing, Turns.before.right]
+    stepped(lines, turn, kept, truths(kept, store)) => truths(lines, Turns.deeds(turn, store))
+
+fn linesAfter(legs: List<Leg>, start: List<List<Worths.Cell>>) -> List<List<Worths.Cell>>
+    ? "Which numbers are kept after these events, newest first."
+    match legs
+        [] -> start
+        [first, .._] -> first.lines
+
+fn history(legs: List<Leg>) -> List<Worths.Deed>
+    ? "Everything that was done."
+    match legs
+        [] -> []
+        [first, ..rest] -> Turns.deeds(first.turn, history(rest))
+
+fn remembered(legs: List<Leg>, start: List<List<Worths.Cell>>) -> List<Int>
+    ? "What the engine has: it starts with nothing and goes event by event."
+    match legs
+        [] -> truths(start, [])
+        [first, ..rest] -> stepped(first.lines, first.turn, linesAfter(rest, start), remembered(rest, start))
+
+fn allChecked(legs: List<Leg>, start: List<List<Worths.Cell>>) -> Bool
+    ? "The check passed on every step."
+    match legs
+        [] -> true
+        [first, ..rest] -> Bool.and(checked(first.lines, first.turn, linesAfter(rest, start)), allChecked(rest, start))
+
+verify remembered law agree
+    given legs: List<Leg> = [[], [Leg(turn = Turns.Turn(resets = [], meeting = true, people = 2, gains = []), lines = [[Worths.Cell(sum = 0, part = 0, times = 1)]]), Leg(turn = Turns.Turn(resets = [], meeting = false, people = 2, gains = [Turns.Gain(sum = 0, part = 1, amount = 3)]), lines = [[Worths.Cell(sum = 0, part = 0, times = 1)], [Worths.Cell(sum = 0, part = 1, times = 1)], [Worths.Cell(sum = 0, part = 2, times = 1)]])]]
+    given start: List<List<Worths.Cell>> = [[[Worths.Cell(sum = 0, part = 0, times = 1)], [Worths.Cell(sum = 0, part = 1, times = 1)], [Worths.Cell(sum = 0, part = 2, times = 1)]]]
+    when allChecked(legs, start)
+    induction legs
+    using [stepped.right]
+    remembered(legs, start) => truths(linesAfter(legs, start), history(legs))
