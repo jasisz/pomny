@@ -523,7 +523,15 @@ Pomny is an alpha, and the language may still change. It is written in [Aver](ht
 - These pieces now meet in one theorem. If a table passes the check, then after any sequence of the program's events it gives the same answers, and allows the same events, as reading the whole history again. All 1560 laws behind it are checked by Aver's proof kernel. Lean, the second checker, does not cover all of them yet. You can run the proof yourself, it takes about ten minutes: `aver proof aver/parts.av --module-root aver --backend aver`.
 - Sums read from memory are the same as those read from the full history. This part is not connected to the rest yet.
 
-The rest is only tested: reading `.pomny` files, turning the checked tables into the answers you see, `still possible`, numbers and texts in a whole program, things made with `new`, questions that end with `until`, and programs too big for a list of situations. So is `unless tell`, which needs a list of situations and can't count things made with `new` yet.
+`unless tell` has its own proof, for programs without numbers and texts whose every question can be answered from one small table for each thing. The engine checks whether a program is like that, and checks the table it made. When both checks pass, then after any sequence of the program's events:
+
+- when `surely` says yes, it is so in every order things can have happened in; when `maybe` says no, it is so in none,
+- when `surely` says no or `maybe` says yes, there is an order that shows it,
+- when an event is allowed, what it needs is so in every order, and for every refusal there is an order that shows why.
+
+That is [`aver/throughout.av`](aver/throughout.av), and `aver proof aver/throughout.av --module-root aver --backend aver` runs it. When a check fails, the engine goes a longer way, which is only tested. When such a program is split into parts, each part is covered, but that the parts together say what the whole program would is only tested too.
+
+The rest is only tested: reading `.pomny` files, turning the checked tables into the answers you see, `still possible`, numbers and texts in a whole program, things made with `new`, questions that end with `until`, and programs too big for a list of situations. `unless tell` needs a list of situations and can't count things made with `new` yet.
 
 The page keeps what a program remembers in your browser, unless the program is too big for a list, so it is still there the next day. In `examples/bills.pomny` friends pay for each other: after a thousand bills among five of them that is 700 bytes, and the bills are gone. Only the same program can read it back. The terminal version saves nothing, and there is no network. Pomny simulates both sides of a missing link in one process. Memory is not promised to be minimal, and it can grow with the number of live things and the length of their texts. Where things can meet, a pair that nothing has happened to costs nothing. In a library of 200 members and 200 books with twenty loans out, Pomny keeps twenty pair memories, not forty thousand. A pair that is finished for good keeps a small mark, so what was refused stays refused. Asking about every pair can still take time and output proportional to their number.
 
