@@ -1,0 +1,249 @@
+module Shorter
+    intent =
+        "A whole program whose numbers are cut short, kept the way the engine keeps them."
+        "After any events, what is taken out is the truth about everything that happened, cut where it no longer matters."
+    exposes [Place, Stage, Going, numbersOf, marksOf, fitted, begun, after, kept, allRight, stageAfter, history]
+    depends [Brief, Shelf, Turns, Worths]
+    effects []
+
+record Place
+    one: Brief.Kept
+    mark: Shelf.Mark
+
+record Stage
+    places: List<Place>
+
+record Going
+    turn: Turns.Turn
+    stage: Stage
+
+fn standing(all: List<Brief.Kept>, at: Int, line: List<Worths.Cell>) -> Bool
+    ? "This line is kept in this place, and whole."
+    match all
+        [] -> false
+        [first, ..rest] -> match at == 0
+            true -> match first.line == line
+                true -> Bool.not(first.cut)
+                false -> false
+            false -> standing(rest, at - 1, line)
+
+verify standing
+    standing([Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)], 0, [Worths.Cell(sum = 1, part = 0, times = 1)]) => true
+    standing([Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2)], 0, [Worths.Cell(sum = 0, part = 0, times = 1)]) => false
+
+fn points(all: List<Brief.Kept>, at: Int, line: List<Worths.Cell>, store: List<Worths.Deed>) -> Bool
+    ? "One by one: in this place stands the number of this line."
+    match all
+        [] -> true
+        [_, ..rest] -> Bool.and(points(rest, at - 1, line, store), Bool.or(Bool.not(standing(all, at, line)), Shelf.nth(Brief.values(all, store), at) == Worths.worth(line, store)))
+
+verify points
+    points([], 0, [], []) => true
+
+verify points law endsHere
+    given all: List<Brief.Kept> = [[], [Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]]
+    given at: Int = [0, 1]
+    given line: List<Worths.Cell> = [[Worths.Cell(sum = 1, part = 0, times = 1)]]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 0, 1), Worths.Deed.Added(1, 0, 3)], [Worths.Deed.Added(0, 0, 9), Worths.Deed.Added(1, 0, 3)]]
+    when Bool.and(standing(all, at, line), points(all, at, line, store))
+    using []
+    Shelf.nth(Brief.values(all, store), at) => Worths.worth(line, store)
+
+verify points law always
+    given all: List<Brief.Kept> = [[], [Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]]
+    given at: Int = [0, 1]
+    given line: List<Worths.Cell> = [[Worths.Cell(sum = 1, part = 0, times = 1)]]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 0, 1), Worths.Deed.Added(1, 0, 3)], [Worths.Deed.Added(0, 0, 9), Worths.Deed.Added(1, 0, 3)]]
+    induction all
+    using [points.endsHere]
+    points(all, at, line, store) holds
+
+verify standing law itsNumber
+    given all: List<Brief.Kept> = [[], [Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]]
+    given at: Int = [0, 1]
+    given line: List<Worths.Cell> = [[Worths.Cell(sum = 1, part = 0, times = 1)]]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 0, 1), Worths.Deed.Added(1, 0, 3)], [Worths.Deed.Added(0, 0, 9), Worths.Deed.Added(1, 0, 3)]]
+    when standing(all, at, line)
+    because points(all, at, line, store)
+    using [points.always, points.endsHere]
+    Shelf.nth(Brief.values(all, store), at) => Worths.worth(line, store)
+
+fn hooked(one: Brief.Kept, mark: Shelf.Mark, all: List<Brief.Kept>) -> Bool
+    ? "Both stop at the same place, and the line it depends on stands there whole."
+    Bool.and(standing(all, mark.slot, one.by), Bool.and(one.cut, mark.room == one.room))
+
+fn matches(one: Brief.Kept, mark: Shelf.Mark, all: List<Brief.Kept>) -> Bool
+    ? "What is left out in storage is a number cut at a line that is kept whole."
+    match mark.cut
+        false -> true
+        true -> hooked(one, mark, all)
+
+verify matches
+    matches(Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Shelf.Mark(cut = true, slot = 1, room = 2), [Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]) => true
+    matches(Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0), Shelf.Mark(cut = true, slot = 1, room = 2), [Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]) => false
+
+verify hooked
+    hooked(Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Shelf.Mark(cut = true, slot = 1, room = 2), [Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]) => true
+
+verify hooked law under
+    given one: Brief.Kept = [Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]
+    given mark: Shelf.Mark = [Shelf.Mark(cut = true, slot = 1, room = 2), Shelf.Mark(cut = false, slot = 0, room = 0)]
+    given all: List<Brief.Kept> = [[Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 0, 1), Worths.Deed.Added(1, 0, 3)], [Worths.Deed.Added(0, 0, 9), Worths.Deed.Added(1, 0, 3)]]
+    when Bool.and(mark.cut, hooked(one, mark, all))
+    because Shelf.nth(Brief.values(all, store), mark.slot) == Worths.worth(one.by, store)
+    using [standing.itsNumber]
+    Shelf.under(Brief.valueOf(one, store), Shelf.limitOf(mark, Brief.values(all, store))) holds
+
+verify matches law under
+    given one: Brief.Kept = [Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]
+    given mark: Shelf.Mark = [Shelf.Mark(cut = true, slot = 1, room = 2), Shelf.Mark(cut = false, slot = 0, room = 0)]
+    given all: List<Brief.Kept> = [[Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 0, 1), Worths.Deed.Added(1, 0, 3)], [Worths.Deed.Added(0, 0, 9), Worths.Deed.Added(1, 0, 3)]]
+    when matches(one, mark, all)
+    because Bool.or(mark.cut, Bool.not(mark.cut))
+    using [hooked.under]
+    Shelf.under(Brief.valueOf(one, store), Shelf.limitOf(mark, Brief.values(all, store))) holds
+
+fn numbersOf(places: List<Place>) -> List<Brief.Kept>
+    ? "Only what is counted."
+    match places
+        [] -> []
+        [first, ..rest] -> List.prepend(first.one, numbersOf(rest))
+
+verify numbersOf
+    numbersOf([Place(one = Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0))]) => [Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]
+
+fn marksOf(places: List<Place>) -> List<Shelf.Mark>
+    ? "Only how it is put away."
+    match places
+        [] -> []
+        [first, ..rest] -> List.prepend(first.mark, marksOf(rest))
+
+verify marksOf
+    marksOf([Place(one = Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0))]) => [Shelf.Mark(cut = false, slot = 0, room = 0)]
+
+fn matching(places: List<Place>, all: List<Brief.Kept>) -> Bool
+    ? "One by one."
+    match places
+        [] -> true
+        [first, ..rest] -> Bool.and(matches(first.one, first.mark, all), matching(rest, all))
+
+verify matching
+    matching([Place(one = Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0))], []) => true
+    matching([Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), mark = Shelf.Mark(cut = true, slot = 1, room = 2))], []) => false
+
+verify matching law within
+    given places: List<Place> = [[], [Place(one = Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0))], [Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), mark = Shelf.Mark(cut = true, slot = 1, room = 2)), Place(one = Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0))]]
+    given all: List<Brief.Kept> = [[Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 0, 1), Worths.Deed.Added(1, 0, 3)], [Worths.Deed.Added(0, 0, 9), Worths.Deed.Added(1, 0, 3)]]
+    when matching(places, all)
+    induction places
+    using [matches.under]
+    Shelf.within(Brief.values(numbersOf(places), store), Shelf.limits(marksOf(places), Brief.values(all, store))) holds
+
+fn fitted(stage: Stage) -> Bool
+    ? "Asked for every situation, when the program is opened."
+    Bool.and(matching(stage.places, numbersOf(stage.places)), Shelf.sound(marksOf(stage.places), marksOf(stage.places)))
+
+verify fitted
+    fitted(Stage(places = [Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), mark = Shelf.Mark(cut = true, slot = 1, room = 2)), Place(one = Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0))])) => true
+    fitted(Stage(places = [Place(one = Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = true, slot = 1, room = 2))])) => false
+
+fn begun(stage: Stage) -> Map<Int, Int>
+    ? "Before anything has happened."
+    Shelf.stored(marksOf(stage.places), Brief.values(numbersOf(stage.places), []))
+
+verify begun
+    begun(Stage(places = [Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), mark = Shelf.Mark(cut = true, slot = 1, room = 2)), Place(one = Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0))])) => {0 => 0}
+
+fn after(new: Stage, turn: Turns.Turn, old: Stage, numbers: Map<Int, Int>) -> Map<Int, Int>
+    ? "One event: take the numbers out, count, put the new ones away."
+    Shelf.stored(marksOf(new.places), Brief.nextAll(numbersOf(new.places), turn, numbersOf(old.places), Shelf.taken(marksOf(old.places), numbers)))
+
+verify after
+    after(Stage(places = [Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), mark = Shelf.Mark(cut = true, slot = 1, room = 2)), Place(one = Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0))]), Turns.Turn(resets = [], meeting = false, people = 0, gains = [Turns.Gain(sum = 0, part = 0, amount = 3), Turns.Gain(sum = 1, part = 0, amount = 1)]), Stage(places = [Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), mark = Shelf.Mark(cut = true, slot = 1, room = 2)), Place(one = Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0))]), {0 => 0}) => {1 => 1}
+
+fn taken(stage: Stage, store: List<Worths.Deed>) -> List<Int>
+    ? "Put away and taken out again."
+    Shelf.taken(marksOf(stage.places), Shelf.stored(marksOf(stage.places), Brief.values(numbersOf(stage.places), store)))
+
+verify taken
+    taken(Stage(places = [Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), mark = Shelf.Mark(cut = true, slot = 1, room = 2)), Place(one = Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0))]), []) => [0, 0]
+
+verify taken law truth
+    given stage: Stage = [Stage(places = [Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), mark = Shelf.Mark(cut = true, slot = 1, room = 2)), Place(one = Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0))])]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 0, 1), Worths.Deed.Added(1, 0, 3)], [Worths.Deed.Added(0, 0, 9), Worths.Deed.Added(1, 0, 3)]]
+    when fitted(stage)
+    because Shelf.within(Brief.values(numbersOf(stage.places), store), Shelf.limits(marksOf(stage.places), Brief.values(numbersOf(stage.places), store)))
+    using [matching.within, Shelf.taken.back]
+    taken(stage, store) => Brief.values(numbersOf(stage.places), store)
+
+verify after law right
+    given new: Stage = [Stage(places = [Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), mark = Shelf.Mark(cut = true, slot = 1, room = 2)), Place(one = Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0))])]
+    given turn: Turns.Turn = [Turns.Turn(resets = [0], meeting = false, people = 0, gains = []), Turns.Turn(resets = [], meeting = false, people = 0, gains = [Turns.Gain(sum = 0, part = 0, amount = 3), Turns.Gain(sum = 1, part = 0, amount = 1)])]
+    given old: Stage = [Stage(places = [Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), mark = Shelf.Mark(cut = true, slot = 1, room = 2)), Place(one = Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0))])]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 0, 1), Worths.Deed.Added(1, 0, 3)], [Worths.Deed.Added(0, 0, 9), Worths.Deed.Added(1, 0, 3)]]
+    when Bool.and(fitted(old), Brief.allFine(numbersOf(new.places), turn, numbersOf(old.places)))
+    because Shelf.taken(marksOf(old.places), Shelf.stored(marksOf(old.places), Brief.values(numbersOf(old.places), store))) == Brief.values(numbersOf(old.places), store)
+    using [taken.truth, Brief.nextAll.right]
+    after(new, turn, old, Shelf.stored(marksOf(old.places), Brief.values(numbersOf(old.places), store))) => Shelf.stored(marksOf(new.places), Brief.values(numbersOf(new.places), Turns.deeds(turn, store)))
+
+fn stageAfter(goings: List<Going>, start: Stage) -> Stage
+    ? "Where these events lead, newest first."
+    match goings
+        [] -> start
+        [first, .._] -> first.stage
+
+verify stageAfter
+    stageAfter([], Stage(places = [Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), mark = Shelf.Mark(cut = true, slot = 1, room = 2)), Place(one = Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0))])) => Stage(places = [Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), mark = Shelf.Mark(cut = true, slot = 1, room = 2)), Place(one = Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0))])
+
+fn history(goings: List<Going>) -> List<Worths.Deed>
+    ? "Everything that happened."
+    match goings
+        [] -> []
+        [first, ..rest] -> Turns.deeds(first.turn, history(rest))
+
+verify history
+    history([]) => []
+
+fn kept(goings: List<Going>, start: Stage) -> Map<Int, Int>
+    ? "What the engine keeps after these events."
+    match goings
+        [] -> begun(start)
+        [first, ..rest] -> after(first.stage, first.turn, stageAfter(rest, start), kept(rest, start))
+
+verify kept
+    kept([Going(turn = Turns.Turn(resets = [], meeting = false, people = 0, gains = [Turns.Gain(sum = 0, part = 0, amount = 3), Turns.Gain(sum = 1, part = 0, amount = 1)]), stage = Stage(places = [Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), mark = Shelf.Mark(cut = true, slot = 1, room = 2)), Place(one = Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0))]))], Stage(places = [Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), mark = Shelf.Mark(cut = true, slot = 1, room = 2)), Place(one = Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0))])) => {1 => 1}
+
+fn allRight(goings: List<Going>, start: Stage) -> Bool
+    ? "Every event was checked when the program was opened."
+    match goings
+        [] -> fitted(start)
+        [first, ..rest] -> Bool.and(Bool.and(fitted(first.stage), Brief.allFine(numbersOf(first.stage.places), first.turn, numbersOf(stageAfter(rest, start).places))), allRight(rest, start))
+
+verify allRight
+    allRight([Going(turn = Turns.Turn(resets = [], meeting = false, people = 0, gains = [Turns.Gain(sum = 0, part = 0, amount = 3), Turns.Gain(sum = 1, part = 0, amount = 1)]), stage = Stage(places = [Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), mark = Shelf.Mark(cut = true, slot = 1, room = 2)), Place(one = Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0))]))], Stage(places = [Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), mark = Shelf.Mark(cut = true, slot = 1, room = 2)), Place(one = Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0))])) => true
+
+verify allRight law here
+    given goings: List<Going> = [[], [Going(turn = Turns.Turn(resets = [], meeting = false, people = 0, gains = [Turns.Gain(sum = 0, part = 0, amount = 3), Turns.Gain(sum = 1, part = 0, amount = 1)]), stage = Stage(places = [Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), mark = Shelf.Mark(cut = true, slot = 1, room = 2)), Place(one = Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0))]))]]
+    given start: Stage = [Stage(places = [Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), mark = Shelf.Mark(cut = true, slot = 1, room = 2)), Place(one = Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0))])]
+    when allRight(goings, start)
+    using []
+    fitted(stageAfter(goings, start)) holds
+
+verify kept law asStored
+    given goings: List<Going> = [[], [Going(turn = Turns.Turn(resets = [], meeting = false, people = 0, gains = [Turns.Gain(sum = 0, part = 0, amount = 3), Turns.Gain(sum = 1, part = 0, amount = 1)]), stage = Stage(places = [Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), mark = Shelf.Mark(cut = true, slot = 1, room = 2)), Place(one = Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0))]))], [Going(turn = Turns.Turn(resets = [0], meeting = false, people = 0, gains = []), stage = Stage(places = [Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), mark = Shelf.Mark(cut = true, slot = 1, room = 2)), Place(one = Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0))])), Going(turn = Turns.Turn(resets = [], meeting = false, people = 0, gains = [Turns.Gain(sum = 0, part = 0, amount = 3), Turns.Gain(sum = 1, part = 0, amount = 1)]), stage = Stage(places = [Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), mark = Shelf.Mark(cut = true, slot = 1, room = 2)), Place(one = Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0))]))]]
+    given start: Stage = [Stage(places = [Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), mark = Shelf.Mark(cut = true, slot = 1, room = 2)), Place(one = Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0))])]
+    when allRight(goings, start)
+    induction goings
+    using [after.right, allRight.here]
+    kept(goings, start) => Shelf.stored(marksOf(stageAfter(goings, start).places), Brief.values(numbersOf(stageAfter(goings, start).places), history(goings)))
+
+verify kept law agree
+    given goings: List<Going> = [[], [Going(turn = Turns.Turn(resets = [], meeting = false, people = 0, gains = [Turns.Gain(sum = 0, part = 0, amount = 3), Turns.Gain(sum = 1, part = 0, amount = 1)]), stage = Stage(places = [Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), mark = Shelf.Mark(cut = true, slot = 1, room = 2)), Place(one = Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0))]))], [Going(turn = Turns.Turn(resets = [0], meeting = false, people = 0, gains = []), stage = Stage(places = [Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), mark = Shelf.Mark(cut = true, slot = 1, room = 2)), Place(one = Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0))])), Going(turn = Turns.Turn(resets = [], meeting = false, people = 0, gains = [Turns.Gain(sum = 0, part = 0, amount = 3), Turns.Gain(sum = 1, part = 0, amount = 1)]), stage = Stage(places = [Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), mark = Shelf.Mark(cut = true, slot = 1, room = 2)), Place(one = Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0))]))]]
+    given start: Stage = [Stage(places = [Place(one = Brief.Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), mark = Shelf.Mark(cut = true, slot = 1, room = 2)), Place(one = Brief.Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0), mark = Shelf.Mark(cut = false, slot = 0, room = 0))])]
+    when allRight(goings, start)
+    because fitted(stageAfter(goings, start))
+    using [kept.asStored, allRight.here, taken.truth]
+    Shelf.taken(marksOf(stageAfter(goings, start).places), kept(goings, start)) => Brief.values(numbersOf(stageAfter(goings, start).places), history(goings))

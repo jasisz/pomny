@@ -1,0 +1,389 @@
+module Shelf
+    intent =
+        "A number cut short is not kept at all once it is past its limit, and a missing one is read as standing exactly there."
+        "Whatever is put away this way comes back the same."
+    exposes [Mark, nth, limitOf, limits, stored, taken, under, within, sound]
+    depends [Numeric]
+    effects []
+
+record Mark
+    cut: Bool
+    slot: Int
+    room: Int
+
+fn nth(values: List<Int>, at: Int) -> Int
+    ? "The number in this place, or zero."
+    match values
+        [] -> 0
+        [first, ..rest] -> match at == 0
+            true -> first
+            false -> nth(rest, at - 1)
+
+verify nth
+    nth([4, 6], 1) => 6
+    nth([4], 3) => 0
+
+fn limitOf(mark: Mark, all: List<Int>) -> Option<Int>
+    ? "Where one number stops, if it is cut at all."
+    match mark.cut
+        true -> Option.Some(nth(all, mark.slot) + mark.room)
+        false -> Option.None
+
+verify limitOf
+    limitOf(Mark(cut = true, slot = 1, room = 2), [7, 5]) => Option.Some(7)
+    limitOf(Mark(cut = false, slot = 1, room = 2), [7, 5]) => Option.None
+
+fn limits(marks: List<Mark>, all: List<Int>) -> List<Option<Int>>
+    ? "Where each cut number stops."
+    match marks
+        [] -> []
+        [first, ..rest] -> List.prepend(limitOf(first, all), limits(rest, all))
+
+verify limits
+    limits([Mark(cut = true, slot = 1, room = 2), Mark(cut = false, slot = 0, room = 0)], [7, 5]) => [Option.Some(7), Option.None]
+
+fn laid(done: Map<Int, Int>, at: Int, value: Int, limit: Option<Int>) -> Map<Int, Int>
+    ? "One number put away. At its limit, or at zero without one, it takes no room."
+    match limit
+        Option.None -> Numeric.put(done, at, value)
+        Option.Some(top) -> match value >= top
+            true -> done
+            false -> Map.set(done, at, value)
+
+verify laid
+    laid({}, 0, 5, Option.Some(5)) => {}
+    laid({}, 0, 0, Option.Some(5)) => {0 => 0}
+    laid({}, 0, 0, Option.None) => {}
+
+fn away(values: List<Int>, tops: List<Option<Int>>, at: Int, done: Map<Int, Int>) -> Map<Int, Int>
+    ? "All of them put away."
+    match values
+        [] -> done
+        [first, ..rest] -> match tops
+            [] -> done
+            [top, ..more] -> away(rest, more, at + 1, laid(done, at, first, top))
+
+verify away
+    away([7, 5], [Option.Some(7), Option.None], 0, {}) => {1 => 5}
+
+fn found(numbers: Map<Int, Int>, at: Int, limit: Option<Int>) -> Int
+    ? "One number taken out."
+    match limit
+        Option.None -> Numeric.get(numbers, at)
+        Option.Some(top) -> Option.withDefault(Map.get(numbers, at), top)
+
+verify found
+    found({}, 0, Option.Some(7)) => 7
+    found({0 => 0}, 0, Option.Some(7)) => 0
+
+fn out(tops: List<Option<Int>>, numbers: Map<Int, Int>, at: Int) -> List<Int>
+    ? "All of them taken out."
+    match tops
+        [] -> []
+        [top, ..more] -> List.prepend(found(numbers, at, top), out(more, numbers, at + 1))
+
+verify out
+    out([Option.Some(7), Option.None], {1 => 5}, 0) => [7, 5]
+
+fn under(value: Int, limit: Option<Int>) -> Bool
+    ? "Never past its limit."
+    match limit
+        Option.None -> true
+        Option.Some(top) -> value <= top
+
+verify under
+    under(8, Option.Some(7)) => false
+
+fn within(values: List<Int>, tops: List<Option<Int>>) -> Bool
+    ? "One limit for each number, and none is past it."
+    match values
+        [] -> tops == []
+        [first, ..rest] -> match tops
+            [] -> false
+            [top, ..more] -> Bool.and(under(first, top), within(rest, more))
+
+verify within
+    within([7, 5], [Option.Some(7), Option.None]) => true
+    within([8, 5], [Option.Some(7), Option.None]) => false
+    within([8], []) => false
+
+fn free(numbers: Map<Int, Int>, tops: List<Option<Int>>, at: Int) -> Bool
+    ? "Nothing is put in these places yet."
+    match tops
+        [] -> true
+        [_, ..more] -> Bool.and(Map.get(numbers, at) == Option.None, free(numbers, more, at + 1))
+
+verify free
+    free({0 => 4}, [Option.None], 1) => true
+    free({0 => 4}, [Option.None], 0) => false
+
+verify laid law back
+    given done: Map<Int, Int> = [{}, {0 => 5}]
+    given at: Int = [1, 2]
+    given value: Int = [0, 3, 7]
+    given limit: Option<Int> = [Option.None, Option.Some(7), Option.Some(0)]
+    when Bool.and(Map.get(done, at) == Option.None, under(value, limit))
+    using []
+    found(laid(done, at, value, limit), at, limit) => value
+
+verify laid law elsewhere
+    given done: Map<Int, Int> = [{}, {0 => 5}]
+    given at: Int = [1, 2]
+    given other: Int = [0, 3]
+    given value: Int = [0, 3, 7]
+    given limit: Option<Int> = [Option.None, Option.Some(7), Option.Some(0)]
+    when at != other
+    using []
+    Map.get(laid(done, at, value, limit), other) => Map.get(done, other)
+
+verify free law still
+    given numbers: Map<Int, Int> = [{}, {0 => 5}]
+    given tops: List<Option<Int>> = [[], [Option.None, Option.Some(3)]]
+    given at: Int = [1, 2]
+    given place: Int = [0]
+    given value: Int = [0, 7]
+    given limit: Option<Int> = [Option.None, Option.Some(7)]
+    when Bool.and(place < at, free(numbers, tops, at))
+    induction tops
+    using [laid.elsewhere]
+    free(laid(numbers, place, value, limit), tops, at) holds
+
+verify free law nothing
+    given tops: List<Option<Int>> = [[], [Option.None, Option.Some(3)]]
+    given at: Int = [0, 2]
+    induction tops
+    using []
+    free(Numeric.none(), tops, at) holds
+
+fn leaves(values: List<Int>, tops: List<Option<Int>>, at: Int, done: Map<Int, Int>, below: Int) -> Bool
+    ? "One after another: what lies below stays."
+    match values
+        [] -> true
+        [first, ..rest] -> match tops
+            [] -> true
+            [top, ..more] -> Bool.and(leaves(rest, more, at + 1, laid(done, at, first, top), below), Map.get(away(values, tops, at, done), below) == Map.get(done, below))
+
+verify leaves
+    leaves([4], [Option.None], 1, {}, 0) => true
+
+verify leaves law endsHere
+    given values: List<Int> = [[], [5], [0, 5]]
+    given tops: List<Option<Int>> = [[], [Option.Some(5)], [Option.Some(5), Option.None]]
+    given at: Int = [1, 3]
+    given done: Map<Int, Int> = [{}, {0 => 5}]
+    given below: Int = [0]
+    when leaves(values, tops, at, done, below)
+    using []
+    Map.get(away(values, tops, at, done), below) => Map.get(done, below)
+
+verify leaves law always
+    given values: List<Int> = [[], [5], [0, 5]]
+    given tops: List<Option<Int>> = [[], [Option.Some(5)], [Option.Some(5), Option.None]]
+    given at: Int = [1, 3]
+    given done: Map<Int, Int> = [{}, {0 => 5}]
+    given below: Int = [0]
+    when below < at
+    induction values
+    using [leaves.endsHere, laid.elsewhere]
+    leaves(values, tops, at, done, below) holds
+
+verify away law below
+    given values: List<Int> = [[], [5], [0, 5]]
+    given tops: List<Option<Int>> = [[], [Option.Some(5)], [Option.Some(5), Option.None]]
+    given at: Int = [1, 3]
+    given done: Map<Int, Int> = [{}, {0 => 5}]
+    given below: Int = [0]
+    when below < at
+    because leaves(values, tops, at, done, below)
+    using [leaves.always, leaves.endsHere]
+    Map.get(away(values, tops, at, done), below) => Map.get(done, below)
+
+fn keeps(values: List<Int>, tops: List<Option<Int>>, at: Int, done: Map<Int, Int>) -> Bool
+    ? "One after another: what was put away comes back."
+    match values
+        [] -> true
+        [first, ..rest] -> match tops
+            [] -> true
+            [top, ..more] -> Bool.and(keeps(rest, more, at + 1, laid(done, at, first, top)), out(tops, away(values, tops, at, done), at) == values)
+
+verify keeps
+    keeps([3], [Option.Some(3)], 0, {}) => true
+
+verify keeps law endsHere
+    given values: List<Int> = [[], [5], [0, 5]]
+    given tops: List<Option<Int>> = [[], [Option.Some(5)], [Option.Some(5), Option.None]]
+    given at: Int = [1, 3]
+    given done: Map<Int, Int> = [{}, {0 => 5}]
+    when Bool.and(within(values, tops), keeps(values, tops, at, done))
+    using []
+    out(tops, away(values, tops, at, done), at) => values
+
+verify found law kept
+    given values: List<Int> = [[], [5]]
+    given tops: List<Option<Int>> = [[], [Option.Some(5)]]
+    given at: Int = [1, 3]
+    given done: Map<Int, Int> = [{}, {0 => 5}]
+    given first: Int = [0, 5]
+    given top: Option<Int> = [Option.None, Option.Some(5)]
+    when Bool.and(Map.get(done, at) == Option.None, under(first, top))
+    because Map.get(away(values, tops, at + 1, laid(done, at, first, top)), at) == Map.get(laid(done, at, first, top), at)
+    because found(laid(done, at, first, top), at, top) == first
+    using [away.below, laid.back]
+    found(away(values, tops, at + 1, laid(done, at, first, top)), at, top) => first
+
+verify keeps law always
+    given values: List<Int> = [[], [5], [0, 5]]
+    given tops: List<Option<Int>> = [[], [Option.Some(5)], [Option.Some(5), Option.None]]
+    given at: Int = [1, 3]
+    given done: Map<Int, Int> = [{}, {0 => 5}]
+    when Bool.and(within(values, tops), free(done, tops, at))
+    induction values
+    using [keeps.endsHere, found.kept, free.still]
+    keeps(values, tops, at, done) holds
+
+verify out law back
+    given values: List<Int> = [[], [5], [0, 5]]
+    given tops: List<Option<Int>> = [[], [Option.Some(5)], [Option.Some(5), Option.None]]
+    when within(values, tops)
+    because free(Numeric.none(), tops, 0)
+    because keeps(values, tops, 0, Numeric.none())
+    using [free.nothing, keeps.always, keeps.endsHere]
+    out(tops, away(values, tops, 0, Numeric.none()), 0) => values
+
+fn whole(marks: List<Mark>, at: Int) -> Bool
+    ? "There is a number in this place, and it is not cut."
+    match marks
+        [] -> false
+        [first, ..rest] -> match at == 0
+            true -> Bool.not(first.cut)
+            false -> whole(rest, at - 1)
+
+verify whole
+    whole([Mark(cut = true, slot = 1, room = 2), Mark(cut = false, slot = 0, room = 0)], 1) => true
+    whole([Mark(cut = true, slot = 1, room = 2)], 0) => false
+
+fn reaches(marks: List<Mark>, all: List<Int>, numbers: Map<Int, Int>, at: Int, place: Int) -> Bool
+    ? "One after another: a whole number in this place is the one put away there."
+    match marks
+        [] -> true
+        [_, ..rest] -> Bool.and(reaches(rest, all, numbers, at + 1, place - 1), Bool.or(Bool.not(whole(marks, place)), nth(out(limits(marks, all), numbers, at), place) == Numeric.get(numbers, at + place)))
+
+verify reaches
+    reaches([Mark(cut = false, slot = 0, room = 0)], [5], {0 => 5}, 0, 0) => true
+
+verify reaches law endsHere
+    given marks: List<Mark> = [[], [Mark(cut = true, slot = 1, room = 2), Mark(cut = false, slot = 0, room = 0)]]
+    given all: List<Int> = [[], [7, 5]]
+    given numbers: Map<Int, Int> = [{}, {0 => 4, 1 => 5}]
+    given at: Int = [0, 1]
+    given place: Int = [0, 1, 2]
+    when Bool.and(whole(marks, place), reaches(marks, all, numbers, at, place))
+    using []
+    nth(out(limits(marks, all), numbers, at), place) => Numeric.get(numbers, at + place)
+
+verify reaches law always
+    given marks: List<Mark> = [[], [Mark(cut = true, slot = 1, room = 2), Mark(cut = false, slot = 0, room = 0)]]
+    given all: List<Int> = [[], [7, 5]]
+    given numbers: Map<Int, Int> = [{}, {0 => 4, 1 => 5}]
+    given at: Int = [0, 1]
+    given place: Int = [0, 1, 2]
+    induction marks
+    using [reaches.endsHere]
+    reaches(marks, all, numbers, at, place) holds
+
+verify nth law fromPlace
+    given marks: List<Mark> = [[], [Mark(cut = true, slot = 1, room = 2), Mark(cut = false, slot = 0, room = 0)]]
+    given all: List<Int> = [[], [7, 5]]
+    given numbers: Map<Int, Int> = [{}, {0 => 4, 1 => 5}]
+    given at: Int = [0, 1]
+    given place: Int = [0, 1, 2]
+    when whole(marks, place)
+    because reaches(marks, all, numbers, at, place)
+    using [reaches.always, reaches.endsHere]
+    nth(out(limits(marks, all), numbers, at), place) => Numeric.get(numbers, at + place)
+
+fn hangs(mark: Mark, all: List<Mark>) -> Bool
+    ? "Its limit is a number kept whole."
+    match mark.cut
+        true -> whole(all, mark.slot)
+        false -> true
+
+verify hangs
+    hangs(Mark(cut = true, slot = 0, room = 2), [Mark(cut = false, slot = 0, room = 0)]) => true
+    hangs(Mark(cut = true, slot = 1, room = 2), [Mark(cut = false, slot = 0, room = 0)]) => false
+
+fn sound(marks: List<Mark>, all: List<Mark>) -> Bool
+    ? "Every limit hangs on a number that is kept whole."
+    match marks
+        [] -> true
+        [first, ..rest] -> Bool.and(hangs(first, all), sound(rest, all))
+
+verify sound
+    sound([Mark(cut = true, slot = 0, room = 2)], [Mark(cut = true, slot = 0, room = 2)]) => false
+
+fn limitFrom(mark: Mark, numbers: Map<Int, Int>) -> Option<Int>
+    ? "Where one number stops, read from what was put away."
+    match mark.cut
+        true -> Option.Some(Numeric.get(numbers, mark.slot) + mark.room)
+        false -> Option.None
+
+verify limitFrom
+    limitFrom(Mark(cut = true, slot = 1, room = 2), {1 => 5}) => Option.Some(7)
+
+fn limitsFrom(marks: List<Mark>, numbers: Map<Int, Int>) -> List<Option<Int>>
+    ? "Where each cut number stops, read from what was put away."
+    match marks
+        [] -> []
+        [first, ..rest] -> List.prepend(limitFrom(first, numbers), limitsFrom(rest, numbers))
+
+verify limitsFrom
+    limitsFrom([Mark(cut = true, slot = 1, room = 2), Mark(cut = false, slot = 0, room = 0)], {1 => 5}) => [Option.Some(7), Option.None]
+
+fn stored(marks: List<Mark>, values: List<Int>) -> Map<Int, Int>
+    ? "What the engine keeps for these numbers."
+    away(values, limits(marks, values), 0, Numeric.none())
+
+verify stored
+    stored([Mark(cut = true, slot = 1, room = 2), Mark(cut = false, slot = 0, room = 0)], [7, 5]) => {1 => 5}
+    stored([Mark(cut = true, slot = 1, room = 2), Mark(cut = false, slot = 0, room = 0)], [0, 5]) => {0 => 0, 1 => 5}
+
+fn taken(marks: List<Mark>, numbers: Map<Int, Int>) -> List<Int>
+    ? "The numbers again."
+    out(limitsFrom(marks, numbers), numbers, 0)
+
+verify taken
+    taken([Mark(cut = true, slot = 1, room = 2), Mark(cut = false, slot = 0, room = 0)], {1 => 5}) => [7, 5]
+
+verify nth law kept
+    given marks: List<Mark> = [[Mark(cut = true, slot = 1, room = 2), Mark(cut = false, slot = 0, room = 0)]]
+    given values: List<Int> = [[7, 5], [0, 5], [9, 5]]
+    given place: Int = [0, 1, 2]
+    when Bool.and(whole(marks, place), within(values, limits(marks, values)))
+    because out(limits(marks, values), stored(marks, values), 0) == values
+    using [out.back, nth.fromPlace]
+    nth(values, place) => Numeric.get(stored(marks, values), place)
+
+verify limitFrom law asCounted
+    given mark: Mark = [Mark(cut = true, slot = 1, room = 2), Mark(cut = false, slot = 0, room = 0)]
+    given all: List<Mark> = [[Mark(cut = true, slot = 1, room = 2), Mark(cut = false, slot = 0, room = 0)]]
+    given values: List<Int> = [[7, 5], [0, 5], [9, 5]]
+    when Bool.and(hangs(mark, all), within(values, limits(all, values)))
+    using [nth.kept]
+    limitFrom(mark, stored(all, values)) => limitOf(mark, values)
+
+verify limitsFrom law asCounted
+    given marks: List<Mark> = [[], [Mark(cut = true, slot = 1, room = 2)], [Mark(cut = true, slot = 1, room = 2), Mark(cut = false, slot = 0, room = 0)]]
+    given all: List<Mark> = [[Mark(cut = true, slot = 1, room = 2), Mark(cut = false, slot = 0, room = 0)]]
+    given values: List<Int> = [[7, 5], [0, 5], [9, 5]]
+    when Bool.and(sound(marks, all), within(values, limits(all, values)))
+    induction marks
+    using [limitFrom.asCounted]
+    limitsFrom(marks, stored(all, values)) => limits(marks, values)
+
+verify taken law back
+    given marks: List<Mark> = [[], [Mark(cut = true, slot = 1, room = 2), Mark(cut = false, slot = 0, room = 0)]]
+    given values: List<Int> = [[], [7, 5], [0, 5], [9, 5]]
+    when Bool.and(sound(marks, marks), within(values, limits(marks, values)))
+    because limitsFrom(marks, stored(marks, values)) == limits(marks, values)
+    using [limitsFrom.asCounted, out.back]
+    taken(marks, stored(marks, values)) => values
