@@ -1,0 +1,446 @@
+module Brief
+    intent =
+        "Some numbers are only compared with another one, or with a constant, so past a point more of it makes no difference."
+        "The engine stops there. The shortened number grows like the whole one and compares like it, and no other number is counted from it."
+    exposes [Kept, Leg, short, apart, enough, linesOf, valueOf, values, clear, direct, holding, fine, next, nextAll, allFine, allPassed, history, keptAfter, remembered]
+    depends [Rebuilt, Tally, Turns, Worth, Worths]
+    effects []
+
+record Leg
+    turn: Turns.Turn
+    all: List<Kept>
+
+record Kept
+    line: List<Worths.Cell>
+    cut: Bool
+    by: List<Worths.Cell>
+    room: Int
+
+fn short(value: Int, other: Int, room: Int) -> Int
+    ? "The number, but never more than this far past the other one."
+    match value >= other + room
+        true -> other + room
+        false -> value
+
+verify short
+    short(9, 2, 3) => 5
+    short(4, 2, 3) => 4
+
+verify short law grows
+    given value: Int = [0, 3, 9]
+    given other: Int = [0, 2]
+    given room: Int = [1, 3]
+    given more: Int = [0, 1, 4]
+    given farther: Int = [0, 1]
+    when more >= farther
+    using []
+    short(short(value, other, room) + more, other + farther, room) => short(value + more, other + farther, room)
+
+fn apart(value: Int, other: Int, forward: Bool) -> Int
+    ? "How far one is past the other, or the other way round."
+    match forward
+        true -> value - other
+        false -> other - value
+
+verify apart
+    apart(5, 3, true) => 2
+    apart(5, 3, false) => -2
+
+fn enough(known: Int, forward: Bool, room: Int) -> Bool
+    ? "The engine stops only past everything this comparison looks at."
+    apart(known, 0, forward) + room > 0
+
+verify enough
+    enough(-2, true, 3) => true
+    enough(-3, true, 3) => false
+
+verify short law compares
+    given sign: String = [">=", "<=", ">", "<"]
+    given value: Int = [0, 3, 9]
+    given other: Int = [0, 2]
+    given room: Int = [1, 3]
+    given known: Int = [-2, 0, 2]
+    given forward: Bool = [true, false]
+    when enough(known, forward, room)
+    using []
+    Worth.met(sign, known + apart(short(value, other, room), other, forward)) => Worth.met(sign, known + apart(value, other, forward))
+
+fn linesOf(all: List<Kept>) -> List<List<Worths.Cell>>
+    ? "Without the cuts."
+    match all
+        [] -> []
+        [first, ..rest] -> List.prepend(first.line, linesOf(rest))
+
+verify linesOf
+    linesOf([Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = false, by = [], room = 0)]) => [[Worths.Cell(sum = 0, part = 0, times = 1)]]
+
+fn valueOf(one: Kept, store: List<Worths.Deed>) -> Int
+    ? "What the engine keeps for it."
+    match one.cut
+        false -> Worths.worth(one.line, store)
+        true -> short(Worths.worth(one.line, store), Worths.worth(one.by, store), one.room)
+
+verify valueOf
+    valueOf(Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [], room = 2), [Worths.Deed.Added(0, 0, 9)]) => 2
+
+fn values(all: List<Kept>, store: List<Worths.Deed>) -> List<Int>
+    ? "All of them."
+    match all
+        [] -> []
+        [first, ..rest] -> List.prepend(valueOf(first, store), values(rest, store))
+
+verify values
+    values([Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [], room = 2)], [Worths.Deed.Added(0, 0, 9)]) => [2]
+
+fn idle(line: List<Worths.Cell>, first: List<Worths.Cell>) -> Bool
+    ? "This kept number takes no part in the count."
+    match first
+        [] -> true
+        [lead, .._] -> Rebuilt.times(line, lead.sum, lead.part) == 0
+
+verify idle
+    idle([Worths.Cell(sum = 0, part = 0, times = 1)], [Worths.Cell(sum = 1, part = 0, times = 1)]) => true
+    idle([Worths.Cell(sum = 0, part = 0, times = 1)], [Worths.Cell(sum = 0, part = 0, times = 1)]) => false
+
+verify idle law noPart
+    given line: List<Worths.Cell> = [[], [Worths.Cell(sum = 0, part = 0, times = 1)], [Worths.Cell(sum = 1, part = 0, times = 1)]]
+    given first: List<Worths.Cell> = [[], [Worths.Cell(sum = 0, part = 0, times = 1)], [Worths.Cell(sum = 1, part = 0, times = 1)]]
+    given one: Int = [1, 4]
+    given two: Int = [0, 7]
+    given top: Int = [0, 3]
+    given bottom: Int = [1, 2]
+    when idle(line, first)
+    using []
+    Rebuilt.sumAfter(line, first, one, top, bottom) => Rebuilt.sumAfter(line, first, 0, top, bottom)
+
+fn fits(line: List<Worths.Cell>, one: Kept) -> Bool
+    ? "It is whole, or takes no part."
+    match one.cut
+        true -> idle(line, one.line)
+        false -> true
+
+verify fits
+    fits([Worths.Cell(sum = 0, part = 0, times = 1)], Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [], room = 2)) => false
+    fits([Worths.Cell(sum = 1, part = 0, times = 1)], Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [], room = 2)) => true
+
+verify fits law sameSum
+    given line: List<Worths.Cell> = [[], [Worths.Cell(sum = 0, part = 0, times = 1)], [Worths.Cell(sum = 1, part = 0, times = 1)]]
+    given one: Kept = [Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 0, 9), Worths.Deed.Added(1, 0, 3)]]
+    given top: Int = [0, 3]
+    given bottom: Int = [1, 2]
+    when fits(line, one)
+    using [idle.noPart]
+    Rebuilt.sumAfter(line, one.line, valueOf(one, store), top, bottom) => Rebuilt.sumAfter(line, one.line, Worths.worth(one.line, store), top, bottom)
+
+fn clear(line: List<Worths.Cell>, all: List<Kept>) -> Bool
+    ? "Nothing that is cut takes part."
+    match all
+        [] -> true
+        [first, ..rest] -> Bool.and(fits(line, first), clear(line, rest))
+
+verify clear
+    clear([Worths.Cell(sum = 0, part = 0, times = 1)], [Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [], room = 2)]) => false
+
+fn asWhole(line: List<Worths.Cell>, all: List<Kept>, store: List<Worths.Deed>, top: Int, bottom: Int) -> Bool
+    ? "Line after line, the count is the one from whole numbers."
+    match all
+        [] -> true
+        [first, ..rest] -> Bool.and(asWhole(line, rest, store, Rebuilt.sumAfter(line, first.line, Worths.worth(first.line, store), top, bottom), Rebuilt.bottomAfter(line, first.line, bottom)), Tally.countedOut(line, linesOf(all), values(all, store), top, bottom) == Tally.countedOut(line, linesOf(all), Tally.truths(linesOf(all), store), top, bottom))
+
+verify asWhole law endsHere
+    given line: List<Worths.Cell> = [[], [Worths.Cell(sum = 0, part = 0, times = 1)], [Worths.Cell(sum = 1, part = 0, times = 1)]]
+    given all: List<Kept> = [[], [Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 0, 9), Worths.Deed.Added(1, 0, 3)]]
+    given top: Int = [0, 3]
+    given bottom: Int = [1, 2]
+    when asWhole(line, all, store, top, bottom)
+    using []
+    Tally.countedOut(line, linesOf(all), values(all, store), top, bottom) => Tally.countedOut(line, linesOf(all), Tally.truths(linesOf(all), store), top, bottom)
+
+verify asWhole law always
+    given line: List<Worths.Cell> = [[], [Worths.Cell(sum = 0, part = 0, times = 1)], [Worths.Cell(sum = 1, part = 0, times = 1)]]
+    given all: List<Kept> = [[], [Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 0, 9), Worths.Deed.Added(1, 0, 3)]]
+    given top: Int = [0, 3]
+    given bottom: Int = [1, 2]
+    when clear(line, all)
+    induction all
+    using [asWhole.endsHere, fits.sameSum]
+    asWhole(line, all, store, top, bottom) holds
+
+fn direct(line: List<Worths.Cell>, all: List<Kept>, numbers: List<Int>) -> Int
+    ? "The number kept for exactly this line."
+    match all
+        [] -> 0
+        [first, ..rest] -> match numbers
+            [] -> 0
+            [number, ..more] -> match first.line == line
+                true -> number
+                false -> direct(line, rest, more)
+
+verify direct
+    direct([Worths.Cell(sum = 1, part = 0, times = 1)], [Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = false, by = [], room = 0), Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)], [4, 6]) => 6
+
+fn holding(one: Kept, all: List<Kept>) -> Bool
+    ? "It is kept, and cut in the same way."
+    match all
+        [] -> false
+        [first, ..rest] -> match first.line == one.line
+            true -> Bool.and(Bool.and(first.cut == one.cut, first.by == one.by), first.room == one.room)
+            false -> holding(one, rest)
+
+verify holding
+    holding(Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [], room = 2), [Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [], room = 2)]) => true
+    holding(Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [], room = 3), [Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [], room = 2)]) => false
+
+verify direct law right
+    given one: Kept = [Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]
+    given all: List<Kept> = [[], [Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 0, 9), Worths.Deed.Added(1, 0, 3)]]
+    when holding(one, all)
+    induction all
+    using []
+    direct(one.line, all, values(all, store)) => valueOf(one, store)
+
+fn countable(line: List<Worths.Cell>, turn: Turns.Turn, all: List<Kept>) -> Bool
+    ? "After the event it can be counted from what was kept whole."
+    Bool.and(turn.people >= 0, Bool.and(Rebuilt.rebuilds(Turns.before(line, turn), linesOf(all), [], 1), clear(Turns.before(line, turn), all)))
+
+verify countable
+    countable([Worths.Cell(sum = 0, part = 0, times = 1)], Turns.Turn(resets = [], meeting = false, people = 0, gains = [Turns.Gain(sum = 0, part = 0, amount = 3)]), [Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = false, by = [], room = 0)]) => true
+    countable([Worths.Cell(sum = 0, part = 0, times = 1)], Turns.Turn(resets = [], meeting = false, people = 0, gains = [Turns.Gain(sum = 0, part = 0, amount = 3)]), [Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [], room = 2)]) => false
+
+fn counted(line: List<Worths.Cell>, turn: Turns.Turn, all: List<Kept>, numbers: List<Int>) -> Int
+    ? "The way whole numbers are counted."
+    Tally.countedOut(Turns.before(line, turn), linesOf(all), numbers, 0, 1) + Turns.gained(line, turn.gains)
+
+verify counted law right
+    given line: List<Worths.Cell> = [[], [Worths.Cell(sum = 0, part = 0, times = 1)], [Worths.Cell(sum = 1, part = 0, times = 1)]]
+    given turn: Turns.Turn = [Turns.Turn(resets = [0], meeting = false, people = 0, gains = []), Turns.Turn(resets = [], meeting = false, people = 0, gains = [Turns.Gain(sum = 0, part = 0, amount = 3), Turns.Gain(sum = 1, part = 0, amount = 1)])]
+    given all: List<Kept> = [[], [Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 0, 9), Worths.Deed.Added(1, 0, 3)]]
+    when countable(line, turn, all)
+    because asWhole(Turns.before(line, turn), all, store, 0, 1)
+    using [asWhole.always, asWhole.endsHere, Tally.countedOut.right, Rebuilt.rebuilt.fromNothing, Turns.before.right]
+    counted(line, turn, all, values(all, store)) => Worths.worth(line, Turns.deeds(turn, store))
+
+fn old(line: List<Worths.Cell>, all: List<Kept>, numbers: List<Int>) -> Int
+    ? "A number that starts again has nothing before."
+    match line
+        [] -> 0
+        _ -> direct(line, all, numbers)
+
+verify old
+    old([], [], [4]) => 0
+
+fn stays(one: Kept, turn: Turns.Turn) -> Bool
+    ? "Neither starts again."
+    Bool.and(Turns.before(one.line, turn) == one.line, Turns.before(one.by, turn) == one.by)
+
+verify stays
+    stays(Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [], room = 2), Turns.Turn(resets = [], meeting = false, people = 0, gains = [Turns.Gain(sum = 0, part = 0, amount = 3)])) => true
+    stays(Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [], room = 2), Turns.Turn(resets = [0], meeting = false, people = 0, gains = [])) => false
+
+fn steady(one: Kept, turn: Turns.Turn, all: List<Kept>) -> Bool
+    ? "The event leaves both numbers where they were, and adds to this one at least as much as to the other."
+    Bool.and(stays(one, turn), Bool.and(holding(one, all), Turns.gained(one.line, turn.gains) >= Turns.gained(one.by, turn.gains)))
+
+verify steady
+    steady(Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [], room = 2), Turns.Turn(resets = [], meeting = false, people = 0, gains = [Turns.Gain(sum = 0, part = 0, amount = 3)]), [Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [], room = 2)]) => true
+    steady(Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [], room = 2), Turns.Turn(resets = [], meeting = false, people = 0, gains = [Turns.Gain(sum = 0, part = 0, amount = 3)]), []) => false
+
+fn shortened(one: Kept, turn: Turns.Turn, all: List<Kept>, numbers: List<Int>) -> Int
+    ? "The way cut numbers are counted: from the shortened one before."
+    short(old(Turns.before(one.line, turn), all, numbers) + Turns.gained(one.line, turn.gains), counted(one.by, turn, all, numbers), one.room)
+
+fn afresh(one: Kept, turn: Turns.Turn) -> Bool
+    ? "The event makes this number start again."
+    Turns.before(one.line, turn) == []
+
+verify afresh
+    afresh(Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [], room = 2), Turns.Turn(resets = [0], meeting = false, people = 0, gains = [])) => true
+    afresh(Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [], room = 2), Turns.Turn(resets = [], meeting = false, people = 0, gains = [Turns.Gain(sum = 0, part = 0, amount = 3)])) => false
+
+verify shortened law fresh
+    given one: Kept = [Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]
+    given turn: Turns.Turn = [Turns.Turn(resets = [0], meeting = false, people = 0, gains = []), Turns.Turn(resets = [], meeting = false, people = 0, gains = [Turns.Gain(sum = 0, part = 0, amount = 3), Turns.Gain(sum = 1, part = 0, amount = 1)])]
+    given all: List<Kept> = [[], [Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 0, 9), Worths.Deed.Added(1, 0, 3)]]
+    when Bool.and(one.cut, Bool.and(afresh(one, turn), countable(one.by, turn, all)))
+    because Worths.worth(Turns.before(one.line, turn), store) + Turns.gained(one.line, turn.gains) == Worths.worth(one.line, Turns.deeds(turn, store))
+    because Turns.gained(one.line, turn.gains) == Worths.worth(one.line, Turns.deeds(turn, store))
+    using [counted.right, Turns.before.right]
+    shortened(one, turn, all, values(all, store)) => valueOf(one, Turns.deeds(turn, store))
+
+verify counted law fromBefore
+    given line: List<Worths.Cell> = [[], [Worths.Cell(sum = 0, part = 0, times = 1)], [Worths.Cell(sum = 1, part = 0, times = 1)]]
+    given turn: Turns.Turn = [Turns.Turn(resets = [0], meeting = false, people = 0, gains = []), Turns.Turn(resets = [], meeting = false, people = 0, gains = [Turns.Gain(sum = 0, part = 0, amount = 3), Turns.Gain(sum = 1, part = 0, amount = 1)])]
+    given all: List<Kept> = [[], [Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 0, 9), Worths.Deed.Added(1, 0, 3)]]
+    when countable(line, turn, all)
+    because asWhole(Turns.before(line, turn), all, store, 0, 1)
+    using [asWhole.always, asWhole.endsHere, Tally.countedOut.right, Rebuilt.rebuilt.fromNothing]
+    counted(line, turn, all, values(all, store)) => Worths.worth(Turns.before(line, turn), store) + Turns.gained(line, turn.gains)
+
+fn grown(one: Kept, turn: Turns.Turn, store: List<Worths.Deed>) -> Int
+    ? "The whole numbers before, and what the event adds, cut only now."
+    short(Worths.worth(one.line, store) + Turns.gained(one.line, turn.gains), Worths.worth(one.by, store) + Turns.gained(one.by, turn.gains), one.room)
+
+verify grown
+    grown(Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [], room = 2), Turns.Turn(resets = [], meeting = false, people = 0, gains = [Turns.Gain(sum = 0, part = 0, amount = 3)]), []) => 2
+
+verify old law right
+    given one: Kept = [Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]
+    given turn: Turns.Turn = [Turns.Turn(resets = [0], meeting = false, people = 0, gains = []), Turns.Turn(resets = [], meeting = false, people = 0, gains = [Turns.Gain(sum = 0, part = 0, amount = 3), Turns.Gain(sum = 1, part = 0, amount = 1)])]
+    given all: List<Kept> = [[], [Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 0, 9), Worths.Deed.Added(1, 0, 3)]]
+    when Bool.and(steady(one, turn, all), Bool.not(afresh(one, turn)))
+    using [direct.right]
+    old(Turns.before(one.line, turn), all, values(all, store)) => valueOf(one, store)
+
+verify shortened law asGrown
+    given one: Kept = [Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]
+    given turn: Turns.Turn = [Turns.Turn(resets = [0], meeting = false, people = 0, gains = []), Turns.Turn(resets = [], meeting = false, people = 0, gains = [Turns.Gain(sum = 0, part = 0, amount = 3), Turns.Gain(sum = 1, part = 0, amount = 1)])]
+    given all: List<Kept> = [[], [Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 0, 9), Worths.Deed.Added(1, 0, 3)]]
+    when Bool.and(Bool.and(one.cut, Bool.not(afresh(one, turn))), Bool.and(steady(one, turn, all), countable(one.by, turn, all)))
+    because old(Turns.before(one.line, turn), all, values(all, store)) == valueOf(one, store)
+    because counted(one.by, turn, all, values(all, store)) == Worths.worth(one.by, store) + Turns.gained(one.by, turn.gains)
+    using [counted.fromBefore, old.right, short.grows]
+    shortened(one, turn, all, values(all, store)) => grown(one, turn, store)
+
+verify grown law right
+    given one: Kept = [Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]
+    given turn: Turns.Turn = [Turns.Turn(resets = [0], meeting = false, people = 0, gains = []), Turns.Turn(resets = [], meeting = false, people = 0, gains = [Turns.Gain(sum = 0, part = 0, amount = 3), Turns.Gain(sum = 1, part = 0, amount = 1)])]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 0, 9), Worths.Deed.Added(1, 0, 3)]]
+    when Bool.and(Bool.and(one.cut, turn.people >= 0), stays(one, turn))
+    because Worths.worth(Turns.before(one.line, turn), store) + Turns.gained(one.line, turn.gains) == Worths.worth(one.line, Turns.deeds(turn, store))
+    because Worths.worth(Turns.before(one.by, turn), store) + Turns.gained(one.by, turn.gains) == Worths.worth(one.by, Turns.deeds(turn, store))
+    using [Turns.before.right]
+    grown(one, turn, store) => valueOf(one, Turns.deeds(turn, store))
+
+fn goes(one: Kept, turn: Turns.Turn, all: List<Kept>) -> Bool
+    ? "A cut number either starts again, or goes on from the same one."
+    match afresh(one, turn)
+        true -> true
+        false -> steady(one, turn, all)
+
+verify goes
+    goes(Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [], room = 2), Turns.Turn(resets = [0], meeting = false, people = 0, gains = []), []) => true
+    goes(Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [], room = 2), Turns.Turn(resets = [], meeting = false, people = 0, gains = [Turns.Gain(sum = 0, part = 0, amount = 3)]), []) => false
+
+verify shortened law goingOn
+    given one: Kept = [Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]
+    given turn: Turns.Turn = [Turns.Turn(resets = [0], meeting = false, people = 0, gains = []), Turns.Turn(resets = [], meeting = false, people = 0, gains = [Turns.Gain(sum = 0, part = 0, amount = 3), Turns.Gain(sum = 1, part = 0, amount = 1)])]
+    given all: List<Kept> = [[], [Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 0, 9), Worths.Deed.Added(1, 0, 3)]]
+    when Bool.and(Bool.and(one.cut, Bool.not(afresh(one, turn))), Bool.and(steady(one, turn, all), countable(one.by, turn, all)))
+    because turn.people >= 0
+    because stays(one, turn)
+    using [shortened.asGrown, grown.right]
+    shortened(one, turn, all, values(all, store)) => valueOf(one, Turns.deeds(turn, store))
+
+verify shortened law right
+    given one: Kept = [Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]
+    given turn: Turns.Turn = [Turns.Turn(resets = [0], meeting = false, people = 0, gains = []), Turns.Turn(resets = [], meeting = false, people = 0, gains = [Turns.Gain(sum = 0, part = 0, amount = 3), Turns.Gain(sum = 1, part = 0, amount = 1)])]
+    given all: List<Kept> = [[], [Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 0, 9), Worths.Deed.Added(1, 0, 3)]]
+    when Bool.and(one.cut, Bool.and(goes(one, turn, all), countable(one.by, turn, all)))
+    because Bool.or(afresh(one, turn), Bool.not(afresh(one, turn)))
+    using [shortened.goingOn, shortened.fresh]
+    shortened(one, turn, all, values(all, store)) => valueOf(one, Turns.deeds(turn, store))
+
+fn fine(one: Kept, turn: Turns.Turn, all: List<Kept>) -> Bool
+    ? "Asked for every event, when the program is opened."
+    match one.cut
+        false -> countable(one.line, turn, all)
+        true -> Bool.and(goes(one, turn, all), countable(one.by, turn, all))
+
+verify fine
+    fine(Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [], room = 2), Turns.Turn(resets = [], meeting = false, people = 0, gains = [Turns.Gain(sum = 0, part = 0, amount = 3)]), [Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [], room = 2)]) => true
+    fine(Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = false, by = [], room = 0), Turns.Turn(resets = [], meeting = false, people = 0, gains = [Turns.Gain(sum = 0, part = 0, amount = 3)]), []) => false
+
+fn next(one: Kept, turn: Turns.Turn, all: List<Kept>, numbers: List<Int>) -> Int
+    ? "One number after an event."
+    match one.cut
+        false -> counted(one.line, turn, all, numbers)
+        true -> shortened(one, turn, all, numbers)
+
+verify next law right
+    given one: Kept = [Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]
+    given turn: Turns.Turn = [Turns.Turn(resets = [0], meeting = false, people = 0, gains = []), Turns.Turn(resets = [], meeting = false, people = 0, gains = [Turns.Gain(sum = 0, part = 0, amount = 3), Turns.Gain(sum = 1, part = 0, amount = 1)])]
+    given all: List<Kept> = [[], [Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 0, 9), Worths.Deed.Added(1, 0, 3)]]
+    when fine(one, turn, all)
+    using [counted.right, shortened.right]
+    next(one, turn, all, values(all, store)) => valueOf(one, Turns.deeds(turn, store))
+
+fn nextAll(new: List<Kept>, turn: Turns.Turn, all: List<Kept>, numbers: List<Int>) -> List<Int>
+    ? "All numbers after an event."
+    match new
+        [] -> []
+        [first, ..rest] -> List.prepend(next(first, turn, all, numbers), nextAll(rest, turn, all, numbers))
+
+fn allFine(new: List<Kept>, turn: Turns.Turn, all: List<Kept>) -> Bool
+    ? "Each of them."
+    match new
+        [] -> true
+        [first, ..rest] -> Bool.and(fine(first, turn, all), allFine(rest, turn, all))
+
+verify allFine
+    allFine([Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [], room = 2)], Turns.Turn(resets = [], meeting = false, people = 0, gains = [Turns.Gain(sum = 0, part = 0, amount = 3)]), [Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [], room = 2)]) => true
+    allFine([Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = false, by = [], room = 0)], Turns.Turn(resets = [], meeting = false, people = 0, gains = [Turns.Gain(sum = 0, part = 0, amount = 3)]), []) => false
+
+verify nextAll law right
+    given new: List<Kept> = [[], [Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)], [Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]]
+    given turn: Turns.Turn = [Turns.Turn(resets = [0], meeting = false, people = 0, gains = []), Turns.Turn(resets = [], meeting = false, people = 0, gains = [Turns.Gain(sum = 0, part = 0, amount = 3), Turns.Gain(sum = 1, part = 0, amount = 1)])]
+    given all: List<Kept> = [[], [Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 0, 9), Worths.Deed.Added(1, 0, 3)]]
+    when allFine(new, turn, all)
+    induction new
+    using [next.right]
+    nextAll(new, turn, all, values(all, store)) => values(new, Turns.deeds(turn, store))
+
+fn keptAfter(legs: List<Leg>, start: List<Kept>) -> List<Kept>
+    ? "What is kept after these events, newest first."
+    match legs
+        [] -> start
+        [first, .._] -> first.all
+
+verify keptAfter
+    keptAfter([], [Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [], room = 2)]) => [Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [], room = 2)]
+    keptAfter([Leg(turn = Turns.Turn(resets = [], meeting = false, people = 0, gains = [Turns.Gain(sum = 0, part = 0, amount = 3)]), all = [Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = false, by = [], room = 0)])], [Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [], room = 2)]) => [Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = false, by = [], room = 0)]
+
+fn history(legs: List<Leg>) -> List<Worths.Deed>
+    ? "Everything that was done."
+    match legs
+        [] -> []
+        [first, ..rest] -> Turns.deeds(first.turn, history(rest))
+
+verify history
+    history([Leg(turn = Turns.Turn(resets = [], meeting = false, people = 0, gains = [Turns.Gain(sum = 0, part = 0, amount = 3)]), all = [])]) => [Worths.Deed.Added(0, 0, 3)]
+
+fn remembered(legs: List<Leg>, start: List<Kept>) -> List<Int>
+    ? "What the engine has, event by event."
+    match legs
+        [] -> values(start, [])
+        [first, ..rest] -> nextAll(first.all, first.turn, keptAfter(rest, start), remembered(rest, start))
+
+fn allPassed(legs: List<Leg>, start: List<Kept>) -> Bool
+    ? "The check passed on every step."
+    match legs
+        [] -> true
+        [first, ..rest] -> Bool.and(allFine(first.all, first.turn, keptAfter(rest, start)), allPassed(rest, start))
+
+verify allPassed
+    allPassed([Leg(turn = Turns.Turn(resets = [], meeting = false, people = 0, gains = [Turns.Gain(sum = 0, part = 0, amount = 3)]), all = [Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [], room = 2)])], [Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [], room = 2)]) => true
+    allPassed([Leg(turn = Turns.Turn(resets = [], meeting = false, people = 0, gains = [Turns.Gain(sum = 0, part = 0, amount = 3)]), all = [Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = false, by = [], room = 0)])], []) => false
+
+verify remembered law agree
+    given legs: List<Leg> = [[], [Leg(turn = Turns.Turn(resets = [], meeting = false, people = 0, gains = [Turns.Gain(sum = 0, part = 0, amount = 3), Turns.Gain(sum = 1, part = 0, amount = 1)]), all = [Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)])]]
+    given start: List<Kept> = [[Kept(line = [Worths.Cell(sum = 0, part = 0, times = 1)], cut = true, by = [Worths.Cell(sum = 1, part = 0, times = 1)], room = 2), Kept(line = [Worths.Cell(sum = 1, part = 0, times = 1)], cut = false, by = [], room = 0)]]
+    when allPassed(legs, start)
+    induction legs
+    using [nextAll.right]
+    remembered(legs, start) => values(keptAfter(legs, start), history(legs))
