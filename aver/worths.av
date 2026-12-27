@@ -2,7 +2,7 @@ module Worths
     intent =
         "A number the engine keeps is a few sums added together, each of them counted some number of times."
         "Putting one more sum into such a line changes its worth by exactly that sum."
-    exposes [Cell, Deed, also, within, between, now, shared, insert, dropZero, worth, count, everyone, met, without]
+    exposes [Cell, Deed, crowd, target, source, after, also, within, between, now, shared, insert, dropZero, worth, count, everyone, met, without, copied]
     effects []
 
 record Cell
@@ -14,6 +14,7 @@ type Deed
     Added(Int, Int, Int)
     Met(Int)
     Cleared(Int)
+    Copied(Int, Int)
 
 fn also(here: Bool, amount: Int) -> Int
     ? "The amount, or nothing."
@@ -37,16 +38,40 @@ fn crowd(deed: Deed) -> Int
         Deed.Added(_, _, _) -> 0
         Deed.Met(people) -> people
         Deed.Cleared(_) -> 0
+        Deed.Copied(_, _) -> 0
 
 verify crowd
     crowd(Deed.Met(2)) => 2
 
-fn after(deed: Deed, sum: Int, from: Int, to: Int, before: Int, everybody: Int) -> Int
+fn target(deed: Deed) -> Int
+    ? "Which part is replaced, -1 when none is."
+    match deed
+        Deed.Added(_, _, _) -> -1
+        Deed.Met(_) -> -1
+        Deed.Cleared(_) -> -1
+        Deed.Copied(part, _) -> part
+
+verify target
+    target(Deed.Copied(2, 1)) => 2
+
+fn source(deed: Deed) -> Int
+    ? "And by which one."
+    match deed
+        Deed.Added(_, _, _) -> -1
+        Deed.Met(_) -> -1
+        Deed.Cleared(_) -> -1
+        Deed.Copied(_, part) -> part
+
+verify source
+    source(Deed.Copied(2, 1)) => 1
+
+fn after(deed: Deed, sum: Int, from: Int, to: Int, before: Int, everybody: Int, mine: Int, theirs: Int) -> Int
     ? "What one deed makes of it. At a meeting everything goes to part 0."
     match deed
         Deed.Added(which, side, amount) -> also(Bool.and(sum == which, within(side, from, to)), amount) + before
         Deed.Met(_) -> also(within(0, from, to), everybody)
         Deed.Cleared(which) -> also(Bool.not(sum == which), before)
+        Deed.Copied(side, _) -> also(within(side, from, to), theirs - mine) + before
 
 verify after law split
     given first: Deed = [Deed.Added(0, 1, 5), Deed.Added(0, 0, 3), Deed.Met(2), Deed.Cleared(0)]
@@ -57,9 +82,11 @@ verify after law split
     given one: Int = [0, 4]
     given two: Int = [0, 7]
     given everybody: Int = [0, 9]
+    given mine: Int = [0, 2]
+    given theirs: Int = [0, 5]
     when Bool.and(from <= middle + 1, middle <= to)
     using []
-    after(first, sum, from, to, one + two, everybody) => after(first, sum, from, middle, one, everybody) + after(first, sum, middle + 1, to, two, everybody)
+    after(first, sum, from, to, one + two, everybody, mine, theirs) => after(first, sum, from, middle, one, everybody, mine, theirs) + after(first, sum, middle + 1, to, two, everybody, mine, theirs)
 
 verify after law nobody
     given first: Deed = [Deed.Added(0, 1, 5), Deed.Added(0, 0, 3), Deed.Met(2), Deed.Cleared(0)]
@@ -67,15 +94,17 @@ verify after law nobody
     given from: Int = [1, 2]
     given to: Int = [0, 1]
     given everybody: Int = [0, 9]
+    given mine: Int = [0, 2]
+    given theirs: Int = [0, 5]
     when to < from
     using []
-    after(first, sum, from, to, 0, everybody) => 0
+    after(first, sum, from, to, 0, everybody, mine, theirs) => 0
 
 fn between(store: List<Deed>, sum: Int, from: Int, to: Int) -> Int
     ? "What these parts of this sum come to, after everything that was done, newest first. Part 0 is what everybody knows, the others are what each did on their own since they met."
     match store
         [] -> 0
-        [first, ..rest] -> after(first, sum, from, to, between(rest, sum, from, to), between(rest, sum, 0, crowd(first)))
+        [first, ..rest] -> after(first, sum, from, to, between(rest, sum, from, to), between(rest, sum, 0, crowd(first)), between(rest, sum, target(first), target(first)), between(rest, sum, source(first), source(first)))
 
 verify between
     between([Deed.Met(2), Deed.Added(0, 1, 5), Deed.Added(0, 2, 1)], 0, 0, 0) => 6
@@ -265,3 +294,32 @@ verify worth law fromNothing
     induction line
     using []
     worth(line, []) => 0
+
+fn copied(line: List<Cell>, side: Int, other: Int) -> List<Cell>
+    ? "A line after one part of every sum was replaced by another, written with what there was before."
+    match line
+        [] -> []
+        [first, ..rest] -> match first.part == side
+            true -> insert(copied(rest, side, other), first.sum, other, first.times)
+            false -> insert(copied(rest, side, other), first.sum, first.part, first.times)
+
+verify copied
+    copied([Cell(sum = 0, part = 2, times = 3)], 2, 1) => [Cell(sum = 0, part = 1, times = 3)]
+
+verify now law copies
+    given store: List<Deed> = [[], [Deed.Added(0, 1, 5)], [Deed.Added(0, 2, 3), Deed.Added(0, 1, 5)]]
+    given sum: Int = [0, 1]
+    given part: Int = [1, 2]
+    given side: Int = [2, 3]
+    given other: Int = [1, 2]
+    using []
+    now(List.prepend(Deed.Copied(side, other), store), sum, part) => also(part == side, now(store, sum, other) - now(store, sum, side)) + now(store, sum, part)
+
+verify copied law right
+    given line: List<Cell> = [[], [Cell(sum = 0, part = 1, times = 2)], [Cell(sum = 0, part = 1, times = 2), Cell(sum = 1, part = 2, times = 1)]]
+    given store: List<Deed> = [[], [Deed.Added(0, 1, 5)], [Deed.Added(0, 2, 3), Deed.Added(0, 1, 5)]]
+    given side: Int = [1, 2]
+    given other: Int = [1, 2]
+    induction line
+    using [insert.adds, now.copies]
+    worth(copied(line, side, other), store) => worth(line, List.prepend(Deed.Copied(side, other), store))

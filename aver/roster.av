@@ -1,0 +1,64 @@
+module Roster
+    intent =
+        "Every part of a sum stands for two people: who knows, and whose doing it was. Part 0 is what was done together."
+        "Here is what each of these numbers should be, straight from everything that happened."
+    exposes [Key, Deed, historyOf, value, keyOf, has]
+    depends [Amounts, Gather, Newest, Relay]
+    effects []
+
+record Key
+    part: Int
+    viewer: Int
+    origin: Int
+
+type Deed
+    One(Relay.Act)
+    All(List<Int>, List<Relay.Own>)
+
+fn after(deed: Deed, sum: Int, history: List<Amounts.Gift>) -> List<Amounts.Gift>
+    ? "One more event, as far as this sum goes."
+    match deed
+        Deed.One(act) -> List.prepend(Relay.then(act), List.prepend(Relay.first(act, sum), history))
+        Deed.All(people, gains) -> Gather.meeting(people, Relay.amountFor(gains, sum), history)
+
+verify after
+    List.len(after(Deed.One(Relay.Act(who = 0, to = 1, adds = false, gains = [])), 0, [])) => 2
+
+fn historyOf(deeds: List<Deed>, sum: Int) -> List<Amounts.Gift>
+    ? "Everything that happened, newest first, as far as this sum goes."
+    match deeds
+        [] -> []
+        [one, ..rest] -> after(one, sum, historyOf(rest, sum))
+
+verify historyOf
+    historyOf([], 0) => []
+
+fn value(deeds: List<Deed>, sum: Int, key: Key) -> Int
+    ? "What this one really knows of the things that one added."
+    Amounts.sum(historyOf(deeds, sum), [key.viewer], key.origin)
+
+verify value
+    value([Deed.One(Relay.Act(who = 0, to = 1, adds = false, gains = [])), Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))], 0, Key(part = 3, viewer = 1, origin = 0)) => 5
+    value([Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))], 0, Key(part = 3, viewer = 1, origin = 0)) => 0
+
+fn keyOf(keys: List<Key>, part: Int) -> Key
+    ? "Whom this part is about."
+    match keys
+        [] -> Key(part = part, viewer = -9, origin = -9)
+        [one, ..rest] -> match one.part == part
+            true -> one
+            false -> keyOf(rest, part)
+
+verify keyOf
+    keyOf([Key(part = 0, viewer = -1, origin = -1), Key(part = 1, viewer = 0, origin = 0), Key(part = 2, viewer = 0, origin = 1), Key(part = 3, viewer = 1, origin = 0), Key(part = 4, viewer = 1, origin = 1)], 3) => Key(part = 3, viewer = 1, origin = 0)
+
+fn has(keys: List<Key>, part: Int) -> Bool
+    ? "Is there such a part?"
+    match keys
+        [] -> false
+        [one, ..rest] -> match one.part == part
+            true -> true
+            false -> has(rest, part)
+
+verify has
+    has([Key(part = 0, viewer = -1, origin = -1), Key(part = 1, viewer = 0, origin = 0), Key(part = 2, viewer = 0, origin = 1), Key(part = 3, viewer = 1, origin = 0), Key(part = 4, viewer = 1, origin = 1)], 9) => false

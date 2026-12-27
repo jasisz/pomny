@@ -1,0 +1,131 @@
+module Gossip
+    intent =
+        "Everything that happened, where people hear things from each other, event after event."
+        "Every number the engine keeps is what that person knows of what that one added."
+    exposes [Went, deedsOf, storeOf, right, known]
+    depends [Carried, Handing, Passing, Relay, Roster, Turns, Worths]
+    effects []
+
+record Went
+    deed: Roster.Deed
+    way: Handing.Way
+    news: List<Int>
+
+fn deedsOf(went: List<Went>) -> List<Roster.Deed>
+    ? "What happened, newest first."
+    match went
+        [] -> []
+        [first, ..rest] -> List.prepend(first.deed, deedsOf(rest))
+
+verify deedsOf
+    deedsOf([]) => []
+
+fn storeOf(went: List<Went>, people: Int) -> List<Worths.Deed>
+    ? "The same, as the engine carries it out."
+    match went
+        [] -> []
+        [first, ..rest] -> Turns.deeds(Handing.turnFor(first.way, Passing.gainsOf(first.deed), people), storeOf(rest, people))
+
+verify storeOf
+    storeOf([], 2) => []
+
+fn right(went: List<Went>, keys: List<Roster.Key>, sum: Int) -> Bool
+    ? "Every event was checked, and the engine knew each time what is new."
+    match went
+        [] -> true
+        [first, ..rest] -> Bool.and(Bool.and(Carried.allKeys(keys, keys, first.deed, first.way, first.news), Carried.newsTrue(keys, first.deed, deedsOf(rest), sum, first.news)), right(rest, keys, sum))
+
+verify right
+    right([Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = true, gains = [Relay.Own(sum = 0, amount = 3)])), way = Handing.Way(copies = [Turns.Copy(part = 3, other = 1)], parts = [1, 3]), news = [0]), Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = [])], [Roster.Key(part = 0, viewer = -1, origin = -1), Roster.Key(part = 1, viewer = 0, origin = 0), Roster.Key(part = 2, viewer = 0, origin = 1), Roster.Key(part = 3, viewer = 1, origin = 0), Roster.Key(part = 4, viewer = 1, origin = 1)], 0) => true
+    right([Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = true, gains = [Relay.Own(sum = 0, amount = 3)])), way = Handing.Way(copies = [Turns.Copy(part = 3, other = 1)], parts = [1, 3]), news = []), Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = [])], [Roster.Key(part = 0, viewer = -1, origin = -1), Roster.Key(part = 1, viewer = 0, origin = 0), Roster.Key(part = 2, viewer = 0, origin = 1), Roster.Key(part = 3, viewer = 1, origin = 0), Roster.Key(part = 4, viewer = 1, origin = 1)], 0) => false
+
+fn known(went: List<Went>, keys: List<Roster.Key>, people: Int, sum: Int, part: Int) -> Bool
+    ? "The number the engine keeps is what this one knows of that one."
+    match Bool.and(right(went, keys, sum), Roster.has(keys, part))
+        true -> Worths.now(storeOf(went, people), sum, part) == Roster.value(deedsOf(went), sum, Roster.keyOf(keys, part))
+        false -> true
+
+fn knownEnds(went: List<Went>, keys: List<Roster.Key>, people: Int, sum: Int, part: Int) -> Bool
+    ? "At every point on the way, for the part it was taken over from."
+    match went
+        [] -> known(went, keys, people, sum, part)
+        [first, ..rest] -> Bool.and(knownEnds(rest, keys, people, sum, Handing.comesFrom(first.way.copies, part)), known(went, keys, people, sum, part))
+
+verify known law nothing
+    given keys: List<Roster.Key> = [[Roster.Key(part = 0, viewer = -1, origin = -1), Roster.Key(part = 1, viewer = 0, origin = 0), Roster.Key(part = 2, viewer = 0, origin = 1), Roster.Key(part = 3, viewer = 1, origin = 0), Roster.Key(part = 4, viewer = 1, origin = 1)]]
+    given people: Int = [2]
+    given sum: Int = [0]
+    given part: Int = [1, 3]
+    using []
+    known([], keys, people, sum, part) holds
+
+verify known law whenRight
+    given first: Went = [Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = true, gains = [Relay.Own(sum = 0, amount = 3)])), way = Handing.Way(copies = [Turns.Copy(part = 3, other = 1)], parts = [1, 3]), news = [0]), Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = [])]
+    given rest: List<Went> = [[], [Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = [])], [Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = false, gains = [])), way = Handing.Way(copies = [Turns.Copy(part = 3, other = 1)], parts = []), news = [0]), Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = [])], [Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = true, gains = [Relay.Own(sum = 0, amount = 3)])), way = Handing.Way(copies = [Turns.Copy(part = 3, other = 1)], parts = [1, 3]), news = [0]), Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = [])]]
+    given keys: List<Roster.Key> = [[Roster.Key(part = 0, viewer = -1, origin = -1), Roster.Key(part = 1, viewer = 0, origin = 0), Roster.Key(part = 2, viewer = 0, origin = 1), Roster.Key(part = 3, viewer = 1, origin = 0), Roster.Key(part = 4, viewer = 1, origin = 1)]]
+    given people: Int = [2]
+    given sum: Int = [0]
+    given part: Int = [1, 3]
+    when Bool.and(right(List.prepend(first, rest), keys, sum), Roster.has(keys, part))
+    when known(rest, keys, people, sum, Handing.comesFrom(first.way.copies, part))
+    because Carried.partKept(keys, part)
+    because Roster.keyOf(keys, part).part == part
+    because Carried.keyRight(Roster.keyOf(keys, part), keys, first.deed, first.way, first.news)
+    because Roster.has(keys, Handing.comesFrom(first.way.copies, part))
+    because Passing.truthful(first.deed, deedsOf(rest), sum, Roster.keyOf(keys, part).viewer, Roster.keyOf(keys, part).origin, Carried.isNew(first.news, Roster.keyOf(keys, part).origin))
+    because Carried.cellFor(Roster.keyOf(keys, part), keys, first.deed, deedsOf(rest), sum, first.way, first.news)
+    because Worths.now(Turns.deeds(Handing.turnFor(first.way, Passing.gainsOf(first.deed), people), storeOf(rest, people)), sum, part) == Handing.times(first.way.parts, part) * Relay.amountFor(Passing.gainsOf(first.deed), sum) + Worths.now(storeOf(rest, people), sum, Handing.comesFrom(first.way.copies, part))
+    using [Carried.partKept.always, Carried.allKeys.oneOfThem, Carried.newsTrue.oneOfThem, Carried.cellFor.always, Handing.turnFor.right]
+    known(List.prepend(first, rest), keys, people, sum, part) holds
+
+verify known law whenNot
+    given first: Went = [Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = true, gains = [Relay.Own(sum = 0, amount = 3)])), way = Handing.Way(copies = [Turns.Copy(part = 3, other = 1)], parts = [1, 3]), news = [0]), Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = [])]
+    given rest: List<Went> = [[], [Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = [])], [Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = false, gains = [])), way = Handing.Way(copies = [Turns.Copy(part = 3, other = 1)], parts = []), news = [0]), Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = [])], [Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = true, gains = [Relay.Own(sum = 0, amount = 3)])), way = Handing.Way(copies = [Turns.Copy(part = 3, other = 1)], parts = [1, 3]), news = [0]), Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = [])]]
+    given keys: List<Roster.Key> = [[Roster.Key(part = 0, viewer = -1, origin = -1), Roster.Key(part = 1, viewer = 0, origin = 0), Roster.Key(part = 2, viewer = 0, origin = 1), Roster.Key(part = 3, viewer = 1, origin = 0), Roster.Key(part = 4, viewer = 1, origin = 1)]]
+    given people: Int = [2]
+    given sum: Int = [0]
+    given part: Int = [1, 3]
+    when Bool.not(Bool.and(right(List.prepend(first, rest), keys, sum), Roster.has(keys, part)))
+    using []
+    known(List.prepend(first, rest), keys, people, sum, part) holds
+
+verify known law oneMore
+    given first: Went = [Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = true, gains = [Relay.Own(sum = 0, amount = 3)])), way = Handing.Way(copies = [Turns.Copy(part = 3, other = 1)], parts = [1, 3]), news = [0]), Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = [])]
+    given rest: List<Went> = [[], [Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = [])], [Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = false, gains = [])), way = Handing.Way(copies = [Turns.Copy(part = 3, other = 1)], parts = []), news = [0]), Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = [])], [Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = true, gains = [Relay.Own(sum = 0, amount = 3)])), way = Handing.Way(copies = [Turns.Copy(part = 3, other = 1)], parts = [1, 3]), news = [0]), Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = [])]]
+    given keys: List<Roster.Key> = [[Roster.Key(part = 0, viewer = -1, origin = -1), Roster.Key(part = 1, viewer = 0, origin = 0), Roster.Key(part = 2, viewer = 0, origin = 1), Roster.Key(part = 3, viewer = 1, origin = 0), Roster.Key(part = 4, viewer = 1, origin = 1)]]
+    given people: Int = [2]
+    given sum: Int = [0]
+    given part: Int = [1, 3]
+    when known(rest, keys, people, sum, Handing.comesFrom(first.way.copies, part))
+    because Bool.or(Bool.and(right(List.prepend(first, rest), keys, sum), Roster.has(keys, part)), Bool.not(Bool.and(right(List.prepend(first, rest), keys, sum), Roster.has(keys, part))))
+    using [known.whenRight, known.whenNot]
+    known(List.prepend(first, rest), keys, people, sum, part) holds
+
+verify knownEnds law endsHere
+    given went: List<Went> = [[], [Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = [])], [Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = false, gains = [])), way = Handing.Way(copies = [Turns.Copy(part = 3, other = 1)], parts = []), news = [0]), Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = [])], [Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = true, gains = [Relay.Own(sum = 0, amount = 3)])), way = Handing.Way(copies = [Turns.Copy(part = 3, other = 1)], parts = [1, 3]), news = [0]), Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = [])]]
+    given keys: List<Roster.Key> = [[Roster.Key(part = 0, viewer = -1, origin = -1), Roster.Key(part = 1, viewer = 0, origin = 0), Roster.Key(part = 2, viewer = 0, origin = 1), Roster.Key(part = 3, viewer = 1, origin = 0), Roster.Key(part = 4, viewer = 1, origin = 1)]]
+    given people: Int = [2]
+    given sum: Int = [0]
+    given part: Int = [1, 3]
+    when knownEnds(went, keys, people, sum, part)
+    using []
+    known(went, keys, people, sum, part) holds
+
+verify knownEnds law always
+    given went: List<Went> = [[], [Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = [])], [Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = false, gains = [])), way = Handing.Way(copies = [Turns.Copy(part = 3, other = 1)], parts = []), news = [0]), Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = [])], [Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = true, gains = [Relay.Own(sum = 0, amount = 3)])), way = Handing.Way(copies = [Turns.Copy(part = 3, other = 1)], parts = [1, 3]), news = [0]), Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = [])]]
+    given keys: List<Roster.Key> = [[Roster.Key(part = 0, viewer = -1, origin = -1), Roster.Key(part = 1, viewer = 0, origin = 0), Roster.Key(part = 2, viewer = 0, origin = 1), Roster.Key(part = 3, viewer = 1, origin = 0), Roster.Key(part = 4, viewer = 1, origin = 1)]]
+    given people: Int = [2]
+    given sum: Int = [0]
+    given part: Int = [1, 3]
+    using [known.nothing, known.oneMore, knownEnds.endsHere]
+    knownEnds(went, keys, people, sum, part) holds
+
+verify known law always
+    given went: List<Went> = [[], [Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = [])], [Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = false, gains = [])), way = Handing.Way(copies = [Turns.Copy(part = 3, other = 1)], parts = []), news = [0]), Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = [])], [Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = true, gains = [Relay.Own(sum = 0, amount = 3)])), way = Handing.Way(copies = [Turns.Copy(part = 3, other = 1)], parts = [1, 3]), news = [0]), Went(deed = Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), way = Handing.Way(copies = [], parts = [1]), news = [])]]
+    given keys: List<Roster.Key> = [[Roster.Key(part = 0, viewer = -1, origin = -1), Roster.Key(part = 1, viewer = 0, origin = 0), Roster.Key(part = 2, viewer = 0, origin = 1), Roster.Key(part = 3, viewer = 1, origin = 0), Roster.Key(part = 4, viewer = 1, origin = 1)]]
+    given people: Int = [2]
+    given sum: Int = [0]
+    given part: Int = [1, 3]
+    because knownEnds(went, keys, people, sum, part)
+    using [knownEnds.always, knownEnds.endsHere]
+    known(went, keys, people, sum, part) holds

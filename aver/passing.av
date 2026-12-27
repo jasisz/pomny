@@ -1,0 +1,276 @@
+module Passing
+    intent =
+        "One event, where people hear things from each other."
+        "The engine takes some numbers over from others and adds what is new. Here it is proved that after it every number is what that person really knows."
+    exposes [gainsOf, viewerOf, timesOf, truthful, possible, known, valueRight]
+    depends [Amounts, Gather, Newest, Relay, Roster, Turns, Worths]
+    effects []
+
+fn gainsOf(deed: Roster.Deed) -> List<Relay.Own>
+    ? "What the event adds."
+    match deed
+        Roster.Deed.One(act) -> act.gains
+        Roster.Deed.All(_, gains) -> gains
+
+verify gainsOf
+    gainsOf(Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = false, gains = []))) => []
+
+fn viewerOf(deed: Roster.Deed, viewer: Int, origin: Int, new: Bool) -> Int
+    ? "Whose number becomes this one: after a meeting the author's, after hearing something new the teller's, otherwise it stays."
+    match deed
+        Roster.Deed.One(act) -> Relay.source(act, viewer, new)
+        Roster.Deed.All(_, _) -> origin
+
+verify viewerOf
+    viewerOf(Roster.Deed.All([0, 1], [Relay.Own(sum = 0, amount = 2)]), 1, 0, false) => 0
+
+fn once(so: Bool) -> Int
+    ? "Once, or not at all."
+    match so
+        true -> 1
+        false -> 0
+
+verify once
+    once(true) => 1
+
+fn timesOf(deed: Roster.Deed, viewer: Int, origin: Int, new: Bool) -> Int
+    ? "How many times what the event adds counts here."
+    match deed
+        Roster.Deed.One(act) -> once(Bool.and(act.adds, Bool.and(origin == act.who, Relay.source(act, viewer, new) == act.who)))
+        Roster.Deed.All(_, _) -> once(origin == Gather.nobody())
+
+verify timesOf
+    timesOf(Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = true, gains = [Relay.Own(sum = 0, amount = 3)])), 1, 0, true) => 1
+    timesOf(Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = true, gains = [Relay.Own(sum = 0, amount = 3)])), 1, 0, false) => 0
+
+fn truthful(deed: Roster.Deed, deeds: List<Roster.Deed>, sum: Int, viewer: Int, origin: Int, new: Bool) -> Bool
+    ? "Is it true that this event tells something new?"
+    match deed
+        Roster.Deed.One(act) -> Bool.or(Bool.not(Relay.hears(act, viewer)), new == Relay.news(act, Roster.historyOf(deeds, sum), sum, origin))
+        Roster.Deed.All(_, _) -> true
+
+verify truthful
+    truthful(Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = false, gains = [])), [Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))], 0, 1, 0, true) => true
+
+fn possible(deed: Roster.Deed, viewer: Int, origin: Int) -> Bool
+    ? "Nobody tells themselves, and everybody comes to a meeting."
+    match deed
+        Roster.Deed.One(act) -> Relay.fair(act)
+        Roster.Deed.All(people, _) -> Bool.and(Gather.comes(people, viewer), Gather.comes(people, origin))
+
+verify possible
+    possible(Roster.Deed.All([0, 1], [Relay.Own(sum = 0, amount = 2)]), 5, 0) => false
+
+fn known(deeds: List<Roster.Deed>, sum: Int, viewer: Int, origin: Int) -> Int
+    ? "What this one knows of that one."
+    Amounts.sum(Roster.historyOf(deeds, sum), [viewer], origin)
+
+fn oneRight(act: Relay.Act, deeds: List<Roster.Deed>, sum: Int, viewer: Int, origin: Int, new: Bool) -> Bool
+    ? "After one person did something."
+    known(List.prepend(Roster.Deed.One(act), deeds), sum, viewer, origin) == timesOf(Roster.Deed.One(act), viewer, origin, new) * Relay.amountFor(act.gains, sum) + known(deeds, sum, Relay.source(act, viewer, new), origin)
+
+verify timesOf law asExtra
+    given act: Relay.Act = [Relay.Act(who = 0, to = 1, adds = false, gains = []), Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]), Relay.Act(who = 0, to = 1, adds = true, gains = [Relay.Own(sum = 0, amount = 3)])]
+    given sum: Int = [0, 1]
+    given viewer: Int = [-1, 0, 1]
+    given origin: Int = [-1, 0]
+    given new: Bool = [true, false]
+    using []
+    timesOf(Roster.Deed.One(act), viewer, origin, new) * Relay.amountFor(act.gains, sum) => Relay.extra(act, sum, viewer, origin, new)
+
+verify oneRight law others
+    given act: Relay.Act = [Relay.Act(who = 0, to = 1, adds = false, gains = []), Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]), Relay.Act(who = 0, to = 1, adds = true, gains = [Relay.Own(sum = 0, amount = 3)])]
+    given deeds: List<Roster.Deed> = [[], [Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))], [Roster.Deed.All([0, 1], [Relay.Own(sum = 0, amount = 2)]), Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))]]
+    given sum: Int = [0, 1]
+    given viewer: Int = [-1, 0, 1]
+    given origin: Int = [-1, 0]
+    given new: Bool = [true, false]
+    when Bool.not(Relay.hears(act, viewer))
+    because known(List.prepend(Roster.Deed.One(act), deeds), sum, viewer, origin) == Relay.moved(act, Roster.historyOf(deeds, sum), sum, viewer, origin, new)
+    because timesOf(Roster.Deed.One(act), viewer, origin, new) * Relay.amountFor(act.gains, sum) == Relay.extra(act, sum, viewer, origin, new)
+    using [Relay.knows.notTold, timesOf.asExtra]
+    oneRight(act, deeds, sum, viewer, origin, new) holds
+
+verify known law afterHearing
+    given act: Relay.Act = [Relay.Act(who = 0, to = 1, adds = false, gains = []), Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]), Relay.Act(who = 0, to = 1, adds = true, gains = [Relay.Own(sum = 0, amount = 3)])]
+    given deeds: List<Roster.Deed> = [[], [Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))], [Roster.Deed.All([0, 1], [Relay.Own(sum = 0, amount = 2)]), Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))]]
+    given sum: Int = [0, 1]
+    given origin: Int = [-1, 0]
+    when Bool.and(Bool.not(act.to < 0), Relay.fair(act))
+    using [Relay.knows.told]
+    known(List.prepend(Roster.Deed.One(act), deeds), sum, act.to, origin) => Relay.moved(act, Roster.historyOf(deeds, sum), sum, act.to, origin, Relay.news(act, Roster.historyOf(deeds, sum), sum, origin))
+
+verify known law hearer
+    given act: Relay.Act = [Relay.Act(who = 0, to = 1, adds = false, gains = []), Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]), Relay.Act(who = 0, to = 1, adds = true, gains = [Relay.Own(sum = 0, amount = 3)])]
+    given deeds: List<Roster.Deed> = [[], [Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))], [Roster.Deed.All([0, 1], [Relay.Own(sum = 0, amount = 2)]), Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))]]
+    given sum: Int = [0, 1]
+    given origin: Int = [-1, 0]
+    when Bool.and(Bool.not(act.to < 0), Relay.fair(act))
+    using [known.afterHearing, timesOf.asExtra]
+    known(List.prepend(Roster.Deed.One(act), deeds), sum, act.to, origin) => known(deeds, sum, Relay.source(act, act.to, Relay.news(act, Roster.historyOf(deeds, sum), sum, origin)), origin) + timesOf(Roster.Deed.One(act), act.to, origin, Relay.news(act, Roster.historyOf(deeds, sum), sum, origin)) * Relay.amountFor(act.gains, sum)
+
+verify oneRight law hearer
+    given act: Relay.Act = [Relay.Act(who = 0, to = 1, adds = false, gains = []), Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]), Relay.Act(who = 0, to = 1, adds = true, gains = [Relay.Own(sum = 0, amount = 3)])]
+    given deeds: List<Roster.Deed> = [[], [Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))], [Roster.Deed.All([0, 1], [Relay.Own(sum = 0, amount = 2)]), Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))]]
+    given sum: Int = [0, 1]
+    given origin: Int = [-1, 0]
+    when Bool.and(Bool.not(act.to < 0), Relay.fair(act))
+    because known(List.prepend(Roster.Deed.One(act), deeds), sum, act.to, origin) == known(deeds, sum, Relay.source(act, act.to, Relay.news(act, Roster.historyOf(deeds, sum), sum, origin)), origin) + timesOf(Roster.Deed.One(act), act.to, origin, Relay.news(act, Roster.historyOf(deeds, sum), sum, origin)) * Relay.amountFor(act.gains, sum)
+    using [known.hearer]
+    oneRight(act, deeds, sum, act.to, origin, Relay.news(act, Roster.historyOf(deeds, sum), sum, origin)) holds
+
+fn thatOne(act: Relay.Act, deeds: List<Roster.Deed>, sum: Int, viewer: Int, origin: Int, new: Bool) -> Bool
+    ? "The same, for whoever hears."
+    match viewer == act.to
+        true -> match new == Relay.news(act, Roster.historyOf(deeds, sum), sum, origin)
+            true -> oneRight(act, deeds, sum, viewer, origin, new)
+            false -> true
+        false -> true
+
+fn sameFor(act: Relay.Act, deeds: List<Roster.Deed>, sum: Int, viewer: Int, hearer: Int, origin: Int, new: Bool, really: Bool) -> Bool
+    ? "The same person and the same news make the same claim."
+    match viewer == hearer
+        true -> match new == really
+            true -> oneRight(act, deeds, sum, viewer, origin, new) == oneRight(act, deeds, sum, hearer, origin, really)
+            false -> true
+        false -> true
+
+verify sameFor law always
+    given act: Relay.Act = [Relay.Act(who = 0, to = 1, adds = false, gains = []), Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]), Relay.Act(who = 0, to = 1, adds = true, gains = [Relay.Own(sum = 0, amount = 3)])]
+    given deeds: List<Roster.Deed> = [[], [Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))], [Roster.Deed.All([0, 1], [Relay.Own(sum = 0, amount = 2)]), Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))]]
+    given sum: Int = [0, 1]
+    given viewer: Int = [-1, 0, 1]
+    given origin: Int = [-1, 0]
+    given new: Bool = [true, false]
+    given hearer: Int = [0, 1]
+    given really: Bool = [true, false]
+    using []
+    sameFor(act, deeds, sum, viewer, hearer, origin, new, really) holds
+
+verify thatOne law always
+    given act: Relay.Act = [Relay.Act(who = 0, to = 1, adds = false, gains = []), Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]), Relay.Act(who = 0, to = 1, adds = true, gains = [Relay.Own(sum = 0, amount = 3)])]
+    given deeds: List<Roster.Deed> = [[], [Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))], [Roster.Deed.All([0, 1], [Relay.Own(sum = 0, amount = 2)]), Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))]]
+    given sum: Int = [0, 1]
+    given viewer: Int = [-1, 0, 1]
+    given origin: Int = [-1, 0]
+    given new: Bool = [true, false]
+    when Bool.and(Bool.not(act.to < 0), Relay.fair(act))
+    because sameFor(act, deeds, sum, viewer, act.to, origin, new, Relay.news(act, Roster.historyOf(deeds, sum), sum, origin))
+    because oneRight(act, deeds, sum, act.to, origin, Relay.news(act, Roster.historyOf(deeds, sum), sum, origin))
+    using [sameFor.always, oneRight.hearer]
+    thatOne(act, deeds, sum, viewer, origin, new) holds
+
+verify oneRight law told
+    given act: Relay.Act = [Relay.Act(who = 0, to = 1, adds = false, gains = []), Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]), Relay.Act(who = 0, to = 1, adds = true, gains = [Relay.Own(sum = 0, amount = 3)])]
+    given deeds: List<Roster.Deed> = [[], [Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))], [Roster.Deed.All([0, 1], [Relay.Own(sum = 0, amount = 2)]), Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))]]
+    given sum: Int = [0, 1]
+    given viewer: Int = [-1, 0, 1]
+    given origin: Int = [-1, 0]
+    given new: Bool = [true, false]
+    when Bool.and(Relay.hears(act, viewer), Relay.fair(act))
+    when new == Relay.news(act, Roster.historyOf(deeds, sum), sum, origin)
+    because thatOne(act, deeds, sum, viewer, origin, new)
+    using [thatOne.always]
+    oneRight(act, deeds, sum, viewer, origin, new) holds
+
+verify oneRight law always
+    given act: Relay.Act = [Relay.Act(who = 0, to = 1, adds = false, gains = []), Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]), Relay.Act(who = 0, to = 1, adds = true, gains = [Relay.Own(sum = 0, amount = 3)])]
+    given deeds: List<Roster.Deed> = [[], [Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))], [Roster.Deed.All([0, 1], [Relay.Own(sum = 0, amount = 2)]), Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))]]
+    given sum: Int = [0, 1]
+    given viewer: Int = [-1, 0, 1]
+    given origin: Int = [-1, 0]
+    given new: Bool = [true, false]
+    when Bool.and(possible(Roster.Deed.One(act), viewer, origin), truthful(Roster.Deed.One(act), deeds, sum, viewer, origin, new))
+    because Bool.or(Relay.hears(act, viewer), Bool.not(Relay.hears(act, viewer)))
+    using [oneRight.others, oneRight.told]
+    oneRight(act, deeds, sum, viewer, origin, new) holds
+
+fn allRight(people: List<Int>, gains: List<Relay.Own>, deeds: List<Roster.Deed>, sum: Int, viewer: Int, origin: Int, new: Bool) -> Bool
+    ? "After a meeting."
+    known(List.prepend(Roster.Deed.All(people, gains), deeds), sum, viewer, origin) == timesOf(Roster.Deed.All(people, gains), viewer, origin, new) * Relay.amountFor(gains, sum) + known(deeds, sum, origin, origin)
+
+verify timesOf law asWhen
+    given people: List<Int> = [[0, 1]]
+    given gains: List<Relay.Own> = [[], [Relay.Own(sum = 0, amount = 2)]]
+    given viewer: Int = [0, 1]
+    given origin: Int = [-1, 0]
+    given new: Bool = [true, false]
+    given amount: Int = [0, 3]
+    using []
+    timesOf(Roster.Deed.All(people, gains), viewer, origin, new) * amount => Amounts.when(origin == Gather.nobody(), amount)
+
+verify known law afterMeeting
+    given people: List<Int> = [[0, 1]]
+    given gains: List<Relay.Own> = [[], [Relay.Own(sum = 0, amount = 2)]]
+    given deeds: List<Roster.Deed> = [[], [Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))], [Roster.Deed.All([0, 1], [Relay.Own(sum = 0, amount = 2)]), Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))]]
+    given sum: Int = [0, 1]
+    given viewer: Int = [-1, 0, 1]
+    given origin: Int = [-1, 0]
+    when possible(Roster.Deed.All(people, gains), viewer, origin)
+    using [Gather.meeting.right]
+    known(List.prepend(Roster.Deed.All(people, gains), deeds), sum, viewer, origin) => Amounts.whole(Roster.historyOf(deeds, sum), origin) + Amounts.when(origin == Gather.nobody(), Relay.amountFor(gains, sum))
+
+verify known law byAuthor
+    given deeds: List<Roster.Deed> = [[], [Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))], [Roster.Deed.All([0, 1], [Relay.Own(sum = 0, amount = 2)]), Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))]]
+    given sum: Int = [0, 1]
+    given origin: Int = [-1, 0]
+    using [Gather.collect.fromAuthor]
+    Amounts.whole(Roster.historyOf(deeds, sum), origin) => known(deeds, sum, origin, origin)
+
+verify known law together
+    given people: List<Int> = [[0, 1]]
+    given gains: List<Relay.Own> = [[], [Relay.Own(sum = 0, amount = 2)]]
+    given deeds: List<Roster.Deed> = [[], [Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))], [Roster.Deed.All([0, 1], [Relay.Own(sum = 0, amount = 2)]), Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))]]
+    given sum: Int = [0, 1]
+    given viewer: Int = [-1, 0, 1]
+    given origin: Int = [-1, 0]
+    given new: Bool = [true, false]
+    when possible(Roster.Deed.All(people, gains), viewer, origin)
+    using [known.afterMeeting, timesOf.asWhen, known.byAuthor]
+    known(List.prepend(Roster.Deed.All(people, gains), deeds), sum, viewer, origin) => timesOf(Roster.Deed.All(people, gains), viewer, origin, new) * Relay.amountFor(gains, sum) + known(deeds, sum, origin, origin)
+
+verify allRight law always
+    given people: List<Int> = [[0, 1]]
+    given gains: List<Relay.Own> = [[], [Relay.Own(sum = 0, amount = 2)]]
+    given deeds: List<Roster.Deed> = [[], [Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))], [Roster.Deed.All([0, 1], [Relay.Own(sum = 0, amount = 2)]), Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))]]
+    given sum: Int = [0, 1]
+    given viewer: Int = [-1, 0, 1]
+    given origin: Int = [-1, 0]
+    given new: Bool = [true, false]
+    when possible(Roster.Deed.All(people, gains), viewer, origin)
+    because known(List.prepend(Roster.Deed.All(people, gains), deeds), sum, viewer, origin) == timesOf(Roster.Deed.All(people, gains), viewer, origin, new) * Relay.amountFor(gains, sum) + known(deeds, sum, origin, origin)
+    using [known.together]
+    allRight(people, gains, deeds, sum, viewer, origin, new) holds
+
+fn valueRight(deed: Roster.Deed, deeds: List<Roster.Deed>, sum: Int, viewer: Int, origin: Int, new: Bool) -> Bool
+    ? "After any event the number is the one taken over, and what the event adds."
+    known(List.prepend(deed, deeds), sum, viewer, origin) == timesOf(deed, viewer, origin, new) * Relay.amountFor(gainsOf(deed), sum) + known(deeds, sum, viewerOf(deed, viewer, origin, new), origin)
+
+fn eitherRight(deed: Roster.Deed, deeds: List<Roster.Deed>, sum: Int, viewer: Int, origin: Int, new: Bool) -> Bool
+    ? "One person or all of them."
+    match deed
+        Roster.Deed.One(act) -> oneRight(act, deeds, sum, viewer, origin, new)
+        Roster.Deed.All(people, gains) -> allRight(people, gains, deeds, sum, viewer, origin, new)
+
+verify eitherRight law always
+    given deed: Roster.Deed = [Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = false, gains = [])), Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = true, gains = [Relay.Own(sum = 0, amount = 3)])), Roster.Deed.All([0, 1], [Relay.Own(sum = 0, amount = 2)])]
+    given deeds: List<Roster.Deed> = [[], [Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))], [Roster.Deed.All([0, 1], [Relay.Own(sum = 0, amount = 2)]), Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))]]
+    given sum: Int = [0, 1]
+    given viewer: Int = [-1, 0, 1]
+    given origin: Int = [-1, 0]
+    given new: Bool = [true, false]
+    when Bool.and(possible(deed, viewer, origin), truthful(deed, deeds, sum, viewer, origin, new))
+    using [oneRight.always, allRight.always]
+    eitherRight(deed, deeds, sum, viewer, origin, new) holds
+
+verify valueRight law always
+    given deed: Roster.Deed = [Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = false, gains = [])), Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)])), Roster.Deed.One(Relay.Act(who = 0, to = 1, adds = true, gains = [Relay.Own(sum = 0, amount = 3)])), Roster.Deed.All([0, 1], [Relay.Own(sum = 0, amount = 2)])]
+    given deeds: List<Roster.Deed> = [[], [Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))], [Roster.Deed.All([0, 1], [Relay.Own(sum = 0, amount = 2)]), Roster.Deed.One(Relay.Act(who = 0, to = -1, adds = true, gains = [Relay.Own(sum = 0, amount = 5)]))]]
+    given sum: Int = [0, 1]
+    given viewer: Int = [-1, 0, 1]
+    given origin: Int = [-1, 0]
+    given new: Bool = [true, false]
+    when Bool.and(possible(deed, viewer, origin), truthful(deed, deeds, sum, viewer, origin, new))
+    because eitherRight(deed, deeds, sum, viewer, origin, new)
+    using [eitherRight.always]
+    valueRight(deed, deeds, sum, viewer, origin, new) holds

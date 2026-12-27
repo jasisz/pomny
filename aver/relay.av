@@ -1,0 +1,243 @@
+module Relay
+    intent =
+        "Sums, when people only hear from each other."
+        "For every two people the engine keeps what the first one knows of the things the second one added. Whoever hears takes over the numbers of the teller, where the teller knows more."
+    exposes [Own, Act, amountFor, first, then, knows, news, hears, source, extra, moved, fair]
+    depends [Amounts, Newest]
+    effects []
+
+record Own
+    sum: Int
+    amount: Int
+
+record Act
+    who: Int
+    to: Int
+    adds: Bool
+    gains: List<Own>
+
+fn amountFor(gains: List<Own>, sum: Int) -> Int
+    ? "What an event adds to this sum."
+    match gains
+        [] -> 0
+        [one, ..rest] -> Amounts.when(one.sum == sum, one.amount) + amountFor(rest, sum)
+
+verify amountFor
+    amountFor([Own(sum = 0, amount = 3), Own(sum = 1, amount = 4), Own(sum = 0, amount = 1)], 0) => 4
+
+fn first(act: Act, sum: Int) -> Amounts.Gift
+    ? "Whoever does it knows it first."
+    match act.adds
+        true -> Amounts.Gift(step = Newest.Step.Wrote(act.who), amount = amountFor(act.gains, sum))
+        false -> Amounts.Gift(step = Newest.Step.Idle, amount = 0)
+
+verify first
+    first(Act(who = 0, to = 1, adds = true, gains = [Own(sum = 0, amount = 3)]), 0) => Amounts.Gift(step = Newest.Step.Wrote(0), amount = 3)
+
+fn then(act: Act) -> Amounts.Gift
+    ? "Then the other one hears, if there is one."
+    match act.to < 0
+        true -> Amounts.Gift(step = Newest.Step.Idle, amount = 0)
+        false -> Amounts.Gift(step = Newest.Step.Told(act.who, act.to), amount = 0)
+
+verify then
+    then(Act(who = 0, to = 1, adds = false, gains = [])) => Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0)
+
+fn knows(history: List<Amounts.Gift>, viewer: Int, origin: Int) -> Int
+    ? "What this one knows of the things that one added."
+    Amounts.sum(history, [viewer], origin)
+
+verify knows
+    knows([Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], 1, 0) => 5
+    knows([Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], 1, 0) => 0
+
+fn news(act: Act, history: List<Amounts.Gift>, sum: Int, origin: Int) -> Bool
+    ? "Does the teller know of more that this one added than whoever hears?"
+    Amounts.heard(List.prepend(first(act, sum), history), [act.who], origin) > Amounts.heard(List.prepend(first(act, sum), history), [act.to], origin)
+
+verify news
+    news(Act(who = 0, to = 1, adds = false, gains = []), [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], 0, 0) => true
+    news(Act(who = 0, to = 1, adds = false, gains = []), [], 0, 0) => false
+
+fn hears(act: Act, viewer: Int) -> Bool
+    ? "Is this the one who hears?"
+    Bool.and(Bool.not(act.to < 0), viewer == act.to)
+
+verify hears
+    hears(Act(who = 0, to = 1, adds = false, gains = []), 1) => true
+
+fn source(act: Act, viewer: Int, new: Bool) -> Int
+    ? "Whose number it was before the event."
+    match Bool.and(hears(act, viewer), new)
+        true -> act.who
+        false -> viewer
+
+verify source
+    source(Act(who = 0, to = 1, adds = false, gains = []), 1, true) => 0
+    source(Act(who = 0, to = 1, adds = false, gains = []), 1, false) => 1
+
+fn extra(act: Act, sum: Int, viewer: Int, origin: Int, new: Bool) -> Int
+    ? "What the event itself adds to it."
+    match Bool.and(act.adds, Bool.and(origin == act.who, source(act, viewer, new) == act.who))
+        true -> amountFor(act.gains, sum)
+        false -> 0
+
+verify extra
+    extra(Act(who = 0, to = 1, adds = true, gains = [Own(sum = 0, amount = 3)]), 0, 1, 0, true) => 3
+
+verify knows law afterFirst
+    given history: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given act: Act = [Act(who = 0, to = 1, adds = false, gains = []), Act(who = 0, to = 1, adds = true, gains = [Own(sum = 0, amount = 3)]), Act(who = 1, to = -1, adds = true, gains = [Own(sum = 0, amount = 2)])]
+    given sum: Int = [0, 1]
+    given viewer: Int = [0, 1, 2]
+    given origin: Int = [0, 1]
+    using []
+    Amounts.sum(List.prepend(first(act, sum), history), [viewer], origin) => knows(history, viewer, origin) + extra(Act.update(act, to = -1), sum, viewer, origin, false)
+
+verify then law others
+    given history: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given act: Act = [Act(who = 0, to = 1, adds = false, gains = []), Act(who = 0, to = 1, adds = true, gains = [Own(sum = 0, amount = 3)]), Act(who = 1, to = -1, adds = true, gains = [Own(sum = 0, amount = 2)])]
+    given viewer: Int = [0, 1, 2]
+    given origin: Int = [0, 1]
+    when Bool.not(hears(act, viewer))
+    using []
+    Amounts.sum(List.prepend(then(act), history), [viewer], origin) => Amounts.sum(history, [viewer], origin)
+
+fn takes(history: List<Amounts.Gift>, from: Int, to: Int, origin: Int) -> Bool
+    ? "Whoever hears takes the number of the one who knows of more."
+    Amounts.sum(List.prepend(Amounts.Gift(step = Newest.Step.Told(from, to), amount = 0), history), [to], origin) == Amounts.afterTelling(history, from, to, origin)
+
+verify takes law always
+    given history: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given from: Int = [0, 1]
+    given to: Int = [1, 2]
+    given origin: Int = [0, 1]
+    because Amounts.both(history, from, to, origin)
+    because Newest.before(Newest.Step.Told(from, to), [to]) == [to, from]
+    because Amounts.sum(List.prepend(Amounts.Gift(step = Newest.Step.Told(from, to), amount = 0), history), [to], origin) == Amounts.sum(history, [to, from], origin)
+    using [Amounts.both.always]
+    takes(history, from, to, origin) holds
+
+verify then law hearer
+    given history: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given act: Act = [Act(who = 0, to = 1, adds = false, gains = []), Act(who = 0, to = 1, adds = true, gains = [Own(sum = 0, amount = 3)]), Act(who = 1, to = -1, adds = true, gains = [Own(sum = 0, amount = 2)])]
+    given origin: Int = [0, 1]
+    when Bool.not(act.to < 0)
+    because then(act) == Amounts.Gift(step = Newest.Step.Told(act.who, act.to), amount = 0)
+    because takes(history, act.who, act.to, origin)
+    using [takes.always]
+    Amounts.sum(List.prepend(then(act), history), [act.to], origin) => Amounts.afterTelling(history, act.who, act.to, origin)
+
+verify source law same
+    given act: Act = [Act(who = 0, to = 1, adds = false, gains = []), Act(who = 0, to = 1, adds = true, gains = [Own(sum = 0, amount = 3)]), Act(who = 1, to = -1, adds = true, gains = [Own(sum = 0, amount = 2)])]
+    given viewer: Int = [0, 1, 2]
+    given new: Bool = [true, false]
+    when Bool.not(hears(act, viewer))
+    using []
+    source(act, viewer, new) => viewer
+
+verify extra law same
+    given act: Act = [Act(who = 0, to = 1, adds = false, gains = []), Act(who = 0, to = 1, adds = true, gains = [Own(sum = 0, amount = 3)]), Act(who = 1, to = -1, adds = true, gains = [Own(sum = 0, amount = 2)])]
+    given sum: Int = [0, 1]
+    given viewer: Int = [0, 1, 2]
+    given origin: Int = [0, 1]
+    given new: Bool = [true, false]
+    when Bool.not(hears(act, viewer))
+    using []
+    extra(act, sum, viewer, origin, new) => extra(Act.update(act, to = -1), sum, viewer, origin, false)
+
+fn moved(act: Act, history: List<Amounts.Gift>, sum: Int, viewer: Int, origin: Int, new: Bool) -> Int
+    ? "The number the engine takes, and what the event adds."
+    knows(history, source(act, viewer, new), origin) + extra(act, sum, viewer, origin, new)
+
+verify moved
+    moved(Act(who = 0, to = 1, adds = true, gains = [Own(sum = 0, amount = 3)]), [], 0, 1, 0, true) => 3
+
+verify moved law others
+    given history: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given act: Act = [Act(who = 0, to = 1, adds = false, gains = []), Act(who = 0, to = 1, adds = true, gains = [Own(sum = 0, amount = 3)]), Act(who = 1, to = -1, adds = true, gains = [Own(sum = 0, amount = 2)])]
+    given sum: Int = [0, 1]
+    given viewer: Int = [0, 1, 2]
+    given origin: Int = [0, 1]
+    given new: Bool = [true, false]
+    when Bool.not(hears(act, viewer))
+    because source(act, viewer, new) == viewer
+    because extra(act, sum, viewer, origin, new) == extra(Act.update(act, to = -1), sum, viewer, origin, false)
+    using [source.same, extra.same, knows.afterFirst]
+    moved(act, history, sum, viewer, origin, new) => Amounts.sum(List.prepend(first(act, sum), history), [viewer], origin)
+
+fn fair(act: Act) -> Bool
+    ? "Nobody tells themselves."
+    act.who != act.to
+
+verify fair
+    fair(Act(who = 0, to = 0, adds = false, gains = [])) => false
+
+verify moved law hearerNew
+    given history: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given act: Act = [Act(who = 0, to = 1, adds = false, gains = []), Act(who = 0, to = 1, adds = true, gains = [Own(sum = 0, amount = 3)]), Act(who = 1, to = -1, adds = true, gains = [Own(sum = 0, amount = 2)])]
+    given sum: Int = [0, 1]
+    given origin: Int = [0, 1]
+    when Bool.not(act.to < 0)
+    because source(act, act.to, true) == act.who
+    because extra(act, sum, act.to, origin, true) == extra(Act.update(act, to = -1), sum, act.who, origin, false)
+    using [knows.afterFirst]
+    moved(act, history, sum, act.to, origin, true) => Amounts.sum(List.prepend(first(act, sum), history), [act.who], origin)
+
+verify moved law hearerOld
+    given history: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given act: Act = [Act(who = 0, to = 1, adds = false, gains = []), Act(who = 0, to = 1, adds = true, gains = [Own(sum = 0, amount = 3)]), Act(who = 1, to = -1, adds = true, gains = [Own(sum = 0, amount = 2)])]
+    given sum: Int = [0, 1]
+    given origin: Int = [0, 1]
+    when Bool.and(Bool.not(act.to < 0), fair(act))
+    because source(act, act.to, false) == act.to
+    because extra(act, sum, act.to, origin, false) == 0
+    because extra(Act.update(act, to = -1), sum, act.to, origin, false) == 0
+    using [knows.afterFirst]
+    moved(act, history, sum, act.to, origin, false) => Amounts.sum(List.prepend(first(act, sum), history), [act.to], origin)
+
+fn chosen(new: Bool, one: Int, two: Int) -> Int
+    ? "One of the two."
+    match new
+        true -> one
+        false -> two
+
+verify chosen
+    chosen(true, 1, 2) => 1
+
+verify moved law hearer
+    given history: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given act: Act = [Act(who = 0, to = 1, adds = false, gains = []), Act(who = 0, to = 1, adds = true, gains = [Own(sum = 0, amount = 3)]), Act(who = 1, to = -1, adds = true, gains = [Own(sum = 0, amount = 2)])]
+    given sum: Int = [0, 1]
+    given origin: Int = [0, 1]
+    given new: Bool = [true, false]
+    when Bool.and(Bool.not(act.to < 0), fair(act))
+    because Bool.or(new, Bool.not(new))
+    using [moved.hearerNew, moved.hearerOld]
+    moved(act, history, sum, act.to, origin, new) => chosen(new, Amounts.sum(List.prepend(first(act, sum), history), [act.who], origin), Amounts.sum(List.prepend(first(act, sum), history), [act.to], origin))
+
+verify knows law notTold
+    given history: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given act: Act = [Act(who = 0, to = 1, adds = false, gains = []), Act(who = 0, to = 1, adds = true, gains = [Own(sum = 0, amount = 3)]), Act(who = 1, to = -1, adds = true, gains = [Own(sum = 0, amount = 2)])]
+    given sum: Int = [0, 1]
+    given viewer: Int = [0, 1, 2]
+    given origin: Int = [0, 1]
+    given new: Bool = [true, false]
+    when Bool.not(hears(act, viewer))
+    because Amounts.sum(List.prepend(then(act), List.prepend(first(act, sum), history)), [viewer], origin) == Amounts.sum(List.prepend(first(act, sum), history), [viewer], origin)
+    because moved(act, history, sum, viewer, origin, new) == Amounts.sum(List.prepend(first(act, sum), history), [viewer], origin)
+    using [then.others, moved.others]
+    Amounts.sum(List.prepend(then(act), List.prepend(first(act, sum), history)), [viewer], origin) => moved(act, history, sum, viewer, origin, new)
+
+verify knows law told
+    given history: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given act: Act = [Act(who = 0, to = 1, adds = false, gains = []), Act(who = 0, to = 1, adds = true, gains = [Own(sum = 0, amount = 3)]), Act(who = 1, to = -1, adds = true, gains = [Own(sum = 0, amount = 2)])]
+    given sum: Int = [0, 1]
+    given origin: Int = [0, 1]
+    given new: Bool = [true, false]
+    when Bool.and(Bool.not(act.to < 0), Bool.and(fair(act), new == news(act, history, sum, origin)))
+    because Amounts.sum(List.prepend(then(act), List.prepend(first(act, sum), history)), [act.to], origin) == Amounts.afterTelling(List.prepend(first(act, sum), history), act.who, act.to, origin)
+    because Amounts.afterTelling(List.prepend(first(act, sum), history), act.who, act.to, origin) == chosen(news(act, history, sum, origin), Amounts.sum(List.prepend(first(act, sum), history), [act.who], origin), Amounts.sum(List.prepend(first(act, sum), history), [act.to], origin))
+    because moved(act, history, sum, act.to, origin, new) == chosen(new, Amounts.sum(List.prepend(first(act, sum), history), [act.who], origin), Amounts.sum(List.prepend(first(act, sum), history), [act.to], origin))
+    using [then.hearer, moved.hearer]
+    Amounts.sum(List.prepend(then(act), List.prepend(first(act, sum), history)), [act.to], origin) => moved(act, history, sum, act.to, origin, new)

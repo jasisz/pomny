@@ -1,0 +1,236 @@
+module Gather
+    intent =
+        "A meeting is the same as everybody telling one and the same nobody, and that one telling everybody."
+        "So after it everybody knows all that was added, and the engine may take each number from its author."
+    exposes [nobody, collect, share, meeting, comes]
+    depends [Amounts, Newest]
+    effects []
+
+fn nobody() -> Int
+    ? "What is done together is done by nobody in particular."
+    -1
+
+verify nobody
+    nobody() => -1
+
+fn collect(people: List<Int>, history: List<Amounts.Gift>) -> List<Amounts.Gift>
+    ? "Everybody says what they know."
+    match people
+        [] -> history
+        [one, ..rest] -> List.prepend(Amounts.Gift(step = Newest.Step.Told(one, nobody()), amount = 0), collect(rest, history))
+
+verify collect
+    List.len(collect([0, 1], [])) => 2
+
+fn share(people: List<Int>, history: List<Amounts.Gift>) -> List<Amounts.Gift>
+    ? "Everybody hears it all."
+    match people
+        [] -> history
+        [one, ..rest] -> List.prepend(Amounts.Gift(step = Newest.Step.Told(nobody(), one), amount = 0), share(rest, history))
+
+verify share
+    List.len(share([0, 1], [])) => 2
+
+fn asksCollect(people: List<Int>, group: List<Int>) -> List<Int>
+    ? "Whom to ask before that."
+    match people
+        [] -> group
+        [one, ..rest] -> asksCollect(rest, Newest.asked(group, one, nobody()))
+
+verify asksCollect
+    asksCollect([0, 1], [-1]) => [-1, 1, 0]
+
+fn asksShare(people: List<Int>, group: List<Int>) -> List<Int>
+    ? "Whom to ask before that."
+    match people
+        [] -> group
+        [one, ..rest] -> asksShare(rest, Newest.asked(group, nobody(), one))
+
+verify asksShare
+    asksShare([0, 1], [0]) => [0, -1]
+
+verify collect law asks
+    given people: List<Int> = [[], [0], [0, 1]]
+    given history: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given group: List<Int> = [[-1], [0, -1]]
+    given origin: Int = [0, 1, -1]
+    induction people
+    using []
+    Amounts.sum(collect(people, history), group, origin) => Amounts.sum(history, asksCollect(people, group), origin)
+
+verify share law asks
+    given people: List<Int> = [[], [0], [0, 1]]
+    given history: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given group: List<Int> = [[-1], [0]]
+    given origin: Int = [0, 1, -1]
+    induction people
+    using []
+    Amounts.sum(share(people, history), group, origin) => Amounts.sum(history, asksShare(people, group), origin)
+
+fn meeting(people: List<Int>, amount: Int, history: List<Amounts.Gift>) -> List<Amounts.Gift>
+    ? "Everybody comes, and maybe something is added together."
+    share(people, List.prepend(Amounts.Gift(step = Newest.Step.Wrote(nobody()), amount = amount), collect(people, history)))
+
+verify meeting
+    Amounts.sum(meeting([0, 1], 3, [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]), [1], 0) => 5
+    Amounts.sum(meeting([0, 1], 3, [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]), [1], -1) => 3
+
+fn inAsked(group: List<Int>, from: Int, to: Int, person: Int) -> Bool
+    ? "Those who were asked before, and the teller if the hearer is asked."
+    Newest.isIn(Newest.asked(group, from, to), person) == Bool.or(Newest.isIn(group, person), Bool.and(from == person, Newest.isIn(group, to)))
+
+verify inAsked law always
+    given group: List<Int> = [[-1], [0], [0, -1]]
+    given from: Int = [0, -1]
+    given to: Int = [1, -1]
+    given person: Int = [0, 1, -1]
+    induction group
+    using []
+    inAsked(group, from, to, person) holds
+
+fn allAsked(people: List<Int>, group: List<Int>, person: Int) -> Bool
+    ? "One by one: whoever came is asked, and so is whoever was asked already."
+    match Bool.and(Newest.isIn(group, nobody()), Bool.or(Newest.isIn(group, person), Newest.isIn(people, person)))
+        true -> Newest.isIn(asksCollect(people, group), person)
+        false -> true
+
+fn allAskedEnds(people: List<Int>, group: List<Int>, person: Int) -> Bool
+    ? "At every point on the way."
+    match people
+        [] -> allAsked(people, group, person)
+        [one, ..rest] -> Bool.and(allAskedEnds(rest, Newest.asked(group, one, nobody()), person), allAsked(people, group, person))
+
+verify allAskedEnds law endsHere
+    given people: List<Int> = [[], [0], [0, 1]]
+    given group: List<Int> = [[-1], [0], [0, -1]]
+    given person: Int = [0, 1]
+    when allAskedEnds(people, group, person)
+    using []
+    allAsked(people, group, person) holds
+
+verify allAsked law oneMore
+    given one: Int = [0, 1]
+    given people: List<Int> = [[], [0], [0, 1]]
+    given group: List<Int> = [[-1], [0], [0, -1]]
+    given person: Int = [0, 1]
+    when allAsked(people, Newest.asked(group, one, nobody()), person)
+    because inAsked(group, one, nobody(), person)
+    because inAsked(group, one, nobody(), nobody())
+    using [inAsked.always]
+    allAsked(List.prepend(one, people), group, person) holds
+
+verify allAskedEnds law always
+    given people: List<Int> = [[], [0], [0, 1]]
+    given group: List<Int> = [[-1], [0], [0, -1]]
+    given person: Int = [0, 1]
+    induction people
+    using [allAskedEnds.endsHere, allAsked.oneMore]
+    allAskedEnds(people, group, person) holds
+
+fn oneAsked(people: List<Int>, group: List<Int>, viewer: Int) -> Bool
+    ? "One by one: whoever came heard it from nobody in particular."
+    match Bool.or(Newest.isIn(group, nobody()), Bool.and(Newest.isIn(group, viewer), Newest.isIn(people, viewer)))
+        true -> Newest.isIn(asksShare(people, group), nobody())
+        false -> true
+
+fn oneAskedEnds(people: List<Int>, group: List<Int>, viewer: Int) -> Bool
+    ? "At every point on the way."
+    match people
+        [] -> oneAsked(people, group, viewer)
+        [one, ..rest] -> Bool.and(oneAskedEnds(rest, Newest.asked(group, nobody(), one), viewer), oneAsked(people, group, viewer))
+
+verify oneAskedEnds law endsHere
+    given people: List<Int> = [[], [0], [0, 1]]
+    given group: List<Int> = [[-1], [0], [0, -1]]
+    given viewer: Int = [0, 1, -1]
+    when oneAskedEnds(people, group, viewer)
+    using []
+    oneAsked(people, group, viewer) holds
+
+verify oneAsked law oneMore
+    given one: Int = [0, 1]
+    given people: List<Int> = [[], [0], [0, 1]]
+    given group: List<Int> = [[-1], [0], [0, -1]]
+    given viewer: Int = [0, 1, -1]
+    when oneAsked(people, Newest.asked(group, nobody(), one), viewer)
+    because inAsked(group, nobody(), one, viewer)
+    because inAsked(group, nobody(), one, nobody())
+    using [inAsked.always]
+    oneAsked(List.prepend(one, people), group, viewer) holds
+
+verify oneAskedEnds law always
+    given people: List<Int> = [[], [0], [0, 1]]
+    given group: List<Int> = [[-1], [0], [0, -1]]
+    given viewer: Int = [0, 1, -1]
+    induction people
+    using [oneAskedEnds.endsHere, oneAsked.oneMore]
+    oneAskedEnds(people, group, viewer) holds
+
+fn comes(people: List<Int>, viewer: Int) -> Bool
+    ? "One of them, or nobody in particular."
+    Bool.or(viewer == nobody(), Newest.isIn(people, viewer))
+
+verify comes
+    comes([0, 1], 1) => true
+    comes([0, 1], 2) => false
+
+verify asksShare law nobodyToo
+    given people: List<Int> = [[], [0], [0, 1]]
+    given viewer: Int = [0, 1, -1]
+    when comes(people, viewer)
+    because oneAskedEnds(people, [viewer], viewer)
+    because oneAsked(people, [viewer], viewer)
+    using [oneAskedEnds.always, oneAskedEnds.endsHere]
+    Newest.isIn(asksShare(people, [viewer]), nobody()) holds
+
+verify asksCollect law everybody
+    given people: List<Int> = [[], [0], [0, 1]]
+    given group: List<Int> = [[-1], [0], [0, -1]]
+    given person: Int = [0, 1, -1]
+    when Bool.and(Newest.isIn(group, nobody()), comes(people, person))
+    because allAskedEnds(people, group, person)
+    because allAsked(people, group, person)
+    using [allAskedEnds.always, allAskedEnds.endsHere]
+    Newest.isIn(asksCollect(people, group), person) holds
+
+verify collect law whole
+    given people: List<Int> = [[], [0], [0, 1]]
+    given history: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given group: List<Int> = [[-1], [0], [0, -1]]
+    given origin: Int = [0, 1, -1]
+    when Bool.and(Newest.isIn(group, nobody()), comes(people, origin))
+    because Newest.isIn(asksCollect(people, group), origin)
+    because Amounts.ownSum(history, asksCollect(people, group), origin)
+    using [collect.asks, asksCollect.everybody, Amounts.ownSum.always]
+    Amounts.sum(collect(people, history), group, origin) => Amounts.whole(history, origin)
+
+verify collect law fromAuthor
+    given history: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given origin: Int = [0, 1, -1]
+    because Amounts.ownSum(history, [origin], origin)
+    using [Amounts.ownSum.always]
+    Amounts.whole(history, origin) => Amounts.sum(history, [origin], origin)
+
+verify collect law withGift
+    given people: List<Int> = [[], [0], [0, 1]]
+    given amount: Int = [0, 3]
+    given history: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given group: List<Int> = [[-1], [0], [0, -1]]
+    given origin: Int = [0, 1, -1]
+    when Bool.and(Newest.isIn(group, nobody()), comes(people, origin))
+    because Amounts.sum(collect(people, history), group, origin) == Amounts.whole(history, origin)
+    using [collect.whole]
+    Amounts.sum(List.prepend(Amounts.Gift(step = Newest.Step.Wrote(nobody()), amount = amount), collect(people, history)), group, origin) => Amounts.whole(history, origin) + Amounts.when(origin == nobody(), amount)
+
+verify meeting law right
+    given people: List<Int> = [[], [0], [0, 1]]
+    given amount: Int = [0, 3]
+    given history: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given viewer: Int = [0, 1, -1]
+    given origin: Int = [0, 1, -1]
+    when Bool.and(comes(people, viewer), comes(people, origin))
+    because Newest.isIn(asksShare(people, [viewer]), nobody())
+    because Amounts.sum(share(people, List.prepend(Amounts.Gift(step = Newest.Step.Wrote(nobody()), amount = amount), collect(people, history))), [viewer], origin) == Amounts.sum(List.prepend(Amounts.Gift(step = Newest.Step.Wrote(nobody()), amount = amount), collect(people, history)), asksShare(people, [viewer]), origin)
+    because Amounts.sum(List.prepend(Amounts.Gift(step = Newest.Step.Wrote(nobody()), amount = amount), collect(people, history)), asksShare(people, [viewer]), origin) == Amounts.whole(history, origin) + Amounts.when(origin == nobody(), amount)
+    using [asksShare.nobodyToo, share.asks, collect.withGift]
+    Amounts.sum(share(people, List.prepend(Amounts.Gift(step = Newest.Step.Wrote(nobody()), amount = amount), collect(people, history))), [viewer], origin) => Amounts.whole(history, origin) + Amounts.when(origin == nobody(), amount)

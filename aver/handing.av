@@ -1,0 +1,171 @@
+module Handing
+    intent =
+        "How the engine carries out one event, where people hear things from each other: which numbers are taken over from which, and which ones grow."
+        "It is checked against the table of who knows what. When the check passes, every number after the event is what that person really knows."
+    exposes [Way, comesFrom, times, spread, turnFor]
+    depends [Amounts, Passing, Relay, Roster, Turns, Worths]
+    effects []
+
+record Way
+    copies: List<Turns.Copy>
+    parts: List<Int>
+
+fn comesFrom(all: List<Turns.Copy>, part: Int) -> Int
+    ? "Which part this one is taken over from."
+    match all
+        [] -> part
+        [first, ..rest] -> comesFrom(rest, instead(first, part))
+
+verify comesFrom
+    comesFrom([Turns.Copy(part = 3, other = 1)], 3) => 1
+    comesFrom([Turns.Copy(part = 3, other = 1)], 4) => 4
+
+fn instead(copy: Turns.Copy, part: Int) -> Int
+    ? "The other one, when this one is taken over."
+    match part == copy.part
+        true -> copy.other
+        false -> part
+
+verify instead
+    instead(Turns.Copy(part = 3, other = 1), 3) => 1
+
+verify instead law right
+    given copy: Turns.Copy = [Turns.Copy(part = 3, other = 1)]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 1, 5), Worths.Deed.Added(0, 3, 2)]]
+    given sum: Int = [0, 1]
+    given part: Int = [1, 3]
+    using [Worths.now.copies]
+    Worths.now(List.prepend(Worths.Deed.Copied(copy.part, copy.other), store), sum, part) => Worths.now(store, sum, instead(copy, part))
+
+verify comesFrom law right
+    given all: List<Turns.Copy> = [[], [Turns.Copy(part = 3, other = 1)], [Turns.Copy(part = 3, other = 1), Turns.Copy(part = 4, other = 2)]]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 1, 5), Worths.Deed.Added(0, 3, 2)]]
+    given sum: Int = [0, 1]
+    given part: Int = [1, 3]
+    using [instead.right]
+    Worths.now(Turns.copies(all, store), sum, part) => Worths.now(store, sum, comesFrom(all, part))
+
+fn times(parts: List<Int>, part: Int) -> Int
+    ? "How many times this part grows."
+    match parts
+        [] -> 0
+        [first, ..rest] -> Amounts.when(part == first, 1) + times(rest, part)
+
+verify times
+    times([1, 3], 3) => 1
+
+fn everywhere(which: Int, amount: Int, parts: List<Int>, rest: List<Turns.Gain>) -> List<Turns.Gain>
+    ? "One amount, for each of these parts."
+    match parts
+        [] -> rest
+        [first, ..others] -> List.prepend(Turns.Gain(sum = which, part = first, amount = amount), everywhere(which, amount, others, rest))
+
+verify everywhere
+    everywhere(0, 3, [1], []) => [Turns.Gain(sum = 0, part = 1, amount = 3)]
+
+fn spread(gains: List<Relay.Own>, parts: List<Int>) -> List<Turns.Gain>
+    ? "What the event adds, for each of these parts."
+    match gains
+        [] -> []
+        [first, ..rest] -> everywhere(first.sum, first.amount, parts, spread(rest, parts))
+
+verify spread
+    spread([Relay.Own(sum = 0, amount = 3)], [1]) => [Turns.Gain(sum = 0, part = 1, amount = 3)]
+
+fn sameEither(there: Bool, here: Bool, many: Int, amount: Int) -> Bool
+    ? "One more time, or not."
+    Amounts.when(Bool.and(there, here), amount) + many * Amounts.when(there, amount) == (Amounts.when(here, 1) + many) * Amounts.when(there, amount)
+
+verify sameEither law always
+    given there: Bool = [true, false]
+    given here: Bool = [true, false]
+    given many: Int = [0, 2]
+    given amount: Int = [3]
+    using []
+    sameEither(there, here, many, amount) holds
+
+verify everywhere law oneMore
+    given which: Int = [0, 1]
+    given amount: Int = [3]
+    given first: Int = [1, 3]
+    given gains: List<Turns.Gain> = [[], [Turns.Gain(sum = 0, part = 1, amount = 4)]]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 1, 5), Worths.Deed.Added(0, 3, 2)]]
+    given sum: Int = [0, 1]
+    given part: Int = [1, 3]
+    using []
+    Worths.now(Turns.added(List.prepend(Turns.Gain(sum = which, part = first, amount = amount), gains), store), sum, part) => Amounts.when(Bool.and(which == sum, part == first), amount) + Worths.now(Turns.added(gains, store), sum, part)
+
+verify everywhere law adds
+    given which: Int = [0, 1]
+    given amount: Int = [3]
+    given parts: List<Int> = [[], [1], [1, 3]]
+    given rest: List<Turns.Gain> = [[], [Turns.Gain(sum = 0, part = 1, amount = 4)]]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 1, 5), Worths.Deed.Added(0, 3, 2)]]
+    given sum: Int = [0, 1]
+    given part: Int = [1, 3]
+    induction parts
+    using [everywhere.oneMore, sameEither.always]
+    Worths.now(Turns.added(everywhere(which, amount, parts, rest), store), sum, part) => times(parts, part) * Amounts.when(which == sum, amount) + Worths.now(Turns.added(rest, store), sum, part)
+
+fn spreadRight(gains: List<Relay.Own>, parts: List<Int>, store: List<Worths.Deed>, sum: Int, part: Int) -> Bool
+    ? "Each of these parts grows by what the event adds."
+    Worths.now(Turns.added(spread(gains, parts), store), sum, part) == times(parts, part) * Relay.amountFor(gains, sum) + Worths.now(store, sum, part)
+
+verify spread law oneMore
+    given own: Relay.Own = [Relay.Own(sum = 0, amount = 3)]
+    given gains: List<Relay.Own> = [[], [Relay.Own(sum = 0, amount = 3)]]
+    given parts: List<Int> = [[], [1], [1, 3]]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 1, 5), Worths.Deed.Added(0, 3, 2)]]
+    given sum: Int = [0, 1]
+    given part: Int = [1, 3]
+    using [everywhere.adds]
+    Worths.now(Turns.added(spread(List.prepend(own, gains), parts), store), sum, part) => times(parts, part) * Amounts.when(own.sum == sum, own.amount) + Worths.now(Turns.added(spread(gains, parts), store), sum, part)
+
+verify spreadRight law oneMore
+    given own: Relay.Own = [Relay.Own(sum = 0, amount = 3)]
+    given gains: List<Relay.Own> = [[], [Relay.Own(sum = 0, amount = 3)]]
+    given parts: List<Int> = [[], [1], [1, 3]]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 1, 5), Worths.Deed.Added(0, 3, 2)]]
+    given sum: Int = [0, 1]
+    given part: Int = [1, 3]
+    when spreadRight(gains, parts, store, sum, part)
+    because Worths.now(Turns.added(spread(List.prepend(own, gains), parts), store), sum, part) == times(parts, part) * Amounts.when(own.sum == sum, own.amount) + Worths.now(Turns.added(spread(gains, parts), store), sum, part)
+    using [spread.oneMore]
+    spreadRight(List.prepend(own, gains), parts, store, sum, part) holds
+
+verify spreadRight law always
+    given gains: List<Relay.Own> = [[], [Relay.Own(sum = 0, amount = 3)]]
+    given parts: List<Int> = [[], [1], [1, 3]]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 1, 5), Worths.Deed.Added(0, 3, 2)]]
+    given sum: Int = [0, 1]
+    given part: Int = [1, 3]
+    induction gains
+    using [spreadRight.oneMore]
+    spreadRight(gains, parts, store, sum, part) holds
+
+verify spread law adds
+    given gains: List<Relay.Own> = [[], [Relay.Own(sum = 0, amount = 3)]]
+    given parts: List<Int> = [[], [1], [1, 3]]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 1, 5), Worths.Deed.Added(0, 3, 2)]]
+    given sum: Int = [0, 1]
+    given part: Int = [1, 3]
+    because spreadRight(gains, parts, store, sum, part)
+    using [spreadRight.always]
+    Worths.now(Turns.added(spread(gains, parts), store), sum, part) => times(parts, part) * Relay.amountFor(gains, sum) + Worths.now(store, sum, part)
+
+fn turnFor(way: Way, gains: List<Relay.Own>, people: Int) -> Turns.Turn
+    ? "The same event, as the engine carries it out."
+    Turns.Turn(resets = [], meeting = false, people = people, copies = way.copies, gains = spread(gains, way.parts))
+
+verify turnFor
+    turnFor(Way(copies = [], parts = [1]), [Relay.Own(sum = 0, amount = 3)], 2).gains => [Turns.Gain(sum = 0, part = 1, amount = 3)]
+
+verify turnFor law right
+    given way: Way = [Way(copies = [Turns.Copy(part = 3, other = 1)], parts = [1, 3])]
+    given gains: List<Relay.Own> = [[], [Relay.Own(sum = 0, amount = 3)]]
+    given people: Int = [2]
+    given store: List<Worths.Deed> = [[], [Worths.Deed.Added(0, 1, 5), Worths.Deed.Added(0, 3, 2)]]
+    given sum: Int = [0, 1]
+    given part: Int = [1, 3]
+    using [spread.adds, comesFrom.right]
+    Worths.now(Turns.deeds(turnFor(way, gains, people), store), sum, part) => times(way.parts, part) * Relay.amountFor(gains, sum) + Worths.now(store, sum, comesFrom(way.copies, part))
