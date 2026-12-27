@@ -37,6 +37,7 @@ record World
     endings: Map<Int, List<String>>
     compiledEventCount: Int
     compiledSteps: Vector<Option<Step>>
+    exact: Bool
     overOwn: List<Int>
     overAll: Vector<Bool>
     overMe: Vector<Bool>
@@ -143,7 +144,7 @@ fn spotsCount(machine: Machine, at: Int) -> Bool
 
 fn wantedHere(spot: Spot, world: World, done: Map<List<Worths.Cell>, Bool>) -> Map<List<Worths.Cell>, Bool>
     ? "What answers and limits here are counted from."
-    match everyday(world.page)
+    match world.exact
         true -> fromLimits(spot.steps, world, fromAnswers(spot.answers, world.page.asked, done))
         false -> done
 
@@ -351,7 +352,7 @@ fn glance(page: Program.Page, marks: List<Bool>, future: List<Bool>) -> Result<M
     keeps = rawKeeps(page)
     steps = stepsHere(Rows.Row(shows = marks, ways = []), false, page, {})?
     plain = spotOf(false, marks, rawSteps(steps, moves, page.apart, keeps, upTo(List.len(keeps), []), []), factsOf(page.aheads, future, []), page)?
-    world = World(page = Program.lean(page), moves = moves, spots = Vector.fromList([Spot.update(plain, answers = rawTexts(plain.answers, keeps, inAnswers(plain.answers, keeps, upTo(List.len(keeps), []), []), []))]), gone = Vector.fromList([goneIn(none().world, 0)]), dead = Vector.fromList([false]), endings = {}, compiledEventCount = 0, compiledSteps = Vector.fromList([]), overOwn = page.own, overAll = Vector.fromList([]), overMe = Vector.fromList([]), overYou = Vector.fromList([]))
+    world = World(page = Program.lean(page), moves = moves, spots = Vector.fromList([Spot.update(plain, answers = rawTexts(plain.answers, keeps, inAnswers(plain.answers, keeps, upTo(List.len(keeps), []), []), []))]), gone = Vector.fromList([goneIn(none().world, 0)]), dead = Vector.fromList([false]), endings = {}, compiledEventCount = 0, compiledSteps = Vector.fromList([]), exact = everyday(page), overOwn = page.own, overAll = Vector.fromList([]), overMe = Vector.fromList([]), overYou = Vector.fromList([]))
     Result.Ok(Machine(world = world, lines = Vector.fromList([rawLines(page)]), bounds = Vector.fromList([]), futures = Vector.fromList([future]), start = 0))
 
 verify glance
@@ -407,7 +408,7 @@ fn finished(page: Program.Page, spots: List<Spot>, start: Int) -> Machine
     indexed: Vector<Option<Step>> = match eventCount > 0
         true -> compileSteps(spots, eventCount)
         false -> compileSteps([], 0)
-    world = World(page = lean, moves = moves, spots = at, dead = lost, gone = Vector.fromList(goneAt(pairs, lost, size, 0, [])), endings = MemorySituations.cache(page.asked, endings(spots, 0, [])), compiledEventCount = eventCount, compiledSteps = indexed, overOwn = page.own, overAll = retirement(spots, page.asked, page.own, ""), overMe = retirement(spots, page.asked, page.own, "#me__"), overYou = retirement(spots, page.asked, page.own, "#you__"))
+    world = World(page = lean, moves = moves, spots = at, dead = lost, gone = Vector.fromList(goneAt(pairs, lost, size, 0, [])), endings = MemorySituations.cache(page.asked, endings(spots, 0, [])), compiledEventCount = eventCount, compiledSteps = indexed, exact = everyday(page), overOwn = page.own, overAll = retirement(spots, page.asked, page.own, ""), overMe = retirement(spots, page.asked, page.own, "#me__"), overYou = retirement(spots, page.asked, page.own, "#you__"))
     lines = Vector.fromList(needed(spots, world, own(spots, world, pairs, 0, [])))
     rules = relativeRules(Relative.rules(page), lines)
     Machine(world = world, lines = lines, bounds = boundLayouts(lines, rules), futures = Vector.fromList(futures(stepsOf(spots, []), madeOnes(spots, []), moves, false)), start = start)
@@ -2455,8 +2456,8 @@ verify nth
     nth([5, 6], 1) => 6
 
 fn counted(parts: List<Program.Part>, side: Int, machine: Machine, memory: Memory, thing: Option<One>, args: List<String>) -> Int
-    ? "What came with the event, and what is remembered. Where people work apart until they meet, that this is what the word means is proved in Mine."
-    match everyday(machine.world.page)
+    ? "What came with the event, and what is remembered. Where numbers are kept whole, that this is what the word means is proved in Mine."
+    match machine.world.exact
         true -> brought(parts, args) + Mine.answer(terms(parts), side, linesAt(machine, memory.at), memory.numbers)
         false -> countedApart(parts, side, machine, memory, thing, args)
 
@@ -2472,11 +2473,23 @@ verify terms
     terms([Program.Part(what = Program.Thing.Sum(2), times = -1), Program.Part(what = Program.Thing.Given(0), times = 1)]) => [Mine.Term(sum = 2, times = -1)]
 
 fn everyday(page: Program.Page) -> Bool
-    ? "People work apart until they all meet, and nothing is made."
-    Bool.and(Bool.and(page.apart, page.tells == []), page.book.thing == "")
+    ? "Nobody tells anybody anything on their own, nothing is made, and every number is kept whole."
+    Bool.and(Bool.and(page.tells == [], Bool.and(page.book.thing == "", page.book.comers == [])), Bool.and(allWhole(page.caps, 0), Relative.rules(page) == []))
+
+fn allWhole(caps: Vector<Int>, at: Int) -> Bool
+    ? "None of them is cut."
+    match Vector.get(caps, at)
+        Option.None -> true
+        Option.Some(cap) -> match cap < 0
+            true -> allWhole(caps, at + 1)
+            false -> false
+
+verify allWhole
+    allWhole(Vector.fromList([-1, -1]), 0) => true
+    allWhole(Vector.fromList([-1, 3]), 0) => false
 
 verify everyday
-    everyday(none().world.page) => false
+    everyday(none().world.page) => true
 
 fn countedApart(parts: List<Program.Part>, side: Int, machine: Machine, memory: Memory, thing: Option<One>, args: List<String>) -> Int
     ? "What came with the event, what is shared, what the thing carries, and the things that count."
@@ -2826,9 +2839,9 @@ verify grown
     grown([[Worths.Cell(sum = 0, part = 0, times = 1)]], {0 => 5}, [Add(sum = 0, amount = Program.Said.Word("3"))], 0, [], Vector.fromList([]), 0, {}) => {0 => 8}
 
 fn after(machine: Machine, step: Step, at: Int, numbers: Map<Int, Int>, move: Program.Move, args: List<String>) -> Map<Int, Int>
-    ? "What each was before, and what the event adds. Where people work apart until they meet, this is the step proved in Slots."
+    ? "What each was before, and what the event adds. Where numbers are kept whole, this is the step proved in Slots."
     way = byRoad(step, move, step.event)
-    match Bool.and(everyday(machine.world.page), Bool.and(usual(way, machine.world), allBelow(linesAt(machine, step.target), machine.world.page.sums)))
+    match Bool.and(machine.world.exact, Bool.and(usual(way, machine.world), allBelow(linesAt(machine, step.target), machine.world.page.sums)))
         true -> Slots.after(linesAt(machine, step.target), turn(way, machine.world, bringing(step.adds, move.side, args)), linesAt(machine, at), numbers)
         false -> afterApart(machine, step, at, numbers, move, args)
 
