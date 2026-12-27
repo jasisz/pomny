@@ -1,0 +1,354 @@
+module Synced
+    intent =
+        "After a meeting everybody knows of everything, so all the numbers are the same and every sum is whole."
+    exposes [onTop, manyHeard, manySummed, allHeard, allSummed]
+    depends [Amounts, Gathering, Meeting, Newest]
+    effects []
+
+fn onTop(tells: List<Meeting.Tell>, history: List<Amounts.Gift>) -> List<Amounts.Gift>
+    ? "Telling adds nothing."
+    match tells
+        [] -> history
+        [first, ..rest] -> List.prepend(Amounts.Gift(step = Newest.Step.Told(first.from, first.to), amount = 0), onTop(rest, history))
+
+verify onTop
+    List.len(onTop(Meeting.meeting(2), [])) => 2
+
+fn manyHeard(tells: List<Meeting.Tell>, history: List<Amounts.Gift>, group: List<Int>, origin: Int) -> Bool
+    ? "After many tells the group knows what those they heard from knew."
+    Amounts.heard(onTop(tells, history), group, origin) == Amounts.heard(history, Meeting.askedAll(tells, group), origin)
+
+fn manyHeardEnds(tells: List<Meeting.Tell>, history: List<Amounts.Gift>, group: List<Int>, origin: Int) -> Bool
+    ? "At every point on the way."
+    match tells
+        [] -> manyHeard(tells, history, group, origin)
+        [first, ..rest] -> Bool.and(manyHeardEnds(rest, history, Newest.asked(group, first.from, first.to), origin), manyHeard(tells, history, group, origin))
+
+verify manyHeard law nothing
+    given history: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(1), amount = 3), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given group: List<Int> = [[], [0], [1]]
+    given origin: Int = [0, 1]
+    using []
+    manyHeard([], history, group, origin) => true
+
+verify manyHeard law oneMore
+    given first: Meeting.Tell = [Meeting.Tell(from = 0, to = 1)]
+    given rest: List<Meeting.Tell> = [[], [Meeting.Tell(from = 0, to = 1)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given history: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(1), amount = 3), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given group: List<Int> = [[], [0], [1]]
+    given origin: Int = [0, 1]
+    when manyHeard(rest, history, Newest.asked(group, first.from, first.to), origin)
+    using []
+    manyHeard(List.prepend(first, rest), history, group, origin) => true
+
+verify manyHeardEnds law endsHere
+    given tells: List<Meeting.Tell> = [[], [Meeting.Tell(from = 0, to = 1)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given history: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(1), amount = 3), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given group: List<Int> = [[], [0], [1]]
+    given origin: Int = [0, 1]
+    when manyHeardEnds(tells, history, group, origin)
+    using []
+    manyHeard(tells, history, group, origin) => true
+
+verify manyHeardEnds law always
+    given tells: List<Meeting.Tell> = [[], [Meeting.Tell(from = 0, to = 1)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given history: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(1), amount = 3), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given group: List<Int> = [[], [0], [1]]
+    given origin: Int = [0, 1]
+    induction tells
+    using [manyHeard.nothing, manyHeard.oneMore, manyHeardEnds.endsHere]
+    manyHeardEnds(tells, history, group, origin) holds
+
+verify manyHeard law always
+    given tells: List<Meeting.Tell> = [[], [Meeting.Tell(from = 0, to = 1)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given history: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(1), amount = 3), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given group: List<Int> = [[], [0], [1]]
+    given origin: Int = [0, 1]
+    because manyHeardEnds(tells, history, group, origin)
+    using [manyHeardEnds.always, manyHeardEnds.endsHere]
+    manyHeard(tells, history, group, origin) holds
+
+fn manySummed(tells: List<Meeting.Tell>, history: List<Amounts.Gift>, group: List<Int>, origin: Int) -> Bool
+    ? "After many tells the group knows what those they heard from knew."
+    Amounts.sum(onTop(tells, history), group, origin) == Amounts.sum(history, Meeting.askedAll(tells, group), origin)
+
+fn manySummedEnds(tells: List<Meeting.Tell>, history: List<Amounts.Gift>, group: List<Int>, origin: Int) -> Bool
+    ? "At every point on the way."
+    match tells
+        [] -> manySummed(tells, history, group, origin)
+        [first, ..rest] -> Bool.and(manySummedEnds(rest, history, Newest.asked(group, first.from, first.to), origin), manySummed(tells, history, group, origin))
+
+verify manySummed law nothing
+    given history: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(1), amount = 3), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given group: List<Int> = [[], [0], [1]]
+    given origin: Int = [0, 1]
+    using []
+    manySummed([], history, group, origin) => true
+
+verify manySummed law oneMore
+    given first: Meeting.Tell = [Meeting.Tell(from = 0, to = 1)]
+    given rest: List<Meeting.Tell> = [[], [Meeting.Tell(from = 0, to = 1)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given history: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(1), amount = 3), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given group: List<Int> = [[], [0], [1]]
+    given origin: Int = [0, 1]
+    when manySummed(rest, history, Newest.asked(group, first.from, first.to), origin)
+    using []
+    manySummed(List.prepend(first, rest), history, group, origin) => true
+
+verify manySummedEnds law endsHere
+    given tells: List<Meeting.Tell> = [[], [Meeting.Tell(from = 0, to = 1)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given history: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(1), amount = 3), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given group: List<Int> = [[], [0], [1]]
+    given origin: Int = [0, 1]
+    when manySummedEnds(tells, history, group, origin)
+    using []
+    manySummed(tells, history, group, origin) => true
+
+verify manySummedEnds law always
+    given tells: List<Meeting.Tell> = [[], [Meeting.Tell(from = 0, to = 1)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given history: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(1), amount = 3), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given group: List<Int> = [[], [0], [1]]
+    given origin: Int = [0, 1]
+    induction tells
+    using [manySummed.nothing, manySummed.oneMore, manySummedEnds.endsHere]
+    manySummedEnds(tells, history, group, origin) holds
+
+verify manySummed law always
+    given tells: List<Meeting.Tell> = [[], [Meeting.Tell(from = 0, to = 1)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given history: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(1), amount = 3), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given group: List<Int> = [[], [0], [1]]
+    given origin: Int = [0, 1]
+    because manySummedEnds(tells, history, group, origin)
+    using [manySummedEnds.always, manySummedEnds.endsHere]
+    manySummed(tells, history, group, origin) holds
+
+fn inTurn(one: List<Meeting.Tell>, two: List<Meeting.Tell>, group: List<Int>) -> Bool
+    ? "Asking through all of them is asking through the first ones and then the others."
+    Meeting.askedAll(List.concat(one, two), group) == Meeting.askedAll(two, Meeting.askedAll(one, group))
+
+fn inTurnEnds(one: List<Meeting.Tell>, two: List<Meeting.Tell>, group: List<Int>) -> Bool
+    ? "At every point on the way."
+    match one
+        [] -> inTurn(one, two, group)
+        [first, ..rest] -> Bool.and(inTurnEnds(rest, two, Newest.asked(group, first.from, first.to)), inTurn(one, two, group))
+
+verify inTurn law nothing
+    given two: List<Meeting.Tell> = [[], [Meeting.Tell(from = 0, to = 1)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given group: List<Int> = [[], [0], [1]]
+    using []
+    inTurn([], two, group) => true
+
+verify inTurn law oneMore
+    given first: Meeting.Tell = [Meeting.Tell(from = 0, to = 1)]
+    given rest: List<Meeting.Tell> = [[], [Meeting.Tell(from = 0, to = 1)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given two: List<Meeting.Tell> = [[], [Meeting.Tell(from = 0, to = 1)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given group: List<Int> = [[], [0], [1]]
+    when inTurn(rest, two, Newest.asked(group, first.from, first.to))
+    using []
+    inTurn(List.prepend(first, rest), two, group) => true
+
+verify inTurnEnds law endsHere
+    given one: List<Meeting.Tell> = [[], [Meeting.Tell(from = 0, to = 1)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given two: List<Meeting.Tell> = [[], [Meeting.Tell(from = 0, to = 1)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given group: List<Int> = [[], [0], [1]]
+    when inTurnEnds(one, two, group)
+    using []
+    inTurn(one, two, group) => true
+
+verify inTurnEnds law always
+    given one: List<Meeting.Tell> = [[], [Meeting.Tell(from = 0, to = 1)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given two: List<Meeting.Tell> = [[], [Meeting.Tell(from = 0, to = 1)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given group: List<Int> = [[], [0], [1]]
+    induction one
+    using [inTurn.nothing, inTurn.oneMore, inTurnEnds.endsHere]
+    inTurnEnds(one, two, group) holds
+
+verify inTurn law always
+    given one: List<Meeting.Tell> = [[], [Meeting.Tell(from = 0, to = 1)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given two: List<Meeting.Tell> = [[], [Meeting.Tell(from = 0, to = 1)], [Meeting.Tell(from = 0, to = 1), Meeting.Tell(from = 1, to = 0)]]
+    given group: List<Int> = [[], [0], [1]]
+    because inTurnEnds(one, two, group)
+    using [inTurnEnds.always, inTurnEnds.endsHere]
+    inTurn(one, two, group) holds
+
+fn eitherWay(same: Bool, claim: Bool) -> Bool
+    ? "So it is in both cases."
+    match same
+        true -> claim
+        false -> claim
+
+verify eitherWay law itself
+    given same: Bool = [true, false]
+    given claim: Bool = [true, false]
+    using []
+    eitherWay(same, claim) => claim
+
+fn asksZero(last: Int, viewer: Int) -> Bool
+    ? "Everybody has heard from person 0."
+    Newest.isIn(Meeting.askedAll(Meeting.fromZero(last), [viewer]), 0)
+
+verify asksZero law zero
+    given last: Int = [0, 1, 2]
+    because Gathering.stay(Meeting.fromZero(last), [0], 0)
+    using [Gathering.stay.always]
+    asksZero(last, 0) => true
+
+verify asksZero law others
+    given last: Int = [0, 1, 2]
+    given viewer: Int = [0, 1, 2]
+    when viewer > 0
+    when viewer <= last
+    because Gathering.scattered(last, [viewer], viewer)
+    using [Gathering.scattered.always]
+    asksZero(last, viewer) => true
+
+fn asksZeroCase(last: Int, viewer: Int, zero: Bool) -> Bool
+    ? "Person 0 or somebody else."
+    match zero
+        true -> match viewer == 0
+            false -> true
+            true -> asksZero(last, viewer)
+        false -> match viewer == 0
+            true -> true
+            false -> asksZero(last, viewer)
+
+verify asksZeroCase law always
+    given last: Int = [0, 1, 2]
+    given viewer: Int = [0, 1, 2]
+    given zero: Bool = [true, false]
+    when viewer >= 0
+    when viewer <= last
+    using [asksZero.zero, asksZero.others]
+    asksZeroCase(last, viewer, zero) => true
+
+verify asksZero law always
+    given last: Int = [0, 1, 2]
+    given viewer: Int = [0, 1, 2]
+    when viewer >= 0
+    when viewer <= last
+    because asksZeroCase(last, viewer, true)
+    because asksZeroCase(last, viewer, false)
+    because eitherWay(viewer == 0, asksZero(last, viewer)) == asksZero(last, viewer)
+    using [asksZeroCase.always, eitherWay.itself]
+    asksZero(last, viewer) => true
+
+fn asksAll(last: Int, viewer: Int, origin: Int) -> Bool
+    ? "And person 0 had heard from everybody."
+    Newest.isIn(Meeting.askedAll(Meeting.toZero(last), Meeting.askedAll(Meeting.fromZero(last), [viewer])), origin)
+
+verify asksAll law zero
+    given last: Int = [0, 1, 2]
+    given viewer: Int = [0, 1, 2]
+    when viewer >= 0
+    when viewer <= last
+    because asksZero(last, viewer)
+    because Gathering.stay(Meeting.toZero(last), Meeting.askedAll(Meeting.fromZero(last), [viewer]), 0)
+    using [asksZero.always, Gathering.stay.always]
+    asksAll(last, viewer, 0) => true
+
+verify asksAll law others
+    given last: Int = [0, 1, 2]
+    given viewer: Int = [0, 1, 2]
+    given origin: Int = [0, 1, 2]
+    when viewer >= 0
+    when viewer <= last
+    when origin > 0
+    when origin <= last
+    because asksZero(last, viewer)
+    because Gathering.gathered(last, Meeting.askedAll(Meeting.fromZero(last), [viewer]), origin)
+    using [asksZero.always, Gathering.gathered.always]
+    asksAll(last, viewer, origin) => true
+
+fn asksAllCase(last: Int, viewer: Int, origin: Int, zero: Bool) -> Bool
+    ? "Person 0 or somebody else."
+    match zero
+        true -> match origin == 0
+            false -> true
+            true -> asksAll(last, viewer, origin)
+        false -> match origin == 0
+            true -> true
+            false -> asksAll(last, viewer, origin)
+
+verify asksAllCase law always
+    given last: Int = [0, 1, 2]
+    given viewer: Int = [0, 1, 2]
+    given origin: Int = [0, 1, 2]
+    given zero: Bool = [true, false]
+    when viewer >= 0
+    when viewer <= last
+    when origin >= 0
+    when origin <= last
+    using [asksAll.zero, asksAll.others]
+    asksAllCase(last, viewer, origin, zero) => true
+
+verify asksAll law always
+    given last: Int = [0, 1, 2]
+    given viewer: Int = [0, 1, 2]
+    given origin: Int = [0, 1, 2]
+    when viewer >= 0
+    when viewer <= last
+    when origin >= 0
+    when origin <= last
+    because asksAllCase(last, viewer, origin, true)
+    because asksAllCase(last, viewer, origin, false)
+    because eitherWay(origin == 0, asksAll(last, viewer, origin)) == asksAll(last, viewer, origin)
+    using [asksAllCase.always, eitherWay.itself]
+    asksAll(last, viewer, origin) => true
+
+fn asksAtMeeting(last: Int, viewer: Int, origin: Int) -> Bool
+    ? "So at a meeting everybody hears from everybody."
+    Newest.isIn(Meeting.askedAll(Meeting.meeting(last + 1), [viewer]), origin)
+
+verify asksAtMeeting law always
+    given last: Int = [0, 1, 2]
+    given viewer: Int = [0, 1, 2]
+    given origin: Int = [0, 1, 2]
+    when viewer >= 0
+    when viewer <= last
+    when origin >= 0
+    when origin <= last
+    because asksAll(last, viewer, origin)
+    because inTurn(Meeting.fromZero(last), Meeting.toZero(last), [viewer])
+    using [asksAll.always, inTurn.always]
+    asksAtMeeting(last, viewer, origin) => true
+
+fn allHeard(history: List<Amounts.Gift>, last: Int, viewer: Int, origin: Int) -> Bool
+    ? "After a meeting everybody knows of everything."
+    Amounts.heard(onTop(Meeting.meeting(last + 1), history), [viewer], origin) == Amounts.total(history, origin)
+
+verify allHeard law always
+    given history: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(1), amount = 3), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given last: Int = [0, 1, 2]
+    given viewer: Int = [0, 1, 2]
+    given origin: Int = [0, 1, 2]
+    when viewer >= 0
+    when viewer <= last
+    when origin >= 0
+    when origin <= last
+    because asksAtMeeting(last, viewer, origin)
+    because manyHeard(Meeting.meeting(last + 1), history, [viewer], origin)
+    because Amounts.own(history, Meeting.askedAll(Meeting.meeting(last + 1), [viewer]), origin)
+    using [asksAtMeeting.always, manyHeard.always, Amounts.own.always]
+    allHeard(history, last, viewer, origin) => true
+
+fn allSummed(history: List<Amounts.Gift>, last: Int, viewer: Int, origin: Int) -> Bool
+    ? "And everybody's sum is what the author had."
+    Amounts.sum(onTop(Meeting.meeting(last + 1), history), [viewer], origin) == Amounts.sum(history, [origin], origin)
+
+verify allSummed law always
+    given history: List<Amounts.Gift> = [[], [Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)], [Amounts.Gift(step = Newest.Step.Told(0, 1), amount = 0), Amounts.Gift(step = Newest.Step.Wrote(1), amount = 3), Amounts.Gift(step = Newest.Step.Wrote(0), amount = 5)]]
+    given last: Int = [0, 1, 2]
+    given viewer: Int = [0, 1, 2]
+    given origin: Int = [0, 1, 2]
+    when viewer >= 0
+    when viewer <= last
+    when origin >= 0
+    when origin <= last
+    because asksAtMeeting(last, viewer, origin)
+    because manySummed(Meeting.meeting(last + 1), history, [viewer], origin)
+    because Amounts.ownSum(history, Meeting.askedAll(Meeting.meeting(last + 1), [viewer]), origin)
+    because Amounts.ownSum(history, [origin], origin)
+    because Amounts.sum(history, Meeting.askedAll(Meeting.meeting(last + 1), [viewer]), origin) == Amounts.whole(history, origin)
+    because Amounts.sum(history, [origin], origin) == Amounts.whole(history, origin)
+    using [asksAtMeeting.always, manySummed.always, Amounts.ownSum.always]
+    allSummed(history, last, viewer, origin) => true
