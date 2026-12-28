@@ -819,7 +819,7 @@ fn derive(program: Lives.Program, tells: List<Int>, adds: List<Bool>, most: Int)
     disputes = disputesIn(program, program.asked, program.acts, [])
     match shortly(program, tells, plans, seats, disputes)
         false -> walkedFrom(Trip(program = program, tells = tells, adds = adds, things = [], disputes = [], seats = [], most = most * 20), first, most)
-        true -> match thingsIn(program, program.places - 1, Things.readsOf(program), plans, seats, most * 20, [])
+        true -> match thingsIn(program, program.places - 1, Things.readsOf(program), plans, seats, most * 2, [])
             Option.None -> Result.Err("this program has more than {most} different situations; that is too many for this version")
             Option.Some(pieces) -> onTables(Trip(program = program, tells = tells, adds = adds, things = [], disputes = disputes, seats = seats, most = most * 20), first, plans, pieces, most)
 
@@ -828,10 +828,12 @@ verify derive
     size(derive(talk(), [-1, -1, 1], [], 0)) => -1
 
 fn onTables(trip: Trip, first: World, plans: List<Tables.Plan>, pieces: List<Joined.Piece>, most: Int) -> Result<Parts.Small, String>
-    ? "The small tables when the check allows it. Then all of them, and then the news."
-    match checked(trip, plans, pieces)
-        true -> onThings(trip, first, Walks.thingsOf(pieces), most)
-        false -> onAll(trip, first, plans, List.reverse(allOwn(pieces, [])), most)
+    ? "The small tables when the check allows it. Then all of them, and then the news. The check takes long, so it comes last: with too many situations nobody needs it."
+    match onThings(trip, first, Walks.thingsOf(pieces), most)
+        Result.Err(why) -> Result.Err(why)
+        Result.Ok(small) -> match checked(trip, plans, pieces)
+            true -> Result.Ok(small)
+            false -> onAll(trip, first, plans, List.reverse(allOwn(pieces, [])), most)
 
 verify onTables
     size(onTables(Trip(program = Find.empty(), tells = [], adds = [], things = [], disputes = [], seats = [], most = 5), begin(0), [], [], 5)) => 1
@@ -877,13 +879,22 @@ fn charted(trip: Trip, first: World, things: List<Walks.Thing>, asks: List<Glued
     ? "Go around, make a table, check it. A table that did not pass is thrown away."
     skip = List.len(trip.program.asked) * 2
     events = Lives.events(trip.program)
-    went = Tour.tour(asks, things, skip, events, trip.most)
-    match List.len(went.stops) > trip.most
-        true -> Result.Err("this program has more than {most} different situations; that is too many for this version")
-        false -> handed(Settled.chartOf(asks, things, skip, events, went.stops, List.reverse(went.leads), classesOf(went)), trip, first, things, most)
+    went = further(trip, asks, things, skip, events, Tour.tour(asks, things, skip, events, 0))
+    match Tour.nothingLeft(went)
+        false -> Result.Err("this program has more than {most} different situations; that is too many for this version")
+        true -> handed(Settled.chartOf(asks, things, skip, events, went.stops, List.reverse(went.leads), classesOf(went)), trip, first, things, most)
 
 verify charted
     size(charted(Trip(program = Find.empty(), tells = [], adds = [], things = [], disputes = [], seats = [], most = 5), begin(0), [], [], 5)) => 1
+
+fn further(trip: Trip, asks: List<Glued.Ask>, things: List<Walks.Thing>, skip: Int, events: List<Int>, so: Tour.Tour) -> Tour.Tour
+    ? "Around in short walks. As soon as more were seen than there is room for, there is no point in visiting them."
+    match Bool.or(Tour.nothingLeft(so), Map.len(so.ids) > trip.most)
+        true -> so
+        false -> further(trip, asks, things, skip, events, Tour.around(Tour.turnsUpTo(500, []), asks, things, skip, events, so))
+
+verify further
+    Map.len(further(Trip(program = Find.empty(), tells = [], adds = [], things = [], disputes = [], seats = [], most = 5), [], [], 0, [], Tour.tour([], [], 0, [], 0)).ids) => 1
 
 fn handed(rows: Option<List<Rows.Row>>, trip: Trip, first: World, things: List<Walks.Thing>, most: Int) -> Result<Parts.Small, String>
     ? "The checked table, or the old way."
