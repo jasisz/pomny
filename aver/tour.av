@@ -2,7 +2,7 @@ module Tour
     intent =
         "Every situation that can come up when people tell each other things, and the table made of them."
         "Going around is not proved. What was written down on the way is checked, and that is enough."
-    exposes [onward, Stop, Tour, tour, showsAt, answer, answerTo, stopAt, quickRight, rightStop, rightStops, tourRight, step, stepFrom, flagAt, quickly, around, turnsUpTo, nothingLeft]
+    exposes [onward, Stop, Tour, tour, showsAt, answer, answerTo, stopAt, quickRight, rightStop, rightStops, tourRight, step, stepFrom, flagAt, quickly, around, turnsUpTo, nothingLeft, setOut, aroundRight, turn, turnWith, visited, visitKeeps, sameAnswer, linesFor, answerFrom, noticed, leftWith, onceMore]
     depends [Glued, Lives, Product, Rows, Tables, Walks]
     effects []
 
@@ -87,7 +87,14 @@ verify lookedAgain
 
 fn stopAt(asks: List<Glued.Ask>, things: List<Walks.Thing>, at: List<Int>) -> Stop
     ? "One situation and what it shows."
-    Stop(at = at, shows = quickly(asks, Walks.tablesNow(at, things)))
+    noticed(at, quickly(asks, Walks.tablesNow(at, things)))
+
+fn noticed(at: List<Int>, shows: List<Bool>) -> Stop
+    ? "Written down."
+    Stop(at = at, shows = shows)
+
+verify noticed
+    noticed([0], [true]) => Stop(at = [0], shows = [true])
 
 verify stopAt
     stopAt([], [], []) => Stop(at = [], shows = [])
@@ -121,19 +128,23 @@ verify step
 
 fn tour(asks: List<Glued.Ask>, things: List<Walks.Thing>, skip: Int, events: List<Int>, most: Int) -> Tour
     ? "Go around until nothing new comes up."
-    start = Walks.starts(things)
-    around(turnsUpTo(most, []), asks, things, skip, events, Tour(wave = [start], later = [], ids = Map.set({}, start, 0), stops = [], leads = []))
+    around(turnsUpTo(most, []), asks, things, skip, events, setOut(Walks.starts(things)))
 
 verify tour
     List.len(tour([], [], 0, [], 5).stops) => 1
 
+fn setOut(start: List<Int>) -> Tour
+    ? "Only the first one is known."
+    Tour(wave = [start], later = [], ids = Map.set({}, start, 0), stops = [], leads = [])
+
+verify setOut
+    setOut([0]).wave => [[0]]
+
 fn around(turns: List<Int>, asks: List<Glued.Ask>, things: List<Walks.Thing>, skip: Int, events: List<Int>, so: Tour) -> Tour
-    ? "One situation after another, until all were visited or there are no more turns. Then the check says no."
-    match nothingLeft(so)
-        true -> so
-        false -> match turns
-            [] -> so
-            [_, ..rest] -> around(rest, asks, things, skip, events, turn(asks, things, skip, events, so))
+    ? "One situation after another. When all were visited, the turns that are left change nothing."
+    match turns
+        [] -> so
+        [_, ..rest] -> around(rest, asks, things, skip, events, turn(asks, things, skip, events, so))
 
 verify around
     around([], [], [], 0, [], Tour(wave = [], later = [], ids = {}, stops = [], leads = [])).stops => []
@@ -164,11 +175,25 @@ verify turn
 fn turnWith(asks: List<Glued.Ask>, things: List<Walks.Thing>, skip: Int, events: List<Int>, wave: List<List<Int>>, so: Tour) -> Tour
     ? "With the waiting ones at hand."
     match wave
-        [] -> Tour.update(so, wave = List.reverse(so.later), later = [])
-        [first, ..rest] -> visited(stopAt(asks, things, first), things, skip, events, Tour.update(so, wave = rest))
+        [] -> onceMore(so)
+        [first, ..rest] -> visited(stopAt(asks, things, first), things, skip, events, leftWith(so, rest))
 
 verify turnWith
     turnWith([], [], 0, [], [], Tour(wave = [], later = [], ids = {}, stops = [], leads = [])).wave => []
+
+fn onceMore(so: Tour) -> Tour
+    ? "Those met on the way are next, in the order they were met."
+    Tour.update(so, wave = List.reverse(so.later), later = [])
+
+verify onceMore
+    onceMore(Tour(wave = [], later = [[1], [0]], ids = {}, stops = [], leads = [])).wave => [[0], [1]]
+
+fn leftWith(so: Tour, rest: List<List<Int>>) -> Tour
+    ? "These are still waiting."
+    Tour.update(so, wave = rest)
+
+verify leftWith
+    leftWith(Tour(wave = [[0]], later = [], ids = {}, stops = [], leads = []), []).wave => []
 
 fn visited(stop: Stop, things: List<Walks.Thing>, skip: Int, events: List<Int>, so: Tour) -> Tour
     ? "Write it down, and remember those one event away."
@@ -393,6 +418,20 @@ verify greetedKeepsEnds law always
     using [greetedKeeps.none, greetedKeeps.oneMore, greetedKeepsEnds.endsHere]
     induction nexts
     greetedKeepsEnds(nexts, leads, so) holds
+
+fn visitKeeps(stop: Stop, things: List<Walks.Thing>, skip: Int, events: List<Int>, so: Tour) -> Bool
+    ? "One visit writes down one stop, nothing else."
+    visited(stop, things, skip, events, so).stops == List.prepend(stop, so.stops)
+
+verify visitKeeps law always
+    given stop: Stop = [Stop(at = [0], shows = [true])]
+    given things: List<Walks.Thing> = [[Walks.Thing(tables = Vector.fromList([[[7], [7, 3]]]), ways = Vector.fromList([Vector.fromList([0])]))]]
+    given skip: Int = [0]
+    given events: List<Int> = [[], [0]]
+    given so: Tour = [Tour(wave = [[0]], later = [], ids = {[0] => 0}, stops = [], leads = [])]
+    because greetedKeeps(onward(things, stop, skip, events), [], Tour.update(so, stops = List.prepend(stop, so.stops)))
+    using [greetedKeeps.always]
+    visitKeeps(stop, things, skip, events, so) holds
 
 fn rightStop(asks: List<Glued.Ask>, things: List<Walks.Thing>, stop: Stop) -> Bool
     ? "Are the answers written down here the answers?"
@@ -635,6 +674,6 @@ verify tourRight law always
     given skip: Int = [2]
     given events: List<Int> = [[], [0]]
     given most: Int = [0, 3]
-    because aroundRight(turnsUpTo(most, []), asks, things, skip, events, Tour(wave = [Walks.starts(things)], later = [], ids = Map.set({}, Walks.starts(things), 0), stops = [], leads = []))
+    because aroundRight(turnsUpTo(most, []), asks, things, skip, events, setOut(Walks.starts(things)))
     using [aroundRight.always]
     tourRight(asks, things, skip, events, most) holds

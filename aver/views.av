@@ -1,0 +1,873 @@
+module Views
+    intent =
+        "The walk the engine makes when people tell each other things. Nobody looks twice at what they have seen before."
+        "Tour looks everywhere anew. This one remembers, and goes exactly the same way."
+    exposes [wentRound, wentRight]
+    depends [Glued, Lives, Newest, Product, Tables, Tour, Walks]
+    effects []
+
+record Group
+    one: Glued.Ask
+    asks: List<Glued.Ask>
+
+record Quick
+    so: Tour.Tour
+    known: List<Map<List<List<Int>>, List<Bool>>>
+
+fn answersOn(asks: List<Glued.Ask>, view: List<List<Int>>) -> List<Bool>
+    ? "Everything asked from one place, when this is what can be seen from it."
+    answersFrom(asks, Product.product(view))
+
+verify answersOn
+    answersOn([exampleAsk(0)], [[7]]) => [true]
+
+fn answersFrom(asks: List<Glued.Ask>, lines: List<List<Int>>) -> List<Bool>
+    ? "One after another."
+    match asks
+        [] -> []
+        [first, ..rest] -> List.prepend(Tour.answerFrom(first, lines), answersFrom(rest, lines))
+
+verify answersFrom
+    answersFrom([exampleAsk(0)], [[7]]) => [true]
+
+fn exampleAsk(seat: Int) -> Glued.Ask
+    ? "Is it surely 7?"
+    Glued.Ask(word = Lives.Word.Is(0, 7), seat = seat, sure = true, disputed = [])
+
+verify exampleAsk
+    exampleAsk(1).seat => 1
+
+fn readOr(found: Option<List<Bool>>, asks: List<Glued.Ask>, view: List<List<Int>>) -> List<Bool>
+    ? "What was written down. When nothing was, look."
+    match found
+        Option.Some(answers) -> answers
+        Option.None -> answersOn(asks, view)
+
+verify readOr
+    readOr(Option.None, [exampleAsk(0)], [[7]]) => [true]
+    readOr(Option.Some([false]), [exampleAsk(0)], [[7]]) => [false]
+
+fn sitsHere(one: Glued.Ask, asks: List<Glued.Ask>) -> Bool
+    ? "Do all of them look from the same place?"
+    match asks
+        [] -> true
+        [first, ..rest] -> Bool.and(samePlace(first, one), sitsHere(one, rest))
+
+verify sitsHere
+    sitsHere(exampleAsk(0), [exampleAsk(0)]) => true
+    sitsHere(exampleAsk(0), [exampleAsk(1)]) => false
+
+fn samePlace(one: Glued.Ask, last: Glued.Ask) -> Bool
+    ? "The same seat, the same things in dispute."
+    Bool.and(one.seat == last.seat, one.disputed == last.disputed)
+
+verify samePlace
+    samePlace(exampleAsk(0), exampleAsk(0)) => true
+    samePlace(exampleAsk(0), exampleAsk(1)) => false
+
+fn togetherRight(one: Glued.Ask, asks: List<Glued.Ask>, tables: List<List<List<Int>>>) -> Bool
+    ? "One look is enough for all who sit here."
+    answersFrom(asks, Tour.linesFor(one, tables)) == Tour.showsAt(asks, tables)
+
+verify togetherRight law nobody
+    given one: Glued.Ask = [exampleAsk(0)]
+    given tables: List<List<List<Int>>> = [[], [[[7], [7, 3]]]]
+    using []
+    togetherRight(one, [], tables) => true
+
+verify togetherRight law oneMore
+    given one: Glued.Ask = [exampleAsk(0)]
+    given first: Glued.Ask = [exampleAsk(0), exampleAsk(1)]
+    given rest: List<Glued.Ask> = [[], [exampleAsk(0)]]
+    given tables: List<List<List<Int>>> = [[], [[[7], [7, 3]]]]
+    when samePlace(first, one)
+    when togetherRight(one, rest, tables)
+    because Tour.sameAnswer(first, one, tables)
+    because Tour.answerFrom(first, Tour.linesFor(one, tables)) == Tour.answer(first, tables)
+    using [Tour.sameAnswer.always]
+    togetherRight(one, List.prepend(first, rest), tables) => true
+
+fn togetherWhen(one: Glued.Ask, asks: List<Glued.Ask>, tables: List<List<List<Int>>>) -> Bool
+    ? "When they do sit here."
+    match sitsHere(one, asks)
+        false -> true
+        true -> togetherRight(one, asks, tables)
+
+verify togetherWhen law always
+    given one: Glued.Ask = [exampleAsk(0)]
+    given asks: List<Glued.Ask> = [[], [exampleAsk(0)], [exampleAsk(0), exampleAsk(1)]]
+    given tables: List<List<List<Int>>> = [[], [[[7], [7, 3]]]]
+    using [togetherRight.nobody, togetherRight.oneMore]
+    induction asks
+    togetherWhen(one, asks, tables) holds
+
+fn joins(one: List<Glued.Ask>, two: List<Glued.Ask>, tables: List<List<List<Int>>>) -> Bool
+    ? "Two groups in a row show what both of them show."
+    List.concat(Tour.showsAt(one, tables), Tour.showsAt(two, tables)) == Tour.showsAt(List.concat(one, two), tables)
+
+verify joins law always
+    given one: List<Glued.Ask> = [[], [exampleAsk(0)], [exampleAsk(0), exampleAsk(1)]]
+    given two: List<Glued.Ask> = [[], [exampleAsk(1)]]
+    given tables: List<List<List<Int>>> = [[], [[[7], [7, 3]]]]
+    using []
+    induction one
+    joins(one, two, tables) holds
+
+fn exampleGroup() -> Group
+    ? "One question."
+    Group(one = exampleAsk(0), asks = [exampleAsk(0)])
+
+verify exampleGroup
+    exampleGroup().asks => [exampleAsk(0)]
+
+fn exampleThings() -> List<Walks.Thing>
+    ? "One thing, two tables."
+    [Walks.Thing(tables = Vector.fromList([[[7], [7, 3]], [[3], [3, 7]]]), ways = Vector.fromList([Vector.fromList([1]), Vector.fromList([0])]))]
+
+verify exampleThings
+    List.len(exampleThings()) => 1
+
+fn lineAt(table: List<List<Int>>, at: Int) -> List<Int>
+    ? "One line of a table, without copying the rest. Nothing when there is no such line."
+    match table
+        [] -> []
+        [first, ..rest] -> match at == 0
+            true -> first
+            false -> lineAt(rest, at - 1)
+
+verify lineAt
+    lineAt([[7], [3]], 1) => [3]
+    lineAt([[7], [3]], 0 - 1) => []
+
+fn lineThere(table: List<List<Int>>, at: Int) -> Bool
+    ? "The same line as looked up the other way."
+    lineAt(table, at) == Tables.taken(Vector.fromList(table), at)
+
+fn lineThereEnds(table: List<List<Int>>, at: Int) -> Bool
+    ? "One after another."
+    match table
+        [] -> lineThere(table, at)
+        [_, ..rest] -> Bool.and(lineThereEnds(rest, at - 1), lineThere(table, at))
+
+verify lineThere law nothing
+    given at: Int = [0 - 1, 0, 1]
+    using []
+    lineThere([], at) => true
+
+verify lineThere law longer
+    given first: List<Int> = [[], [7]]
+    given rest: List<List<Int>> = [[], [[3]]]
+    given at: Int = [0 - 1, 0, 1, 2]
+    when lineThere(rest, at - 1)
+    using []
+    lineThere(List.prepend(first, rest), at) => true
+
+verify lineThereEnds law endsHere
+    given table: List<List<Int>> = [[], [[7], [3]]]
+    given at: Int = [0 - 1, 0, 1, 2]
+    when lineThereEnds(table, at)
+    using []
+    lineThere(table, at) holds
+
+verify lineThereEnds law always
+    given table: List<List<Int>> = [[], [[7], [3]]]
+    given at: Int = [0 - 1, 0, 1, 2]
+    using [lineThere.nothing, lineThere.longer, lineThereEnds.endsHere]
+    induction table
+    lineThereEnds(table, at) holds
+
+verify lineThere law always
+    given table: List<List<Int>> = [[], [[7], [3]]]
+    given at: Int = [0 - 1, 0, 1, 2]
+    because lineThereEnds(table, at)
+    using [lineThereEnds.always, lineThereEnds.endsHere]
+    lineThere(table, at) holds
+
+fn glimpsed(tables: List<List<List<Int>>>, at: Int, disputed: List<Int>, place: Int) -> List<List<Int>>
+    ? "What may be taken for each thing, one line from every table."
+    match tables
+        [] -> []
+        [first, ..more] -> List.prepend(Product.choice(lineAt(first, at), Newest.isIn(disputed, place)), glimpsed(more, at, disputed, place + 1))
+
+verify glimpsed
+    glimpsed([[[7], [7, 3]]], 1, [0], 0) => [[7, 3]]
+
+fn sameLine(first: List<List<Int>>, at: Int, all: Bool) -> Bool
+    ? "And the same may be taken from it."
+    Product.choice(lineAt(first, at), all) == Product.choice(Tables.taken(Vector.fromList(first), at), all)
+
+verify sameLine law always
+    given first: List<List<Int>> = [[], [[7, 3], [3]]]
+    given at: Int = [0, 1]
+    given all: Bool = [true, false]
+    because lineThere(first, at)
+    because lineAt(first, at) == Tables.taken(Vector.fromList(first), at)
+    using [lineThere.always]
+    sameLine(first, at, all) holds
+
+fn sameGlimpse(tables: List<List<List<Int>>>, at: Int, disputed: List<Int>, place: Int) -> Bool
+    ? "The same as the choices of the theorems."
+    glimpsed(tables, at, disputed, place) == Tables.choices(tables, at, disputed, place)
+
+fn sameGlimpseEnds(tables: List<List<List<Int>>>, at: Int, disputed: List<Int>, place: Int) -> Bool
+    ? "One table after another."
+    match tables
+        [] -> sameGlimpse(tables, at, disputed, place)
+        [_, ..more] -> Bool.and(sameGlimpseEnds(more, at, disputed, place + 1), sameGlimpse(tables, at, disputed, place))
+
+verify sameGlimpse law nothing
+    given at: Int = [0, 1]
+    given disputed: List<Int> = [[], [0]]
+    given place: Int = [0, 1]
+    using []
+    sameGlimpse([], at, disputed, place) => true
+
+verify sameGlimpse law longer
+    given first: List<List<Int>> = [[], [[7, 3], [3]]]
+    given more: List<List<List<Int>>> = [[], [[[7]]]]
+    given at: Int = [0, 1]
+    given disputed: List<Int> = [[], [0]]
+    given place: Int = [0, 1]
+    when sameGlimpse(more, at, disputed, place + 1)
+    because sameLine(first, at, Newest.isIn(disputed, place))
+    using [sameLine.always]
+    sameGlimpse(List.prepend(first, more), at, disputed, place) => true
+
+verify sameGlimpseEnds law endsHere
+    given tables: List<List<List<Int>>> = [[], [[[7], [7, 3]]], [[[7]], [[3], [4]]]]
+    given at: Int = [0, 1]
+    given disputed: List<Int> = [[], [0]]
+    given place: Int = [0, 1]
+    when sameGlimpseEnds(tables, at, disputed, place)
+    using []
+    sameGlimpse(tables, at, disputed, place) holds
+
+verify sameGlimpseEnds law always
+    given tables: List<List<List<Int>>> = [[], [[[7], [7, 3]]], [[[7]], [[3], [4]]]]
+    given at: Int = [0, 1]
+    given disputed: List<Int> = [[], [0]]
+    given place: Int = [0, 1]
+    using [sameGlimpse.nothing, sameGlimpse.longer, sameGlimpseEnds.endsHere]
+    induction tables
+    sameGlimpseEnds(tables, at, disputed, place) holds
+
+verify sameGlimpse law always
+    given tables: List<List<List<Int>>> = [[], [[[7], [7, 3]]], [[[7]], [[3], [4]]]]
+    given at: Int = [0, 1]
+    given disputed: List<Int> = [[], [0]]
+    given place: Int = [0, 1]
+    because sameGlimpseEnds(tables, at, disputed, place)
+    using [sameGlimpseEnds.always, sameGlimpseEnds.endsHere]
+    sameGlimpse(tables, at, disputed, place) holds
+
+fn viewOf(group: Group, tables: List<List<List<Int>>>) -> List<List<Int>>
+    ? "What can be seen from there now."
+    glimpsed(tables, group.one.seat, group.one.disputed, 0)
+
+verify viewOf
+    viewOf(exampleGroup(), [[[7], [7, 3]]]) => [[7]]
+
+fn viewsOf(groups: List<Group>, tables: List<List<List<Int>>>) -> List<List<List<Int>>>
+    ? "From everywhere."
+    match groups
+        [] -> []
+        [first, ..rest] -> List.prepend(viewOf(first, tables), viewsOf(rest, tables))
+
+verify viewsOf
+    viewsOf([exampleGroup()], [[[7], [7, 3]]]) => [[[7]]]
+
+fn noted(asks: List<Glued.Ask>, known: Map<List<List<Int>>, List<Bool>>, view: List<List<Int>>) -> Map<List<List<Int>>, List<Bool>>
+    ? "With this view written down."
+    match Map.has(known, view)
+        true -> known
+        false -> Map.set(known, view, answersOn(asks, view))
+
+verify noted
+    noted([exampleAsk(0)], {}, [[7]]) => Map.set({}, [[7]], [true])
+
+fn readIn(asks: List<Glued.Ask>, known: Map<List<List<Int>>, List<Bool>>, view: List<List<Int>>) -> List<Bool>
+    ? "What was written down about this view."
+    readOr(Map.get(known, view), asks, view)
+
+verify readIn
+    readIn([exampleAsk(0)], {}, [[7]]) => [true]
+
+fn after(group: Group, things: List<Walks.Thing>, stops: List<List<Int>>) -> Map<List<List<Int>>, List<Bool>>
+    ? "What is written down after these stops."
+    match stops
+        [] -> {}
+        [first, ..rest] -> noted(group.asks, after(group, things, rest), viewOf(group, Walks.tablesNow(first, things)))
+
+verify after
+    after(exampleGroup(), exampleThings(), [[0]]) => Map.set({}, [[7]], [true])
+
+fn written(asks: List<Glued.Ask>, known: Map<List<List<Int>>, List<Bool>>, seen: List<List<Int>>, view: List<List<Int>>) -> List<Bool>
+    ? "Look at one view, write it down, read another."
+    readIn(asks, Map.set(known, seen, answersOn(asks, seen)), view)
+
+verify written law sameView
+    given asks: List<Glued.Ask> = [[], [exampleAsk(0)]]
+    given known: Map<List<List<Int>>, List<Bool>> = [{}, Map.set({}, [[7]], [true])]
+    given view: List<List<Int>> = [[], [[7]], [[3]]]
+    using []
+    written(asks, known, view, view) => answersOn(asks, view)
+
+verify written law otherView
+    given asks: List<Glued.Ask> = [[], [exampleAsk(0)]]
+    given known: Map<List<List<Int>>, List<Bool>> = [{}, Map.set({}, [[7]], [true])]
+    given seen: List<List<Int>> = [[], [[7]], [[3]]]
+    given view: List<List<Int>> = [[], [[7]], [[3]]]
+    when seen != view
+    using []
+    written(asks, known, seen, view) => readIn(asks, known, view)
+
+fn writtenFine(asks: List<Glued.Ask>, known: Map<List<List<Int>>, List<Bool>>, seen: List<List<Int>>, view: List<List<Int>>) -> Bool
+    ? "Whether it was the same view or not."
+    match seen == view
+        true -> written(asks, known, seen, view) == answersOn(asks, view)
+        false -> written(asks, known, seen, view) == readIn(asks, known, view)
+
+verify writtenFine law always
+    given asks: List<Glued.Ask> = [[], [exampleAsk(0)]]
+    given known: Map<List<List<Int>>, List<Bool>> = [{}, Map.set({}, [[7]], [true])]
+    given seen: List<List<Int>> = [[], [[7]], [[3]]]
+    given view: List<List<Int>> = [[], [[7]], [[3]]]
+    using [written.sameView, written.otherView]
+    writtenFine(asks, known, seen, view) holds
+
+fn onePage(asks: List<Glued.Ask>, known: Map<List<List<Int>>, List<Bool>>, seen: List<List<Int>>, view: List<List<Int>>) -> Bool
+    ? "After one more note, this view still reads as it should."
+    match readIn(asks, known, view) == answersOn(asks, view)
+        false -> true
+        true -> readIn(asks, noted(asks, known, seen), view) == answersOn(asks, view)
+
+verify onePage law always
+    given asks: List<Glued.Ask> = [[], [exampleAsk(0)]]
+    given known: Map<List<List<Int>>, List<Bool>> = [{}, Map.set({}, [[7]], [true])]
+    given seen: List<List<Int>> = [[], [[7]], [[3]]]
+    given view: List<List<Int>> = [[], [[7]], [[3]]]
+    because writtenFine(asks, known, seen, view)
+    using [writtenFine.always]
+    onePage(asks, known, seen, view) holds
+
+fn writtenRight(group: Group, things: List<Walks.Thing>, stops: List<List<Int>>, view: List<List<Int>>) -> Bool
+    ? "Whatever was written down is what looking would say."
+    readIn(group.asks, after(group, things, stops), view) == answersOn(group.asks, view)
+
+verify writtenRight law nothing
+    given group: Group = [exampleGroup()]
+    given things: List<Walks.Thing> = [exampleThings()]
+    given view: List<List<Int>> = [[], [[7]], [[3]]]
+    using []
+    writtenRight(group, things, [], view) => true
+
+verify writtenRight law oneMore
+    given group: Group = [exampleGroup()]
+    given things: List<Walks.Thing> = [exampleThings()]
+    given stop: List<Int> = [[0]]
+    given rest: List<List<Int>> = [[], [[1]]]
+    given view: List<List<Int>> = [[], [[7]], [[3]]]
+    when writtenRight(group, things, rest, view)
+    because onePage(group.asks, after(group, things, rest), viewOf(group, Walks.tablesNow(stop, things)), view)
+    using [onePage.always]
+    writtenRight(group, things, List.prepend(stop, rest), view) => true
+
+verify writtenRight law always
+    given group: Group = [exampleGroup()]
+    given things: List<Walks.Thing> = [exampleThings()]
+    given stops: List<List<Int>> = [[], [[0]], [[1], [0]]]
+    given view: List<List<Int>> = [[], [[7]], [[3]]]
+    using [writtenRight.nothing, writtenRight.oneMore]
+    induction stops
+    writtenRight(group, things, stops, view) holds
+
+fn allNoted(groups: List<Group>, known: List<Map<List<List<Int>>, List<Bool>>>, views: List<List<List<Int>>>) -> List<Map<List<List<Int>>, List<Bool>>>
+    ? "Everybody writes down what they see."
+    match groups
+        [] -> []
+        [first, ..rest] -> match known
+            [] -> []
+            [one, ..more] -> match views
+                [] -> []
+                [view, ..others] -> List.prepend(noted(first.asks, one, view), allNoted(rest, more, others))
+
+verify allNoted
+    allNoted([exampleGroup()], [{}], [[[7]]]) => [Map.set({}, [[7]], [true])]
+
+fn allRead(groups: List<Group>, known: List<Map<List<List<Int>>, List<Bool>>>, views: List<List<List<Int>>>) -> List<Bool>
+    ? "What all of them say, in order."
+    match groups
+        [] -> []
+        [first, ..rest] -> match known
+            [] -> []
+            [one, ..more] -> match views
+                [] -> []
+                [view, ..others] -> List.concat(readIn(first.asks, one, view), allRead(rest, more, others))
+
+verify allRead
+    allRead([exampleGroup(), exampleGroup()], [{}, {}], [[[7]], [[3]]]) => [true, false]
+
+fn allAfter(groups: List<Group>, things: List<Walks.Thing>, stops: List<List<Int>>) -> List<Map<List<List<Int>>, List<Bool>>>
+    ? "What everybody has written down after these stops."
+    match groups
+        [] -> []
+        [first, ..rest] -> List.prepend(after(first, things, stops), allAfter(rest, things, stops))
+
+verify allAfter
+    allAfter([exampleGroup()], exampleThings(), []) => [{}]
+
+verify allNoted law oneStop
+    given groups: List<Group> = [[], [exampleGroup()], [exampleGroup(), exampleGroup()]]
+    given things: List<Walks.Thing> = [exampleThings()]
+    given stop: List<Int> = [[0]]
+    given stops: List<List<Int>> = [[], [[1]]]
+    using []
+    induction groups
+    allNoted(groups, allAfter(groups, things, stops), viewsOf(groups, Walks.tablesNow(stop, things))) => allAfter(groups, things, List.prepend(stop, stops))
+
+fn asksIn(groups: List<Group>) -> List<Glued.Ask>
+    ? "Everything asked, in order."
+    match groups
+        [] -> []
+        [first, ..rest] -> List.concat(first.asks, asksIn(rest))
+
+verify asksIn
+    asksIn([exampleGroup(), exampleGroup()]) => [exampleAsk(0), exampleAsk(0)]
+
+fn allSit(groups: List<Group>) -> Bool
+    ? "Does everybody sit with their own group?"
+    match groups
+        [] -> true
+        [first, ..rest] -> Bool.and(sitsHere(first.one, first.asks), allSit(rest))
+
+verify allSit
+    allSit([exampleGroup(), Group(one = exampleAsk(1), asks = [exampleAsk(0)])]) => false
+
+fn readRight(groups: List<Group>, things: List<Walks.Thing>, stops: List<List<Int>>, tables: List<List<List<Int>>>) -> Bool
+    ? "What is read is what looking would say."
+    match allSit(groups)
+        false -> true
+        true -> allRead(groups, allAfter(groups, things, stops), viewsOf(groups, tables)) == Tour.showsAt(asksIn(groups), tables)
+
+verify readRight law nobody
+    given things: List<Walks.Thing> = [exampleThings()]
+    given stops: List<List<Int>> = [[], [[0]]]
+    given tables: List<List<List<Int>>> = [[], [[[7], [7, 3]]]]
+    using []
+    readRight([], things, stops, tables) => true
+
+verify readRight law oneMore
+    given first: Group = [exampleGroup()]
+    given rest: List<Group> = [[], [exampleGroup()]]
+    given things: List<Walks.Thing> = [exampleThings()]
+    given stops: List<List<Int>> = [[], [[0]]]
+    given tables: List<List<List<Int>>> = [[], [[[7], [7, 3]]]]
+    when readRight(rest, things, stops, tables)
+    because writtenRight(first, things, stops, viewOf(first, tables))
+    because sameGlimpse(tables, first.one.seat, first.one.disputed, 0)
+    because viewOf(first, tables) == Tables.choices(tables, first.one.seat, first.one.disputed, 0)
+    because togetherWhen(first.one, first.asks, tables)
+    because joins(first.asks, asksIn(rest), tables)
+    using [writtenRight.always, sameGlimpse.always, togetherWhen.always, joins.always]
+    readRight(List.prepend(first, rest), things, stops, tables) => true
+
+verify readRight law always
+    given groups: List<Group> = [[], [exampleGroup()], [exampleGroup(), exampleGroup()]]
+    given things: List<Walks.Thing> = [exampleThings()]
+    given stops: List<List<Int>> = [[], [[0]]]
+    given tables: List<List<List<Int>>> = [[], [[[7], [7, 3]]]]
+    using [readRight.nobody, readRight.oneMore]
+    induction groups
+    readRight(groups, things, stops, tables) holds
+
+fn groupsOf(asks: List<Glued.Ask>) -> List<Group>
+    ? "Those who look from the same place one after another make a group."
+    match asks
+        [] -> []
+        [first, ..rest] -> joined(first, groupsOf(rest))
+
+verify groupsOf
+    List.len(groupsOf([exampleAsk(0), exampleAsk(0), exampleAsk(1)])) => 2
+
+fn joined(ask: Glued.Ask, groups: List<Group>) -> List<Group>
+    ? "Into the first group when they sit there, else a new one."
+    match groups
+        [] -> [Group(one = ask, asks = [ask])]
+        [first, ..rest] -> match samePlace(ask, first.one)
+            true -> List.prepend(Group(one = first.one, asks = List.prepend(ask, first.asks)), rest)
+            false -> List.prepend(Group(one = ask, asks = [ask]), groups)
+
+verify joined
+    joined(exampleAsk(0), []) => [exampleGroup()]
+
+fn joinedRight(ask: Glued.Ask, groups: List<Group>) -> Bool
+    ? "One more question: all still sit where they should, in order."
+    match allSit(groups)
+        false -> true
+        true -> Bool.and(allSit(joined(ask, groups)), asksIn(joined(ask, groups)) == List.prepend(ask, asksIn(groups)))
+
+verify joinedRight law always
+    given ask: Glued.Ask = [exampleAsk(0), exampleAsk(1)]
+    given groups: List<Group> = [[], [exampleGroup()]]
+    using []
+    joinedRight(ask, groups) holds
+
+fn groupsRight(asks: List<Glued.Ask>) -> Bool
+    ? "All questions are in the groups, in order, and everybody sits right."
+    Bool.and(allSit(groupsOf(asks)), asksIn(groupsOf(asks)) == asks)
+
+verify groupsRight law oneMore
+    given first: Glued.Ask = [exampleAsk(0), exampleAsk(1)]
+    given rest: List<Glued.Ask> = [[], [exampleAsk(0)]]
+    when groupsRight(rest)
+    because joinedRight(first, groupsOf(rest))
+    using [joinedRight.always]
+    groupsRight(List.prepend(first, rest)) => true
+
+verify groupsRight law always
+    given asks: List<Glued.Ask> = [[], [exampleAsk(0)], [exampleAsk(0), exampleAsk(0), exampleAsk(1)]]
+    using [groupsRight.oneMore]
+    induction asks
+    groupsRight(asks) holds
+
+fn quickTurn(groups: List<Group>, things: List<Walks.Thing>, skip: Int, events: List<Int>, wave: List<List<Int>>, now: Quick) -> Quick
+    ? "Visit the next one, or turn to those met on the way."
+    match wave
+        [] -> Quick(so = Tour.onceMore(now.so), known = now.known)
+        [first, ..rest] -> looked(groups, things, skip, events, first, viewsOf(groups, Walks.tablesNow(first, things)), waiting(now, rest))
+
+fn waiting(now: Quick, rest: List<List<Int>>) -> Quick
+    ? "These are still waiting."
+    Quick(so = Tour.leftWith(now.so, rest), known = now.known)
+
+fn looked(groups: List<Group>, things: List<Walks.Thing>, skip: Int, events: List<Int>, at: List<Int>, views: List<List<List<Int>>>, now: Quick) -> Quick
+    ? "Write down what is new here."
+    stoodAt(groups, things, skip, events, at, views, allNoted(groups, now.known, views), now.so)
+
+fn stoodAt(groups: List<Group>, things: List<Walks.Thing>, skip: Int, events: List<Int>, at: List<Int>, views: List<List<List<Int>>>, known: List<Map<List<List<Int>>, List<Bool>>>, so: Tour.Tour) -> Quick
+    ? "Then read the answers, and go on."
+    Quick(so = Tour.visited(Tour.noticed(at, allRead(groups, known, views)), things, skip, events, so), known = known)
+
+fn placesOf(stops: List<Tour.Stop>) -> List<List<Int>>
+    ? "Where they were."
+    match stops
+        [] -> []
+        [first, ..rest] -> List.prepend(first.at, placesOf(rest))
+
+verify placesOf
+    placesOf([Tour.noticed([0], [true])]) => [[0]]
+
+fn asIf(groups: List<Group>, things: List<Walks.Thing>, so: Tour.Tour) -> Quick
+    ? "The old walk, with what this one would have written down by now."
+    Quick(so = so, known = allAfter(groups, things, placesOf(so.stops)))
+
+verify asIf
+    asIf([exampleGroup()], exampleThings(), Tour.setOut([0])).known => [{}]
+
+fn sameShows(asks: List<Glued.Ask>, things: List<Walks.Thing>, at: List<Int>, stops: List<List<Int>>) -> Bool
+    ? "Read or looked up, the same."
+    allRead(groupsOf(asks), allAfter(groupsOf(asks), things, stops), viewsOf(groupsOf(asks), Walks.tablesNow(at, things))) == Tour.quickly(asks, Walks.tablesNow(at, things))
+
+verify sameShows law always
+    given asks: List<Glued.Ask> = [[], [exampleAsk(0)], [exampleAsk(0), exampleAsk(1)]]
+    given things: List<Walks.Thing> = [exampleThings()]
+    given at: List<Int> = [[0], [1]]
+    given stops: List<List<Int>> = [[], [[0]]]
+    because groupsRight(asks)
+    because readRight(groupsOf(asks), things, stops, Walks.tablesNow(at, things))
+    because Tour.quickRight(asks, Walks.tablesNow(at, things))
+    using [groupsRight.always, readRight.always, Tour.quickRight.always]
+    sameShows(asks, things, at, stops) holds
+
+verify quickTurn law nobody
+    given asks: List<Glued.Ask> = [[], [exampleAsk(0)]]
+    given things: List<Walks.Thing> = [exampleThings()]
+    given so: Tour.Tour = [Tour.Tour(wave = [], later = [[0]], ids = {[0] => 0}, stops = [], leads = [])]
+    using []
+    quickTurn(groupsOf(asks), things, 0, [0], [], asIf(groupsOf(asks), things, so)) => asIf(groupsOf(asks), things, Tour.turnWith(asks, things, 0, [0], [], so))
+
+verify looked law stood
+    given groups: List<Group> = [[], [exampleGroup()]]
+    given things: List<Walks.Thing> = [exampleThings()]
+    given skip: Int = [0]
+    given events: List<Int> = [[], [0]]
+    given at: List<Int> = [[0]]
+    given so: Tour.Tour = [Tour.Tour(wave = [[0]], later = [], ids = {[0] => 0}, stops = [], leads = [])]
+    using [allNoted.oneStop]
+    looked(groups, things, skip, events, at, viewsOf(groups, Walks.tablesNow(at, things)), asIf(groups, things, so)) => stoodAt(groups, things, skip, events, at, viewsOf(groups, Walks.tablesNow(at, things)), allAfter(groups, things, List.prepend(at, placesOf(so.stops))), so)
+
+verify stoodAt law asOld
+    given groups: List<Group> = [[], [exampleGroup()]]
+    given things: List<Walks.Thing> = [exampleThings()]
+    given skip: Int = [0]
+    given events: List<Int> = [[], [0]]
+    given at: List<Int> = [[0]]
+    given views: List<List<List<Int>>> = [[], [[[7]]]]
+    given so: Tour.Tour = [Tour.Tour(wave = [[0]], later = [], ids = {[0] => 0}, stops = [], leads = [])]
+    because Tour.visitKeeps(Tour.noticed(at, allRead(groups, allAfter(groups, things, List.prepend(at, placesOf(so.stops))), views)), things, skip, events, so)
+    because placesOf(Tour.visited(Tour.noticed(at, allRead(groups, allAfter(groups, things, List.prepend(at, placesOf(so.stops))), views)), things, skip, events, so).stops) == List.prepend(at, placesOf(so.stops))
+    using [Tour.visitKeeps.always]
+    stoodAt(groups, things, skip, events, at, views, allAfter(groups, things, List.prepend(at, placesOf(so.stops))), so) => asIf(groups, things, Tour.visited(Tour.noticed(at, allRead(groups, allAfter(groups, things, List.prepend(at, placesOf(so.stops))), views)), things, skip, events, so))
+
+verify looked law asOld
+    given asks: List<Glued.Ask> = [[], [exampleAsk(0)]]
+    given things: List<Walks.Thing> = [exampleThings()]
+    given skip: Int = [0]
+    given events: List<Int> = [[], [0]]
+    given at: List<Int> = [[0]]
+    given so: Tour.Tour = [Tour.Tour(wave = [[0]], later = [], ids = {[0] => 0}, stops = [], leads = [])]
+    because sameShows(asks, things, at, List.prepend(at, placesOf(so.stops)))
+    because allRead(groupsOf(asks), allAfter(groupsOf(asks), things, List.prepend(at, placesOf(so.stops))), viewsOf(groupsOf(asks), Walks.tablesNow(at, things))) == Tour.quickly(asks, Walks.tablesNow(at, things))
+    using [looked.stood, stoodAt.asOld, sameShows.always]
+    looked(groupsOf(asks), things, skip, events, at, viewsOf(groupsOf(asks), Walks.tablesNow(at, things)), asIf(groupsOf(asks), things, so)) => asIf(groupsOf(asks), things, Tour.visited(Tour.noticed(at, Tour.quickly(asks, Walks.tablesNow(at, things))), things, skip, events, so))
+
+verify waiting law asOld
+    given groups: List<Group> = [[], [exampleGroup()]]
+    given things: List<Walks.Thing> = [exampleThings()]
+    given so: Tour.Tour = [Tour.Tour(wave = [[0]], later = [], ids = {[0] => 0}, stops = [], leads = [])]
+    given rest: List<List<Int>> = [[]]
+    using []
+    waiting(asIf(groups, things, so), rest) => asIf(groups, things, Tour.leftWith(so, rest))
+
+verify quickTurn law somebody
+    given asks: List<Glued.Ask> = [[], [exampleAsk(0)]]
+    given things: List<Walks.Thing> = [exampleThings()]
+    given skip: Int = [0]
+    given events: List<Int> = [[], [0]]
+    given first: List<Int> = [[0]]
+    given rest: List<List<Int>> = [[]]
+    given so: Tour.Tour = [Tour.Tour(wave = [[0]], later = [], ids = {[0] => 0}, stops = [], leads = [])]
+    using [waiting.asOld, looked.asOld]
+    quickTurn(groupsOf(asks), things, skip, events, List.prepend(first, rest), asIf(groupsOf(asks), things, so)) => asIf(groupsOf(asks), things, Tour.turnWith(asks, things, skip, events, List.prepend(first, rest), so))
+
+verify quickTurn law asOld
+    given asks: List<Glued.Ask> = [[], [exampleAsk(0)]]
+    given things: List<Walks.Thing> = [exampleThings()]
+    given skip: Int = [0]
+    given events: List<Int> = [[], [0]]
+    given wave: List<List<Int>> = [[], [[0]]]
+    given so: Tour.Tour = [Tour.Tour(wave = [[0]], later = [], ids = {[0] => 0}, stops = [], leads = [])]
+    using [quickTurn.nobody, quickTurn.somebody]
+    induction wave
+    quickTurn(groupsOf(asks), things, skip, events, wave, asIf(groupsOf(asks), things, so)) => asIf(groupsOf(asks), things, Tour.turnWith(asks, things, skip, events, wave, so))
+
+fn turned(groups: List<Group>, things: List<Walks.Thing>, skip: Int, events: List<Int>, now: Quick) -> Quick
+    ? "One turn."
+    quickTurn(groups, things, skip, events, now.so.wave, now)
+
+verify turned law asOld
+    given asks: List<Glued.Ask> = [[], [exampleAsk(0)]]
+    given things: List<Walks.Thing> = [exampleThings()]
+    given skip: Int = [1]
+    given events: List<Int> = [[], [0]]
+    given so: Tour.Tour = [Tour.Tour(wave = [[0]], later = [], ids = {[0] => 0}, stops = [], leads = []), Tour.Tour(wave = [], later = [], ids = {[0] => 0}, stops = [], leads = [])]
+    using [quickTurn.asOld]
+    turned(groupsOf(asks), things, skip, events, asIf(groupsOf(asks), things, so)) => asIf(groupsOf(asks), things, Tour.turn(asks, things, skip, events, so))
+
+fn turnsAt(turns: List<Int>, groups: List<Group>, things: List<Walks.Thing>, skip: Int, events: List<Int>, now: Quick) -> Quick
+    ? "One turn after another."
+    match turns
+        [] -> now
+        [_, ..rest] -> turnsAt(rest, groups, things, skip, events, turned(groups, things, skip, events, now))
+
+verify turnsAt law asOld
+    given turns: List<Int> = [[], [0], [0, 0, 0]]
+    given asks: List<Glued.Ask> = [[], [exampleAsk(0)]]
+    given things: List<Walks.Thing> = [exampleThings()]
+    given skip: Int = [1]
+    given events: List<Int> = [[], [0]]
+    given so: Tour.Tour = [Tour.setOut([0]), Tour.Tour(wave = [], later = [], ids = {[0] => 0}, stops = [], leads = [])]
+    using [turned.asOld]
+    induction turns
+    turnsAt(turns, groupsOf(asks), things, skip, events, asIf(groupsOf(asks), things, so)) => asIf(groupsOf(asks), things, Tour.around(turns, asks, things, skip, events, so))
+
+fn setOut(groups: List<Group>, things: List<Walks.Thing>) -> Quick
+    ? "Before the first turn nobody has written anything."
+    asIf(groups, things, Tour.setOut(Walks.starts(things)))
+
+verify setOut
+    setOut([exampleGroup()], exampleThings()).known => [{}]
+
+fn enough(most: Int, so: Tour.Tour) -> Bool
+    ? "Everything was visited, or more was seen than there is room for."
+    Bool.or(Tour.nothingLeft(so), Map.len(so.ids) > most)
+
+verify enough
+    enough(5, Tour.setOut([0])) => false
+    enough(0, Tour.setOut([0])) => true
+
+fn stretch(length: Int, most: Int, groups: List<Group>, things: List<Walks.Thing>, skip: Int, events: List<Int>, now: Quick) -> Quick
+    ? "So many turns, unless it is enough already."
+    match enough(most, now.so)
+        true -> now
+        false -> turnsAt(Tour.turnsUpTo(length, []), groups, things, skip, events, now)
+
+fn oldStretch(length: Int, most: Int, asks: List<Glued.Ask>, things: List<Walks.Thing>, skip: Int, events: List<Int>, so: Tour.Tour) -> Tour.Tour
+    ? "The same on the old walk."
+    match enough(most, so)
+        true -> so
+        false -> Tour.around(Tour.turnsUpTo(length, []), asks, things, skip, events, so)
+
+verify oldStretch
+    oldStretch(3, 0, [], [], 0, [], Tour.setOut([0])).stops => []
+    List.len(oldStretch(3, 5, [], [], 0, [], Tour.setOut([0])).stops) => 1
+
+verify stretch law asOld
+    given length: Int = [0, 3]
+    given most: Int = [0, 5]
+    given asks: List<Glued.Ask> = [[], [exampleAsk(0)]]
+    given things: List<Walks.Thing> = [exampleThings()]
+    given skip: Int = [1]
+    given events: List<Int> = [[], [0]]
+    given so: Tour.Tour = [Tour.setOut([0]), Tour.Tour(wave = [], later = [], ids = {[0] => 0}, stops = [], leads = [])]
+    using [turnsAt.asOld]
+    stretch(length, most, groupsOf(asks), things, skip, events, asIf(groupsOf(asks), things, so)) => asIf(groupsOf(asks), things, oldStretch(length, most, asks, things, skip, events, so))
+
+fn further(stretches: List<Int>, most: Int, groups: List<Group>, things: List<Walks.Thing>, skip: Int, events: List<Int>, now: Quick) -> Quick
+    ? "Around in short walks. As soon as more were seen than there is room for, there is no point in visiting them."
+    match stretches
+        [] -> now
+        [first, ..rest] -> further(rest, most, groups, things, skip, events, stretch(first, most, groups, things, skip, events, now))
+
+verify further
+    List.len(further([5, 5], 9, groupsOf([exampleAsk(0)]), exampleThings(), 0, [], setOut(groupsOf([exampleAsk(0)]), exampleThings())).so.stops) => 1
+
+fn oldFurther(stretches: List<Int>, most: Int, asks: List<Glued.Ask>, things: List<Walks.Thing>, skip: Int, events: List<Int>, so: Tour.Tour) -> Tour.Tour
+    ? "The same on the old walk."
+    match stretches
+        [] -> so
+        [first, ..rest] -> oldFurther(rest, most, asks, things, skip, events, oldStretch(first, most, asks, things, skip, events, so))
+
+verify oldFurther
+    List.len(oldFurther([1, 1], 5, [], [], 0, [], Tour.setOut([0])).stops) => 1
+
+verify further law asOld
+    given stretches: List<Int> = [[], [3], [1, 1]]
+    given most: Int = [0, 5]
+    given asks: List<Glued.Ask> = [[], [exampleAsk(0)]]
+    given things: List<Walks.Thing> = [exampleThings()]
+    given skip: Int = [1]
+    given events: List<Int> = [[], [0]]
+    given so: Tour.Tour = [Tour.setOut([0]), Tour.Tour(wave = [], later = [], ids = {[0] => 0}, stops = [], leads = [])]
+    using [stretch.asOld]
+    induction stretches
+    further(stretches, most, groupsOf(asks), things, skip, events, asIf(groupsOf(asks), things, so)) => asIf(groupsOf(asks), things, oldFurther(stretches, most, asks, things, skip, events, so))
+
+fn stretchRight(length: Int, most: Int, asks: List<Glued.Ask>, things: List<Walks.Thing>, skip: Int, events: List<Int>, so: Tour.Tour) -> Bool
+    ? "One stretch, and every answer written down is still right."
+    match Tour.rightStops(asks, things, so.stops)
+        false -> true
+        true -> Tour.rightStops(asks, things, oldStretch(length, most, asks, things, skip, events, so).stops)
+
+verify stretchRight law always
+    given length: Int = [0, 3]
+    given most: Int = [0, 5]
+    given asks: List<Glued.Ask> = [[], [exampleAsk(0)]]
+    given things: List<Walks.Thing> = [exampleThings()]
+    given skip: Int = [1]
+    given events: List<Int> = [[], [0]]
+    given so: Tour.Tour = [Tour.setOut([0]), Tour.Tour(wave = [], later = [], ids = {[0] => 0}, stops = [], leads = [])]
+    because Tour.aroundRight(Tour.turnsUpTo(length, []), asks, things, skip, events, so)
+    using [Tour.aroundRight.always]
+    stretchRight(length, most, asks, things, skip, events, so) holds
+
+fn furtherRight(stretches: List<Int>, most: Int, asks: List<Glued.Ask>, things: List<Walks.Thing>, skip: Int, events: List<Int>, so: Tour.Tour) -> Bool
+    ? "However far it goes, they stay right."
+    match Tour.rightStops(asks, things, so.stops)
+        false -> true
+        true -> Tour.rightStops(asks, things, oldFurther(stretches, most, asks, things, skip, events, so).stops)
+
+verify furtherRight law atEnd
+    given most: Int = [0, 5]
+    given asks: List<Glued.Ask> = [[], [exampleAsk(0)]]
+    given things: List<Walks.Thing> = [exampleThings()]
+    given skip: Int = [1]
+    given events: List<Int> = [[], [0]]
+    given so: Tour.Tour = [Tour.setOut([0]), Tour.Tour(wave = [], later = [], ids = {[0] => 0}, stops = [], leads = [])]
+    using []
+    furtherRight([], most, asks, things, skip, events, so) => true
+
+verify furtherRight law oneMore
+    given length: Int = [1, 3]
+    given rest: List<Int> = [[], [3]]
+    given most: Int = [0, 5]
+    given asks: List<Glued.Ask> = [[], [exampleAsk(0)]]
+    given things: List<Walks.Thing> = [exampleThings()]
+    given skip: Int = [1]
+    given events: List<Int> = [[], [0]]
+    given so: Tour.Tour = [Tour.setOut([0]), Tour.Tour(wave = [], later = [], ids = {[0] => 0}, stops = [], leads = [])]
+    when furtherRight(rest, most, asks, things, skip, events, oldStretch(length, most, asks, things, skip, events, so))
+    because stretchRight(length, most, asks, things, skip, events, so)
+    using [stretchRight.always]
+    furtherRight(List.prepend(length, rest), most, asks, things, skip, events, so) => true
+
+fn furtherRightEnds(stretches: List<Int>, most: Int, asks: List<Glued.Ask>, things: List<Walks.Thing>, skip: Int, events: List<Int>, so: Tour.Tour) -> Bool
+    ? "One stretch after another."
+    match stretches
+        [] -> furtherRight(stretches, most, asks, things, skip, events, so)
+        [first, ..rest] -> Bool.and(furtherRightEnds(rest, most, asks, things, skip, events, oldStretch(first, most, asks, things, skip, events, so)), furtherRight(stretches, most, asks, things, skip, events, so))
+
+verify furtherRightEnds law endsHere
+    given stretches: List<Int> = [[], [3], [1, 1]]
+    given most: Int = [0, 5]
+    given asks: List<Glued.Ask> = [[], [exampleAsk(0)]]
+    given things: List<Walks.Thing> = [exampleThings()]
+    given skip: Int = [1]
+    given events: List<Int> = [[], [0]]
+    given so: Tour.Tour = [Tour.setOut([0]), Tour.Tour(wave = [], later = [], ids = {[0] => 0}, stops = [], leads = [])]
+    when furtherRightEnds(stretches, most, asks, things, skip, events, so)
+    using []
+    furtherRight(stretches, most, asks, things, skip, events, so) holds
+
+verify furtherRightEnds law always
+    given stretches: List<Int> = [[], [3], [1, 1]]
+    given most: Int = [0, 5]
+    given asks: List<Glued.Ask> = [[], [exampleAsk(0)]]
+    given things: List<Walks.Thing> = [exampleThings()]
+    given skip: Int = [1]
+    given events: List<Int> = [[], [0]]
+    given so: Tour.Tour = [Tour.setOut([0]), Tour.Tour(wave = [], later = [], ids = {[0] => 0}, stops = [], leads = [])]
+    using [furtherRight.atEnd, furtherRight.oneMore, furtherRightEnds.endsHere]
+    induction stretches
+    furtherRightEnds(stretches, most, asks, things, skip, events, so) holds
+
+verify furtherRight law always
+    given stretches: List<Int> = [[], [3], [1, 1]]
+    given most: Int = [0, 5]
+    given asks: List<Glued.Ask> = [[], [exampleAsk(0)]]
+    given things: List<Walks.Thing> = [exampleThings()]
+    given skip: Int = [1]
+    given events: List<Int> = [[], [0]]
+    given so: Tour.Tour = [Tour.setOut([0]), Tour.Tour(wave = [], later = [], ids = {[0] => 0}, stops = [], leads = [])]
+    because furtherRightEnds(stretches, most, asks, things, skip, events, so)
+    using [furtherRightEnds.always, furtherRightEnds.endsHere]
+    furtherRight(stretches, most, asks, things, skip, events, so) holds
+
+fn wentRound(stretches: List<Int>, most: Int, asks: List<Glued.Ask>, things: List<Walks.Thing>, skip: Int, events: List<Int>) -> Tour.Tour
+    ? "Go around from the start until everything was visited, or too much was seen."
+    further(stretches, most, groupsOf(asks), things, skip, events, setOut(groupsOf(asks), things)).so
+
+verify wentRound law asOld
+    given stretches: List<Int> = [[], [3], [1, 1]]
+    given most: Int = [0, 5]
+    given asks: List<Glued.Ask> = [[], [exampleAsk(0)]]
+    given things: List<Walks.Thing> = [exampleThings()]
+    given skip: Int = [1]
+    given events: List<Int> = [[], [0]]
+    using [further.asOld]
+    wentRound(stretches, most, asks, things, skip, events).stops => oldFurther(stretches, most, asks, things, skip, events, Tour.setOut(Walks.starts(things))).stops
+
+fn wentRight(stretches: List<Int>, most: Int, asks: List<Glued.Ask>, things: List<Walks.Thing>, skip: Int, events: List<Int>) -> Bool
+    ? "Every answer the engine writes down on the way is what looking would say."
+    Tour.rightStops(asks, things, wentRound(stretches, most, asks, things, skip, events).stops)
+
+verify wentRight law always
+    given stretches: List<Int> = [[], [3], [1, 1]]
+    given most: Int = [0, 5]
+    given asks: List<Glued.Ask> = [[], [exampleAsk(0)]]
+    given things: List<Walks.Thing> = [exampleThings()]
+    given skip: Int = [1]
+    given events: List<Int> = [[], [0]]
+    because furtherRight(stretches, most, asks, things, skip, events, Tour.setOut(Walks.starts(things)))
+    using [furtherRight.always, wentRound.asOld]
+    wentRight(stretches, most, asks, things, skip, events) holds
