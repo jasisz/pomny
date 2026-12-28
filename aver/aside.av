@@ -1,0 +1,287 @@
+module Aside
+    intent =
+        "Questions that can be answered from the answers to other questions, like how many of these are there."
+        "They are put aside when a program is cut, so they do not tie together things that have nothing to do with each other."
+        "Only where nobody is apart: there everyone has one past, and yes is surely yes."
+    exposes [Plan, none, planFor, isAside, workedOut]
+    depends [Lives, Machine, Program, Worked]
+    effects []
+
+record Source
+    asked: Int
+    said: Program.Said
+
+record Later
+    asked: Program.Asked
+    at: Int
+    ways: List<Worked.Way>
+
+record Plan
+    sources: List<Source>
+    later: List<Later>
+
+record Item
+    at: Int
+    asked: Program.Asked
+    words: List<Lives.Word>
+    plain: Bool
+
+fn none() -> Plan
+    ? "Every question is answered by the part it is in."
+    Plan(sources = [], later = [])
+
+verify none
+    none().later => []
+
+fn planFor(page: Program.Page) -> Plan
+    ? "Which questions can be put aside, and how to answer them. Nothing where people are apart or come and go."
+    match Bool.or(page.apart, Bool.or(page.program.people > 0, Bool.or(page.book.thing != "", page.book.comers != [])))
+        true -> none()
+        false -> planned(items(page.asked, page.program.asked, 0, []))
+
+verify planFor
+    planFor(Program.empty()) => none()
+    List.len(planFor(pageOf("happen\n    a\n    b\nask you : a ever and b ever, a ever, b ever")).later) => 1
+    List.len(planFor(pageOf("happen\n    a\n    b\nask you : a ever and b ever, a ever")).later) => 0
+
+fn pageOf(source: String) -> Program.Page
+    ? "For the examples."
+    Result.withDefault(Program.make(source), Program.empty())
+
+verify pageOf
+    pageOf("a") => Program.empty()
+
+fn items(asked: List<Program.Asked>, questions: List<Lives.Question>, at: Int, done: List<Item>) -> List<Item>
+    ? "Every question with its yes and no questions."
+    match asked
+        [] -> List.reverse(done)
+        [first, ..rest] -> items(rest, List.drop(questions, size(first)), at + 1, List.prepend(Item(at = at, asked = first, words = wordsOf(List.take(questions, size(first)), []), plain = isPlain(first)), done))
+
+verify items
+    List.len(items(pageOf("happen a\nask you : a ever, not a ever").asked, [], 0, [])) => 2
+
+fn size(asked: Program.Asked) -> Int
+    ? "How many yes and no questions stand for it: one for each answer, all of them twice for each thing that may lie ahead, and one more if it can be over."
+    match List.len(asked.answers) <= 1
+        true -> over(asked.closes)
+        false -> twice(List.len(asked.answers), asked.ahead) + over(asked.closes)
+
+verify size
+    size(Program.Asked(who = "", text = "", side = 0, answers = [Program.Said.Word("yes"), Program.Said.Word("no")], ahead = [0, 1], closes = true, about = false, hides = false)) => 9
+    size(Program.Asked(who = "", text = "", side = 0, answers = [Program.Said.Word("yes")], ahead = [], closes = false, about = false, hides = false)) => 0
+
+fn over(closes: Bool) -> Int
+    ? "One question more, or none."
+    match closes
+        true -> 1
+        false -> 0
+
+verify over
+    over(true) => 1
+
+fn twice(count: Int, ahead: List<Int>) -> Int
+    ? "Twice as many for each of them."
+    match ahead
+        [] -> count
+        [_, ..rest] -> twice(count * 2, rest)
+
+verify twice
+    twice(3, [0, 1]) => 12
+
+fn wordsOf(questions: List<Lives.Question>, done: List<Lives.Word>) -> List<Lives.Word>
+    ? "Only what is asked."
+    match questions
+        [] -> List.reverse(done)
+        [first, ..rest] -> wordsOf(rest, List.prepend(first.word, done))
+
+verify wordsOf
+    wordsOf([], []) => []
+
+fn isPlain(asked: Program.Asked) -> Bool
+    ? "At least two answers, all different and written out, and nothing about what lies ahead."
+    Bool.and(Bool.and(List.len(asked.answers) > 1, asked.ahead == []), Bool.and(Bool.not(Bool.or(asked.closes, Bool.or(asked.about, asked.hides))), allDifferent(asked.answers)))
+
+verify isPlain
+    isPlain(Program.Asked(who = "", text = "", side = 0, answers = [Program.Said.Word("yes"), Program.Said.Word("no")], ahead = [], closes = false, about = false, hides = false)) => true
+
+fn allDifferent(answers: List<Program.Said>) -> Bool
+    ? "Then hearing one of them says which it was."
+    match answers
+        [] -> true
+        [first, ..rest] -> match Bool.and(isWritten(first), Bool.not(List.contains(rest, first)))
+            true -> allDifferent(rest)
+            false -> false
+
+verify allDifferent
+    allDifferent([Program.Said.Word("a"), Program.Said.Word("a")]) => false
+    allDifferent([Program.Said.Word("a"), Program.Said.Count([], 1)]) => true
+
+fn isWritten(said: Program.Said) -> Bool
+    ? "A word, or a number without anything to add to it."
+    match said
+        Program.Said.Word(_) -> true
+        Program.Said.Count([], _) -> true
+        _ -> false
+
+verify isWritten
+    isWritten(Program.Said.Carried(0, false)) => false
+
+fn planned(all: List<Item>) -> Plan
+    ? "The questions put aside, and where the rest of the answers are heard."
+    aside = putAside(all, [], [])
+    kept = without(all, aside, [])
+    heard = wordsIn(kept, [])
+    Plan(sources = sourcesIn(kept, []), later = laters(aside, heard, []))
+
+verify planned
+    planned([]) => none()
+
+fn putAside(left: List<Item>, kept: List<Item>, done: List<Item>) -> List<Item>
+    ? "One after another. What was put aside is not there any more to help the next one."
+    match left
+        [] -> List.reverse(done)
+        [first, ..rest] -> match Bool.and(first.plain, Worked.reachedAll(first.words, wordsIn(List.concat(kept, rest), [])))
+            true -> putAside(rest, kept, List.prepend(first, done))
+            false -> putAside(rest, List.prepend(first, kept), done)
+
+verify putAside
+    putAside([], [], []) => []
+
+fn without(all: List<Item>, aside: List<Item>, done: List<Item>) -> List<Item>
+    ? "Those that stay."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> match hasNumber(aside, first.at)
+            true -> without(rest, aside, done)
+            false -> without(rest, aside, List.prepend(first, done))
+
+verify without
+    without([], [], []) => []
+
+fn hasNumber(all: List<Item>, at: Int) -> Bool
+    ? "Is this question one of them?"
+    match all
+        [] -> false
+        [first, ..rest] -> match first.at == at
+            true -> true
+            false -> hasNumber(rest, at)
+
+verify hasNumber
+    hasNumber([], 0) => false
+
+fn wordsIn(all: List<Item>, done: List<Lives.Word>) -> List<Lives.Word>
+    ? "Every yes and no question that is heard, in order."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> match first.plain
+            true -> wordsIn(rest, List.concat(List.reverse(first.words), done))
+            false -> wordsIn(rest, done)
+
+verify wordsIn
+    wordsIn([], []) => []
+
+fn sourcesIn(all: List<Item>, done: List<Source>) -> List<Source>
+    ? "In the same order: which question it belongs to, and the answer that means yes."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> match first.plain
+            true -> sourcesIn(rest, saidBy(first.at, first.asked.answers, done))
+            false -> sourcesIn(rest, done)
+
+verify sourcesIn
+    sourcesIn([], []) => []
+
+fn saidBy(at: Int, answers: List<Program.Said>, done: List<Source>) -> List<Source>
+    ? "One for each answer. The list is still to be turned around."
+    match answers
+        [] -> done
+        [first, ..rest] -> saidBy(at, rest, List.prepend(Source(asked = at, said = first), done))
+
+verify saidBy
+    saidBy(1, [Program.Said.Word("a")], []) => [Source(asked = 1, said = Program.Said.Word("a"))]
+
+fn laters(aside: List<Item>, heard: List<Lives.Word>, done: List<Later>) -> List<Later>
+    ? "How to answer each of them."
+    match aside
+        [] -> List.reverse(done)
+        [first, ..rest] -> laters(rest, heard, List.prepend(Later(asked = first.asked, at = first.at, ways = waysOf(first.words, heard, [])), done))
+
+verify laters
+    laters([], [], []) => []
+
+fn waysOf(words: List<Lives.Word>, heard: List<Lives.Word>, done: List<Worked.Way>) -> List<Worked.Way>
+    ? "One for each answer."
+    match words
+        [] -> List.reverse(done)
+        [first, ..rest] -> waysOf(rest, heard, List.prepend(Worked.written(first, heard), done))
+
+verify waysOf
+    waysOf([Lives.Word.Known(true)], [], []) => [Worked.Way.Known(true)]
+
+fn isAside(plan: Plan, at: Int) -> Bool
+    ? "Is the question with this number put aside?"
+    isLater(plan.later, at)
+
+verify isAside
+    isAside(none(), 0) => false
+
+fn isLater(all: List<Later>, at: Int) -> Bool
+    ? "One after another."
+    match all
+        [] -> false
+        [first, ..rest] -> match first.at == at
+            true -> true
+            false -> isLater(rest, at)
+
+verify isLater
+    isLater([], 0) => false
+
+fn workedOut(plan: Plan, heard: Map<Int, List<Program.Said>>) -> List<Machine.Seen>
+    ? "The questions that were put aside, answered from what was heard about the others."
+    match plan.later
+        [] -> []
+        some -> seen(some, Vector.fromList(marks(plan.sources, heard, [])), [])
+
+verify workedOut
+    workedOut(none(), {}) => []
+
+fn marks(sources: List<Source>, heard: Map<Int, List<Program.Said>>, done: List<Bool>) -> List<Bool>
+    ? "Was it said?"
+    match sources
+        [] -> List.reverse(done)
+        [first, ..rest] -> marks(rest, heard, List.prepend(List.contains(Option.withDefault(Map.get(heard, first.asked), []), first.said), done))
+
+verify marks
+    marks([Source(asked = 0, said = Program.Said.Word("yes")), Source(asked = 0, said = Program.Said.Word("no"))], {0 => [Program.Said.Word("no")]}, []) => [false, true]
+
+fn seen(later: List<Later>, now: Vector<Bool>, done: List<Machine.Seen>) -> List<Machine.Seen>
+    ? "In the order of the program."
+    match later
+        [] -> List.reverse(done)
+        [first, ..rest] -> seen(rest, now, List.prepend(Machine.Seen(who = first.asked.who, label = first.asked.text, answers = texts(first.asked.answers, first.ways, now, [])), done))
+
+verify seen
+    seen([], Vector.fromList([]), []) => []
+
+fn texts(answers: List<Program.Said>, ways: List<Worked.Way>, now: Vector<Bool>, done: List<String>) -> List<String>
+    ? "The answers that are true now."
+    match answers
+        [] -> List.reverse(done)
+        [first, ..rest] -> match ways
+            [] -> List.reverse(done)
+            [way, ..others] -> match Worked.value(way, now)
+                true -> texts(rest, others, now, List.prepend(text(first), done))
+                false -> texts(rest, others, now, done)
+
+verify texts
+    texts([Program.Said.Count([], 0), Program.Said.Count([], 1)], [Worked.Way.Mark(0), Worked.Way.Not(Worked.Way.Mark(0))], Vector.fromList([false]), []) => ["1"]
+
+fn text(said: Program.Said) -> String
+    ? "As everyone reads it."
+    match said
+        Program.Said.Word(plain) -> plain
+        Program.Said.Count(_, known) -> String.fromInt(known)
+        _ -> ""
+
+verify text
+    text(Program.Said.Count([], 3)) => "3"

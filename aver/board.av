@@ -2,18 +2,20 @@ module Board
     intent =
         "A whole program running: one machine, or a few next to each other that have nothing to do with each other."
         "Every event goes to all of them. Whether it may happen is decided by the one that has its condition."
-    exposes [Board, Part, open, openRead, none, begin, may, happen, whyNot, answers, states, thingStates, numbersKept, textsKept, things, made, sizes, telling, places]
-    depends [Alone, Hear, Machine, Parts, Program, Reader, Rows]
+    exposes [Board, Part, open, openRead, openPlain, none, begin, may, happen, whyNot, answers, states, thingStates, numbersKept, textsKept, things, made, sizes, telling, places]
+    depends [Alone, Aside, Hear, Machine, Parts, Program, Reader, Rows]
     effects []
 
 record Part
     machine: Machine.Machine
     needs: List<Int>
     busy: List<Int>
+    asks: List<Int>
 
 record Board
     page: Program.Page
     parts: List<Part>
+    aside: Aside.Plan
 
 fn none() -> Board
     ? "Nothing happens here."
@@ -24,7 +26,7 @@ verify none
 
 fn alone(machine: Machine.Machine) -> Board
     ? "Only one machine."
-    Board(page = machine.world.page, parts = [Part(machine = machine, needs = [], busy = [])])
+    Board(page = machine.world.page, parts = [Part(machine = machine, needs = [], busy = [], asks = [])], aside = Aside.none())
 
 verify alone
     List.len(alone(Machine.none()).parts) => 1
@@ -38,20 +40,33 @@ verify two
 
 fn open(source: String, most: Int) -> Result<Board, String>
     ? "A program ready to run, or what is wrong with it. Every part can have that many situations."
-    openRead(Reader.read(source)?, most)
+    openPlain(Reader.read(source)?, most)
 
 verify open
     open("happen a", 5) => Result.Err("nobody asks anything, so there is nothing to remember; add an 'ask'")
 
 fn openRead(found: Reader.Found, most: Int) -> Result<Board, String>
     ? "The same, when somebody else has read it."
-    split = Alone.splitRead(found)?
-    match split.sides
-        [one] -> Result.Ok(Board(page = Program.lean(split.page), parts = [ready(one, situations(one.page, most)?)?]))
-        sides -> Result.Ok(Board(page = Program.lean(split.page), parts = built(split.page, sides, situationsAll(split.page, placesOf(sides, []), most)?)?))
+    running(Alone.splitAside(found)?, most)
 
 verify openRead
     openRead(Result.withDefault(Reader.read("happen a\nask you : a ever"), Reader.Found(draft = Reader.nothing(), happenings = [], needs = [], queries = [])), 1) => Result.Err("this program has more than 1 different situations; that is too many for this version")
+
+fn openPlain(found: Reader.Found, most: Int) -> Result<Board, String>
+    ? "Every question is in some part. For the AOT compiler, which can't put questions aside yet."
+    running(Alone.splitRead(found)?, most)
+
+verify openPlain
+    openPlain(Reader.Found(draft = Reader.nothing(), happenings = [], needs = [], queries = []), 1) => openRead(Reader.Found(draft = Reader.nothing(), happenings = [], needs = [], queries = []), 1)
+
+fn running(split: Alone.Split, most: Int) -> Result<Board, String>
+    ? "Every part with its situations."
+    match split.sides
+        [one] -> Result.Ok(Board(page = Program.lean(split.page), parts = [ready(one, situations(one.page, most)?)?], aside = split.aside))
+        sides -> Result.Ok(Board(page = Program.lean(split.page), parts = built(split.cut, sides, situationsAll(split.cut, placesOf(sides, []), most)?)?, aside = split.aside))
+
+verify running
+    running(Result.withDefault(Alone.split("happen a\nask you : a ever"), Alone.Split(page = Program.empty(), sides = [], aside = Aside.none(), cut = Program.empty())), 1) => Result.Err("this program has more than 1 different situations; that is too many for this version")
 
 fn situations(page: Program.Page, most: Int) -> Result<Parts.Small, String>
     ? "The situations. Where people tell each other things they are found in another way."
@@ -102,10 +117,10 @@ verify placesOf
 
 fn ready(side: Alone.Side, small: Parts.Small) -> Result<Part, String>
     ? "Ready to run."
-    Result.Ok(Part(machine = Machine.build(side.page, small)?, needs = side.needs, busy = side.busy))
+    Result.Ok(Part(machine = Machine.build(side.page, small)?, needs = side.needs, busy = side.busy, asks = side.asks))
 
 verify ready
-    ready(Alone.Side(page = Program.empty(), needs = [], busy = [], places = [], picks = []), Parts.Small(rows = [], start = 0)) => Result.Ok(Part(machine = Result.withDefault(Machine.build(Program.empty(), Parts.Small(rows = [], start = 0)), Machine.none()), needs = [], busy = []))
+    ready(Alone.Side(page = Program.empty(), needs = [], busy = [], places = [], picks = [], asks = []), Parts.Small(rows = [], start = 0)) => Result.Ok(Part(machine = Result.withDefault(Machine.build(Program.empty(), Parts.Small(rows = [], start = 0)), Machine.none()), needs = [], busy = [], asks = []))
 
 fn built(page: Program.Page, sides: List<Alone.Side>, tables: List<Parts.Small>) -> Result<List<Part>, String>
     ? "Each side with its own table."
@@ -256,7 +271,7 @@ fn refusedHere(part: Part, memory: List<Machine.Memory>, event: Int, args: List<
         [mine, .._] -> Machine.whyNot(part.machine, mine, event, args)
 
 verify refusedHere
-    refusedHere(Part(machine = Machine.none(), needs = [], busy = []), [], 0, []) => ""
+    refusedHere(Part(machine = Machine.none(), needs = [], busy = [], asks = []), [], 0, []) => ""
 
 fn refused(parts: List<Part>, memory: List<Machine.Memory>, event: Int, args: List<String>, other: String) -> String
     ? "The part with the condition knows best. The others only say that something is wrong."
@@ -273,10 +288,34 @@ fn answers(board: Board, memory: List<Machine.Memory>) -> List<Machine.Seen>
     ? "Every question with everything the answer can be, in the order of the program."
     match answered(board.parts, memory, [])
         [one] -> one
-        all -> inOrder(board.page.asked, all, [])
+        all -> match board.aside == Aside.none()
+            true -> inOrder(board.page.asked, all, [])
+            false -> inOrder(board.page.asked, List.prepend(Aside.workedOut(board.aside, heard(board.parts, memory, {})), all), [])
 
 verify answers
     answers(two(), happen(two(), begin(two()), 0, [])) => [Machine.Seen(who = "you", label = "b since last c", answers = ["no"]), Machine.Seen(who = "you", label = "a since last c", answers = ["yes"])]
+
+fn heard(parts: List<Part>, memory: List<Machine.Memory>, done: Map<Int, List<Program.Said>>) -> Map<Int, List<Program.Said>>
+    ? "What each part says about its questions, by their numbers in the whole program."
+    match parts
+        [] -> done
+        [part, ..others] -> match memory
+            [] -> done
+            [mine, ..rest] -> heard(others, rest, heardHere(part.asks, Machine.answersAt(part.machine, mine.at), done))
+
+verify heard
+    heard([], [], {}) => {}
+
+fn heardHere(asks: List<Int>, all: List<List<Program.Said>>, done: Map<Int, List<Program.Said>>) -> Map<Int, List<Program.Said>>
+    ? "Question by question."
+    match asks
+        [] -> done
+        [first, ..rest] -> match all
+            [] -> done
+            [one, ..others] -> heardHere(rest, others, Map.set(done, first, one))
+
+verify heardHere
+    heardHere([3], [[Program.Said.Word("yes")]], {}) => {3 => [Program.Said.Word("yes")]}
 
 fn answered(parts: List<Part>, memory: List<Machine.Memory>, done: List<List<Machine.Seen>>) -> List<List<Machine.Seen>>
     ? "What each part says."

@@ -3,8 +3,8 @@ module Alone
         "Cuts a program into smaller ones that can run next to each other, each with its own memory."
         "Two questions stay together when they look at the same fact, or when a condition on one could change the other."
         "Events are in every part. Where nobody needs them, they change nothing."
-    exposes [Side, Split, split, splitRead]
-    depends [Grammar, Lives, Program, Reader]
+    exposes [Side, Split, split, splitRead, splitAside]
+    depends [Aside, Grammar, Lives, Program, Reader]
     effects []
 
 record Side
@@ -13,10 +13,13 @@ record Side
     busy: List<Int>
     places: List<Int>
     picks: List<Int>
+    asks: List<Int>
 
 record Split
     page: Program.Page
     sides: List<Side>
+    aside: Aside.Plan
+    cut: Program.Page
 
 record Group
     queries: List<Int>
@@ -36,11 +39,70 @@ fn splitRead(found: Reader.Found) -> Result<Split, String>
     ? "The same, when somebody else has read it. The lines of words that depend on themselves are in every part, so then it is one part anyway."
     page = Program.page(found)?
     match Bool.or(Program.adding(page) != [], Bool.or(page.book.thing != "", page.book.pool != []))
-        false -> sided(found, page, withNeeds(found, found.needs, 0, withQueries(found, found.queries, 0, [])?)?)
+        false -> sided(found, page, withNeeds(found, found.needs, 0, withQueries(found, found.queries, 0, Aside.none(), [])?)?)
         true -> Result.Ok(uncut(page))
 
 verify splitRead
     splitRead(noone()) => Result.Ok(uncut(Program.empty()))
+
+fn splitAside(found: Reader.Found) -> Result<Split, String>
+    ? "Cuts further where that helps: a question that can be answered from the others does not keep them together."
+    plain = splitRead(found)?
+    match plain.sides
+        [] -> Result.Ok(plain)
+        some -> match hasTwo(some)
+            false -> Result.Ok(plain)
+            true -> better(found, plain, Aside.planFor(plain.page))
+
+verify splitAside
+    splitAside(noone()) => splitRead(noone())
+
+fn hasTwo(sides: List<Side>) -> Bool
+    ? "Is there a part with more than one question? Otherwise there is nothing to put aside."
+    match sides
+        [] -> false
+        [first, ..rest] -> match List.drop(first.page.asked, 1)
+            [] -> hasTwo(rest)
+            _ -> true
+
+verify hasTwo
+    hasTwo([]) => false
+
+fn better(found: Reader.Found, plain: Split, plan: Aside.Plan) -> Result<Split, String>
+    ? "Only when there are more parts then. Otherwise everything stays as it was."
+    match Bool.or(plan == Aside.none(), Bool.or(Program.adding(plain.page) != [], plain.page.book.pool != []))
+        true -> Result.Ok(plain)
+        false -> fewer(found, plain, plan, withNeeds(found, found.needs, 0, withQueries(found, found.queries, 0, plan, [])?)?)
+
+verify better
+    better(noone(), uncut(Program.empty()), Aside.none()) => Result.Ok(uncut(Program.empty()))
+
+fn fewer(found: Reader.Found, plain: Split, plan: Aside.Plan, groups: List<Group>) -> Result<Split, String>
+    ? "How many parts are there now?"
+    match List.len(groups) > List.len(plain.sides)
+        false -> Result.Ok(plain)
+        true -> besides(found, plain.page, plan, groups, Program.pageWith(Reader.Found.update(found, queries = theseQueries(found.queries, staying(List.len(found.queries), plan, []), 0, [])), plain.page.places)?)
+
+verify fewer
+    fewer(noone(), uncut(Program.empty()), Aside.none(), []) => Result.Ok(uncut(Program.empty()))
+
+fn besides(found: Reader.Found, page: Program.Page, plan: Aside.Plan, groups: List<Group>, cut: Program.Page) -> Result<Split, String>
+    ? "What is cut is the program without the questions put aside. The parts answer for all of that, and this is checked."
+    Result.Ok(Split(page = page, sides = pages(found, cut, groups)?, aside = plan, cut = cut))
+
+verify besides
+    besides(noone(), Program.empty(), Aside.none(), [], Program.empty()) => Result.Ok(Split(page = Program.empty(), sides = [], aside = Aside.none(), cut = Program.empty()))
+
+fn staying(size: Int, plan: Aside.Plan, done: List<Int>) -> List<Int>
+    ? "The questions that are not put aside."
+    match size > 0
+        false -> done
+        true -> match Aside.isAside(plan, size - 1)
+            true -> staying(size - 1, plan, done)
+            false -> staying(size - 1, plan, List.prepend(size - 1, done))
+
+verify staying
+    staying(2, Aside.none(), []) => [0, 1]
 
 fn sizes(source: String) -> List<Int>
     ? "How many questions each part has."
@@ -63,11 +125,11 @@ fn counted(sides: List<Side>, done: List<Int>) -> List<Int>
         [first, ..rest] -> counted(rest, List.prepend(List.len(first.page.asked), done))
 
 verify counted
-    counted([Side(page = Program.empty(), needs = [], busy = [], places = [], picks = [])], []) => [0]
+    counted([Side(page = Program.empty(), needs = [], busy = [], places = [], picks = [], asks = [])], []) => [0]
 
 fn uncut(page: Program.Page) -> Split
     ? "Nothing to cut."
-    Split(page = page, sides = [Side(page = page, needs = [], busy = numbers(List.len(page.buttons), []), places = [], picks = [])])
+    Split(page = page, sides = [Side(page = page, needs = [], busy = numbers(List.len(page.buttons), []), places = [], picks = [], asks = numbers(List.len(page.asked), []))], aside = Aside.none(), cut = page)
 
 verify uncut
     List.len(uncut(Program.empty()).sides) => 1
@@ -86,7 +148,7 @@ fn sided(found: Reader.Found, page: Program.Page, groups: List<Group>) -> Result
     match groups
         [] -> Result.Ok(uncut(page))
         [_] -> Result.Ok(uncut(page))
-        _ -> Result.Ok(Split(page = page, sides = pages(found, page, groups)?))
+        _ -> Result.Ok(Split(page = page, sides = pages(found, page, groups)?, aside = Aside.none(), cut = page))
 
 verify sided
     sided(noone(), Program.empty(), []) => Result.Ok(uncut(Program.empty()))
@@ -109,10 +171,30 @@ verify pages
 
 fn side(entire: Program.Page, group: Group, page: Program.Page) -> Side
     ? "What it looks at, and which questions of the whole program are its own."
-    Side(page = page, needs = group.needs, busy = List.concat(group.needs, group.touched), places = placesOf(entire.places.at, group.facts, 0, []), picks = picked(page.program.asked, entire.program.asked, []))
+    Side(page = page, needs = group.needs, busy = List.concat(group.needs, group.touched), places = placesOf(entire.places.at, group.facts, 0, []), picks = picked(page.program.asked, entire.program.asked, []), asks = inOrder(1 + largest(group.queries, -1), group.queries, []))
 
 verify side
     side(Program.empty(), facing([1], [2]), Program.empty()).busy => [1, 2]
+
+fn largest(all: List<Int>, so: Int) -> Int
+    ? "The largest number, or this one."
+    match all
+        [] -> so
+        [first, ..rest] -> largest(rest, Int.max(first, so))
+
+verify largest
+    largest([1, 4, 2], -1) => 4
+
+fn inOrder(size: Int, mine: List<Int>, done: List<Int>) -> List<Int>
+    ? "These numbers from the smallest, as the questions of a part stand."
+    match size > 0
+        false -> done
+        true -> match List.contains(mine, size - 1)
+            true -> inOrder(size - 1, mine, List.prepend(size - 1, done))
+            false -> inOrder(size - 1, mine, done)
+
+verify inOrder
+    inOrder(4, [3, 1], []) => [1, 3]
 
 fn placesOf(all: List<Grammar.Expr>, mine: List<Grammar.Expr>, at: Int, done: List<Int>) -> List<Int>
     ? "Where these facts are kept."
@@ -181,14 +263,16 @@ fn free() -> Reader.Need
 verify free
     free().words => []
 
-fn withQueries(found: Reader.Found, left: List<Reader.Query>, at: Int, groups: List<Group>) -> Result<List<Group>, String>
-    ? "Question by question."
+fn withQueries(found: Reader.Found, left: List<Reader.Query>, at: Int, plan: Aside.Plan, groups: List<Group>) -> Result<List<Group>, String>
+    ? "Question by question, without those put aside."
     match left
         [] -> Result.Ok(groups)
-        [_, ..rest] -> withQueries(found, rest, at + 1, joined(groups, newGroup([at], [], Program.page(only(found, [at], []))?)))
+        [_, ..rest] -> match Aside.isAside(plan, at)
+            true -> withQueries(found, rest, at + 1, plan, groups)
+            false -> withQueries(found, rest, at + 1, plan, joined(groups, newGroup([at], [], Program.page(only(found, [at], []))?)))
 
 verify withQueries
-    withQueries(noone(), [], 0, []) => Result.Ok([])
+    withQueries(noone(), [], 0, Aside.none(), []) => Result.Ok([])
 
 fn withNeeds(found: Reader.Found, left: List<Reader.Need>, at: Int, groups: List<Group>) -> Result<List<Group>, String>
     ? "Condition by condition."

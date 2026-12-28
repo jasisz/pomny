@@ -1,0 +1,677 @@
+module Worked
+    intent =
+        "An answer that can be worked out from other answers does not need a memory of its own."
+        "Here a word is taken apart until only words are left that somebody asks anyway. That this gives the same answer is proved below."
+    exposes [Way, reached, reachedAll, written, value]
+    depends [Lives]
+    effects []
+
+type Way
+    Mark(Int)
+    Not(Way)
+    And(Way, Way)
+    Or(Way, Way)
+    Known(Bool)
+
+fn placeOf(asked: List<Lives.Word>, word: Lives.Word) -> Int
+    ? "Which of these it is. Below 0 when it is none of them."
+    placeFrom(asked, word, 0)
+
+verify placeOf
+    placeOf([Lives.Word.Is(0, 1), Lives.Word.Is(1, 1)], Lives.Word.Is(1, 1)) => 1
+    placeOf([Lives.Word.Is(0, 1)], Lives.Word.Is(1, 1)) => -1
+
+fn placeFrom(asked: List<Lives.Word>, word: Lives.Word, at: Int) -> Int
+    ? "The same when the first of them has this number. A phone has a small stack, so nothing is left to do on the way back."
+    match asked
+        [] -> 0 - 1
+        [first, ..rest] -> match first == word
+            true -> at
+            false -> placeFrom(rest, word, at + 1)
+
+verify placeFrom
+    placeFrom([Lives.Word.Is(0, 1), Lives.Word.Is(1, 1)], Lives.Word.Is(1, 1), 3) => 4
+
+fn placeIn(asked: List<Lives.Word>, word: Lives.Word) -> Int
+    ? "The same as it is easier to prove."
+    match asked
+        [] -> 0 - 1
+        [first, ..rest] -> match first == word
+            true -> 0
+            false -> later(placeIn(rest, word), 1)
+
+verify placeIn
+    placeIn([Lives.Word.Is(0, 1), Lives.Word.Is(1, 1)], Lives.Word.Is(1, 1)) => 1
+
+fn later(place: Int, by: Int) -> Int
+    ? "That much further, if it is there at all."
+    match place < 0
+        true -> 0 - 1
+        false -> place + by
+
+verify later
+    later(-1, 1) => -1
+    later(1, 1) => 2
+
+verify placeIn law notBelow
+    given asked: List<Lives.Word> = [[Lives.Word.Is(1, 1), Lives.Word.Is(0, 1)], []]
+    given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.Is(2, 1)]
+    induction asked
+    using []
+    Bool.or(placeIn(asked, word) >= 0, placeIn(asked, word) == 0 - 1) holds
+
+verify placeFrom law counted
+    given asked: List<Lives.Word> = [[Lives.Word.Is(1, 1), Lives.Word.Is(0, 1)], []]
+    given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.Is(2, 1)]
+    given at: Int = [0, 1, 5]
+    induction asked
+    using []
+    placeFrom(asked, word, at) => later(placeIn(asked, word), at)
+
+verify placeOf law asIn
+    given asked: List<Lives.Word> = [[Lives.Word.Is(1, 1), Lives.Word.Is(0, 1)], []]
+    given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.Is(2, 1)]
+    because placeFrom(asked, word, 0) == later(placeIn(asked, word), 0)
+    because Bool.or(placeIn(asked, word) >= 0, placeIn(asked, word) == 0 - 1)
+    using [placeFrom.counted, placeIn.notBelow]
+    placeOf(asked, word) => placeIn(asked, word)
+
+fn reached(word: Lives.Word, asked: List<Lives.Word>) -> Bool
+    ? "Can this word be put together from these?"
+    match placeOf(asked, word) >= 0
+        true -> true
+        false -> match word
+            Lives.Word.Not(inner) -> reached(inner, asked)
+            Lives.Word.And(one, two) -> Bool.and(reached(one, asked), reached(two, asked))
+            Lives.Word.Or(one, two) -> Bool.and(reached(one, asked), reached(two, asked))
+            Lives.Word.Known(_) -> true
+            Lives.Word.Is(_, _) -> false
+            Lives.Word.Surely(_) -> false
+            Lives.Word.Maybe(_) -> false
+            Lives.Word.Fix(_, _, _) -> false
+            Lives.Word.Line(_) -> false
+
+verify reached
+    reached(Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 1))), [Lives.Word.Is(1, 1), Lives.Word.Is(0, 1)]) => true
+    reached(Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Is(2, 1)), [Lives.Word.Is(1, 1), Lives.Word.Is(0, 1)]) => false
+    reached(Lives.Word.Surely(Lives.Word.Is(0, 1)), [Lives.Word.Is(0, 1)]) => false
+
+fn reachedAll(words: List<Lives.Word>, asked: List<Lives.Word>) -> Bool
+    ? "And all of these?"
+    match words
+        [] -> true
+        [first, ..rest] -> match reached(first, asked)
+            true -> reachedAll(rest, asked)
+            false -> false
+
+verify reachedAll
+    reachedAll([Lives.Word.Known(true), Lives.Word.Is(0, 1)], []) => false
+
+fn written(word: Lives.Word, asked: List<Lives.Word>) -> Way
+    ? "How to put it together. Only for a word that can be reached."
+    match placeOf(asked, word) >= 0
+        true -> Way.Mark(placeOf(asked, word))
+        false -> match word
+            Lives.Word.Not(inner) -> Way.Not(written(inner, asked))
+            Lives.Word.And(one, two) -> Way.And(written(one, asked), written(two, asked))
+            Lives.Word.Or(one, two) -> Way.Or(written(one, asked), written(two, asked))
+            Lives.Word.Known(answer) -> Way.Known(answer)
+            Lives.Word.Is(_, _) -> Way.Known(false)
+            Lives.Word.Surely(_) -> Way.Known(false)
+            Lives.Word.Maybe(_) -> Way.Known(false)
+            Lives.Word.Fix(_, _, _) -> Way.Known(false)
+            Lives.Word.Line(_) -> Way.Known(false)
+
+verify written
+    written(Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 1))), [Lives.Word.Is(1, 1), Lives.Word.Is(0, 1)]) => Way.And(Way.Mark(1), Way.Not(Way.Mark(0)))
+
+fn value(way: Way, marks: Vector<Bool>) -> Bool
+    ? "The answer, from the answers to the others."
+    match way
+        Way.Mark(place) -> Option.withDefault(Vector.get(marks, place), false)
+        Way.Not(inner) -> Bool.not(value(inner, marks))
+        Way.And(one, two) -> match value(one, marks)
+            true -> value(two, marks)
+            false -> false
+        Way.Or(one, two) -> match value(one, marks)
+            true -> true
+            false -> value(two, marks)
+        Way.Known(answer) -> answer
+
+verify value
+    value(Way.And(Way.Mark(1), Way.Not(Way.Mark(0))), Vector.fromList([false, true])) => true
+    value(Way.Or(Way.Mark(0), Way.Known(false)), Vector.fromList([false, true])) => false
+
+fn heard(asked: List<Lives.Word>, pasts: List<List<Int>>) -> List<Bool>
+    ? "What everyone is told when these are asked."
+    match asked
+        [] -> []
+        [first, ..rest] -> List.prepend(Lives.surely(first, pasts), heard(rest, pasts))
+
+verify heard
+    heard([Lives.Word.Is(0, 1), Lives.Word.Is(0, 2)], [[1]]) => [true, false]
+
+fn markAt(marks: List<Bool>, place: Int) -> Bool
+    ? "One of them, no when there is none."
+    match marks
+        [] -> false
+        [first, ..rest] -> match place == 0
+            true -> first
+            false -> markAt(rest, place - 1)
+
+verify markAt
+    markAt([false, true], 1) => true
+    markAt([true], -1) => false
+
+verify markAt law indexed
+    given marks: List<Bool> = [[], [true], [false, true]]
+    given place: Int = [-1, 0, 1, 2]
+    induction marks
+    using []
+    Option.withDefault(Vector.get(Vector.fromList(marks), place), false) => markAt(marks, place)
+
+verify placeIn law found
+    given asked: List<Lives.Word> = [[], [Lives.Word.Is(0, 1)], [Lives.Word.Is(1, 1), Lives.Word.Is(0, 1)]]
+    given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.Is(2, 1)]
+    given pasts: List<List<Int>> = [[[1, 0]], [[0, 1]]]
+    when placeIn(asked, word) >= 0
+    induction asked
+    using []
+    markAt(heard(asked, pasts), placeIn(asked, word)) => Lives.surely(word, pasts)
+
+verify placeOf law found
+    given asked: List<Lives.Word> = [[], [Lives.Word.Is(0, 1)], [Lives.Word.Is(1, 1), Lives.Word.Is(0, 1)]]
+    given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.Is(2, 1)]
+    given pasts: List<List<Int>> = [[[1, 0]], [[0, 1]]]
+    when placeOf(asked, word) >= 0
+    because placeOf(asked, word) == placeIn(asked, word)
+    using [placeOf.asIn, placeIn.found]
+    markAt(heard(asked, pasts), placeOf(asked, word)) => Lives.surely(word, pasts)
+
+verify heard law ofNot
+    given inner: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.Known(true)]
+    given store: List<Int> = [[], [1], [0]]
+    when Lives.foundedWord(inner)
+    because Lives.foundedWord(Lives.settle(inner, [store]))
+    using [Lives.settle.founded, Lives.flat.notAnswer, Lives.every.onePast]
+    Lives.surely(Lives.Word.Not(inner), [store]) => Bool.not(Lives.surely(inner, [store]))
+
+verify heard law ofAnd
+    given one: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.Known(true)]
+    given two: Lives.Word = [Lives.Word.Is(1, 1), Lives.Word.Known(false)]
+    given store: List<Int> = [[], [1], [1, 1]]
+    when Lives.foundedWord(one)
+    when Lives.foundedWord(two)
+    because Lives.foundedWord(Lives.settle(one, [store]))
+    because Lives.foundedWord(Lives.settle(two, [store]))
+    using [Lives.settle.founded, Lives.flat.andAnswer, Lives.every.onePast]
+    Lives.surely(Lives.Word.And(one, two), [store]) => Bool.and(Lives.surely(one, [store]), Lives.surely(two, [store]))
+
+verify heard law ofOr
+    given one: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.Known(true)]
+    given two: Lives.Word = [Lives.Word.Is(1, 1), Lives.Word.Known(false)]
+    given store: List<Int> = [[], [1], [1, 1]]
+    when Lives.foundedWord(one)
+    when Lives.foundedWord(two)
+    because Lives.foundedWord(Lives.settle(one, [store]))
+    because Lives.foundedWord(Lives.settle(two, [store]))
+    using [Lives.settle.founded, Lives.flat.orAnswer, Lives.every.onePast]
+    Lives.surely(Lives.Word.Or(one, two), [store]) => Bool.or(Lives.surely(one, [store]), Lives.surely(two, [store]))
+
+verify heard law ofKnown
+    given answer: Bool = [true, false]
+    given store: List<Int> = [[], [1]]
+    using [Lives.every.onePast, Lives.flat.knownAnswer]
+    Lives.surely(Lives.Word.Known(answer), [store]) => answer
+
+verify value law ofAnd
+    given one: Way = [Way.Known(true), Way.Known(false)]
+    given two: Way = [Way.Known(true), Way.Known(false)]
+    given marks: Vector<Bool> = [Vector.fromList([])]
+    using []
+    value(Way.And(one, two), marks) => Bool.and(value(one, marks), value(two, marks))
+
+verify value law ofOr
+    given one: Way = [Way.Known(true), Way.Known(false)]
+    given two: Way = [Way.Known(true), Way.Known(false)]
+    given marks: Vector<Bool> = [Vector.fromList([])]
+    using []
+    value(Way.Or(one, two), marks) => Bool.or(value(one, marks), value(two, marks))
+
+fn worth(word: Lives.Word, asked: List<Lives.Word>, marks: Vector<Bool>) -> Bool
+    ? "The same at once, without writing it down first."
+    match placeOf(asked, word) >= 0
+        true -> Option.withDefault(Vector.get(marks, placeOf(asked, word)), false)
+        false -> match word
+            Lives.Word.Not(inner) -> Bool.not(worth(inner, asked, marks))
+            Lives.Word.And(one, two) -> Bool.and(worth(one, asked, marks), worth(two, asked, marks))
+            Lives.Word.Or(one, two) -> Bool.or(worth(one, asked, marks), worth(two, asked, marks))
+            Lives.Word.Known(answer) -> answer
+            Lives.Word.Is(_, _) -> false
+            Lives.Word.Surely(_) -> false
+            Lives.Word.Maybe(_) -> false
+            Lives.Word.Fix(_, _, _) -> false
+            Lives.Word.Line(_) -> false
+
+verify worth
+    worth(Lives.Word.Not(Lives.Word.Is(0, 1)), [Lives.Word.Is(0, 1)], Vector.fromList([true])) => false
+
+verify written law atOnce
+    given word: Lives.Word = [Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 1))), Lives.Word.Or(Lives.Word.Is(1, 1), Lives.Word.Known(false)), Lives.Word.Is(2, 1)]
+    given asked: List<Lives.Word> = [[Lives.Word.Is(1, 1), Lives.Word.Is(0, 1)], []]
+    given marks: Vector<Bool> = [Vector.fromList([]), Vector.fromList([true, false])]
+    induction word
+    using [value.ofAnd, value.ofOr]
+    value(written(word, asked), marks) => worth(word, asked, marks)
+
+fn plainly(word: Lives.Word, store: List<Int>) -> Bool
+    ? "The answer in the one past there is, with not, and and or read from outside."
+    match word
+        Lives.Word.Not(inner) -> Bool.not(plainly(inner, store))
+        Lives.Word.And(one, two) -> Bool.and(plainly(one, store), plainly(two, store))
+        Lives.Word.Or(one, two) -> Bool.or(plainly(one, store), plainly(two, store))
+        Lives.Word.Known(answer) -> answer
+        Lives.Word.Is(place, wanted) -> Lives.surely(Lives.Word.Is(place, wanted), [store])
+        Lives.Word.Surely(inner) -> Lives.surely(Lives.Word.Surely(inner), [store])
+        Lives.Word.Maybe(inner) -> Lives.surely(Lives.Word.Maybe(inner), [store])
+        Lives.Word.Fix(root, lines, asks) -> Lives.surely(Lives.Word.Fix(root, lines, asks), [store])
+        Lives.Word.Line(at) -> Lives.surely(Lives.Word.Line(at), [store])
+
+verify plainly
+    plainly(Lives.Word.Not(Lives.Word.Is(0, 1)), [1]) => false
+
+verify plainly law ofNot
+    given inner: Lives.Word = [Lives.Word.Is(0, 1)]
+    given store: List<Int> = [[], [1, 0], [1, 1]]
+    when Lives.foundedWord(inner)
+    when plainly(inner, store) == Lives.surely(inner, [store])
+    because Lives.surely(Lives.Word.Not(inner), [store]) == Bool.not(Lives.surely(inner, [store]))
+    using [heard.ofNot]
+    plainly(Lives.Word.Not(inner), store) => Lives.surely(Lives.Word.Not(inner), [store])
+
+verify plainly law ofAnd
+    given one: Lives.Word = [Lives.Word.Is(0, 1)]
+    given two: Lives.Word = [Lives.Word.Is(1, 1), Lives.Word.Known(false)]
+    given store: List<Int> = [[], [1, 0], [1, 1]]
+    when Lives.foundedWord(one)
+    when Lives.foundedWord(two)
+    when plainly(one, store) == Lives.surely(one, [store])
+    when plainly(two, store) == Lives.surely(two, [store])
+    because Lives.surely(Lives.Word.And(one, two), [store]) == Bool.and(Lives.surely(one, [store]), Lives.surely(two, [store]))
+    using [heard.ofAnd]
+    plainly(Lives.Word.And(one, two), store) => Lives.surely(Lives.Word.And(one, two), [store])
+
+verify plainly law ofOr
+    given one: Lives.Word = [Lives.Word.Is(0, 1)]
+    given two: Lives.Word = [Lives.Word.Is(1, 1), Lives.Word.Known(false)]
+    given store: List<Int> = [[], [1, 0], [1, 1]]
+    when Lives.foundedWord(one)
+    when Lives.foundedWord(two)
+    when plainly(one, store) == Lives.surely(one, [store])
+    when plainly(two, store) == Lives.surely(two, [store])
+    because Lives.surely(Lives.Word.Or(one, two), [store]) == Bool.or(Lives.surely(one, [store]), Lives.surely(two, [store]))
+    using [heard.ofOr]
+    plainly(Lives.Word.Or(one, two), store) => Lives.surely(Lives.Word.Or(one, two), [store])
+
+verify plainly law forSure
+    given word: Lives.Word = [Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 1))), Lives.Word.Or(Lives.Word.Is(1, 1), Lives.Word.Known(false)), Lives.Word.Is(2, 1)]
+    given store: List<Int> = [[], [1, 0], [1, 1]]
+    when Lives.foundedWord(word)
+    induction word
+    using [plainly.ofNot, plainly.ofAnd, plainly.ofOr, heard.ofKnown, heard.ofNot, heard.ofAnd, heard.ofOr, Lives.settle.founded, Lives.foundedWord.flatReady, Lives.foundedWord.notPart, Lives.foundedWord.andParts, Lives.foundedWord.orParts]
+    plainly(word, store) => Lives.surely(word, [store])
+
+verify worth law ofMark
+    given word: Lives.Word = [Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 1))), Lives.Word.Or(Lives.Word.Is(1, 1), Lives.Word.Known(false)), Lives.Word.Is(2, 1)]
+    given asked: List<Lives.Word> = [[Lives.Word.Is(1, 1), Lives.Word.Is(0, 1)], []]
+    given store: List<Int> = [[], [1, 0], [1, 1]]
+    when placeOf(asked, word) >= 0
+    when Lives.foundedWord(word)
+    because Option.withDefault(Vector.get(Vector.fromList(heard(asked, [store])), placeOf(asked, word)), false) == markAt(heard(asked, [store]), placeOf(asked, word))
+    because markAt(heard(asked, [store]), placeOf(asked, word)) == Lives.surely(word, [store])
+    because plainly(word, store) == Lives.surely(word, [store])
+    using [placeOf.found, markAt.indexed, plainly.forSure]
+    worth(word, asked, Vector.fromList(heard(asked, [store]))) => plainly(word, store)
+
+fn agree(word: Lives.Word, asked: List<Lives.Word>, store: List<Int>) -> Bool
+    ? "A word that can be reached is worth what it is in the one past there is."
+    match Bool.and(reached(word, asked), Lives.foundedWord(word))
+        false -> true
+        true -> worth(word, asked, Vector.fromList(heard(asked, [store]))) == plainly(word, store)
+
+verify agree
+    agree(Lives.Word.Is(0, 1), [], [1]) => true
+
+verify agree law ofMark
+    given word: Lives.Word = [Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 1))), Lives.Word.Or(Lives.Word.Is(1, 1), Lives.Word.Known(false)), Lives.Word.Is(2, 1)]
+    given asked: List<Lives.Word> = [[Lives.Word.Is(1, 1), Lives.Word.Is(0, 1)], []]
+    given store: List<Int> = [[], [1, 0], [1, 1]]
+    when placeOf(asked, word) >= 0
+    using [worth.ofMark]
+    agree(word, asked, store) holds
+
+fn agreeNot(inner: Lives.Word, asked: List<Lives.Word>, store: List<Int>) -> Bool
+    ? "A smaller word and its opposite."
+    match agree(inner, asked, store)
+        false -> true
+        true -> agree(Lives.Word.Not(inner), asked, store)
+
+verify agreeNot law always
+    given inner: Lives.Word = [Lives.Word.Is(0, 1)]
+    given asked: List<Lives.Word> = [[Lives.Word.Is(1, 1), Lives.Word.Is(0, 1)], []]
+    given store: List<Int> = [[], [1, 0], [1, 1]]
+    using [worth.ofMark, Lives.foundedWord.notPart]
+    agreeNot(inner, asked, store) holds
+
+verify agree law opened
+    given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.Is(2, 1)]
+    given asked: List<Lives.Word> = [[Lives.Word.Is(1, 1), Lives.Word.Is(0, 1)], []]
+    given store: List<Int> = [[], [1, 0], [1, 1]]
+    when agree(word, asked, store)
+    when reached(word, asked)
+    when Lives.foundedWord(word)
+    using []
+    worth(word, asked, Vector.fromList(heard(asked, [store]))) => plainly(word, store)
+
+verify agree law closed
+    given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.Is(2, 1)]
+    given asked: List<Lives.Word> = [[Lives.Word.Is(1, 1), Lives.Word.Is(0, 1)], []]
+    given store: List<Int> = [[], [1, 0], [1, 1]]
+    when worth(word, asked, Vector.fromList(heard(asked, [store]))) == plainly(word, store)
+    using []
+    agree(word, asked, store) holds
+
+verify agree law unreached
+    given word: Lives.Word = [Lives.Word.Is(0, 1), Lives.Word.Is(2, 1)]
+    given asked: List<Lives.Word> = [[Lives.Word.Is(1, 1), Lives.Word.Is(0, 1)], []]
+    given store: List<Int> = [[], [1, 0], [1, 1]]
+    when Bool.not(Bool.and(reached(word, asked), Lives.foundedWord(word)))
+    using []
+    agree(word, asked, store) holds
+
+verify reached law andOne
+    given one: Lives.Word = [Lives.Word.Is(0, 1)]
+    given two: Lives.Word = [Lives.Word.Is(1, 1), Lives.Word.Known(false)]
+    given asked: List<Lives.Word> = [[Lives.Word.Is(1, 1), Lives.Word.Is(0, 1)], []]
+    when reached(Lives.Word.And(one, two), asked)
+    when placeOf(asked, Lives.Word.And(one, two)) < 0
+    using []
+    reached(one, asked) holds
+
+verify reached law andTwo
+    given one: Lives.Word = [Lives.Word.Is(0, 1)]
+    given two: Lives.Word = [Lives.Word.Is(1, 1), Lives.Word.Known(false)]
+    given asked: List<Lives.Word> = [[Lives.Word.Is(1, 1), Lives.Word.Is(0, 1)], []]
+    when reached(Lives.Word.And(one, two), asked)
+    when placeOf(asked, Lives.Word.And(one, two)) < 0
+    using []
+    reached(two, asked) holds
+
+verify worth law ofAnd
+    given one: Lives.Word = [Lives.Word.Is(0, 1)]
+    given two: Lives.Word = [Lives.Word.Is(1, 1), Lives.Word.Known(false)]
+    given asked: List<Lives.Word> = [[Lives.Word.Is(1, 1), Lives.Word.Is(0, 1)], []]
+    given store: List<Int> = [[], [1, 0], [1, 1]]
+    when placeOf(asked, Lives.Word.And(one, two)) < 0
+    when worth(one, asked, Vector.fromList(heard(asked, [store]))) == plainly(one, store)
+    when worth(two, asked, Vector.fromList(heard(asked, [store]))) == plainly(two, store)
+    using []
+    worth(Lives.Word.And(one, two), asked, Vector.fromList(heard(asked, [store]))) => plainly(Lives.Word.And(one, two), store)
+
+verify worth law fromAnd
+    given one: Lives.Word = [Lives.Word.Is(0, 1)]
+    given two: Lives.Word = [Lives.Word.Is(1, 1), Lives.Word.Known(false)]
+    given asked: List<Lives.Word> = [[Lives.Word.Is(1, 1), Lives.Word.Is(0, 1)], []]
+    given store: List<Int> = [[], [1, 0], [1, 1]]
+    when placeOf(asked, Lives.Word.And(one, two)) < 0
+    when reached(Lives.Word.And(one, two), asked)
+    when Lives.foundedWord(Lives.Word.And(one, two))
+    when agree(one, asked, store)
+    when agree(two, asked, store)
+    because reached(one, asked)
+    because reached(two, asked)
+    because Bool.and(Lives.foundedWord(one), Lives.foundedWord(two))
+    because worth(one, asked, Vector.fromList(heard(asked, [store]))) == plainly(one, store)
+    because worth(two, asked, Vector.fromList(heard(asked, [store]))) == plainly(two, store)
+    using [reached.andOne, reached.andTwo, Lives.foundedWord.andParts, agree.opened, worth.ofAnd]
+    worth(Lives.Word.And(one, two), asked, Vector.fromList(heard(asked, [store]))) => plainly(Lives.Word.And(one, two), store)
+
+verify reached law orOne
+    given one: Lives.Word = [Lives.Word.Is(0, 1)]
+    given two: Lives.Word = [Lives.Word.Is(1, 1), Lives.Word.Known(false)]
+    given asked: List<Lives.Word> = [[Lives.Word.Is(1, 1), Lives.Word.Is(0, 1)], []]
+    when reached(Lives.Word.Or(one, two), asked)
+    when placeOf(asked, Lives.Word.Or(one, two)) < 0
+    using []
+    reached(one, asked) holds
+
+verify reached law orTwo
+    given one: Lives.Word = [Lives.Word.Is(0, 1)]
+    given two: Lives.Word = [Lives.Word.Is(1, 1), Lives.Word.Known(false)]
+    given asked: List<Lives.Word> = [[Lives.Word.Is(1, 1), Lives.Word.Is(0, 1)], []]
+    when reached(Lives.Word.Or(one, two), asked)
+    when placeOf(asked, Lives.Word.Or(one, two)) < 0
+    using []
+    reached(two, asked) holds
+
+verify worth law ofOr
+    given one: Lives.Word = [Lives.Word.Is(0, 1)]
+    given two: Lives.Word = [Lives.Word.Is(1, 1), Lives.Word.Known(false)]
+    given asked: List<Lives.Word> = [[Lives.Word.Is(1, 1), Lives.Word.Is(0, 1)], []]
+    given store: List<Int> = [[], [1, 0], [1, 1]]
+    when placeOf(asked, Lives.Word.Or(one, two)) < 0
+    when worth(one, asked, Vector.fromList(heard(asked, [store]))) == plainly(one, store)
+    when worth(two, asked, Vector.fromList(heard(asked, [store]))) == plainly(two, store)
+    using []
+    worth(Lives.Word.Or(one, two), asked, Vector.fromList(heard(asked, [store]))) => plainly(Lives.Word.Or(one, two), store)
+
+verify worth law fromOr
+    given one: Lives.Word = [Lives.Word.Is(0, 1)]
+    given two: Lives.Word = [Lives.Word.Is(1, 1), Lives.Word.Known(false)]
+    given asked: List<Lives.Word> = [[Lives.Word.Is(1, 1), Lives.Word.Is(0, 1)], []]
+    given store: List<Int> = [[], [1, 0], [1, 1]]
+    when placeOf(asked, Lives.Word.Or(one, two)) < 0
+    when reached(Lives.Word.Or(one, two), asked)
+    when Lives.foundedWord(Lives.Word.Or(one, two))
+    when agree(one, asked, store)
+    when agree(two, asked, store)
+    because reached(one, asked)
+    because reached(two, asked)
+    because Bool.and(Lives.foundedWord(one), Lives.foundedWord(two))
+    because worth(one, asked, Vector.fromList(heard(asked, [store]))) == plainly(one, store)
+    because worth(two, asked, Vector.fromList(heard(asked, [store]))) == plainly(two, store)
+    using [reached.orOne, reached.orTwo, Lives.foundedWord.orParts, agree.opened, worth.ofOr]
+    worth(Lives.Word.Or(one, two), asked, Vector.fromList(heard(asked, [store]))) => plainly(Lives.Word.Or(one, two), store)
+
+fn agreeSteps(word: Lives.Word, asked: List<Lives.Word>, store: List<Int>) -> Bool
+    ? "This word, and all the smaller ones."
+    match agree(word, asked, store)
+        false -> false
+        true -> match word
+            Lives.Word.Not(inner) -> agreeSteps(inner, asked, store)
+            Lives.Word.And(one, two) -> Bool.and(agreeSteps(one, asked, store), agreeSteps(two, asked, store))
+            Lives.Word.Or(one, two) -> Bool.and(agreeSteps(one, asked, store), agreeSteps(two, asked, store))
+            Lives.Word.Known(_) -> true
+            Lives.Word.Is(_, _) -> true
+            Lives.Word.Surely(_) -> true
+            Lives.Word.Maybe(_) -> true
+            Lives.Word.Fix(_, _, _) -> true
+            Lives.Word.Line(_) -> true
+
+verify agreeSteps
+    agreeSteps(Lives.Word.Not(Lives.Word.Is(0, 1)), [Lives.Word.Is(0, 1)], [1]) => true
+
+verify agreeSteps law ends
+    given word: Lives.Word = [Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 1))), Lives.Word.Or(Lives.Word.Is(1, 1), Lives.Word.Known(false)), Lives.Word.Is(2, 1)]
+    given asked: List<Lives.Word> = [[Lives.Word.Is(1, 1), Lives.Word.Is(0, 1)], []]
+    given store: List<Int> = [[], [1, 0], [1, 1]]
+    when agreeSteps(word, asked, store)
+    using []
+    agree(word, asked, store) holds
+
+verify agree law fromNot
+    given inner: Lives.Word = [Lives.Word.Is(0, 1)]
+    given asked: List<Lives.Word> = [[Lives.Word.Is(1, 1), Lives.Word.Is(0, 1)], []]
+    given store: List<Int> = [[], [1, 0], [1, 1]]
+    when agreeSteps(inner, asked, store)
+    because agree(inner, asked, store)
+    because agreeNot(inner, asked, store)
+    using [agreeSteps.ends, agreeNot.always]
+    agree(Lives.Word.Not(inner), asked, store) holds
+
+verify agree law lateAnd
+    given one: Lives.Word = [Lives.Word.Is(0, 1)]
+    given two: Lives.Word = [Lives.Word.Is(1, 1), Lives.Word.Known(false)]
+    given asked: List<Lives.Word> = [[Lives.Word.Is(1, 1), Lives.Word.Is(0, 1)], []]
+    given store: List<Int> = [[], [1, 0], [1, 1]]
+    when placeOf(asked, Lives.Word.And(one, two)) < 0
+    when agree(one, asked, store)
+    when agree(two, asked, store)
+    when Bool.and(reached(Lives.Word.And(one, two), asked), Lives.foundedWord(Lives.Word.And(one, two)))
+    because reached(Lives.Word.And(one, two), asked)
+    because Lives.foundedWord(Lives.Word.And(one, two))
+    because worth(Lives.Word.And(one, two), asked, Vector.fromList(heard(asked, [store]))) == plainly(Lives.Word.And(one, two), store)
+    using [worth.fromAnd, agree.closed]
+    agree(Lives.Word.And(one, two), asked, store) holds
+
+verify agree law unmarkedAnd
+    given one: Lives.Word = [Lives.Word.Is(0, 1)]
+    given two: Lives.Word = [Lives.Word.Is(1, 1), Lives.Word.Known(false)]
+    given asked: List<Lives.Word> = [[Lives.Word.Is(1, 1), Lives.Word.Is(0, 1)], []]
+    given store: List<Int> = [[], [1, 0], [1, 1]]
+    when placeOf(asked, Lives.Word.And(one, two)) < 0
+    when agree(one, asked, store)
+    when agree(two, asked, store)
+    because Bool.or(Bool.not(Bool.and(reached(Lives.Word.And(one, two), asked), Lives.foundedWord(Lives.Word.And(one, two)))), agree(Lives.Word.And(one, two), asked, store))
+    because Bool.or(Bool.and(reached(Lives.Word.And(one, two), asked), Lives.foundedWord(Lives.Word.And(one, two))), agree(Lives.Word.And(one, two), asked, store))
+    using [agree.lateAnd, agree.unreached]
+    agree(Lives.Word.And(one, two), asked, store) holds
+
+verify agree law fromAnd
+    given one: Lives.Word = [Lives.Word.Is(0, 1)]
+    given two: Lives.Word = [Lives.Word.Is(1, 1), Lives.Word.Known(false)]
+    given asked: List<Lives.Word> = [[Lives.Word.Is(1, 1), Lives.Word.Is(0, 1)], []]
+    given store: List<Int> = [[], [1, 0], [1, 1]]
+    when agreeSteps(one, asked, store)
+    when agreeSteps(two, asked, store)
+    because agree(one, asked, store)
+    because agree(two, asked, store)
+    because Bool.or(placeOf(asked, Lives.Word.And(one, two)) < 0, agree(Lives.Word.And(one, two), asked, store))
+    because Bool.or(placeOf(asked, Lives.Word.And(one, two)) >= 0, agree(Lives.Word.And(one, two), asked, store))
+    using [agreeSteps.ends, agree.ofMark, agree.unmarkedAnd]
+    agree(Lives.Word.And(one, two), asked, store) holds
+
+verify agree law lateOr
+    given one: Lives.Word = [Lives.Word.Is(0, 1)]
+    given two: Lives.Word = [Lives.Word.Is(1, 1), Lives.Word.Known(false)]
+    given asked: List<Lives.Word> = [[Lives.Word.Is(1, 1), Lives.Word.Is(0, 1)], []]
+    given store: List<Int> = [[], [1, 0], [1, 1]]
+    when placeOf(asked, Lives.Word.Or(one, two)) < 0
+    when agree(one, asked, store)
+    when agree(two, asked, store)
+    when Bool.and(reached(Lives.Word.Or(one, two), asked), Lives.foundedWord(Lives.Word.Or(one, two)))
+    because reached(Lives.Word.Or(one, two), asked)
+    because Lives.foundedWord(Lives.Word.Or(one, two))
+    because worth(Lives.Word.Or(one, two), asked, Vector.fromList(heard(asked, [store]))) == plainly(Lives.Word.Or(one, two), store)
+    using [worth.fromOr, agree.closed]
+    agree(Lives.Word.Or(one, two), asked, store) holds
+
+verify agree law unmarkedOr
+    given one: Lives.Word = [Lives.Word.Is(0, 1)]
+    given two: Lives.Word = [Lives.Word.Is(1, 1), Lives.Word.Known(false)]
+    given asked: List<Lives.Word> = [[Lives.Word.Is(1, 1), Lives.Word.Is(0, 1)], []]
+    given store: List<Int> = [[], [1, 0], [1, 1]]
+    when placeOf(asked, Lives.Word.Or(one, two)) < 0
+    when agree(one, asked, store)
+    when agree(two, asked, store)
+    because Bool.or(Bool.not(Bool.and(reached(Lives.Word.Or(one, two), asked), Lives.foundedWord(Lives.Word.Or(one, two)))), agree(Lives.Word.Or(one, two), asked, store))
+    because Bool.or(Bool.and(reached(Lives.Word.Or(one, two), asked), Lives.foundedWord(Lives.Word.Or(one, two))), agree(Lives.Word.Or(one, two), asked, store))
+    using [agree.lateOr, agree.unreached]
+    agree(Lives.Word.Or(one, two), asked, store) holds
+
+verify agree law fromOr
+    given one: Lives.Word = [Lives.Word.Is(0, 1)]
+    given two: Lives.Word = [Lives.Word.Is(1, 1), Lives.Word.Known(false)]
+    given asked: List<Lives.Word> = [[Lives.Word.Is(1, 1), Lives.Word.Is(0, 1)], []]
+    given store: List<Int> = [[], [1, 0], [1, 1]]
+    when agreeSteps(one, asked, store)
+    when agreeSteps(two, asked, store)
+    because agree(one, asked, store)
+    because agree(two, asked, store)
+    because Bool.or(placeOf(asked, Lives.Word.Or(one, two)) < 0, agree(Lives.Word.Or(one, two), asked, store))
+    because Bool.or(placeOf(asked, Lives.Word.Or(one, two)) >= 0, agree(Lives.Word.Or(one, two), asked, store))
+    using [agreeSteps.ends, agree.ofMark, agree.unmarkedOr]
+    agree(Lives.Word.Or(one, two), asked, store) holds
+
+verify agree law ofIs
+    given place: Int = [0, 1]
+    given wanted: Int = [0, 1]
+    given asked: List<Lives.Word> = [[Lives.Word.Is(1, 1), Lives.Word.Is(0, 1)], []]
+    given store: List<Int> = [[], [1, 0], [1, 1]]
+    using [agree.ofMark]
+    agree(Lives.Word.Is(place, wanted), asked, store) holds
+
+verify agree law ofSurely
+    given inner: Lives.Word = [Lives.Word.Is(0, 1)]
+    given asked: List<Lives.Word> = [[Lives.Word.Is(1, 1), Lives.Word.Is(0, 1)], []]
+    given store: List<Int> = [[], [1, 0], [1, 1]]
+    using [agree.ofMark]
+    agree(Lives.Word.Surely(inner), asked, store) holds
+
+verify agree law ofMaybe
+    given inner: Lives.Word = [Lives.Word.Is(0, 1)]
+    given asked: List<Lives.Word> = [[Lives.Word.Is(1, 1), Lives.Word.Is(0, 1)], []]
+    given store: List<Int> = [[], [1, 0], [1, 1]]
+    using [agree.ofMark]
+    agree(Lives.Word.Maybe(inner), asked, store) holds
+
+verify agree law ofKnown
+    given answer: Bool = [true, false]
+    given asked: List<Lives.Word> = [[Lives.Word.Is(1, 1), Lives.Word.Is(0, 1)], []]
+    given store: List<Int> = [[], [1, 0], [1, 1]]
+    using [agree.ofMark]
+    agree(Lives.Word.Known(answer), asked, store) holds
+
+verify agree law ofLine
+    given at: Int = [0]
+    given asked: List<Lives.Word> = [[Lives.Word.Is(1, 1), Lives.Word.Is(0, 1)], []]
+    given store: List<Int> = [[], [1, 0], [1, 1]]
+    using [agree.ofMark]
+    agree(Lives.Word.Line(at), asked, store) holds
+
+verify agree law ofFix
+    given root: Int = [0]
+    given lines: Vector<Lives.Word> = [Vector.fromList([Lives.Word.Known(true)])]
+    given asks: Bool = [true, false]
+    given asked: List<Lives.Word> = [[Lives.Word.Is(1, 1), Lives.Word.Is(0, 1)], []]
+    given store: List<Int> = [[], [1, 0], [1, 1]]
+    using [agree.ofMark]
+    agree(Lives.Word.Fix(root, lines, asks), asked, store) holds
+
+verify agreeSteps law always
+    given word: Lives.Word = [Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 1))), Lives.Word.Or(Lives.Word.Is(1, 1), Lives.Word.Known(false)), Lives.Word.Is(2, 1)]
+    given asked: List<Lives.Word> = [[Lives.Word.Is(1, 1), Lives.Word.Is(0, 1)], []]
+    given store: List<Int> = [[], [1, 0], [1, 1]]
+    induction word
+    using [agree.fromNot, agree.fromAnd, agree.fromOr, agree.ofIs, agree.ofSurely, agree.ofMaybe, agree.ofKnown, agree.ofLine, agree.ofFix]
+    agreeSteps(word, asked, store) holds
+
+verify worth law asPlainly
+    given word: Lives.Word = [Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 1))), Lives.Word.Or(Lives.Word.Is(1, 1), Lives.Word.Known(false)), Lives.Word.Is(2, 1)]
+    given asked: List<Lives.Word> = [[Lives.Word.Is(1, 1), Lives.Word.Is(0, 1)], []]
+    given store: List<Int> = [[], [1, 0], [1, 1]]
+    when reached(word, asked)
+    when Lives.foundedWord(word)
+    because agreeSteps(word, asked, store)
+    because agree(word, asked, store)
+    using [agreeSteps.always, agreeSteps.ends]
+    worth(word, asked, Vector.fromList(heard(asked, [store]))) => plainly(word, store)
+
+verify written law sameAnswer
+    given word: Lives.Word = [Lives.Word.And(Lives.Word.Is(0, 1), Lives.Word.Not(Lives.Word.Is(1, 1))), Lives.Word.Or(Lives.Word.Is(1, 1), Lives.Word.Known(false)), Lives.Word.Is(2, 1)]
+    given asked: List<Lives.Word> = [[Lives.Word.Is(1, 1), Lives.Word.Is(0, 1)], []]
+    given store: List<Int> = [[], [1, 0], [1, 1]]
+    when reached(word, asked)
+    when Lives.foundedWord(word)
+    using [written.atOnce, worth.asPlainly, plainly.forSure]
+    value(written(word, asked), Vector.fromList(heard(asked, [store]))) => Lives.surely(word, [store])
