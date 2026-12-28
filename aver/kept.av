@@ -3,7 +3,7 @@ module Kept
         "What a program remembers, written down, so that it can go on another day."
         "The program mark must match. Derived flight machines are rebuilt by that program, never matched or migrated."
     exposes [write, read]
-    depends [Apart, Board, Company, Flight, Lives, Machine, Mark, Room]
+    depends [Apart, Board, Company, Flight, Hear, Lives, Machine, Mark, Program, Room]
     effects []
 
 fn write(mark: Int, now: Company.Now) -> String
@@ -32,6 +32,7 @@ fn mind(one: Room.Mind) -> List<String>
         Room.Mind.Up(place) -> match place
             Flight.Place.Far(world, _, memory) -> List.concat(worldLines("far", world), memories([memory], []))
             Flight.Place.Near(origin, _, memory) -> List.concat(worldLines("near", origin), memories([memory], []))
+            Flight.Place.Heard(world, _, memory) -> List.concat(newsLines(world), memories([memory], []))
             Flight.Place.Stuck(why) -> ["stuck\t{escaped(why)}"]
 
 fn memories(all: List<Machine.Memory>, done: List<String>) -> List<String>
@@ -55,6 +56,31 @@ fn cells(all: List<Company.Cell>, done: List<String>) -> List<String>
 fn worldLines(form: String, world: Lives.World) -> List<String>
     ? "Counts delimit alternatives, people and their retained groups of writes, including empty groups."
     List.prepend("{form}\t{List.len(world.common)}\t{List.len(world.lives)}", List.concat(commonLines(world.common, []), lifeLines(world.lives, [])))
+
+fn newsLines(world: Hear.World) -> List<String>
+    ? "The news, what each person has heard, and who knows more."
+    List.prepend("told\t{List.len(world.news)}\t{List.len(world.heard)}\t{List.len(world.ranks)}", List.concat(oneNews(world.news, []), List.concat(labelled("heard", world.heard, []), labelled("rank", world.ranks, []))))
+
+verify newsLines
+    newsLines(Hear.begin(1)) => ["told\t0\t1\t0", "heard\t"]
+
+fn oneNews(all: List<Hear.News>, done: List<String>) -> List<String>
+    ? "Its number, whose it is, what was written, and what its author knew."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> oneNews(rest, List.prepend("news\t{first.id}\t{first.who}\t{numbers(writes(first.writes, []))}\t{numbers(first.past)}", done))
+
+verify oneNews
+    oneNews([Hear.News(id = 1, who = 0, writes = [Apart.Write(place = 2, value = 1)], past = [0])], []) => ["news\t1\t0\t2 1\t0"]
+
+fn labelled(label: String, all: List<List<Int>>, done: List<String>) -> List<String>
+    ? "One line each."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> labelled(label, rest, List.prepend("{label}\t{numbers(first)}", done))
+
+verify labelled
+    labelled("a", [[1, 2], []], []) => ["a\t1 2", "a\t"]
 
 fn commonLines(all: List<List<Int>>, done: List<String>) -> List<String>
     ? "Every correlated alternative in order."
@@ -234,6 +260,7 @@ fn readFlight(flight: Flight.Flight, lines: List<String>) -> Result<Tuple<Room.M
     match lines
         [first, ..rest] -> match String.split(first, "\t")
             ["stuck", why] -> Result.Ok((Room.Mind.Up(Flight.Place.Stuck(whole(why))), rest))
+            ["told", news, heads, ranks] -> readTold(flight, natural(news)?, natural(heads)?, natural(ranks)?, rest)
             [form, common, lives] -> match Bool.or(form == "far", form == "near")
                 false -> Result.Err("flight")
                 true -> readWorld(flight, form, common, lives, rest)
@@ -260,6 +287,120 @@ fn readWorld(flight: Flight.Flight, form: String, common: String, lives: String,
     match all
         [memory] -> restored(flight, Lives.World(common = shared, lives = apart), memory, form == "near", left)
         _ -> Result.Err("flight part")
+
+fn readTold(flight: Flight.Flight, news: Int, heads: Int, ranks: Int, lines: List<String>) -> Result<Tuple<Room.Mind, List<String>>, String>
+    ? "Everybody has to be there, and nobody can have heard what is not there."
+    all = readNews(List.take(lines, news), flight.page.program.places, [])?
+    heard = readRows("heard", List.take(List.drop(lines, news), heads), [])?
+    order = readRows("rank", List.take(List.drop(lines, news + heads), ranks), [])?
+    partsRead = readParts(List.drop(lines, news + heads + ranks), [])?
+    world = Hear.World(news = all, heard = heard, ranks = order, tables = [])
+    match partsRead
+        ([memory], left) -> match soundNews(flight, world, news, heads)
+            true -> resumed(flight, world, memory, left)
+            false -> Result.Err("news")
+        _ -> Result.Err("flight part")
+
+fn soundNews(flight: Flight.Flight, world: Hear.World, news: Int, heads: Int) -> Bool
+    ? "As many as were said, and only what the program can have."
+    fresh = Hear.start(flight.page.program.people, Program.adding(flight.page))
+    ids = idsOf(world.news, [])
+    counted = Bool.and(List.len(world.news) == news, Bool.and(List.len(world.heard) == heads, heads == flight.page.program.people))
+    ranked = Bool.and(List.len(world.ranks) == List.len(fresh.ranks), eachLong(world.ranks, flight.page.program.people))
+    Bool.and(Bool.and(counted, ranked), Bool.and(knownAll(world.heard, ids), knownPasts(world.news, ids, flight.page.program.people)))
+
+verify soundNews
+    soundNews(Flight.Flight(page = Program.empty(), near = 0, own = []), Hear.begin(Program.empty().program.people), 0, Program.empty().program.people) => true
+    soundNews(Flight.Flight(page = Program.empty(), near = 0, own = []), Hear.begin(Program.empty().program.people), 1, Program.empty().program.people) => false
+
+fn idsOf(all: List<Hear.News>, done: List<Int>) -> List<Int>
+    ? "Their numbers."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> idsOf(rest, List.prepend(first.id, done))
+
+verify idsOf
+    idsOf([], []) => []
+
+fn eachLong(all: List<List<Int>>, size: Int) -> Bool
+    ? "One for each person."
+    match all
+        [] -> true
+        [first, ..rest] -> match List.len(first) == size
+            true -> eachLong(rest, size)
+            false -> false
+
+verify eachLong
+    eachLong([[1, 2]], 2) => true
+    eachLong([[1]], 2) => false
+
+fn knownAll(all: List<List<Int>>, ids: List<Int>) -> Bool
+    ? "Only news that is there."
+    match all
+        [] -> true
+        [first, ..rest] -> match among(first, ids)
+            true -> knownAll(rest, ids)
+            false -> false
+
+verify knownAll
+    knownAll([[1], []], [1]) => true
+    knownAll([[2]], [1]) => false
+
+fn among(some: List<Int>, ids: List<Int>) -> Bool
+    ? "Every one of them."
+    match some
+        [] -> true
+        [first, ..rest] -> match List.contains(ids, first)
+            true -> among(rest, ids)
+            false -> false
+
+verify among
+    among([1, 2], [2, 1]) => true
+
+fn knownPasts(all: List<Hear.News>, ids: List<Int>, heads: Int) -> Bool
+    ? "What the author knew. Something done together is written as if by one more person."
+    match all
+        [] -> true
+        [first, ..rest] -> match Bool.and(among(first.past, ids), first.who <= heads)
+            true -> knownPasts(rest, ids, heads)
+            false -> false
+
+verify knownPasts
+    knownPasts([Hear.News(id = 0, who = 3, writes = [], past = [])], [0], 2) => false
+
+fn resumed(flight: Flight.Flight, world: Hear.World, memory: Machine.Memory, left: List<String>) -> Result<Tuple<Room.Mind, List<String>>, String>
+    ? "The program works out the rest again."
+    match Flight.resume(flight, world, memory)
+        Option.Some(Flight.Place.Heard(so, machine, one)) -> match Bool.and(validMemory(machine, one), Bool.and(one.things == [], List.len(one.texts) == List.len(Machine.rawBegin(flight.page).texts)))
+            true -> Result.Ok((Room.Mind.Up(Flight.Place.Heard(so, machine, one)), left))
+            false -> Result.Err("flight memory")
+        _ -> Result.Err("machine")
+
+fn readNews(lines: List<String>, places: Int, done: List<Hear.News>) -> Result<List<Hear.News>, String>
+    ? "One on a line."
+    match lines
+        [] -> Result.Ok(List.reverse(done))
+        [first, ..rest] -> match String.split(first, "\t")
+            ["news", id, who, kept, past] -> readNews(rest, places, List.prepend(Hear.News(id = natural(id)?, who = natural(who)?, writes = readWrites(digits(kept)?, places, [])?, past = digits(past)?), done))
+            _ -> Result.Err("news")
+
+verify readNews
+    readNews(["news\t1\t0\t2 1\t0"], 3, []) => Result.Ok([Hear.News(id = 1, who = 0, writes = [Apart.Write(place = 2, value = 1)], past = [0])])
+    readNews(["news\t1"], 3, []) => Result.Err("news")
+
+fn readRows(label: String, lines: List<String>, done: List<List<Int>>) -> Result<List<List<Int>>, String>
+    ? "One on a line."
+    match lines
+        [] -> Result.Ok(List.reverse(done))
+        [first, ..rest] -> match String.split(first, "\t")
+            [name, kept] -> match name == label
+                true -> readRows(label, rest, List.prepend(digits(kept)?, done))
+                false -> Result.Err(label)
+            _ -> Result.Err(label)
+
+verify readRows
+    readRows("a", ["a\t1 2"], []) => Result.Ok([[1, 2]])
+    readRows("a", ["b\t1 2"], []) => Result.Err("a")
 
 fn restored(flight: Flight.Flight, world: Lives.World, memory: Machine.Memory, near: Bool, left: List<String>) -> Result<Tuple<Room.Mind, List<String>>, String>
     ? "Empty alternatives and the wrong number of separate lives are not a world."

@@ -2,9 +2,10 @@ module Flight
     intent =
         "Runs a program without a map. It keeps the facts, and looks ahead only from where it is."
         "When little can still happen, it looks to the very end, and forgets what can't matter any more."
+        "Where people tell each other things it keeps the news somebody may still need, and who has heard what."
         "With 'new' it works only when the whole map is small. Nothing here is proved, but the steps and the answers come from what is."
-    exposes [restore, openRead, mightSay, withOwn, Flight, Place, open, begin, may, whyNot, happen, happenAllowed, answers, states, size, kept, factsKept, whereabouts, memories]
-    depends [Apart, Find, Lives, Machine, Mix, Parts, Program, Reader]
+    exposes [restore, resume, openRead, mightSay, withOwn, Flight, Place, open, begin, may, whyNot, happen, happenAllowed, answers, states, size, kept, factsKept, whereabouts, memories]
+    depends [Apart, Find, Hear, Lives, Machine, Mix, Parts, Program, Reader]
     effects []
 
 record Flight
@@ -19,6 +20,7 @@ type Place
     Far(Lives.World, Machine.Machine, Machine.Memory)
     Stuck(String)
     Near(Lives.World, Machine.Machine, Machine.Memory)
+    Heard(Hear.World, Machine.Machine, Machine.Memory)
 
 fn restore(flight: Flight, world: Lives.World, memory: Machine.Memory, near: Bool) -> Option<Place>
     ? "The matching program rebuilds its derived machine. A landed map uses its original world, and the saved memory is already in that map's coordinates."
@@ -45,7 +47,6 @@ fn open(source: String, near: Int) -> Result<Flight, String>
     ready(Program.page(Reader.read(source)?)?, near)
 
 verify open
-    open("kind S = a, b\nkind N = 1..\napart S unless tell from:S to:S\nhappen\n    put S N\n    tell from:S to:S\nask S : sum of N over put", 40) => Result.Err("people telling each other things can't fly yet, and there is too much to see for a map")
     open("a", 5) => Result.Err("line 1: I don't know 'a'; a line starts with kind, apart, happen, word, ending, ask, until or always")
 
 fn openRead(found: Reader.Found, near: Int) -> Result<Flight, String>
@@ -59,7 +60,11 @@ fn ready(page: Program.Page, near: Int) -> Result<Flight, String>
     ? "What can't fly yet."
     match page.tells
         [] -> clear(Flight(page = page, near = near, own = page.own))
-        _ -> Result.Err(cantFly(page))
+        _ -> match Bool.and(page.aheads == [], Bool.and(page.book.thing == "", page.book.comers == []))
+            false -> Result.Err(cantFly(page))
+            true -> match begin(Flight(page = page, near = near, own = page.own))
+                Place.Stuck(why) -> Result.Err(why)
+                _ -> Result.Ok(Flight(page = page, near = near, own = page.own))
 
 verify ready
     ready(Program.empty(), 1) => Result.Ok(Flight(page = Program.empty(), near = 1, own = []))
@@ -69,6 +74,7 @@ fn clear(flight: Flight) -> Result<Flight, String>
     match begin(flight)
         Place.Stuck(why) -> Result.Err(why)
         Place.Near(_, _, _) -> Result.Ok(flight)
+        Place.Heard(_, _, _) -> Result.Ok(flight)
         Place.Far(_, _, _) -> match flight.page.book.thing
             "" -> match Bool.and(flight.page.aheads != [], limitedAny(flight.page.moves))
                 true -> Result.Err(cantFly(flight.page))
@@ -82,7 +88,7 @@ fn cantFly(page: Program.Page) -> String
     ? "Why it has to have a map."
     match page.tells
         [] -> "'still possible' together with limits on numbers can't fly yet"
-        _ -> "people telling each other things can't fly yet, and there is too much to see for a map"
+        _ -> "people telling each other things can't fly yet together with 'still possible' or with new things, and there is too much to see for a map"
 
 verify cantFly
     cantFly(Program.empty()) => "'still possible' together with limits on numbers can't fly yet"
@@ -100,10 +106,61 @@ verify limitedAny
 
 fn begin(flight: Flight) -> Place
     ? "Nothing has happened."
-    landed(flight, Lives.begin(flight.page.program), Machine.rawBegin(flight.page))
+    match flight.page.tells
+        [] -> landed(flight, Lives.begin(flight.page.program), Machine.rawBegin(flight.page))
+        _ -> hearing(flight, Hear.start(flight.page.program.people, Program.adding(flight.page)), Machine.rawBegin(flight.page))
 
 verify begin
     size(begin(Flight(page = Program.empty(), near = 1, own = []))) => 1
+
+fn hearing(flight: Flight, world: Hear.World, memory: Machine.Memory) -> Place
+    ? "Only the place we are in, from the news that is kept."
+    match Machine.glance(flight.page, Hear.shows(trip(flight.page), world), future(flight, Lives.begin(flight.page.program)))
+        Result.Err(why) -> Place.Stuck(why)
+        Result.Ok(machine) -> Place.Heard(world, machine, memory)
+
+verify hearing
+    factsKept(hearing(Flight(page = Program.empty(), near = 0, own = []), Hear.begin(0), Machine.rawBegin(Program.empty()))) => 0
+
+fn trip(page: Program.Page) -> Hear.Trip
+    ? "Read off the news, with no table for each thing."
+    Hear.Trip(program = page.program, tells = page.tells, adds = Program.adding(page), things = [], disputes = [], seats = [], most = 0)
+
+verify trip
+    trip(Program.empty()).things => []
+
+fn resume(flight: Flight, world: Hear.World, memory: Machine.Memory) -> Option<Place>
+    ? "The same news in the same program make the same place."
+    match flight.page.tells
+        [] -> Option.None
+        _ -> match hearing(flight, world, memory)
+            Place.Stuck(_) -> Option.None
+            place -> Option.Some(place)
+
+verify resume
+    resume(Flight(page = Program.empty(), near = 0, own = []), Hear.begin(0), Machine.rawBegin(Program.empty())) => Option.None
+
+fn told(flight: Flight, old: Hear.World, machine: Machine.Machine, memory: Machine.Memory, event: Int) -> Place
+    ? "The news after the event. Often only a number has changed."
+    match List.drop(flight.page.program.acts, event)
+        [] -> Place.Heard(old, machine, memory)
+        [act, .._] -> match Hear.happen(old, act, hearer(flight.page.tells, event), List.contains(List.take(List.drop(Program.adding(flight.page), event), 1), true))
+            new -> match new == old
+                true -> Place.Heard(old, machine, memory)
+                false -> hearing(flight, new, memory)
+
+verify told
+    factsKept(told(Flight(page = Program.empty(), near = 0, own = []), Hear.begin(0), Machine.none(), Machine.rawBegin(Program.empty()), 0)) => 0
+
+fn hearer(tells: List<Int>, event: Int) -> Int
+    ? "Who hears about this event, -1 when nobody does."
+    match List.drop(tells, event)
+        [first, .._] -> first
+        [] -> -1
+
+verify hearer
+    hearer([-1, 1], 1) => 1
+    hearer([], 0) => -1
 
 fn landed(flight: Flight, world: Lives.World, memory: Machine.Memory) -> Place
     ? "When there is little ahead, a small map is drawn, and from then on only the map is kept."
@@ -157,6 +214,7 @@ fn kept(place: Place) -> List<Int>
     match place
         Place.Near(_, _, memory) -> [List.len(Machine.numbersKept(memory)), List.len(Machine.textsKept(memory))]
         Place.Far(_, _, memory) -> [List.len(Machine.numbersKept(memory)), List.len(Machine.textsKept(memory))]
+        Place.Heard(_, _, memory) -> [List.len(Machine.numbersKept(memory)), List.len(Machine.textsKept(memory))]
         Place.Stuck(_) -> []
 
 verify kept
@@ -167,6 +225,7 @@ fn may(place: Place, event: Int, args: List<String>) -> Bool
     match place
         Place.Far(_, machine, memory) -> Machine.may(machine, memory, event, args)
         Place.Near(_, machine, memory) -> Machine.may(machine, memory, event, args)
+        Place.Heard(_, machine, memory) -> Machine.may(machine, memory, event, args)
         Place.Stuck(_) -> false
 
 verify may
@@ -177,6 +236,7 @@ fn whyNot(place: Place, event: Int, args: List<String>) -> String
     match place
         Place.Far(_, machine, memory) -> Machine.whyNot(machine, memory, event, args)
         Place.Near(_, machine, memory) -> Machine.whyNot(machine, memory, event, args)
+        Place.Heard(_, machine, memory) -> Machine.whyNot(machine, memory, event, args)
         Place.Stuck(why) -> why
 
 verify whyNot
@@ -196,6 +256,7 @@ fn happenAllowed(flight: Flight, place: Place, event: Int, args: List<String>) -
     match place
         Place.Stuck(_) -> place
         Place.Near(origin, machine, memory) -> Place.Near(origin, machine, Machine.happenAllowed(machine, memory, event, args))
+        Place.Heard(world, machine, memory) -> told(flight, world, machine, Machine.happenAllowed(machine, memory, event, args), event)
         Place.Far(world, machine, memory) -> moved(flight, world, Lives.stepAllowed(flight.page.program, world, event), machine, Machine.happenAllowed(machine, memory, event, args))
 
 verify happenAllowed
@@ -419,6 +480,7 @@ fn answers(place: Place) -> List<Machine.Seen>
     match place
         Place.Near(_, machine, memory) -> Machine.answers(machine, memory)
         Place.Far(_, machine, memory) -> Machine.answers(machine, memory)
+        Place.Heard(_, machine, memory) -> Machine.answers(machine, memory)
         Place.Stuck(why) -> [Machine.Seen(who = "", label = "stuck", answers = [why])]
 
 verify answers
@@ -429,6 +491,7 @@ fn states(place: Place) -> String
     match place
         Place.Near(_, machine, memory) -> Machine.states(machine, memory)
         Place.Far(_, machine, memory) -> Machine.states(machine, memory)
+        Place.Heard(_, machine, memory) -> Machine.states(machine, memory)
         Place.Stuck(_) -> ""
 
 verify states
@@ -439,6 +502,7 @@ fn whereabouts(place: Place) -> String
     match place
         Place.Near(_, machine, memory) -> "left {memory.at} {Vector.len(machine.world.spots)}"
         Place.Far(world, _, _) -> "facts {facts(world)}"
+        Place.Heard(world, _, _) -> "facts {newsIn(world.news, 0)}"
         Place.Stuck(why) -> "stuck {why}"
 
 verify whereabouts
@@ -449,6 +513,7 @@ fn factsKept(place: Place) -> Int
     match place
         Place.Near(_, _, memory) -> Int.min(memory.at, 1)
         Place.Far(world, _, _) -> facts(world)
+        Place.Heard(world, _, _) -> newsIn(world.news, 0)
         Place.Stuck(_) -> 0
 
 verify factsKept
@@ -460,6 +525,15 @@ fn facts(world: Lives.World) -> Int
 
 verify facts
     facts(Lives.World(common = [[0, 2], [1]], lives = [[[Apart.Write(place = 0, value = 1)]]])) => 3
+
+fn newsIn(all: List<Hear.News>, so: Int) -> Int
+    ? "What was written, wherever somebody may still need it."
+    match all
+        [] -> so
+        [first, ..rest] -> newsIn(rest, so + List.len(first.writes))
+
+verify newsIn
+    newsIn([], 2) => 2
 
 fn factsIn(all: List<List<Int>>, so: Int) -> Int
     ? "Those all know."
@@ -503,6 +577,7 @@ fn memories(place: Place) -> List<Machine.Memory>
     match place
         Place.Near(_, _, memory) -> [memory]
         Place.Far(_, _, memory) -> [memory]
+        Place.Heard(_, _, memory) -> [memory]
         Place.Stuck(_) -> []
 
 verify memories
