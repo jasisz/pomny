@@ -45,6 +45,7 @@ fn open(source: String, near: Int) -> Result<Flight, String>
     ready(Program.page(Reader.read(source)?)?, near)
 
 verify open
+    open("kind S = a, b\nkind N = 1..\napart S unless tell from:S to:S\nhappen\n    put S N\n    tell from:S to:S\nask S : sum of N over put", 40) => Result.Err("people telling each other things can't fly yet, and there is too much to see for a map")
     open("a", 5) => Result.Err("line 1: I don't know 'a'; a line starts with kind, apart, happen, word, ending, ask, until or always")
 
 fn openRead(found: Reader.Found, near: Int) -> Result<Flight, String>
@@ -56,18 +57,26 @@ verify openRead
 
 fn ready(page: Program.Page, near: Int) -> Result<Flight, String>
     ? "What can't fly yet."
-    flight = Flight(page = page, near = near, own = page.own)
-    match begin(flight)
-        Place.Stuck(why) -> Result.Err(why)
-        Place.Near(_, _, _) -> Result.Ok(flight)
-        Place.Far(_, _, _) -> match page.book.thing
-            "" -> match Bool.or(page.tells != [], Bool.and(page.aheads != [], limitedAny(page.moves)))
-                true -> Result.Err(cantFly(page))
-                false -> Result.Ok(flight)
-            _ -> Result.Err("new things can't fly yet when there is so much to see")
+    match page.tells
+        [] -> clear(Flight(page = page, near = near, own = page.own))
+        _ -> Result.Err(cantFly(page))
 
 verify ready
     ready(Program.empty(), 1) => Result.Ok(Flight(page = Program.empty(), near = 1, own = []))
+
+fn clear(flight: Flight) -> Result<Flight, String>
+    ? "Nobody tells anybody anything. The rest hangs on how much there is ahead."
+    match begin(flight)
+        Place.Stuck(why) -> Result.Err(why)
+        Place.Near(_, _, _) -> Result.Ok(flight)
+        Place.Far(_, _, _) -> match flight.page.book.thing
+            "" -> match Bool.and(flight.page.aheads != [], limitedAny(flight.page.moves))
+                true -> Result.Err(cantFly(flight.page))
+                false -> Result.Ok(flight)
+            _ -> Result.Err("new things can't fly yet when there is so much to see")
+
+verify clear
+    clear(Flight(page = Program.empty(), near = 1, own = [])) => Result.Ok(Flight(page = Program.empty(), near = 1, own = []))
 
 fn cantFly(page: Program.Page) -> String
     ? "Why it has to have a map."
