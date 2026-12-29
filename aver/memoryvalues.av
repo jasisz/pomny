@@ -1,7 +1,7 @@
 module MemoryValues
     intent = "Describe actual numeric fields from their current linear combinations, never from answer values."
     exposes [Catalog, Source, cache, numbers, relativeNumbers, defaults, texts, rawTexts, sensitive]
-    depends [Grammar, Machine, MemoryFacts, MemoryJson, MemoryNames, Program, Relative, Remember, Text, Worths]
+    depends [Grammar, Machine, MemoryAsked, MemoryFacts, MemoryJson, MemoryNames, Program, Relative, Remember, Text, Worths]
     effects []
 
 record Source
@@ -15,10 +15,11 @@ record Source
 record Catalog
     sources: Vector<Source>
     names: Map<List<Tuple<Int, Int>>, MemoryNames.Name>
+    known: MemoryAsked.Known
 
 fn cache(page: Program.Page) -> Catalog
     ? "Source expressions and exact single-sum names do not change between events."
-    Catalog(sources = Vector.fromList(cachedSources(page, page.added, 0, {}, [])), names = MemoryNames.cache(page))
+    Catalog(sources = Vector.fromList(cachedSources(page, page.added, 0, {}, [])), names = MemoryNames.cache(page), known = MemoryAsked.cache(page))
 
 fn cachedSources(page: Program.Page, all: List<Grammar.Expr>, at: Int, families: Map<Grammar.Expr, Int>, done: List<Source>) -> List<Source>
     ? "Family identity comes from the expression tree with X/Y placeholders."
@@ -98,7 +99,9 @@ fn number(catalog: Catalog, line: List<Worths.Cell>, value: Int, at: Int, absent
     sources = catalog.sources
     alias = MemoryNames.find(catalog.names, line)
     label = match alias.label
-        "" -> named(sources, line)
+        "" -> match named(sources, line)
+            "" -> MemoryAsked.number(catalog.known, line, String.join(expressions(sources, line), " + "))
+            plain -> plain
         _ -> alias.label
     name = match label
         "" -> "number {at + 1}"
@@ -146,6 +149,15 @@ fn terms(sources: Vector<Source>, line: List<Worths.Cell>, done: List<String>) -
         [] -> List.reverse(done)
         [first, ..rest] -> terms(sources, rest, List.prepend("{first.times} × ({source(sources, first.sum).expression}){scope(source(sources, first.sum).apart, first.part)}", done))
 
+fn expressions(sources: Vector<Source>, line: List<Worths.Cell>) -> List<String>
+    ? "Without saying how many times and who knows it."
+    match line
+        [] -> []
+        [first, ..rest] -> List.prepend(source(sources, first.sum).expression, expressions(sources, rest))
+
+verify expressions
+    expressions(Vector.fromList([]), []) => []
+
 fn scope(apart: Bool, part: Int) -> String
     ? "A local change since a meeting is not a shared total."
     match apart
@@ -188,17 +200,17 @@ fn sensitive(asked: List<Program.Asked>) -> Bool
             true -> true
             false -> sensitive(rest)
 
-fn texts(all: List<String>, hidden: Bool, at: Int, done: List<String>) -> List<String>
+fn texts(all: List<String>, names: List<String>, hidden: Bool, at: Int, done: List<String>) -> List<String>
     ? "Mapped slots are retained values, including literal empty text."
     match all
         [] -> List.reverse(done)
-        [first, ..rest] -> texts(rest, hidden, at + 1, List.prepend(textRow(first, hidden, at, "value"), done))
+        [first, ..rest] -> texts(rest, List.drop(names, 1), hidden, at + 1, List.prepend(textRow(first, Text.firstOf(names), hidden, at, "value"), done))
 
-fn rawTexts(all: List<String>, hidden: Bool, present: Vector<Bool>, apart: Bool, at: Int, done: List<String>) -> List<String>
+fn rawTexts(all: List<String>, known: MemoryAsked.Known, hidden: Bool, present: Vector<Bool>, apart: Bool, at: Int, done: List<String>) -> List<String>
     ? "Raw flight reserves text fields before a value exists. Do not call those empty quotations."
     match all
         [] -> List.reverse(done)
-        [first, ..rest] -> rawTexts(rest, hidden, present, apart, at + 1, List.prepend(textRow(first, hidden, at, textState(first, present, apart, at)), done))
+        [first, ..rest] -> rawTexts(rest, known, hidden, present, apart, at + 1, List.prepend(textRow(first, rawName(known, first, at), hidden, at, textState(first, present, apart, at)), done))
 
 fn textState(value: String, present: Vector<Bool>, apart: Bool, at: Int) -> String
     ? "Separate or alternative pasts stay explicitly unresolved in this first inspection slice."
@@ -211,12 +223,24 @@ fn textState(value: String, present: Vector<Bool>, apart: Bool, at: Int) -> Stri
                 Option.Some(true) -> "value"
                 Option.Some(false) -> "unset"
 
-fn textRow(value: String, hidden: Bool, at: Int, state: String) -> String
+fn rawName(known: MemoryAsked.Known, value: String, at: Int) -> String
+    ? "Only a text that is there is shown."
+    match value
+        "" -> ""
+        _ -> MemoryAsked.rawText(known, at)
+
+verify rawName
+    rawName(MemoryAsked.empty(), "", 0) => ""
+
+fn textRow(value: String, name: String, hidden: Bool, at: Int, state: String) -> String
     ? "The payload remains literal; presence is a separate property."
-    MemoryJson.object([("key", MemoryJson.quote("text/{at}")), ("name", MemoryJson.quote("Stored text {at + 1}")), ("value", MemoryJson.quote(value)), ("state", MemoryJson.quote(state)), ("empty", MemoryJson.bool(Bool.and(value == "", state == "value"))), ("restricted", MemoryJson.bool(hidden))])
+    called = match name
+        "" -> "Stored text {at + 1}"
+        _ -> name
+    MemoryJson.object([("key", MemoryJson.quote("text/{at}")), ("name", MemoryJson.quote(called)), ("value", MemoryJson.quote(value)), ("state", MemoryJson.quote(state)), ("empty", MemoryJson.bool(Bool.and(value == "", state == "value"))), ("restricted", MemoryJson.bool(hidden))])
 
 verify texts
-    List.len(texts(["", "none", "a\n\"b"], true, 0, [])) => 3
+    List.len(texts(["", "none", "a\n\"b"], [], true, 0, [])) => 3
 
 verify textState
     textState("", Vector.fromList([false]), false, 0) => "unset"
@@ -225,7 +249,7 @@ verify textState
     textState("", Vector.fromList([]), true, 0) => "folded"
 
 verify numbers
-    List.len(numbers(Catalog(sources = Vector.fromList([]), names = {}), [[], []], {1 => 9007199254740993}, 0, [])) => 1
+    List.len(numbers(Catalog(sources = Vector.fromList([]), names = {}, known = MemoryAsked.empty()), [[], []], {1 => 9007199254740993}, 0, [])) => 1
 
 fn lineCap(sources: Vector<Source>, line: List<Worths.Cell>) -> Int
     ? "The same singleton condition the runtime uses."
@@ -283,8 +307,8 @@ verify shifted
     shifted("limit", 2) => "(limit) + 2"
 
 verify namedBoundary
-    namedBoundary(Catalog(sources = Vector.fromList([]), names = {[(0, 1)] => MemoryNames.Name(label = "length − 1", base = "length", offset = 1, group = "", square = [])}), [Worths.Cell(sum = 0, part = 0, times = 1)], 1) => "length"
-    namedBoundary(Catalog(sources = Vector.fromList([]), names = {[(0, 1)] => MemoryNames.Name(label = "label − 1", base = "label − 1", offset = 0, group = "", square = [])}), [Worths.Cell(sum = 0, part = 0, times = 1)], 1) => "(label − 1) + 1"
+    namedBoundary(Catalog(sources = Vector.fromList([]), names = {[(0, 1)] => MemoryNames.Name(label = "length − 1", base = "length", offset = 1, group = "", square = [])}, known = MemoryAsked.empty()), [Worths.Cell(sum = 0, part = 0, times = 1)], 1) => "length"
+    namedBoundary(Catalog(sources = Vector.fromList([]), names = {[(0, 1)] => MemoryNames.Name(label = "label − 1", base = "label − 1", offset = 0, group = "", square = [])}, known = MemoryAsked.empty()), [Worths.Cell(sum = 0, part = 0, times = 1)], 1) => "(label − 1) + 1"
 
 record Default
     name: String

@@ -3,7 +3,7 @@ module Machine
         "A program ready to run: its situations, and for each of them the numbers and texts worth keeping there."
         "The engine answers yes or no. Here the marks are read back as answers, limits and amounts."
         "What all things share is one situation. Every thing made with 'new' has a small one of its own."
-    exposes [answersAt, World, boundsAt, capLine, linesAt, marksFor, Landed, glance, rawBegin, landing, lineMark, whyNot, allDead, isDead, retired, withRetirement, Machine, Memory, One, Spot, Step, Add, build, none, begin, may, happen, happenAllowed, flown, answers, states, thingStates, Seen, textsKept, numbersKept]
+    exposes [answersAt, seenFrom, World, boundsAt, capLine, linesAt, marksFor, Landed, glance, rawBegin, landing, lineMark, whyNot, allDead, isDead, retired, withRetirement, Machine, Memory, One, Spot, Step, Add, build, none, begin, may, happen, happenAllowed, flown, answers, states, thingStates, Seen, textsKept, numbersKept]
     depends [Brief, Gauge, Mark, MemorySituations, Mine, Numeric, Parts, Program, Quick, Rebuilt, Relative, Relay, Retold, Rows, Shelf, Shorter, Slots, Tellers, Text, Turns, Worth, Worths]
     effects []
 
@@ -1860,13 +1860,31 @@ fn cells(parts: List<Program.Part>, side: Int, world: World, at: Int) -> List<Wo
             Program.Thing.Number(sum) -> counting(goneIn(world, at), flagPlace(world.page.flags, sum, side, 0), first.times, world, cells(rest, side, world, at))
             Program.Thing.Sum(sum) -> match List.contains(world.page.own, sum)
                 true -> cells(rest, side, world, at)
-                false -> match world.page.tells
-                    [] -> Mine.twice(cells(rest, side, world, at), sum, side, first.times)
-                    _ -> fromEach(Worths.insert(cells(rest, side, world, at), sum, 0, first.times), sum, side, world.page.program.people - 1, world.page.program.people, first.times)
+                false -> sumAsKnown(world.page, cells(rest, side, world, at), sum, side, first.times)
 
 verify cells
     cells([Program.Part(what = Program.Thing.Sum(1), times = 2)], 2, none().world, 0) => [Worths.Cell(sum = 1, part = 0, times = 2), Worths.Cell(sum = 1, part = 2, times = 2)]
     cells([Program.Part(what = Program.Thing.Given(0), times = 2)], 0, none().world, 0) => []
+
+fn sumAsKnown(page: Program.Page, line: List<Worths.Cell>, sum: Int, side: Int, times: Int) -> List<Worths.Cell>
+    ? "This much of a sum, the way this side knows it."
+    match page.tells
+        [] -> Mine.twice(line, sum, side, times)
+        _ -> fromEach(Worths.insert(line, sum, 0, times), sum, side, page.program.people - 1, page.program.people, times)
+
+verify sumAsKnown
+    sumAsKnown(Program.empty(), [], 0, 0, 2) => Mine.twice([], 0, 0, 2)
+
+fn seenFrom(page: Program.Page, parts: List<Program.Part>, side: Int) -> List<Worths.Cell>
+    ? "The line of an answer that only adds up sums. To name what is kept, not to answer."
+    match parts
+        [] -> []
+        [first, ..rest] -> match first.what
+            Program.Thing.Sum(sum) -> sumAsKnown(page, seenFrom(page, rest, side), sum, side, first.times)
+            _ -> seenFrom(page, rest, side)
+
+verify seenFrom
+    seenFrom(Program.empty(), [], 1) => []
 
 fn heardPart(viewer: Int, origin: Int, people: Int) -> Int
     ? "The part of a sum that came from one person, as another one knows it. Part 0 is what came with the meetings."

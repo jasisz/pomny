@@ -1,0 +1,393 @@
+module MemoryAsked
+    intent =
+        "Say in the words of the program what a kept number or text is, and who knows it, where people are apart."
+        "Every question has an exact line of sums behind it. A number gets a name only when its line is one of those, or one of them minus another."
+    exposes [Known, empty, cache, number, texts, rawText]
+    depends [Grammar, Machine, MemoryFacts, Program, Remember, Worths]
+    effects []
+
+record Known
+    lines: Map<List<Worths.Cell>, String>
+    people: List<String>
+    tells: Bool
+    apart: Bool
+    carried: List<String>
+
+record Ask
+    who: String
+    text: String
+    line: List<Worths.Cell>
+    met: List<Worths.Cell>
+
+fn empty() -> Known
+    ? "Nothing to go by."
+    Known(lines = {}, people = [], tells = false, apart = false, carried = [])
+
+verify empty
+    empty().people => []
+
+fn cache(page: Program.Page) -> Known
+    ? "Worked out once, when a program opens."
+    lines = match page.apart
+        true -> perAuthor(page, 0, numbersAsked(page, page.asked, []), named(numbersAsked(page, page.asked, [])))
+        false -> {}
+    Known(lines = lines, people = page.people, tells = page.tells != [], apart = page.apart, carried = carriedNames(page, []))
+
+verify cache
+    cache(Program.empty()).lines => {}
+
+fn carriedNames(page: Program.Page, done: List<String>) -> List<String>
+    ? "What each text is, as in: T of last note."
+    MemoryFacts.details(page.book, page.carried, done)
+
+verify carriedNames
+    carriedNames(Program.empty(), []) => []
+
+fn numbersAsked(page: Program.Page, all: List<Program.Asked>, done: List<Ask>) -> List<Ask>
+    ? "Only a plain number, always counted the same way and shown to everybody who asks."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> match first.answers
+            [Program.Said.Count(parts, 0)] -> match Bool.and(sumsOnly(page, parts), Bool.not(Bool.or(first.hides, first.about)))
+                true -> numbersAsked(page, rest, List.prepend(Ask(who = first.who, text = first.text, line = Machine.seenFrom(page, parts, first.side), met = Machine.seenFrom(page, parts, 0)), done))
+                false -> numbersAsked(page, rest, done)
+            _ -> numbersAsked(page, rest, done)
+
+verify numbersAsked
+    numbersAsked(Program.empty(), [], []) => []
+
+fn sumsOnly(page: Program.Page, parts: List<Program.Part>) -> Bool
+    ? "Nothing that things carry, and nothing that is given."
+    match parts
+        [] -> true
+        [first, ..rest] -> match first.what
+            Program.Thing.Sum(sum) -> Bool.and(Bool.not(List.contains(page.own, sum)), sumsOnly(page, rest))
+            _ -> false
+
+verify sumsOnly
+    sumsOnly(Program.empty(), []) => true
+    sumsOnly(Program.empty(), [Program.Part(what = Program.Thing.Given(0), times = 1)]) => false
+
+fn named(all: List<Ask>) -> Map<List<Worths.Cell>, String>
+    ? "Whole answers come first, then what everybody knows, then what somebody knows on top of that, then how two people differ."
+    differences(all, all, onTop(all, shared(all, whole(all, {}))))
+
+verify named
+    named([]) => {}
+
+fn perAuthor(page: Program.Page, author: Int, all: List<Ask>, done: Map<List<Worths.Cell>, String>) -> Map<List<Worths.Cell>, String>
+    ? "Where people tell each other things, the same once more for what came from one of them."
+    match Bool.or(page.tells == [], author >= List.len(page.people))
+        true -> done
+        false -> perAuthor(page, author + 1, all, partsBy(page, author, all, all, done))
+
+verify perAuthor
+    perAuthor(Program.empty(), 0, [], {}) => {}
+
+fn partsBy(page: Program.Page, author: Int, left: List<Ask>, all: List<Ask>, done: Map<List<Worths.Cell>, String>) -> Map<List<Worths.Cell>, String>
+    ? "What this one asks, and how it differs from the others."
+    match left
+        [] -> done
+        [first, ..rest] -> partsBy(page, author, rest, all, apartBy(page, author, first, all, once(cameOnly(page.people, author, first.line), "{first.who}: {first.text}{authorOf(page, author, first.line)}", done)))
+
+verify partsBy
+    partsBy(Program.empty(), 0, [], [], {}) => {}
+
+fn apartBy(page: Program.Page, author: Int, one: Ask, all: List<Ask>, done: Map<List<Worths.Cell>, String>) -> Map<List<Worths.Cell>, String>
+    ? "This one and everybody else who asks it."
+    match all
+        [] -> done
+        [first, ..rest] -> match Bool.and(first.text == one.text, first.who != one.who)
+            true -> apartBy(page, author, one, rest, once(minus(cameOnly(page.people, author, one.line), cameOnly(page.people, author, first.line)), "{one.text}: {one.who} minus {first.who}{authorOf(page, author, one.line)}", done))
+            false -> apartBy(page, author, one, rest, done)
+
+verify apartBy
+    apartBy(Program.empty(), 0, Ask(who = "", text = "", line = [], met = []), [], {}) => {}
+
+fn cameOnly(people: List<String>, author: Int, line: List<Worths.Cell>) -> List<Worths.Cell>
+    ? "Only what came from this one."
+    match line
+        [] -> []
+        [first, ..rest] -> match Bool.and(first.part > 0, Result.withDefault(Int.mod(first.part - 1, List.len(people)), 0) == author)
+            true -> List.prepend(first, cameOnly(people, author, rest))
+            false -> cameOnly(people, author, rest)
+
+verify cameOnly
+    cameOnly(["a", "b"], 1, [Worths.Cell(sum = 0, part = 0, times = 1), Worths.Cell(sum = 0, part = 1, times = 1), Worths.Cell(sum = 0, part = 2, times = 1)]) => [Worths.Cell(sum = 0, part = 2, times = 1)]
+
+fn authorOf(page: Program.Page, author: Int, line: List<Worths.Cell>) -> String
+    ? "Left out when nobody else could have done any of it."
+    name = Option.withDefault(Vector.get(Vector.fromList(page.people), author), "")
+    match onlyBy(page, name, line)
+        true -> ""
+        false -> ", from {name}"
+
+verify authorOf
+    authorOf(Program.Page.update(Program.empty(), people = ["a", "b"]), 1, [Worths.Cell(sum = 0, part = 1, times = 1)]) => ", from b"
+
+fn onlyBy(page: Program.Page, name: String, line: List<Worths.Cell>) -> Bool
+    ? "Every sum here is over events that name this one as who does it."
+    match line
+        [] -> true
+        [first, ..rest] -> match List.drop(page.added, first.sum)
+            [Grammar.Expr.Sum(_, one, _, _), .._] -> Bool.and(List.contains(String.split(Remember.event(page.book, one.event, one.binds), " "), name), onlyBy(page, name, rest))
+            _ -> false
+
+verify onlyBy
+    onlyBy(Program.empty(), "a", []) => true
+
+fn once(line: List<Worths.Cell>, name: String, done: Map<List<Worths.Cell>, String>) -> Map<List<Worths.Cell>, String>
+    ? "The first name stays. A line of nothing has no name."
+    match Bool.or(line == [], Map.has(done, line))
+        true -> done
+        false -> Map.set(done, line, name)
+
+verify once
+    once([], "a", {}) => {}
+
+fn whole(all: List<Ask>, done: Map<List<Worths.Cell>, String>) -> Map<List<Worths.Cell>, String>
+    ? "The same way the terminal says it: who, and what they asked."
+    match all
+        [] -> done
+        [first, ..rest] -> whole(rest, once(first.line, "{first.who}: {first.text}", done))
+
+verify whole
+    whole([Ask(who = "west", text = "left", line = [Worths.Cell(sum = 0, part = 1, times = 1)], met = [])], {}) => {[Worths.Cell(sum = 0, part = 1, times = 1)] => "west: left"}
+
+fn shared(all: List<Ask>, done: Map<List<Worths.Cell>, String>) -> Map<List<Worths.Cell>, String>
+    ? "What there was at the last meeting."
+    match all
+        [] -> done
+        [first, ..rest] -> shared(rest, once(first.met, "everybody: {first.text}", done))
+
+verify shared
+    shared([], {}) => {}
+
+fn onTop(all: List<Ask>, done: Map<List<Worths.Cell>, String>) -> Map<List<Worths.Cell>, String>
+    ? "What came after the last meeting."
+    match all
+        [] -> done
+        [first, ..rest] -> onTop(rest, once(minus(first.line, first.met), "{first.who}: {first.text}, since the last meeting", done))
+
+verify onTop
+    onTop([], {}) => {}
+
+fn differences(left: List<Ask>, all: List<Ask>, done: Map<List<Worths.Cell>, String>) -> Map<List<Worths.Cell>, String>
+    ? "The same question, two people."
+    match left
+        [] -> done
+        [first, ..rest] -> differences(rest, all, against(first, all, done))
+
+verify differences
+    differences([], [], {}) => {}
+
+fn against(one: Ask, all: List<Ask>, done: Map<List<Worths.Cell>, String>) -> Map<List<Worths.Cell>, String>
+    ? "This one and everybody else who asks it."
+    match all
+        [] -> done
+        [first, ..rest] -> match Bool.and(first.text == one.text, first.who != one.who)
+            true -> against(one, rest, once(minus(one.line, first.line), "{one.text}: {one.who} minus {first.who}", done))
+            false -> against(one, rest, done)
+
+verify against
+    against(Ask(who = "west", text = "left", line = [Worths.Cell(sum = 0, part = 1, times = 1)], met = []), [Ask(who = "east", text = "left", line = [Worths.Cell(sum = 0, part = 2, times = 1)], met = [])], {}) => {[Worths.Cell(sum = 0, part = 1, times = 1), Worths.Cell(sum = 0, part = 2, times = -1)] => "left: west minus east"}
+
+fn minus(line: List<Worths.Cell>, other: List<Worths.Cell>) -> List<Worths.Cell>
+    ? "One number less another."
+    match other
+        [] -> line
+        [first, ..rest] -> minus(Worths.insert(line, first.sum, first.part, 0 - first.times), rest)
+
+verify minus
+    minus([Worths.Cell(sum = 0, part = 1, times = 1)], [Worths.Cell(sum = 0, part = 1, times = 1)]) => []
+
+fn number(known: Known, line: List<Worths.Cell>, expression: String) -> String
+    ? "Its name, or nothing. The expression is for a single sum that nobody asks for by itself."
+    match Map.get(known.lines, line)
+        Option.Some(name) -> name
+        Option.None -> match (known.apart, line)
+            (true, [cell]) -> match cell.times == 1
+                true -> single(known, cell.part, expression)
+                false -> ""
+            (true, _) -> match known.tells
+                true -> inPieces(known, line, 0, "")
+                false -> ""
+            _ -> ""
+
+verify number
+    number(empty(), [], "") => ""
+    number(Known(lines = {}, people = ["west", "east"], tells = true, apart = true, carried = []), [Worths.Cell(sum = 0, part = 3, times = 1)], "sum of N over stock west") => "east: sum of N over stock west"
+
+fn inPieces(known: Known, line: List<Worths.Cell>, author: Int, done: String) -> String
+    ? "One number can hold several things at once, each from somebody else. Every piece must have a name."
+    match line
+        [] -> done
+        _ -> match author >= List.len(known.people)
+            true -> ""
+            false -> withPiece(known, line, author, done, cameOnly(known.people, author, line))
+
+verify inPieces
+    inPieces(empty(), [Worths.Cell(sum = 0, part = 0, times = 1)], 0, "") => ""
+
+fn withPiece(known: Known, line: List<Worths.Cell>, author: Int, done: String, piece: List<Worths.Cell>) -> String
+    ? "Added or taken away."
+    match (piece, Map.get(known.lines, piece), Map.get(known.lines, minus([], piece)))
+        ([], _, _) -> inPieces(known, line, author + 1, done)
+        (_, Option.Some(name), _) -> inPieces(known, minus(line, piece), author + 1, "{done}{plusSign(done)}({name})")
+        (_, _, Option.Some(name)) -> inPieces(known, minus(line, piece), author + 1, "{done} − ({name})")
+        _ -> ""
+
+verify withPiece
+    withPiece(empty(), [Worths.Cell(sum = 0, part = 1, times = 1)], 0, "", [Worths.Cell(sum = 0, part = 1, times = 1)]) => ""
+
+fn plusSign(done: String) -> String
+    ? "Nothing before the first one."
+    match done
+        "" -> ""
+        _ -> " + "
+
+verify plusSign
+    plusSign("a") => " + "
+
+fn single(known: Known, part: Int, expression: String) -> String
+    ? "Who knows about it, and who it came from."
+    count = List.len(known.people)
+    match (part, known.tells)
+        (0, _) -> "everybody: {expression}"
+        (_, false) -> "{person(known, part - 1)}: {expression}, since the last meeting"
+        (_, true) -> "{person(known, Result.withDefault(Int.div(part - 1, count), 0))}: {expression}{cameFrom(known, Result.withDefault(Int.div(part - 1, count), 0), Result.withDefault(Int.mod(part - 1, count), 0), expression)}"
+
+verify single
+    single(Known(lines = {}, people = ["west", "east"], tells = false, apart = true, carried = []), 2, "sum of N over put") => "east: sum of N over put, since the last meeting"
+    single(Known(lines = {}, people = ["west", "east"], tells = true, apart = true, carried = []), 3, "sum of N over put") => "east: sum of N over put, from west"
+
+fn cameFrom(known: Known, viewer: Int, origin: Int, expression: String) -> String
+    ? "Left out when it is already said."
+    match List.contains(String.split(expression, " "), person(known, origin))
+        true -> ""
+        false -> match viewer == origin
+            true -> ", their own"
+            false -> ", from {person(known, origin)}"
+
+verify cameFrom
+    cameFrom(Known(lines = {}, people = ["west", "east"], tells = true, apart = true, carried = []), 1, 1, "sum of N over put") => ", their own"
+
+fn person(known: Known, at: Int) -> String
+    ? "By number."
+    match List.drop(known.people, at)
+        [] -> "somebody"
+        [first, .._] -> first
+
+verify person
+    person(empty(), 0) => "somebody"
+
+fn texts(known: Known, asked: List<Program.Asked>, answers: List<List<Program.Said>>, count: Int) -> List<String>
+    ? "What each kept text answers in this situation, and to whom."
+    textAt(known, asked, answers, count, 0, [])
+
+verify texts
+    texts(empty(), [], [], 1) => [""]
+
+fn textAt(known: Known, asked: List<Program.Asked>, answers: List<List<Program.Said>>, count: Int, at: Int, done: List<String>) -> List<String>
+    ? "One after another."
+    match at >= count
+        true -> List.reverse(done)
+        false -> textAt(known, asked, answers, count, at + 1, List.prepend(readBy(known, asked, answers, at, [], ""), done))
+
+verify textAt
+    textAt(empty(), [], [], 0, 0, []) => []
+
+fn readBy(known: Known, asked: List<Program.Asked>, answers: List<List<Program.Said>>, at: Int, people: List<String>, text: String) -> String
+    ? "Everybody who reads it as an answer to the same question."
+    match (asked, answers)
+        ([one, ..rest], [first, ..others]) -> match Bool.and(shows(first, at), Bool.or(text == "", one.text == text))
+            true -> readBy(known, rest, others, at, List.prepend(one.who, people), one.text)
+            false -> readBy(known, rest, others, at, people, text)
+        _ -> match Bool.or(text == "", unnamed(text))
+            true -> ""
+            false -> match known.apart
+                true -> "{String.join(List.reverse(people), ", ")}: {text}"
+                false -> text
+
+verify readBy
+    readBy(empty(), [], [], 0, ["you"], "T of last note") => "T of last note"
+    readBy(Known(lines = {}, people = [], tells = false, apart = true, carried = []), [], [], 0, ["b", "a"], "T of last note") => "a, b: T of last note"
+
+fn unnamed(text: String) -> Bool
+    ? "A question about any thing or anybody has no name to show yet."
+    Bool.or(String.contains(text, "@"), Bool.or(String.contains(text, "me__"), String.contains(text, "you__")))
+
+verify unnamed
+    unnamed("T of last note @") => true
+
+fn shows(all: List<Program.Said>, at: Int) -> Bool
+    ? "Is this text one of the answers?"
+    match all
+        [] -> false
+        [Program.Said.Carried(slot, _), ..rest] -> Bool.or(slot == at, shows(rest, at))
+        [Program.Said.All(more), ..rest] -> shows(List.concat(more, rest), at)
+        [Program.Said.Any(more), ..rest] -> shows(List.concat(more, rest), at)
+        [_, ..rest] -> shows(rest, at)
+
+verify shows
+    shows([Program.Said.Word("yes"), Program.Said.Any([Program.Said.Carried(2, true)])], 2) => true
+    shows([Program.Said.Carried(1, true)], 2) => false
+
+fn rawText(known: Known, at: Int) -> String
+    ? "In flight every text has a fixed place: the text as it is now, and then as it was at the last meeting."
+    many = List.len(known.people) + 1
+    slot = Int.div(at, 2)
+    late = Int.mod(at, 2) == 1
+    match (known.apart, late)
+        (false, true) -> ""
+        (false, false) -> carriedText(known, slot)
+        (true, _) -> match known.tells
+            true -> heardText(known, slot, many, late)
+            false -> whoseText(known, carriedText(known, Result.withDefault(Int.div(slot, many), 0)), Result.withDefault(Int.mod(slot, many), 0), late)
+
+verify rawText
+    rawText(Known(lines = {}, people = [], tells = false, apart = false, carried = ["T of last note"]), 0) => "T of last note"
+    rawText(Known(lines = {}, people = ["west", "east"], tells = true, apart = true, carried = ["P of last price"]), 10) => "east: P of last price, from west"
+
+fn carriedText(known: Known, word: Int) -> String
+    ? "What this text is."
+    match List.drop(known.carried, word)
+        [] -> ""
+        [first, .._] -> first
+
+verify carriedText
+    carriedText(empty(), 0) => ""
+
+fn whoseText(known: Known, text: String, author: Int, late: Bool) -> String
+    ? "By the one who wrote it."
+    match (text, author)
+        ("", _) -> ""
+        (_, 0) -> text
+        _ -> "{person(known, author - 1)}: {text}{metOnly(late)}"
+
+verify whoseText
+    whoseText(Known(lines = {}, people = ["west"], tells = false, apart = true, carried = []), "P of last price", 1, true) => "west: P of last price, at the last meeting"
+
+fn metOnly(late: Bool) -> String
+    ? "An older copy is kept for the others."
+    match late
+        true -> ", at the last meeting"
+        false -> ""
+
+verify metOnly
+    metOnly(false) => ""
+
+fn heardText(known: Known, slot: Int, many: Int, late: Bool) -> String
+    ? "Everybody has a copy of what they last heard from each author."
+    word = Result.withDefault(Int.div(slot, many * many), 0)
+    author = Result.withDefault(Int.mod(Result.withDefault(Int.div(slot, many), 0), many), 0)
+    viewer = Result.withDefault(Int.mod(slot, many), 0)
+    match (carriedText(known, word), Bool.or(late, Bool.or(author == 0, viewer == 0)))
+        ("", _) -> ""
+        (_, true) -> ""
+        (text, false) -> match author == viewer
+            true -> "{person(known, viewer - 1)}: {text}, their own"
+            false -> "{person(known, viewer - 1)}: {text}, from {person(known, author - 1)}"
+
+verify heardText
+    heardText(Known(lines = {}, people = ["west", "east"], tells = true, apart = true, carried = ["P of last price"]), 4, 3, false) => "west: P of last price, their own"
