@@ -1,0 +1,116 @@
+module Lively
+    intent =
+        "Leaves out the events that can never happen, whatever happens before."
+        "So somebody who only carries messages costs little: the rules say they never sell anything, and nobody has to think about it again."
+        "Only used without a map, where every event is looked at after each step. The judge still knows them all and has to refuse them."
+    exposes [only]
+    depends [Grammar, Reader]
+    effects []
+
+type Verdict
+    Never
+    Always
+    Depends
+
+fn only(found: Reader.Found) -> Reader.Found
+    ? "The same program without them. When nothing is left, all of it stays."
+    match kept(found.happenings, found.needs, [], [])
+        ([], _) -> found
+        (happenings, needs) -> Reader.Found.update(found, happenings = happenings, needs = needs)
+
+fn kept(happenings: List<Reader.Happening>, needs: List<Reader.Need>, ones: List<Reader.Happening>, theirs: List<Reader.Need>) -> Tuple<List<Reader.Happening>, List<Reader.Need>>
+    ? "Each event stands with its condition."
+    match (happenings, needs)
+        ([one, ..rest], [guard, ..more]) -> match verdict(guard.plain)
+            Verdict.Never -> kept(rest, more, ones, theirs)
+            _ -> kept(rest, more, List.prepend(one, ones), List.prepend(guard, theirs))
+        _ -> (List.reverse(ones), List.reverse(theirs))
+
+verify kept
+    kept([], [], [], []) => ([], [])
+    kept([happening("a"), happening("b")], [need(false), need(true)], [], []) => ([happening("b")], [need(true)])
+
+verify only
+    names(only(read("kind P = 1..2\napart P unless tell from:P to:P\nhappen\n    hi P if P is not 1\n    tell from:P to:P if from is not to\nask P : hi ever")).happenings, []) => ["hi 2", "tell 1 2", "tell 2 1"]
+    names(only(read("happen\n    a if not a ever\nask you : a ever")).happenings, []) => ["a"]
+
+fn read(text: String) -> Reader.Found
+    ? "For the examples."
+    Result.withDefault(Reader.read(text), Reader.Found(draft = Reader.nothing(), happenings = [], needs = [], queries = []))
+
+verify read
+    read("").happenings => []
+
+fn names(all: List<Reader.Happening>, done: List<String>) -> List<String>
+    ? "For the examples."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> names(rest, List.prepend(String.join(List.prepend(first.event.name, first.values), " "), done))
+
+verify names
+    names([happening("a")], []) => ["a"]
+
+fn happening(name: String) -> Reader.Happening
+    ? "For the examples."
+    Reader.Happening(event = Grammar.Event(name = name, args = [], needs = "", phase = "", line = 1), values = [])
+
+verify happening
+    happening("a").values => []
+
+fn need(so: Bool) -> Reader.Need
+    ? "For the examples."
+    Reader.Need(plain = Grammar.Expr.Known(so), checks = [], words = [], counts = [])
+
+verify need
+    need(true).words => []
+
+fn verdict(one: Grammar.Expr) -> Verdict
+    ? "Only what the words themselves settle. Anything about the past depends."
+    match one
+        Grammar.Expr.Known(so) -> settled(so)
+        Grammar.Expr.Is(Grammar.Expr.Const(a), b) -> settled(a == b)
+        Grammar.Expr.Not(a) -> turned(verdict(a))
+        Grammar.Expr.Surely(a) -> verdict(a)
+        Grammar.Expr.Maybe(a) -> verdict(a)
+        Grammar.Expr.And(a, b) -> both(verdict(a), verdict(b))
+        Grammar.Expr.Or(a, b) -> turned(both(turned(verdict(a)), turned(verdict(b))))
+        _ -> Verdict.Depends
+
+verify verdict
+    verdict(Grammar.Expr.And(Grammar.Expr.Last([]), Grammar.Expr.Known(false))) => Verdict.Never
+    verdict(Grammar.Expr.Or(Grammar.Expr.Last([]), Grammar.Expr.Known(false))) => Verdict.Depends
+    verdict(Grammar.Expr.Or(Grammar.Expr.Last([]), Grammar.Expr.Known(true))) => Verdict.Always
+    verdict(Grammar.Expr.Not(Grammar.Expr.Is(Grammar.Expr.Const("a"), "a"))) => Verdict.Never
+
+fn settled(so: Bool) -> Verdict
+    ? "Yes or no."
+    match so
+        true -> Verdict.Always
+        false -> Verdict.Never
+
+verify settled
+    settled(true) => Verdict.Always
+
+fn turned(one: Verdict) -> Verdict
+    ? "The other way round."
+    match one
+        Verdict.Never -> Verdict.Always
+        Verdict.Always -> Verdict.Never
+        Verdict.Depends -> Verdict.Depends
+
+verify turned
+    turned(Verdict.Depends) => Verdict.Depends
+    turned(Verdict.Always) => Verdict.Never
+
+fn both(one: Verdict, two: Verdict) -> Verdict
+    ? "One no is enough."
+    match (one, two)
+        (Verdict.Never, _) -> Verdict.Never
+        (_, Verdict.Never) -> Verdict.Never
+        (Verdict.Always, Verdict.Always) -> Verdict.Always
+        _ -> Verdict.Depends
+
+verify both
+    both(Verdict.Depends, Verdict.Never) => Verdict.Never
+    both(Verdict.Depends, Verdict.Always) => Verdict.Depends
+    both(Verdict.Always, Verdict.Always) => Verdict.Always
