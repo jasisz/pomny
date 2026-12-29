@@ -2,21 +2,21 @@ module Reader
     intent =
         "A .pomny file in, checked events, conditions and questions out. Nothing here knows about memory."
         "What the engine can't do yet is refused."
-    exposes [Tell, doer, hearer, crowded, readByName, countLabel, bindsThing, aboutThing, openPick, Draft, Happening, Query, Need, Check, Found, read, readAs, meets, anyOther, allIn, nothing, inLine, named, walk, firstOf, numbery]
+    exposes [Tell, tellNamed, doer, hearer, crowded, readByName, countLabel, bindsThing, aboutThing, openPick, Draft, Happening, Query, Need, Check, Found, read, readAs, meets, anyOther, allIn, nothing, inLine, named, walk, firstOf, numbery]
     depends [Text, Grammar, Worth]
     effects []
 
 record Draft
     book: Grammar.Book
-    apart: String
+    apart: List<String>
     sync: String
-    tell: Tell
+    tells: List<Tell>
     asks: List<Text.Line>
 
 record Tell
     event: String
-    from: String
-    to: String
+    from: Grammar.Arg
+    to: Grammar.Arg
 
 record Happening
     event: Grammar.Event
@@ -216,17 +216,10 @@ verify castIn
 
 fn nothing() -> Draft
     ? "Before the first line."
-    Draft(book = Grammar.Book(kinds = [], events = [], words = [], endings = [], people = [], thing = "", maker = "", comers = [], everyone = false, circular = [], pool = []), apart = "", sync = "", tell = silent(), asks = [])
+    Draft(book = Grammar.Book(kinds = [], events = [], words = [], endings = [], people = [], thing = "", maker = "", comers = [], everyone = false, circular = [], pool = []), apart = [], sync = "", tells = [], asks = [])
 
 verify nothing
     nothing().asks => []
-
-fn silent() -> Tell
-    ? "Nobody tells anybody anything."
-    Tell(event = "", from = "", to = "")
-
-verify silent
-    silent().event => ""
 
 fn declare(all: List<Text.Line>, key: String, draft: Draft) -> Result<Draft, String>
     ? "Take the lines under this heading; an empty one means all the others. Kinds go first, then events."
@@ -264,7 +257,7 @@ fn declared(line: Text.Line, draft: Draft) -> Result<Draft, String>
         false -> match line.key
             "kind" -> kind(Text.split(line.text, "="), draft)
             "happen" -> event(line, Text.split(line.text, " if "), draft)
-            "apart" -> separated(String.split(line.text, " "), draft)
+            "apart" -> separated(String.split(String.replace(line.text, ",", ", "), " "), draft)
             "ask" -> Result.Ok(Draft.update(draft, asks = List.concat(draft.asks, [line])))
             _ -> meaning(line, Text.split(line.text, "="), draft)
 
@@ -505,47 +498,97 @@ verify argIs
     argIs(Grammar.marriage().kinds, "a", "U", "U", [Grammar.Arg(role = "U", kind = "U")]) => Result.Err("'a' has two arguments called the same; give one a role, like to:U")
 
 fn separated(parts: List<String>, draft: Draft) -> Result<Draft, String>
-    ? "apart U unless meet, apart U unless tell from:U to:U, or both with an or. It was 'until' once, which promised an end that never came."
-    match spaced(parts)
-        [name, "until", sync] -> Result.Err("say: apart {name} unless {sync}; after it everybody knows what happened so far, and then they are apart again")
-        [name, "unless", ..rest] -> match draft.apart
-            "" -> bridged(rest, Draft.update(draft, apart = name))
-            _ -> Result.Err(apartHint())
+    ? "apart U unless meet, apart U unless tell from:U to:U, or several kinds and several ways with an or. It was 'until' once, which promised an end that never came."
+    match (spaced(parts), draft.apart)
+        ([name, "until", sync], _) -> Result.Err("say: apart {name} unless {sync}; after it everybody knows what happened so far, and then they are apart again")
+        (words, []) -> parted(words, [], draft)
         _ -> Result.Err(apartHint())
 
 verify separated
     separated(["U", "until", "meet"], nothing()) => Result.Err("say: apart U unless meet; after it everybody knows what happened so far, and then they are apart again")
     separated(["U"], nothing()) => Result.Err(apartHint())
+    separated(["U", "unless", "meet"], Draft.update(nothing(), apart = ["U"])) => Result.Err(apartHint())
+
+fn parted(parts: List<String>, kinds: List<String>, draft: Draft) -> Result<Draft, String>
+    ? "The kinds of those who are apart, with commas between them."
+    match parts
+        ["unless", ..rest] -> match Bool.or(kinds == [], List.contains(kinds, ""))
+            true -> Result.Err(apartHint())
+            false -> bridged(rest, Draft.update(draft, apart = List.reverse(kinds)))
+        [first, "unless", ..rest] -> parted(List.prepend("unless", rest), List.prepend(first, kinds), draft)
+        [first, ..rest] -> match String.endsWith(first, ",")
+            true -> parted(rest, List.prepend(String.replace(first, ",", ""), kinds), draft)
+            false -> Result.Err(apartHint())
+        [] -> Result.Err(apartHint())
+
+verify parted
+    parted(["U"], [], nothing()) => Result.Err(apartHint())
+    parted(["unless", "meet"], [], nothing()) => Result.Err(apartHint())
+    parted(["U", "K", "unless", "meet"], [], nothing()) => Result.Err(apartHint())
+    Result.withDefault(parted(["U,", "K", "unless", "meet"], [], nothing()), nothing()).apart => ["U", "K"]
 
 fn apartHint() -> String
     ? "How to write it."
-    "write it once, as: apart KIND unless EVENT, or: apart KIND unless EVENT from:KIND to:KIND"
+    "write it once, as: apart KIND unless EVENT, or: apart KIND unless EVENT from:KIND to:KIND; several kinds go with commas, several events with 'or'"
 
 verify apartHint
     String.startsWith(apartHint(), "write it once") => true
 
 fn bridged(parts: List<String>, draft: Draft) -> Result<Draft, String>
-    ? "What lets them know about each other."
+    ? "What lets them know about each other: at most one meeting, and any number of ways to tell."
     match parts
-        [sync] -> Result.Ok(Draft.update(draft, sync = sync))
+        ["or", ..rest] -> match rest
+            [] -> Result.Err(apartHint())
+            _ -> bridged(rest, draft)
+        [sync, "or", ..rest] -> bridged(List.prepend("or", rest), meetingAt(sync, draft)?)
+        [act, from, to, "or", ..rest] -> bridged(List.prepend("or", rest), telling(act, from, to, draft)?)
         [act, from, to] -> telling(act, from, to, draft)
-        [sync, "or", act, from, to] -> telling(act, from, to, Draft.update(draft, sync = sync))
-        [act, from, to, "or", sync] -> telling(act, from, to, Draft.update(draft, sync = sync))
+        [sync] -> meetingAt(sync, draft)
         _ -> Result.Err(apartHint())
 
 verify bridged
-    Result.withDefault(bridged(["meet", "or", "tell", "from:U", "to:U"], Draft.update(nothing(), apart = "U")), nothing()).tell => Tell(event = "tell", from = "from", to = "to")
+    Result.withDefault(bridged(["meet", "or", "tell", "from:U", "to:U"], Draft.update(nothing(), apart = ["U"])), nothing()).tells => [Tell(event = "tell", from = Grammar.Arg(role = "from", kind = "U"), to = Grammar.Arg(role = "to", kind = "U"))]
+    List.len(Result.withDefault(bridged(["w", "from:U", "to:K", "or", "r", "from:K", "to:U", "or", "meet"], Draft.update(nothing(), apart = ["U", "K"])), nothing()).tells) => 2
     bridged([], nothing()) => Result.Err(apartHint())
+    bridged(["meet", "or"], nothing()) => Result.Err(apartHint())
+    bridged(["meet", "or", "sync"], nothing()) => Result.Err(apartHint())
+
+fn meetingAt(sync: String, draft: Draft) -> Result<Draft, String>
+    ? "Only one event brings everybody together."
+    match draft.sync
+        "" -> Result.Ok(Draft.update(draft, sync = sync))
+        _ -> Result.Err(apartHint())
+
+verify meetingAt
+    meetingAt("b", Draft.update(nothing(), sync = "a")) => Result.Err(apartHint())
 
 fn telling(act: String, from: String, to: String, draft: Draft) -> Result<Draft, String>
     ? "Whoever hears it learns everything the first one knew."
     match (Text.split(from, ":"), Text.split(to, ":"))
-        ((one, first), (two, second)) -> match Bool.and(Bool.and(first == draft.apart, second == draft.apart), one != two)
-            true -> Result.Ok(Draft.update(draft, tell = Tell(event = act, from = one, to = two)))
-            false -> Result.Err("say who tells whom, like this: apart {draft.apart} unless {act} from:{draft.apart} to:{draft.apart}")
+        ((one, first), (two, second)) -> match Bool.and(Bool.and(List.contains(draft.apart, first), List.contains(draft.apart, second)), Bool.and(one != two, tellNamed(draft.tells, act) == Option.None))
+            true -> Result.Ok(Draft.update(draft, tells = List.concat(draft.tells, [Tell(event = act, from = Grammar.Arg(role = one, kind = first), to = Grammar.Arg(role = two, kind = second))])))
+            false -> Result.Err("say who tells whom, each event once, like this: apart {everyKind(draft)} unless {act} from:{Text.firstOf(draft.apart)} to:{Text.firstOf(List.reverse(draft.apart))}")
 
 verify telling
-    telling("tell", "U", "to:U", Draft.update(nothing(), apart = "U")) => Result.Err("say who tells whom, like this: apart U unless tell from:U to:U")
+    telling("tell", "U", "to:U", Draft.update(nothing(), apart = ["U"])) => Result.Err("say who tells whom, each event once, like this: apart U unless tell from:U to:U")
+
+fn everyKind(draft: Draft) -> String
+    ? "The kinds of those who are apart, the way they are written."
+    String.join(draft.apart, ", ")
+
+verify everyKind
+    everyKind(Draft.update(nothing(), apart = ["U", "K"])) => "U, K"
+
+fn tellNamed(all: List<Tell>, name: String) -> Option<Tell>
+    ? "Who tells whom in this event, if anybody."
+    match all
+        [] -> Option.None
+        [first, ..rest] -> match first.event == name
+            true -> Option.Some(first)
+            false -> tellNamed(rest, name)
+
+verify tellNamed
+    tellNamed([], "tell") => Option.None
 
 fn meaning(line: Text.Line, parts: Tuple<String, String>, draft: Draft) -> Result<Draft, String>
     ? "word X = meaning, ending W-x = meaning"
@@ -675,7 +718,7 @@ fn checked(draft: Draft) -> Result<Draft, String>
     free = freeNames(draft.book.events, draft.book)?
     so = Draft.update(draft, book = Grammar.Book.update(draft.book, kinds = withThing(draft.book.kinds, draft.book.thing)))
     match so.apart
-        "" -> Result.Ok(so)
+        [] -> Result.Ok(so)
         _ -> separate(so, free)
 
 verify checked
@@ -728,19 +771,43 @@ verify badRole
     badRole([], Grammar.marriage()) => ""
 
 fn separate(draft: Draft, _free: Bool) -> Result<Draft, String>
-    ? "Everyone who is apart, a meeting that only happens, and an event that says who tells whom."
+    ? "Everyone who is apart, a meeting that only happens, and events that say who tells whom."
     _met = meetingFits(draft)?
-    _told = tellFits(draft)?
-    match List.len(ordinary(draft.book, draft.apart))
-        0 -> Result.Err("apart {draft.apart}: it must be a kind with a list of values")
-        _ -> everyoneNamed(Draft.update(draft, book = Grammar.Book.update(draft.book, people = Grammar.kindNamed(draft.book.kinds, draft.apart))), draft.book.events)
+    _told = tellsFit(draft, draft.tells)?
+    everyoneNamed(Draft.update(draft, book = Grammar.Book.update(draft.book, people = everybody(draft.book, draft.apart, [])?)), draft.book.events)
 
 verify separate
     separate(nothing(), true) => Result.Err("apart ... unless : '' must be an event without arguments")
 
+fn everybody(book: Grammar.Book, kinds: List<String>, done: List<String>) -> Result<List<String>, String>
+    ? "All who are apart, kind after kind. A name says who it is, so nobody is in two kinds."
+    match kinds
+        [] -> Result.Ok(done)
+        [first, ..rest] -> match ordinary(book, first)
+            [] -> Result.Err("apart {first}: it must be a kind with a list of values")
+            some -> match shared(some, done)
+                "" -> everybody(book, rest, List.concat(done, some))
+                name -> Result.Err("apart: '{name}' is in two kinds at once; those who are apart need names of their own")
+
+verify everybody
+    everybody(Grammar.marriage(), ["U"], []) => Result.Ok(["Ola", "Jan"])
+    everybody(Grammar.marriage(), ["U", "U"], []) => Result.Err("apart: 'Ola' is in two kinds at once; those who are apart need names of their own")
+    everybody(Grammar.marriage(), ["X"], []) => Result.Err("apart X: it must be a kind with a list of values")
+
+fn shared(some: List<String>, already: List<String>) -> String
+    ? "The first one that is on both lists."
+    match some
+        [] -> ""
+        [first, ..rest] -> match List.contains(already, first)
+            true -> first
+            false -> shared(rest, already)
+
+verify shared
+    shared(["a", "b"], ["b"]) => "b"
+
 fn meetingFits(draft: Draft) -> Result<Bool, String>
     ? "Is the meeting an event that needs nobody's permission? With somebody telling, there may be none."
-    match Bool.and(draft.sync == "", draft.tell.event != "")
+    match Bool.and(draft.sync == "", draft.tells != [])
         true -> Result.Ok(true)
         false -> match Grammar.eventNamed(draft.book.events, draft.sync)
             Option.None -> Result.Err("apart ... unless {draft.sync}: '{draft.sync}' must be an event without arguments")
@@ -749,37 +816,56 @@ fn meetingFits(draft: Draft) -> Result<Bool, String>
                 true -> Result.Ok(true)
 
 verify meetingFits
-    meetingFits(Draft.update(nothing(), tell = Tell(event = "tell", from = "from", to = "to"))) => Result.Ok(true)
+    meetingFits(Draft.update(nothing(), tells = [Tell(event = "tell", from = Grammar.Arg(role = "from", kind = "U"), to = Grammar.Arg(role = "to", kind = "U"))])) => Result.Ok(true)
 
-fn tellFits(draft: Draft) -> Result<Bool, String>
-    ? "Does the event say who tells whom?"
-    match draft.tell.event
-        "" -> Result.Ok(true)
-        name -> match Grammar.eventNamed(draft.book.events, name)
-            Option.None -> Result.Err("apart ... unless {name}: there is no event '{name}'; add: {name} {draft.tell.from}:{draft.apart} {draft.tell.to}:{draft.apart}")
-            Option.Some(act) -> match Bool.and(List.contains(act.args, Grammar.Arg(role = draft.tell.from, kind = draft.apart)), List.contains(act.args, Grammar.Arg(role = draft.tell.to, kind = draft.apart)))
-                true -> Result.Ok(true)
-                false -> Result.Err("line {act.line}: '{name}' must say who tells whom: {name} {draft.tell.from}:{draft.apart} {draft.tell.to}:{draft.apart}")
+fn tellsFit(draft: Draft, tells: List<Tell>) -> Result<Bool, String>
+    ? "Does every such event say who tells whom?"
+    match tells
+        [] -> Result.Ok(true)
+        [first, ..rest] -> match Grammar.eventNamed(draft.book.events, first.event)
+            Option.None -> Result.Err("apart ... unless {first.event}: there is no event '{first.event}'; add: {spelled(first)}")
+            Option.Some(act) -> match Bool.and(List.contains(act.args, first.from), List.contains(act.args, first.to))
+                true -> tellsFit(draft, rest)
+                false -> Result.Err("line {act.line}: '{first.event}' must say who tells whom: {spelled(first)}")
 
-verify tellFits
-    tellFits(nothing()) => Result.Ok(true)
+verify tellsFit
+    tellsFit(nothing(), []) => Result.Ok(true)
+
+fn spelled(one: Tell) -> String
+    ? "The way it is written."
+    "{one.event} {one.from.role}:{one.from.kind} {one.to.role}:{one.to.kind}"
+
+verify spelled
+    spelled(Tell(event = "tell", from = Grammar.Arg(role = "from", kind = "U"), to = Grammar.Arg(role = "to", kind = "U"))) => "tell from:U to:U"
 
 fn doer(draft: Draft, one: Happening) -> String
     ? "Who does it, empty when it is nobody in particular."
-    match Bool.or(draft.apart == "", one.event.name == draft.sync)
+    match Bool.or(draft.apart == [], one.event.name == draft.sync)
         true -> ""
-        false -> match one.event.name == draft.tell.event
-            true -> Text.stands(draft.tell.from, named(one.event.args, one.values))
-            false -> Text.stands(draft.apart, named(one.event.args, one.values))
+        false -> match tellNamed(draft.tells, one.event.name)
+            Option.Some(tell) -> Text.stands(tell.from.role, named(one.event.args, one.values))
+            Option.None -> Text.stands(doing(draft.apart, one.event.args), named(one.event.args, one.values))
 
 verify doer
     doer(nothing(), Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = [])) => ""
 
+fn doing(apart: List<String>, args: List<Grammar.Arg>) -> String
+    ? "The argument without a role of its own, of a kind that is apart."
+    match args
+        [] -> ""
+        [first, ..rest] -> match Bool.and(first.role == first.kind, List.contains(apart, first.kind))
+            true -> first.role
+            false -> doing(apart, rest)
+
+verify doing
+    doing(["U", "K"], [Grammar.Arg(role = "to", kind = "U"), Grammar.Arg(role = "K", kind = "K")]) => "K"
+    doing(["U"], [Grammar.Arg(role = "to", kind = "U")]) => ""
+
 fn hearer(draft: Draft, one: Happening) -> String
     ? "Who is told, empty when nobody is."
-    match Bool.and(draft.tell.event != "", one.event.name == draft.tell.event)
-        true -> Text.stands(draft.tell.to, named(one.event.args, one.values))
-        false -> ""
+    match tellNamed(draft.tells, one.event.name)
+        Option.Some(tell) -> Text.stands(tell.to.role, named(one.event.args, one.values))
+        Option.None -> ""
 
 verify hearer
     hearer(nothing(), Happening(event = Grammar.Event(name = "a", args = [], needs = "", phase = "", line = 1), values = [])) => ""
@@ -809,12 +895,26 @@ fn everyoneNamed(draft: Draft, events: List<Grammar.Event>) -> Result<Draft, Str
     ? "Every other event says who does it."
     match events
         [] -> Result.Ok(draft)
-        [first, ..rest] -> match Bool.or(Bool.or(first.name == draft.sync, first.name == draft.tell.event), List.contains(first.args, Grammar.Arg(role = draft.apart, kind = draft.apart)))
+        [first, ..rest] -> match Bool.or(first.name == draft.sync, tellNamed(draft.tells, first.name) != Option.None)
             true -> everyoneNamed(draft, rest)
-            false -> Result.Err("'{first.name}': say who does it, with an argument {draft.apart}")
+            false -> match List.len(doers(draft.apart, first.args))
+                1 -> everyoneNamed(draft, rest)
+                0 -> Result.Err("'{first.name}': say who does it, with an argument {String.join(draft.apart, " or ")}")
+                _ -> Result.Err("'{first.name}': only one can do it; give the others a role, like to:{Text.firstOf(List.reverse(doers(draft.apart, first.args)))}")
 
 verify everyoneNamed
     everyoneNamed(nothing(), []) => Result.Ok(nothing())
+
+fn doers(apart: List<String>, args: List<Grammar.Arg>) -> List<String>
+    ? "Every kind that could be the one who does it."
+    match args
+        [] -> []
+        [first, ..rest] -> match Bool.and(first.role == first.kind, List.contains(apart, first.kind))
+            true -> List.prepend(first.kind, doers(apart, rest))
+            false -> doers(apart, rest)
+
+verify doers
+    doers(["U", "K"], [Grammar.Arg(role = "U", kind = "U"), Grammar.Arg(role = "K", kind = "K")]) => ["U", "K"]
 
 fn everything(kinds: List<Grammar.Kind>, events: List<Grammar.Event>, done: List<Happening>) -> List<Happening>
     ? "Every event with every choice of arguments."
@@ -935,7 +1035,7 @@ verify allCame
 fn heard(draft: Draft) -> Grammar.Expr
     ? "I know that it was made."
     match draft.apart
-        "" -> Grammar.wasMade(draft.book)
+        [] -> Grammar.wasMade(draft.book)
         _ -> Grammar.Expr.Surely(Grammar.wasMade(draft.book))
 
 verify heard
@@ -1242,7 +1342,7 @@ fn kept(draft: Draft, one: Grammar.Event, x: Grammar.Expr, text: String, done: N
         Grammar.Expr.Compare(_, _, _, soFar) -> Result.Ok(compared(Worth.cases(draft.book, x), soFar, text, done))
         _ -> match numbery(x)
             true -> match draft.apart
-                "" -> Result.Ok(compared(Worth.cases(draft.book, x), false, text, done))
+                [] -> Result.Ok(compared(Worth.cases(draft.book, x), false, text, done))
                 _ -> Result.Err("line {one.line}: together with 'apart' a condition on a number must stand on its own, joined with 'and'")
             false -> Result.Ok(Need.update(done, plain = both(done.plain, Worth.yes(Worth.cases(draft.book, x)))))
 
@@ -1375,7 +1475,7 @@ fn trouble(draft: Draft, x: Grammar.Expr, asking: Bool) -> String
 
 verify trouble
     trouble(nothing(), Grammar.Expr.Still([]), true) => ""
-    trouble(nothing(), Grammar.Expr.Not(Grammar.Expr.Still([])), false) => tooEarly(false, "")
+    trouble(nothing(), Grammar.Expr.Not(Grammar.Expr.Still([])), false) => tooEarly(false, [])
 
 fn troubles(draft: Draft, all: List<Grammar.Expr>, asking: Bool) -> String
     ? "Piece by piece."
@@ -1391,13 +1491,13 @@ verify troubles
 fn selfMade(draft: Draft) -> String
     ? "A word that depends on itself works over kinds with listed values, so far without 'apart' and without things made with 'new'."
     match draft.apart
-        "" -> match draft.book.comers
+        [] -> match draft.book.comers
             [] -> ""
             _ -> "a word that depends on itself does not work together with 'new' yet"
         _ -> "a word that depends on itself does not work together with 'apart' yet"
 
 verify selfMade
-    selfMade(Draft.update(nothing(), apart = "a")) => "a word that depends on itself does not work together with 'apart' yet"
+    selfMade(Draft.update(nothing(), apart = ["a"])) => "a word that depends on itself does not work together with 'apart' yet"
 
 fn troubleHere(draft: Draft, x: Grammar.Expr, asking: Bool) -> String
     ? "Only this piece."
@@ -1615,7 +1715,7 @@ fn joinable(draft: Draft, x: Grammar.Expr) -> String
     match numbery(x)
         false -> ""
         true -> match draft.apart
-            "" -> match hides(walk([x], []))
+            [] -> match hides(walk([x], []))
                 true -> "a number can't be joined with something hidden yet"
                 false -> ""
             _ -> "a number can't be used inside and, or, not together with 'apart' yet"
@@ -1635,25 +1735,25 @@ fn hides(all: List<Grammar.Expr>) -> Bool
 verify hides
     hides([]) => false
 
-fn tooFar(apart: String, resets: List<Grammar.Match>) -> String
+fn tooFar(apart: List<String>, resets: List<Grammar.Match>) -> String
     ? "Nobody who is apart can tell when the sum starts again."
-    match Bool.or(apart == "", resets == [])
+    match Bool.or(apart == [], resets == [])
         true -> ""
         false -> "sum ... since: not supported together with 'apart'"
 
 verify tooFar
-    tooFar("", []) => ""
+    tooFar([], []) => ""
 
-fn tooEarly(asking: Bool, apart: String) -> String
+fn tooEarly(asking: Bool, apart: List<String>) -> String
     ? "The future can be asked about, not decided by."
     match asking
         false -> "'still possible' can only be asked about; what may happen can't depend on what may happen later"
         true -> match apart
-            "" -> ""
+            [] -> ""
             _ -> "'still possible' does not work together with 'apart' yet"
 
 verify tooEarly
-    tooEarly(true, "") => ""
+    tooEarly(true, []) => ""
 
 fn firstOf(all: List<String>) -> String
     ? "The first one that is not empty."
@@ -1694,7 +1794,7 @@ verify inScores
 
 fn unsure(draft: Draft, x: Grammar.Expr) -> Bool
     ? "Can the answer be I don't know?"
-    uncertain(x, draft.apart != "", draft.book.maker)
+    uncertain(x, draft.apart != [], draft.book.maker)
 
 verify unsure
     unsure(nothing(), Grammar.Expr.Last([])) => false
@@ -1897,8 +1997,8 @@ fn ask(draft: Draft, who: String, until: Option<Grammar.Expr>, vars: List<Tuple<
     ? "One question with everything in it known."
     found = Grammar.parse(text, draft.book, vars)?
     label = Text.fill(text, vars)
-    match Bool.or(draft.apart == "", List.contains(Grammar.kindNamed(draft.book.kinds, draft.apart), who))
-        false -> Result.Err("ask {who}: with 'apart', only {draft.apart} can ask")
+    match Bool.or(draft.apart == [], List.contains(draft.book.people, who))
+        false -> Result.Err("ask {who}: with 'apart', only {everyKind(draft)} can ask")
         true -> match firstOf([trouble(draft, found, true), aheadOfOne(draft.book, vars, walk([found], []))])
             "" -> match Grammar.meeting(draft.book)
                 true -> askedHere(draft, Query(who = who, label = label, meaning = found, closed = until), vars, done)

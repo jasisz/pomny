@@ -199,7 +199,7 @@ Whoever hears learns everything the other one knew, also what that one had only 
 still remembered: 1 number
 ```
 
-Lima hears about the ten twice and counts them once. `examples/lamport.pomny` uses this for Lamport's lock: three processes that only talk to each other, and never two of them inside.
+Lima hears about the ten twice and counts them once. `examples/lamport.pomny` uses this for Lamport's lock: three processes that only talk to each other, and never two of them inside. In `examples/post.pomny` two shops write letters, and a letter says what its writer knew then, not what the writer knows by the time it arrives.
 
 More small programs are in `examples/`. In `boxes.pomny` every box carries its own count, and scrapping a box removes the count with it. In `party.pomny` guests arrive while the program runs, as many as come, and each one gets answers about themselves. They can bring a name: `arrive Ola`. Without one they are n1, n2 and so on. In `dance.pomny` any two guests who wave at each other dance, and Pomny remembers that for each pair until one of them leaves. In `snake.pomny` a snake has no body, only a memory of where it has just been, and you can [play it](https://jasisz.github.io/pomny/#snake). The page keeps the time and throws the flowers, Pomny does the rest. In `rows.pomny` pieces fall and full rows go away, and you can [play that too](https://jasisz.github.io/pomny/#rows). Every row is a thing that arrives. Nobody asks what the pieces looked like, so Pomny forgets it, and it forgets a full row whole. Here the page does more: it turns the pieces, lets them fall and says when a row goes away. Pomny knows which places are full, and won't take a piece where there is one already.
 
@@ -448,6 +448,7 @@ still remembered: situation 2 of 2 in part 1, situation 10 of 12 in part 2, situ
 | `apart` / `unless` | Devices, servers or people each see only their own events, unless the named event happens. Then everybody knows everything so far. What comes after it, each sees alone again. That event can't have a condition. |
 | `E still possible` | `E` can happen, now or after something else. Only in questions, and not yet with `apart`. |
 | `apart` / `unless tell from:P to:P` | After `tell`, the second one also knows everything the first one knew. `unless sync or tell from:P to:P` allows both. `tell` can have a condition. |
+| `apart K, L unless w from:K to:L or r from:L to:K` | More than one kind can be apart, and more than one event can tell. A letter is not a shop, but it knows what its writer knew when it was written. |
 | `surely` / `maybe` | A condition holds in every possible situation / at least one possible situation. |
 | `so far` | Accepts a numeric check against the local view before synchronization. |
 | `free(X + 1)` | Asks a word about the place next to X, for a kind like `1..9`; the spaces matter. Where there is no such place, nothing has ever happened there. |
