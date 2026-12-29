@@ -147,6 +147,12 @@ fn again(text: String) -> Result<Expr, String>
     parse(text, marriage(), [])
 
 verify again
+    again("love Ola ever") => again("loved(Ola)")
+    again("love U:Ola ever") => again("loved(Ola)")
+    again("love Ola since last love Jan") => Result.Ok(Expr.Since([Match(event = "love", binds = [(0, "Ola")])], [Match(event = "love", binds = [(0, "Jan")])]))
+    again("love Ola or marry ever") => Result.Ok(Expr.Since([Match(event = "love", binds = [(0, "Ola")]), Match(event = "marry", binds = [])], []))
+    again("love Ola Jan ever") => Result.Err("expected 'since', found 'Jan' in: love Ola Jan ever")
+    again("love Ewa ever") => Result.Err("expected 'since', found 'Ewa' in: love Ewa ever")
     again("marry ever") => Result.Ok(Expr.Since([Match(event = "marry", binds = [])], []))
     again("loved(Ola)") => Result.Ok(Expr.Since([Match(event = "love", binds = [(0, "Ola")])], []))
     again("loved(Ola)-un") => Result.Ok(Expr.Not(Expr.Since([Match(event = "love", binds = [(0, "Ola")])], [])))
@@ -1434,11 +1440,11 @@ verify notEvent
     notEvent(here("a"), "x") => "'x' is not an event, in: a"
 
 fn roles(at: Here, event: Event, waiting: List<Event>, binds: List<Tuple<String, String>>, tokens: List<String>) -> Result<Marks, String>
-    ? "U, or from:U"
+    ? "U, or from:U, or one of the values: Ola, from:Ola."
     match tokens
         [role, "of", .._] -> Result.Ok(Marks(all = binds, rest = tokens))
         [role, ..rest] -> match position(event.args, role, 0) < 0
-            true -> Result.Ok(Marks(all = binds, rest = tokens))
+            true -> byValue(at, event, waiting, binds, role, rest, takers(at.book.kinds, event.args, binds, role))
             false -> match rest
                 [":", name, ..more] -> roleIs(at, event, waiting, binds, role, name, more)
                 _ -> roleIs(at, event, waiting, binds, role, role, rest)
@@ -1447,20 +1453,54 @@ fn roles(at: Here, event: Event, waiting: List<Event>, binds: List<Tuple<String,
 verify roles
     roles(here("a"), Event(name = "a", args = [], needs = "", phase = "", line = 1), [], [], ["U"]) => Result.Ok(Marks(all = [], rest = ["U"]))
 
+fn byValue(at: Here, event: Event, waiting: List<Event>, binds: List<Tuple<String, String>>, name: String, rest: List<String>, fits: List<String>) -> Result<Marks, String>
+    ? "Values go in the order of the arguments. One that could stand for two of them needs its role, unless the next value takes the other."
+    match fits
+        [] -> Result.Ok(Marks(all = binds, rest = List.prepend(name, rest)))
+        [role] -> roleIs(at, event, waiting, binds, role, name, rest)
+        [role, other, .._] -> match takers(at.book.kinds, event.args, binding(binds, role, name), Text.firstOf(rest))
+            [] -> Result.Err("'{name}' could be {role} or {other} of '{event.name}'; say which, like: {event.name} {role}:{name}")
+            _ -> roleIs(at, event, waiting, binds, role, name, rest)
+
+verify byValue
+    byValue(here("a"), Event(name = "a", args = [], needs = "", phase = "", line = 1), [], [], "Ola", ["ever"], []) => Result.Ok(Marks(all = [], rest = ["Ola", "ever"]))
+
+fn takers(kinds: List<Kind>, args: List<Arg>, binds: List<Tuple<String, String>>, name: String) -> List<String>
+    ? "The arguments still free that can have this value."
+    match args
+        [] -> []
+        [first, ..rest] -> match Bool.and(Bool.not(known(binds, first.role)), List.contains(kindNamed(kinds, first.kind), name))
+            true -> List.prepend(first.role, takers(kinds, rest, binds, name))
+            false -> takers(kinds, rest, binds, name)
+
+verify takers
+    takers(marriage().kinds, [Arg(role = "from", kind = "U"), Arg(role = "to", kind = "U")], [], "Ola") => ["from", "to"]
+    takers(marriage().kinds, [Arg(role = "from", kind = "U"), Arg(role = "to", kind = "U")], [("from", "Jan")], "Ola") => ["to"]
+    takers(marriage().kinds, [Arg(role = "from", kind = "U")], [], "ever") => []
+
 fn roleIs(at: Here, event: Event, waiting: List<Event>, binds: List<Tuple<String, String>>, role: String, name: String, rest: List<String>) -> Result<Marks, String>
     ? "Remember what this argument has to be."
     lacking = without(waiting, role)
     value = Text.stands(name, at.vars)
-    match Bool.and(lacking == "", known(at.vars, name))
+    match Bool.and(lacking == "", Bool.or(known(at.vars, name), List.contains(kindNamed(at.book.kinds, kindOf(event.args, role)), name)))
         true -> match String.startsWith(value, "#")
             true -> Result.Err("'{name}' has no list of values, so events can't be matched by it")
             false -> bindOnce(at, event, waiting, binds, role, placedIn(kindNamed(at.book.kinds, kindOf(event.args, role)), value), rest)
         false -> match lacking
-            "" -> Result.Err("'{name}' is not known here; leave it out to mean any {name}")
+            "" -> Result.Err(strange(name, role))
             _ -> Result.Err("'{lacking}' has no argument {role}")
 
 verify roleIs
     roleIs(here("a"), Event(name = "a", args = [], needs = "", phase = "", line = 1), [], [], "U", "U", []) => Result.Err("'U' is not known here; leave it out to mean any U")
+
+fn strange(name: String, role: String) -> String
+    ? "Neither a value nor a letter that stands for one."
+    match name == role
+        true -> "'{name}' is not known here; leave it out to mean any {name}"
+        false -> "'{name}' is not known here, and {role} can't be that"
+
+verify strange
+    strange("Ewa", "from") => "'Ewa' is not known here, and from can't be that"
 
 fn placedIn(all: List<String>, value: String) -> String
     ? "Beyond one kind, but maybe not beyond this one."

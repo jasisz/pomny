@@ -442,6 +442,7 @@ still remembered: situation 2 of 2 in part 1, situation 10 of 12 in part 2, situ
 | --- | --- |
 | `happen` | Declares events and the conditions that allow them. |
 | `word` | Defines answers from events. |
+| `open kitchen since last open garden` | What stands after an event can be a letter, a value, or nothing, which means any. `tell Ola Jan` goes in order. When a value could stand for two things, say which one: `tell from:Ola`. |
 | `ending` | Defines reusable endings for words (`W-to(U)`) and for events (`E-ed`). |
 | `ask` | Says what may be asked, and by whom or what. |
 | `until` / `always` | An `until` block ends at the named event. An `always` block stays active. |
