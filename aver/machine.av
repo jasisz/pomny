@@ -3,7 +3,7 @@ module Machine
         "A program ready to run: its situations, and for each of them the numbers and texts worth keeping there."
         "The engine answers yes or no. Here the marks are read back as answers, limits and amounts."
         "What all things share is one situation. Every thing made with 'new' has a small one of its own."
-    exposes [answersAt, World, boundsAt, capLine, linesAt, marksFor, Landed, glance, rawBegin, landing, lineMark, whyNot, allDead, isDead, retired, withRetirement, Machine, Memory, One, Spot, Step, Add, build, none, begin, may, happen, happenAllowed, answers, states, thingStates, Seen, textsKept, numbersKept]
+    exposes [answersAt, World, boundsAt, capLine, linesAt, marksFor, Landed, glance, rawBegin, landing, lineMark, whyNot, allDead, isDead, retired, withRetirement, Machine, Memory, One, Spot, Step, Add, build, none, begin, may, happen, happenAllowed, flown, answers, states, thingStates, Seen, textsKept, numbersKept]
     depends [Brief, Gauge, Mark, MemorySituations, Mine, Numeric, Parts, Program, Quick, Rebuilt, Relative, Relay, Retold, Rows, Shelf, Shorter, Slots, Tellers, Text, Turns, Worth, Worths]
     effects []
 
@@ -628,21 +628,148 @@ fn glance(page: Program.Page, marks: List<Bool>, future: List<Bool>) -> Result<M
     keeps = rawKeeps(page)
     steps = stepsHere(Rows.Row(shows = marks, ways = []), false, page, {})?
     first = spotOf(false, marks, steps, factsOf(page.aheads, future, []), page)?
-    plain = Spot.update(first, steps = rawSteps(steps, movesFor(first, moves), page.apart, keeps, upTo(List.len(keeps), []), []))
-    world = World(page = Program.lean(page), moves = moves, spots = Vector.fromList([Spot.update(plain, answers = rawTexts(plain.answers, keeps, inAnswers(plain.answers, keeps, upTo(List.len(keeps), []), []), []))]), gone = Vector.fromList([goneIn(none().world, 0)]), dead = Vector.fromList([false]), endings = {}, compiledEventCount = 0, compiledSteps = Vector.fromList([]), exact = everyday(page), overOwn = page.own, overAll = Vector.fromList([]), overMe = Vector.fromList([]), overYou = Vector.fromList([]))
+    world = World(page = Program.lean(page), moves = moves, spots = Vector.fromList([Spot.update(first, answers = rawTexts(first.answers, keeps, inAnswers(first.answers, keeps, upTo(List.len(keeps), []), []), []))]), gone = Vector.fromList([goneIn(none().world, 0)]), dead = Vector.fromList([false]), endings = {}, compiledEventCount = 0, compiledSteps = Vector.fromList([]), exact = everyday(page), overOwn = page.own, overAll = Vector.fromList([]), overMe = Vector.fromList([]), overYou = Vector.fromList([]))
     Result.Ok(Machine(world = world, lines = Vector.fromList([rawLines(page)]), bounds = Vector.fromList([]), stages = Vector.fromList([]), futures = Vector.fromList([future]), start = 0))
 
 verify glance
     Result.withDefault(glance(purse(), [true, true, true, true, true, true, true], [true]), none()).lines => Vector.fromList([rawLines(purse())])
 
-fn rawSteps(steps: List<Step>, moves: Vector<Program.Move>, apart: Bool, keeps: List<Keep>, labels: List<Int>, done: List<Step>) -> List<Step>
-    ? "Every text comes from the event or stays where it was."
+fn flown(machine: Machine, memory: Memory, event: Int, args: List<String>) -> Memory
+    ? "The same as happenAllowed, on the way without a map. Where one tells another, only the numbers that change are touched."
+    move = moveAt(machine.world.moves, event)
+    match Bool.and(Bool.and(machine.world.page.tells != [], memory.things == []), Bool.and(move.side > 0, Bool.and(move.resets == [], Bool.not(Bool.or(move.makes, move.about)))))
+        false -> happenAllowed(withNames(machine, event), memory, event, args)
+        true -> passed(machine, memory, move, stepFrom(machine, memory.at, event), args)
+
+fn passed(machine: Machine, memory: Memory, move: Program.Move, step: Step, args: List<String>) -> Memory
+    ? "What the teller knew better goes to the one who listens, and what the event adds counts for both."
+    people = machine.world.page.program.people
+    to = toldIn(machine.world.page.tells, step.event)
+    news = newsAt(machine.world, memory.at, step.event, people - 1, [])
+    heardNow = passedSums(machine.world.page.sums - 1, move.side - 1, to, news, people, memory.numbers, memory.numbers)
+    seats = match List.contains(news, move.side - 1)
+        true -> [move.side - 1, to]
+        false -> [move.side - 1]
+    Memory.update(memory, at = step.target, numbers = addedFor(seats, step.adds, move.side - 1, people, args, heardNow), texts = textsAfter(namesNow(machine, step.event), memory.texts, args, []))
+
+fn rawPlace(sum: Int, part: Int, people: Int) -> Int
+    ? "Where a number stands when every sum has one part for each pair of people, and one for what everybody knows."
+    sum * (people * people + 1) + part
+
+verify rawPlace
+    rawPlace(1, 3, 2) => 8
+
+fn passedSums(sum: Int, from: Int, to: Int, news: List<Int>, people: Int, old: Map<Int, Int>, done: Map<Int, Int>) -> Map<Int, Int>
+    ? "Sum by sum."
+    match sum < 0
+        true -> done
+        false -> passedSums(sum - 1, from, to, news, people, old, passedParts(news, sum, from, to, people, old, done))
+
+verify passedSums
+    passedSums(0, 0, 1, [0], 2, {1 => 5, 4 => 7}, {1 => 5, 4 => 7}) => {1 => 5, 3 => 5, 4 => 7}
+
+fn passedParts(news: List<Int>, sum: Int, from: Int, to: Int, people: Int, old: Map<Int, Int>, done: Map<Int, Int>) -> Map<Int, Int>
+    ? "Everybody the teller knows more about."
+    match news
+        [] -> done
+        [first, ..rest] -> passedParts(rest, sum, from, to, people, old, stored(done, rawPlace(sum, heardPart(to, first, people), people), Numeric.get(old, rawPlace(sum, heardPart(from, first, people), people))))
+
+verify passedParts
+    passedParts([1], 0, 0, 1, 2, {2 => 4}, {2 => 4}) => {2 => 4, 4 => 4}
+
+fn stored(values: Map<Int, Int>, at: Int, fits: Int) -> Map<Int, Int>
+    ? "Zero needs no entry."
+    match fits == 0
+        true -> Map.remove(values, at)
+        false -> Map.set(values, at, fits)
+
+verify stored
+    stored({1 => 2}, 1, 0) => {}
+    stored({}, 1, 3) => {1 => 3}
+
+fn addedFor(seats: List<Int>, extras: List<Add>, author: Int, people: Int, args: List<String>, done: Map<Int, Int>) -> Map<Int, Int>
+    ? "For everybody who knows about the event at once."
+    match seats
+        [] -> done
+        [first, ..rest] -> addedFor(rest, extras, author, people, args, addedTo(bringing(extras, heardPart(first, author, people), args), people, done))
+
+verify addedFor
+    addedFor([0], [], 0, 2, [], {1 => 1}) => {1 => 1}
+
+fn addedTo(gains: List<Turns.Gain>, people: Int, done: Map<Int, Int>) -> Map<Int, Int>
+    ? "Gain by gain."
+    match gains
+        [] -> done
+        [first, ..rest] -> addedTo(rest, people, stored(done, rawPlace(first.sum, first.part, people), Numeric.get(done, rawPlace(first.sum, first.part, people)) + first.amount))
+
+verify addedTo
+    addedTo([Turns.Gain(sum = 0, part = 1, amount = 3)], 2, {1 => 1}) => {1 => 4}
+
+fn withNames(machine: Machine, event: Int) -> Machine
+    ? "Where the texts come from, only for the event that happens. Working it out for all of them takes most of the time when there are many."
+    spot = spotIn(machine.world.spots, 0)
+    Machine.update(machine, world = World.update(machine.world, spots = Vector.fromList([Spot.update(spot, steps = namedSteps(spot.steps, event, namesNow(machine, event), []))])))
+
+fn namedSteps(steps: List<Step>, event: Int, names: List<Int>, done: List<Step>) -> List<Step>
+    ? "Only this one."
     match steps
         [] -> List.reverse(done)
-        [first, ..rest] -> rawSteps(rest, moves, apart, keeps, labels, List.prepend(Step.update(first, names = sources(keeps, moveAt(moves, first.event), apart, keeps, labels)), done))
+        [first, ..rest] -> match first.event == event
+            true -> namedSteps(rest, event, names, List.prepend(Step.update(first, names = names), done))
+            false -> namedSteps(rest, event, names, List.prepend(first, done))
 
-verify rawSteps
-    rawSteps([], Vector.fromList([]), false, [], [], []) => []
+verify namedSteps
+    namedSteps([], 0, [], []) => []
+    namedSteps([Step(event = 1, target = 0, names = [], limits = [], adds = []), Step(event = 2, target = 0, names = [], limits = [], adds = [])], 2, [7], []) => [Step(event = 1, target = 0, names = [], limits = [], adds = []), Step(event = 2, target = 0, names = [7], limits = [], adds = [])]
+
+fn namesNow(machine: Machine, event: Int) -> List<Int>
+    ? "Every text comes from the event or stays where it was."
+    moves = List.fromVector(machine.world.moves)
+    rawNames(0, textSlots(moves, 0), moveNow(moves, spotIn(machine.world.spots, 0).flags, event), machine.world.page.apart, [])
+
+fn moveNow(moves: List<Program.Move>, news: List<Bool>, event: Int) -> Program.Move
+    ? "This one event, with only those copies of texts passed on that are newer here."
+    match moves
+        [] -> moveAt(Vector.fromList([]), 0)
+        [first, ..rest] -> match event == 0
+            false -> moveNow(rest, List.drop(news, first.hears), event - 1)
+            true -> match Bool.or(first.hears == 0, news == [])
+                true -> first
+                false -> Program.Move.update(first, carries = newerCopies(first.carries, news, first.hears + 1, []))
+
+verify moveNow
+    moveNow([], [], 0).carries => []
+
+fn rawNames(slot: Int, slots: Int, move: Program.Move, apart: Bool, done: List<Int>) -> List<Int>
+    ? "The same as sources, when every text is kept twice and in order."
+    match slot >= slots
+        true -> List.reverse(done)
+        false -> rawNames(slot + 1, slots, move, apart, List.prepend(rawLabel(before(Keep(slot = slot, fresh = false), move, apart), slots), List.prepend(rawSource(broughtPlace(move.carries, slot), before(Keep(slot = slot, fresh = true), move, apart), slots), done)))
+
+verify rawNames
+    rawNames(0, 2, moveAt(Vector.fromList([]), 0), false, []) => sources(bothKeeps(0, 2), moveAt(Vector.fromList([]), 0), false, bothKeeps(0, 2), [0, 1, 2, 3])
+    rawNames(0, 2, Program.Move.update(moveAt(Vector.fromList([]), 0), side = 1, carries = [(0, 1), (1, -2)]), true, []) => sources(bothKeeps(0, 2), Program.Move.update(moveAt(Vector.fromList([]), 0), side = 1, carries = [(0, 1), (1, -2)]), true, bothKeeps(0, 2), [0, 1, 2, 3])
+    rawNames(0, 2, Program.Move.update(moveAt(Vector.fromList([]), 0), carries = [(1, -2)]), true, []) => sources(bothKeeps(0, 2), Program.Move.update(moveAt(Vector.fromList([]), 0), carries = [(1, -2)]), true, bothKeeps(0, 2), [0, 1, 2, 3])
+
+fn rawSource(place: Int, was: Keep, slots: Int) -> Int
+    ? "Brought by the event, or kept from before."
+    match place >= 0
+        true -> -1 - place
+        false -> rawLabel(was, slots)
+
+verify rawSource
+    rawSource(1, Keep(slot = 0, fresh = true), 1) => -2
+
+fn rawLabel(one: Keep, slots: Int) -> Int
+    ? "Its place in that order."
+    match Bool.or(one.slot >= slots, one.slot < 0)
+        true -> 0
+        false -> match one.fresh
+            true -> 2 * one.slot
+            false -> 2 * one.slot + 1
+
+verify rawLabel
+    rawLabel(Keep(slot = 2, fresh = false), 3) => 5
 
 fn rawTexts(all: List<List<Program.Said>>, keeps: List<Keep>, order: List<Int>, done: List<List<Program.Said>>) -> List<List<Program.Said>>
     ? "In the order a map would show them."
