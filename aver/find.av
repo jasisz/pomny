@@ -87,10 +87,87 @@ record Trip
     needs: Vector<Lives.Word>
     now: List<Int>
     store: Vector<Int>
+    sides: List<Side>
+
+record Side
+    doors: Vector<Vector<Bool>>
+    ways: Vector<Vector<Int>>
+
+fn sidesOf(parts: List<Mix.Part>, done: List<Side>) -> List<Side>
+    ? "The tables of the parts, to be opened at any page. A list would be read from its start every time."
+    match parts
+        [] -> List.reverse(done)
+        [first, ..rest] -> sidesOf(rest, List.prepend(Side(doors = Vector.fromList(doorPages(first.doors, [])), ways = Vector.fromList(wayPages(first.rows, []))), done))
+
+verify sidesOf
+    sidesOf([], []) => []
+
+fn doorPages(doors: List<List<Bool>>, done: List<Vector<Bool>>) -> List<Vector<Bool>>
+    ? "Which events every situation lets in."
+    match doors
+        [] -> List.reverse(done)
+        [first, ..rest] -> doorPages(rest, List.prepend(Vector.fromList(first), done))
+
+verify doorPages
+    doorPages([[true, false]], []) => [Vector.fromList([true, false])]
+
+fn wayPages(table: List<Rows.Row>, done: List<Vector<Int>>) -> List<Vector<Int>>
+    ? "Where every event leads from every situation."
+    match table
+        [] -> List.reverse(done)
+        [first, ..rest] -> wayPages(rest, List.prepend(Vector.fromList(targets(first.ways, [])), done))
+
+verify wayPages
+    wayPages([Rows.Row(shows = [], ways = [Rows.Way(event = 0, target = 4)])], []) => [Vector.fromList([4])]
+
+fn targets(leading: List<Rows.Way>, done: List<Int>) -> List<Int>
+    ? "The events come in order, from 0, so their numbers can go."
+    match leading
+        [] -> List.reverse(done)
+        [first, ..rest] -> targets(rest, List.prepend(first.target, done))
+
+verify targets
+    targets([Rows.Way(event = 0, target = 4), Rows.Way(event = 1, target = 2)], []) => [4, 2]
+
+fn letIn(sides: List<Side>, at: List<Int>, event: Int) -> Bool
+    ? "Does every part let this event in?"
+    match sides
+        [] -> true
+        [first, ..rest] -> match at
+            [] -> false
+            [one, ..others] -> match Option.withDefault(Vector.get(Option.withDefault(Vector.get(first.doors, one), Vector.fromList([])), event), false)
+                true -> letIn(rest, others, event)
+                false -> false
+
+verify letIn
+    letIn([Side(doors = Vector.fromList([Vector.fromList([true, false])]), ways = Vector.fromList([]))], [0], 0) => true
+    letIn([Side(doors = Vector.fromList([Vector.fromList([true, false])]), ways = Vector.fromList([]))], [0], 1) => false
+
+fn moved(sides: List<Side>, at: List<Int>, event: Int) -> List<Int>
+    ? "Every part goes where its table says."
+    match sides
+        [] -> []
+        [first, ..rest] -> match at
+            [] -> []
+            [one, ..others] -> List.prepend(Option.withDefault(Vector.get(Option.withDefault(Vector.get(first.ways, one), Vector.fromList([])), event), -1), moved(rest, others, event))
+
+verify moved
+    moved([Side(doors = Vector.fromList([]), ways = Vector.fromList([Vector.fromList([0, 3])]))], [0], 1) => [3]
+
+fn asParts(trip: Trip, memory: Mix.Spot, event: Int) -> Mix.Spot
+    ? "What Mix.step says, found faster."
+    match memory
+        Mix.Spot.Alone(_) -> Mix.step(trip.game, memory, event)
+        Mix.Spot.Side(at) -> match letIn(trip.sides, at, event)
+            true -> Mix.Spot.Side(moved(trip.sides, at, event))
+            false -> memory
+
+verify asParts
+    asParts(tripOf(whole(switch()), 5), off(), 0) => on()
 
 fn tripOf(game: Mix.Game, most: Int) -> Trip
     ? "With nobody apart there is only one past, and then what can't happen is seen at a glance."
-    Trip(game = game, events = Lives.eventsMade(game.program), most = most, needs = Vector.fromList(needsOf(game.program.people, game.program.acts, [])), now = [], store = Vector.fromList([]))
+    Trip(game = game, events = Lives.eventsMade(game.program), most = most, needs = Vector.fromList(needsOf(game.program.people, game.program.acts, [])), now = [], store = Vector.fromList([]), sides = sidesOf(game.parts, []))
 
 verify tripOf
     tripOf(whole(switch()), 5).events => [0, 1]
@@ -130,7 +207,7 @@ verify gone
 fn stepped(trip: Trip, memory: Mix.Spot, event: Int) -> Mix.Spot
     ? "Nothing changes when it can't happen. Where some are apart it is all up to Mix."
     match Vector.get(trip.needs, event)
-        Option.None -> Mix.step(trip.game, memory, event)
+        Option.None -> asParts(trip, memory, event)
         Option.Some(word) -> match Glimpse.met(word, trip.store, trip.now)
             true -> gone(trip, memory, event)
             false -> memory

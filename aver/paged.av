@@ -1,0 +1,255 @@
+module Paged
+    intent =
+        "The check from Glue for programs in parts, with every table opened at the right page."
+        "Glue reads a table from its start each time. Here it is the same answer, and that is proved."
+    exposes [Sheet, checked]
+    depends [Glue, Lives, Mix, Rows, Split]
+    effects []
+
+record Sheet
+    doors: Vector<List<Bool>>
+    rows: Vector<Rows.Row>
+
+fn sheet(one: Mix.Part) -> Sheet
+    ? "The tables of one part."
+    Sheet(doors = Vector.fromList(one.doors), rows = Vector.fromList(one.rows))
+
+verify sheet
+    sheet(sample()).doors => Vector.fromList(sample().doors)
+
+fn sheets(parts: List<Mix.Part>) -> List<Sheet>
+    ? "The tables of all parts."
+    match parts
+        [] -> []
+        [first, ..rest] -> List.prepend(sheet(first), sheets(rest))
+
+verify sheets
+    sheets([]) => []
+
+fn doorAt(doors: Vector<List<Bool>>, at: Int) -> List<Bool>
+    ? "One page of doors."
+    Option.withDefault(Vector.get(doors, at), [])
+
+verify doorAt
+    doorAt(Vector.fromList([[true], [false]]), 1) => [false]
+
+verify doorAt law same
+    given doors: List<List<Bool>> = [[], [[true], [false]]]
+    given at: Int = [-1, 0, 1, 2]
+    induction doors
+    using []
+    doorAt(Vector.fromList(doors), at) => Mix.door(doors, at)
+
+fn letIn(all: List<Sheet>, at: List<Int>, event: Int) -> Bool
+    ? "Does every part let this event in?"
+    match all
+        [] -> true
+        [first, ..rest] -> match at
+            [] -> false
+            [one, ..others] -> match Split.mark(doorAt(first.doors, one), event)
+                true -> letIn(rest, others, event)
+                false -> false
+
+verify letIn
+    letIn([], [], 0) => true
+
+verify letIn law oneDoor
+    given first: Mix.Part = [sample()]
+    given one: Int = [-1, 0, 1, 2]
+    given event: Int = [0, 1, 2]
+    using [doorAt.same]
+    Split.mark(doorAt(sheet(first).doors, one), event) => Split.mark(Mix.door(first.doors, one), event)
+
+verify letIn law same
+    given parts: List<Mix.Part> = [[], [sample()], [sample(), sample()]]
+    given at: List<Int> = [[], [0], [0, 1]]
+    given event: Int = [0, 1, 2]
+    using [letIn.oneDoor]
+    letIn(sheets(parts), at, event) => Mix.letIn(parts, at, event)
+
+fn sample() -> Mix.Part
+    ? "For the examples: one switch, both events let in."
+    Mix.Part(places = [0], rows = Glue.toggle(), doors = [[true, true], [true, false]], start = 0)
+
+verify sample
+    sample().start => 0
+
+fn moved(all: List<Sheet>, at: List<Int>, event: Int) -> List<Int>
+    ? "Every part goes where its table says."
+    match all
+        [] -> []
+        [first, ..rest] -> match at
+            [] -> []
+            [one, ..others] -> List.prepend(Rows.go(Rows.rowAt(first.rows, one).ways, event), moved(rest, others, event))
+
+verify moved
+    moved([], [], 0) => []
+
+verify moved law same
+    given parts: List<Mix.Part> = [[], [sample()], [sample(), sample()]]
+    given at: List<Int> = [[], [0], [0, 1]]
+    given event: Int = [0, 1, 2]
+    using [Rows.rowAt.same]
+    moved(sheets(parts), at, event) => Mix.moved(parts, at, event)
+
+fn stepSide(all: List<Sheet>, at: List<Int>, event: Int) -> List<Int>
+    ? "An event moves all the parts or none."
+    match letIn(all, at, event)
+        false -> at
+        true -> moved(all, at, event)
+
+verify stepSide
+    stepSide([], [], 0) => []
+
+verify stepSide law same
+    given parts: List<Mix.Part> = [[], [sample()], [sample(), sample()]]
+    given at: List<Int> = [[], [0], [0, 1]]
+    given event: Int = [0, 1, 2]
+    using [letIn.same, moved.same]
+    stepSide(sheets(parts), at, event) => Mix.stepSide(parts, at, event)
+
+fn step(game: Mix.Game, all: List<Sheet>, memory: Mix.Spot, event: Int) -> Mix.Spot
+    ? "The memory after an attempt."
+    match memory
+        Mix.Spot.Alone(world) -> Mix.Spot.Alone(Lives.step(game.program, world, event))
+        Mix.Spot.Side(at) -> Mix.Spot.Side(stepSide(all, at, event))
+
+verify step
+    step(Glue.switch(), [], Glue.sample(false), 0) => Mix.step(Glue.switch(), Glue.sample(false), 0)
+
+verify step law same
+    given game: Mix.Game = [Glue.switch()]
+    given memory: Mix.Spot = [Glue.sample(true), Glue.sample(false)]
+    given event: Int = [0, 1, 2]
+    using [stepSide.same]
+    step(game, sheets(game.parts), memory, event) => Mix.step(game, memory, event)
+
+fn told(all: List<Sheet>, at: List<Int>, program: Lives.Program) -> List<Bool>
+    ? "What all the parts say together."
+    match all
+        [] -> Split.yesMade(program.asked, program.acts, [])
+        [first, ..rest] -> match at
+            [] -> []
+            [one, ..others] -> Split.bothFlat(Rows.rowAt(first.rows, one).shows, told(rest, others, program), [])
+
+verify told
+    told([], [], Glue.switch().program) => [true, true, true, true]
+
+verify told law same
+    given parts: List<Mix.Part> = [[], [sample()], [sample(), sample()]]
+    given at: List<Int> = [[], [0], [0, 1]]
+    given program: Lives.Program = [Glue.switch().program]
+    using [Rows.rowAt.same]
+    told(sheets(parts), at, program) => Mix.told(parts, at, program)
+
+fn shows(game: Mix.Game, all: List<Sheet>, memory: Mix.Spot) -> List<Bool>
+    ? "Everything that can be noticed now."
+    match memory
+        Mix.Spot.Alone(world) -> Lives.showsMade(game.program, world)
+        Mix.Spot.Side(at) -> told(all, at, game.program)
+
+verify shows
+    shows(Glue.switch(), [], Glue.sample(true)) => Mix.shows(Glue.switch(), Glue.sample(true))
+
+verify shows law same
+    given game: Mix.Game = [Glue.switch()]
+    given memory: Mix.Spot = [Glue.sample(true), Glue.sample(false)]
+    using [told.same]
+    shows(game, sheets(game.parts), memory) => Mix.shows(game, memory)
+
+fn right(game: Mix.Game, all: List<Sheet>, ids: Map<Int, Glue.Seen>, size: Int, memory: Mix.Spot, event: Int, at: Int) -> Bool
+    ? "Is the memory after this event there, under this number?"
+    Bool.and(Bool.and(at >= 0, at < size), Glue.same(Glue.get(ids, at).memory, step(game, all, memory, event), []))
+
+verify right
+    right(Glue.switch(), [], Glue.all(), 2, Glue.sample(false), 0, 1) => true
+
+verify right law same
+    given game: Mix.Game = [Glue.switch()]
+    given ids: Map<Int, Glue.Seen> = [Glue.all()]
+    given size: Int = [2]
+    given memory: Mix.Spot = [Glue.sample(true), Glue.sample(false)]
+    given event: Int = [0, 1, 2]
+    given at: Int = [0, 1]
+    using [step.same]
+    right(game, sheets(game.parts), ids, size, memory, event, at) => Glue.right(game, ids, size, memory, event, at, [])
+
+fn reaches(game: Mix.Game, all: List<Sheet>, ids: Map<Int, Glue.Seen>, size: Int, memory: Mix.Spot, leads: List<Rows.Way>) -> Bool
+    ? "Every event leads where it says."
+    match leads
+        [] -> true
+        [first, ..rest] -> match right(game, all, ids, size, memory, first.event, first.target)
+            true -> reaches(game, all, ids, size, memory, rest)
+            false -> false
+
+verify reaches
+    reaches(Glue.switch(), [], Glue.all(), 2, Glue.sample(true), Glue.second().leads) => true
+
+verify reaches law same
+    given game: Mix.Game = [Glue.switch()]
+    given ids: Map<Int, Glue.Seen> = [Glue.all()]
+    given size: Int = [2]
+    given memory: Mix.Spot = [Glue.sample(true), Glue.sample(false)]
+    given leads: List<Rows.Way> = [[], Glue.second().leads]
+    induction leads
+    using [right.same]
+    reaches(game, sheets(game.parts), ids, size, memory, leads) => Glue.reaches(game, ids, size, memory, leads, [])
+
+fn deserved(game: Mix.Game, all: List<Sheet>, events: List<Int>, known: Rows.Row, ids: Map<Int, Glue.Seen>, size: Int, one: Glue.Seen) -> Bool
+    ? "The row says exactly what this memory shows and where every event takes it."
+    match known == Rows.Row(shows = shows(game, all, one.memory), ways = Glue.targetsMade(ids, one.leads, []))
+        false -> false
+        true -> Bool.and(Glue.triedMade(one.leads, []) == events, reaches(game, all, ids, size, one.memory, one.leads))
+
+verify deserved
+    deserved(Glue.switch(), [], [0, 1], Rows.Row(shows = [], ways = []), Glue.all(), 2, Glue.second()) => false
+
+verify deserved law same
+    given game: Mix.Game = [Glue.switch()]
+    given events: List<Int> = [[0, 1]]
+    given known: Rows.Row = [Rows.Row(shows = [], ways = [])]
+    given ids: Map<Int, Glue.Seen> = [Glue.all()]
+    given size: Int = [2]
+    given one: Glue.Seen = [Glue.second()]
+    using [shows.same, reaches.same]
+    deserved(game, sheets(game.parts), events, known, ids, size, one) => Glue.deserved(game, events, known, ids, size, one, [])
+
+fn good(game: Mix.Game, all: List<Sheet>, events: List<Int>, rows: Vector<Rows.Row>, ids: Map<Int, Glue.Seen>, size: Int, todo: List<Int>) -> Bool
+    ? "Every memory has the row it deserves."
+    match todo
+        [] -> true
+        [at, ..rest] -> match deserved(game, all, events, Rows.rowAt(rows, Glue.get(ids, at).place), ids, size, Glue.get(ids, at))
+            true -> good(game, all, events, rows, ids, size, rest)
+            false -> false
+
+verify good
+    good(Glue.switch(), [], [0, 1], Vector.fromList(Glue.toggle()), Glue.all(), 2, [0, 1]) => true
+    good(Glue.switch(), [], [0, 1], Vector.fromList(Glue.toggle()), Glue.all(), 2, [0, 1, 2]) => false
+
+verify good law same
+    given game: Mix.Game = [Glue.switch()]
+    given events: List<Int> = [[0, 1]]
+    given rows: List<Rows.Row> = [Glue.toggle()]
+    given ids: Map<Int, Glue.Seen> = [Glue.all()]
+    given size: Int = [2]
+    given todo: List<Int> = [[], [0, 1], [0, 1, 2]]
+    induction todo
+    using [deserved.same, Rows.rowAt.same]
+    good(game, sheets(game.parts), events, Vector.fromList(rows), ids, size, todo) => Glue.good(game, events, rows, ids, size, todo, [])
+
+fn checked(game: Mix.Game, events: List<Int>, rows: List<Rows.Row>, ids: Map<Int, Glue.Seen>, seen: List<Glue.Seen>) -> Bool
+    ? "The check from Glue."
+    Bool.and(events == Mix.events(game), Bool.and(Glue.here(game, rows, ids, seen, [], [], []), good(game, sheets(game.parts), events, Vector.fromList(rows), ids, List.len(seen), Glue.numbers(seen, 0, []))))
+
+verify checked
+    checked(Glue.switch(), [0, 1], Glue.toggle(), Glue.all(), [Glue.second(), Glue.second()]) => true
+    checked(Glue.switch(), [0], Glue.toggle(), Glue.all(), [Glue.second(), Glue.second()]) => false
+
+verify checked law same
+    given game: Mix.Game = [Glue.switch()]
+    given events: List<Int> = [[0, 1], [0]]
+    given rows: List<Rows.Row> = [Glue.toggle()]
+    given ids: Map<Int, Glue.Seen> = [Glue.all()]
+    given seen: List<Glue.Seen> = [[Glue.second(), Glue.second()]]
+    using [good.same]
+    checked(game, events, rows, ids, seen) => Glue.checked(game, events, rows, ids, seen)
