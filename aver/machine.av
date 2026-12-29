@@ -3158,22 +3158,55 @@ verify allBelow
 
 fn afterApart(machine: Machine, step: Step, at: Int, numbers: Map<Int, Int>, move: Program.Move, args: List<String>) -> Map<Int, Int>
     ? "Where numbers are cut short, told or counted from things."
-    Relative.pack(afterEach(linesAt(machine, step.target), step, machine.world, at, linesAt(machine, at), Relative.expand(numbers, boundsAt(machine, at)), move, args, []), boundsAt(machine, step.target))
+    Relative.pack(afterEach(linesAt(machine, step.target), step, machine.world, at, linesAt(machine, at), Relative.expand(numbers, boundsAt(machine, at)), move, args, whereLone(linesAt(machine, at), 0, {}), []), boundsAt(machine, step.target))
 
 verify after
     after(none(), Step(event = 0, target = 0, names = [], limits = [], adds = []), 0, {}, moveAt(Vector.fromList([]), 0), []) => {}
 
-fn afterEach(new: List<List<Worths.Cell>>, step: Step, world: World, at: Int, old: List<List<Worths.Cell>>, numbers: Map<Int, Int>, move: Program.Move, args: List<String>, done: List<Int>) -> List<Int>
+fn whereLone(lines: List<List<Worths.Cell>>, at: Int, done: Map<Tuple<Int, Int>, Int>) -> Option<Map<Tuple<Int, Int>, Int>>
+    ? "Where each number lies, when each is kept on its own, as it is without a map. Then nobody has to look through all of them for every one."
+    match lines
+        [] -> Option.Some(done)
+        [[one], ..rest] -> match Bool.and(one.times == 1, Bool.not(Map.has(done, (one.sum, one.part))))
+            true -> whereLone(rest, at + 1, Map.set(done, (one.sum, one.part), at))
+            false -> Option.None
+        _ -> Option.None
+
+verify whereLone
+    whereLone([[Worths.Cell(sum = 0, part = 0, times = 1)], [Worths.Cell(sum = 0, part = 2, times = 1)]], 0, {}) => Option.Some({(0, 0) => 0, (0, 2) => 1})
+    whereLone([[Worths.Cell(sum = 0, part = 0, times = 2)]], 0, {}) => Option.None
+
+fn valueBy(index: Option<Map<Tuple<Int, Int>, Int>>, line: List<Worths.Cell>, lines: List<List<Worths.Cell>>, numbers: Map<Int, Int>) -> Int
+    ? "The same number, found at once where that is possible."
+    match index
+        Option.None -> value(line, lines, numbers)
+        Option.Some(places) -> added(places, line, numbers, 0)
+
+verify valueBy
+    valueBy(Option.None, [], [], {}) => 0
+
+fn added(places: Map<Tuple<Int, Int>, Int>, line: List<Worths.Cell>, numbers: Map<Int, Int>, done: Int) -> Int
+    ? "Each part as many times as it counts."
+    match line
+        [] -> done
+        [first, ..rest] -> match Map.get(places, (first.sum, first.part))
+            Option.None -> added(places, rest, numbers, done)
+            Option.Some(at) -> added(places, rest, numbers, done + first.times * Numeric.get(numbers, at))
+
+verify added
+    added({(0, 1) => 3}, [Worths.Cell(sum = 0, part = 1, times = 2)], {3 => 5}, 0) => 10
+
+fn afterEach(new: List<List<Worths.Cell>>, step: Step, world: World, at: Int, old: List<List<Worths.Cell>>, numbers: Map<Int, Int>, move: Program.Move, args: List<String>, index: Option<Map<Tuple<Int, Int>, Int>>, done: List<Int>) -> List<Int>
     ? "Line by line."
     match new
         [] -> List.reverse(done)
-        [first, ..rest] -> afterEach(rest, step, world, at, old, numbers, move, args, List.prepend(cut(first, world.page.caps, value(pulled(first, byRoad(step, move, step.event), world, at), old, numbers) + gainedHere(first, step, world, at, move.side, args)), done))
+        [first, ..rest] -> afterEach(rest, step, world, at, old, numbers, move, args, index, List.prepend(cut(first, world.page.caps, valueBy(index, pulled(first, byRoad(step, move, step.event), world, at), old, numbers) + gainedHere(first, step, world, at, move.side, args)), done))
 
 verify afterApart
     afterApart(none(), Step(event = 0, target = 0, names = [], limits = [], adds = []), 0, {}, moveAt(Vector.fromList([]), 0), []) => {}
 
 verify afterEach
-    afterEach([], Step(event = 0, target = 0, names = [], limits = [], adds = []), none().world, 0, [], {}, moveAt(Vector.fromList([]), 0), [], []) => []
+    afterEach([], Step(event = 0, target = 0, names = [], limits = [], adds = []), none().world, 0, [], {}, moveAt(Vector.fromList([]), 0), [], Option.None, []) => []
 
 fn gainedHere(line: List<Worths.Cell>, step: Step, world: World, at: Int, side: Int, args: List<String>) -> Int
     ? "Whoever does it counts it. Where people tell each other things, so does the one who hears about it."
