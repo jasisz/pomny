@@ -629,7 +629,7 @@ fn glance(page: Program.Page, marks: List<Bool>, future: List<Bool>) -> Result<M
     steps = stepsHere(Rows.Row(shows = marks, ways = []), false, page, {})?
     first = spotOf(false, marks, steps, factsOf(page.aheads, future, []), page)?
     world = World(page = Program.lean(page), moves = moves, spots = Vector.fromList([Spot.update(first, answers = rawTexts(first.answers, keeps, inAnswers(first.answers, keeps, upTo(List.len(keeps), []), []), []))]), gone = Vector.fromList([goneIn(none().world, 0)]), dead = Vector.fromList([false]), endings = {}, compiledEventCount = 0, compiledSteps = Vector.fromList([]), exact = everyday(page), overOwn = page.own, overAll = Vector.fromList([]), overMe = Vector.fromList([]), overYou = Vector.fromList([]))
-    Result.Ok(Machine(world = world, lines = Vector.fromList([rawLines(page)]), bounds = Vector.fromList([]), stages = Vector.fromList([]), futures = Vector.fromList([future]), start = 0))
+    Result.Ok(Machine(world = world, lines = Vector.fromList([rawLines(page)]), bounds = Vector.fromList([]), stages = Vector.fromList([]), futures = Vector.fromList([future]), start = -1))
 
 verify glance
     Result.withDefault(glance(purse(), [true, true, true, true, true, true, true], [true]), none()).lines => Vector.fromList([rawLines(purse())])
@@ -2907,9 +2907,36 @@ verify allWhole
 verify everyday
     everyday(none().world.page) => true
 
+fn sharedValue(line: List<Worths.Cell>, machine: Machine, memory: Memory) -> Int
+    ? "Without a map every sum is kept on its own, in a known place, so it is read right there. A machine without a map has no start."
+    match machine.start < 0
+        true -> readThere(line, rawWidth(machine.world.page), memory.numbers, 0)
+        false -> relativeValue(line, linesAt(machine, memory.at), memory.numbers, boundsAt(machine, memory.at), 0, 1, 0)
+
+verify sharedValue
+    sharedValue([Worths.Cell(sum = 0, part = 0, times = 2)], working(), Memory.update(begin(working()), numbers = Numeric.store([4]))) => 8
+
+fn rawWidth(page: Program.Page) -> Int
+    ? "How many parts each sum has, one more for what everybody knows."
+    match page.apart
+        true -> rawSides(page) + 1
+        false -> 1
+
+verify rawWidth
+    rawWidth(Program.empty()) => 1
+
+fn readThere(line: List<Worths.Cell>, width: Int, numbers: Map<Int, Int>, done: Int) -> Int
+    ? "Cell by cell."
+    match line
+        [] -> done
+        [first, ..rest] -> readThere(rest, width, numbers, done + first.times * Numeric.get(numbers, first.sum * width + first.part))
+
+verify readThere
+    readThere([Worths.Cell(sum = 1, part = 2, times = 3)], 5, {7 => 4}, 0) => 12
+
 fn countedApart(parts: List<Program.Part>, side: Int, machine: Machine, memory: Memory, thing: Option<One>, args: List<String>) -> Int
     ? "What came with the event, what is shared, what the thing carries, and the things that count."
-    brought(parts, args) + relativeValue(cells(parts, side, machine.world, memory.at), linesAt(machine, memory.at), memory.numbers, boundsAt(machine, memory.at), 0, 1, 0) + ofThing(parts, side, machine, thing) + living(parts, side, machine.world, memory.things)
+    brought(parts, args) + sharedValue(cells(parts, side, machine.world, memory.at), machine, memory) + ofThing(parts, side, machine, thing) + living(parts, side, machine.world, memory.things)
 
 verify counted
     counted([Program.Part(what = Program.Thing.Sum(0), times = 2)], 0, working(), Memory.update(begin(working()), numbers = Numeric.store([4])), Option.None, []) => 8
