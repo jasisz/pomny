@@ -1,0 +1,97 @@
+module Shop
+    intent = "Written by Pomny from the rules at the end. Change the rules, not this."
+    exposes [P, X, open, deliver, order, refund, ownedOf, onShelf, save, load]
+    exposes opaque [Memory]
+    depends [Core]
+    effects []
+
+record Memory
+    core: Core.Memory
+
+type P
+    Ola
+    Jan
+
+fn nameP(value: P) -> String
+    ? "As the rules call it."
+    match value
+        P.Ola -> "Ola"
+        P.Jan -> "Jan"
+
+fn readP(text: String) -> Option<P>
+    ? "The other way round."
+    match text
+        "Ola" -> Option.Some(P.Ola)
+        "Jan" -> Option.Some(P.Jan)
+        _ -> Option.None
+
+fn readPs(all: List<String>, done: List<Option<P>>) -> List<Option<P>>
+    ? "Everything it may be."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> readPs(rest, List.prepend(readP(first), done))
+
+type X
+    Tea
+    Mug
+
+fn nameX(value: X) -> String
+    ? "As the rules call it."
+    match value
+        X.Tea -> "tea"
+        X.Mug -> "mug"
+
+fn readX(text: String) -> Option<X>
+    ? "The other way round."
+    match text
+        "tea" -> Option.Some(X.Tea)
+        "mug" -> Option.Some(X.Mug)
+        _ -> Option.None
+
+fn readXs(all: List<String>, done: List<Option<X>>) -> List<Option<X>>
+    ? "Everything it may be."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> readXs(rest, List.prepend(readX(first), done))
+
+fn deliver(memory: Memory, x: X, n: Int) -> Result<Memory, String>
+    ? "Always possible."
+    kept(Core.play(memory.core, "deliver {nameX(x)} #N", [String.fromInt(n)]))
+
+fn order(memory: Memory, p: P, x: X, n: Int) -> Result<Memory, String>
+    ? "Only if on-shelf(X) >= N."
+    kept(Core.play(memory.core, "order {nameP(p)} {nameX(x)} #N", [String.fromInt(n)]))
+
+fn refund(memory: Memory, p: P, x: X, n: Int) -> Result<Memory, String>
+    ? "Only if owned(P)-of(X) >= N."
+    kept(Core.play(memory.core, "refund {nameP(p)} {nameX(x)} #N", [String.fromInt(n)]))
+
+fn ownedOf(memory: Memory, p: P, x: X) -> Int
+    ? "What the first one is told."
+    Core.number(Core.one(Core.heard(memory.core, "{nameP(p)}", "owned({nameP(p)})-of({nameX(x)})")))
+
+fn onShelf(memory: Memory, x: X) -> Int
+    ? "What fan is told."
+    Core.number(Core.one(Core.heard(memory.core, "fan", "on-shelf({nameX(x)})")))
+
+fn kept(result: Result<Core.Memory, String>) -> Result<Memory, String>
+    ? "Only what the rules allowed."
+    match result
+        Result.Ok(core) -> Result.Ok(Memory(core = core))
+        Result.Err(why) -> Result.Err(why)
+
+fn open() -> Result<Memory, String>
+    ? "Before anything happened."
+    kept(Core.open(rules()))
+
+fn save(memory: Memory) -> String
+    ? "All that has to be kept, as a text."
+    Core.save(memory.core)
+
+fn load(memory: Memory, saved: String) -> Result<Memory, String>
+    ? "Goes on from a saved text. One saved under other rules is refused."
+    kept(Core.load(memory.core, saved))
+
+fn rules() -> String
+    ? "The rules, in Pomny."
+    "kind P = Ola, Jan\nkind X = tea, mug\nkind N = 1..\n\nhappen\n    deliver X N\n    order P X N    if on-shelf(X) >= N\n    refund P X N   if owned(P)-of(X) >= N\n\nword\n    owned(P)-of(X) = sum of N over order P X - sum of N over refund P X\n    on-shelf(X) = sum of N over deliver X + sum of N over refund X - sum of N over order X\n\nask\n    P   : each X: owned(P)-of(X)\n    fan : each X: on-shelf(X)\n"

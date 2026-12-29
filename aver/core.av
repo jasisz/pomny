@@ -1,0 +1,118 @@
+module Core
+    intent =
+        "What a program written in Aver uses when its rules are written in Pomny."
+        "Face writes a module with proper types on top of this one."
+    exposes [open, play, heard, one, number, numbers, answer, answers, count, counts, text, texts, save, load]
+    exposes opaque [Memory]
+    depends [Company, Machine, Program, Web]
+    effects []
+
+record Memory
+    game: Web.Game
+    now: Company.Now
+
+fn open(rules: String) -> Result<Memory, String>
+    ? "The rules, before anything happened."
+    game = Web.openEither(rules, 0, 200000)
+    match game.why
+        "" -> Result.Ok(Memory(game = game, now = Web.start(game)))
+        why -> Result.Err(why)
+
+fn play(memory: Memory, event: String, args: List<String>) -> Result<Memory, String>
+    ? "The memory after this event, or what is missing for it."
+    match placeOf(memory.game.board.page.buttons, event, 0)
+        Option.None -> Result.Err("that can never happen")
+        Option.Some((at, button)) -> match enough(button.least, args)
+            false -> Result.Err("the number is too small")
+            true -> match Web.whyNot(memory.game, memory.now, at, args)
+                "" -> Result.Ok(Memory.update(memory, now = Web.step(memory.game, memory.now, at, args)))
+                why -> Result.Err(why)
+
+fn placeOf(buttons: List<Program.Button>, event: String, at: Int) -> Option<Tuple<Int, Program.Button>>
+    ? "Which event has this name."
+    match buttons
+        [] -> Option.None
+        [first, ..rest] -> match first.name == event
+            true -> Option.Some((at, first))
+            false -> placeOf(rest, event, at + 1)
+
+fn enough(least: List<Option<Int>>, args: List<String>) -> Bool
+    ? "No number is under where its kind starts."
+    match (least, args)
+        ([Option.Some(low), ..rest], [arg, ..others]) -> match Result.withDefault(Int.fromString(arg), low - 1) >= low
+            true -> enough(rest, others)
+            false -> false
+        ([_, ..rest], [_, ..others]) -> enough(rest, others)
+        _ -> true
+
+fn heard(memory: Memory, who: String, question: String) -> List<String>
+    ? "Everything this one may be told. It is more than one only where people are apart."
+    toldIn(Web.answers(memory.game, memory.now), who, question)
+
+fn toldIn(all: List<Machine.Seen>, who: String, question: String) -> List<String>
+    ? "The answers to one question."
+    match all
+        [] -> []
+        [first, ..rest] -> match Bool.and(first.who == who, first.label == question)
+            true -> first.answers
+            false -> toldIn(rest, who, question)
+
+fn one(told: List<String>) -> String
+    ? "The only answer."
+    match told
+        [only] -> only
+        _ -> ""
+
+fn number(told: String) -> Int
+    ? "The answer as a number."
+    Result.withDefault(Int.fromString(told), 0)
+
+fn answer(told: String) -> Bool
+    ? "The answer to a yes or no question."
+    told == "yes"
+
+fn count(told: String) -> Option<Int>
+    ? "A number, if there is any yet."
+    match Int.fromString(told)
+        Result.Ok(n) -> Option.Some(n)
+        Result.Err(_) -> Option.None
+
+fn counts(told: List<String>, done: List<Option<Int>>) -> List<Option<Int>>
+    ? "Every number it may be."
+    match told
+        [] -> List.reverse(done)
+        [first, ..rest] -> counts(rest, List.prepend(count(first), done))
+
+fn text(told: String) -> Option<String>
+    ? "What was last, if there was any."
+    match told
+        "none" -> Option.None
+        _ -> Option.Some(told)
+
+fn numbers(told: List<String>, done: List<Int>) -> List<Int>
+    ? "Every number it may be."
+    match told
+        [] -> List.reverse(done)
+        [first, ..rest] -> numbers(rest, List.prepend(number(first), done))
+
+fn answers(told: List<String>, done: List<Bool>) -> List<Bool>
+    ? "Yes, no, or both."
+    match told
+        [] -> List.reverse(done)
+        [first, ..rest] -> answers(rest, List.prepend(answer(first), done))
+
+fn texts(told: List<String>, done: List<Option<String>>) -> List<Option<String>>
+    ? "Everything that may have been last."
+    match told
+        [] -> List.reverse(done)
+        [first, ..rest] -> texts(rest, List.prepend(text(first), done))
+
+fn save(memory: Memory) -> String
+    ? "The memory as a text that can be put away."
+    Web.kept(memory.game, memory.now)
+
+fn load(memory: Memory, saved: String) -> Result<Memory, String>
+    ? "Goes on from what was put away, if it was under these very rules."
+    match Web.fits(memory.game, saved)
+        true -> Result.Ok(Memory.update(memory, now = Web.back(memory.game, saved)))
+        false -> Result.Err("this was saved under other rules")
