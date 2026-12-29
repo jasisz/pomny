@@ -601,9 +601,43 @@ fn shows(trip: Trip, world: World) -> List<Bool>
 verify shows
     shows(Trip(program = Lives.Program.update(Find.empty(), people = 1, places = 1, acts = [writing(0, 1)], asked = [Lives.Question(who = Lives.Who.Person(0), word = Lives.Word.Is(0, 1))]), tells = [-1], adds = [false], things = [], disputes = [], seats = [], most = 5), begin(1)) => [false, false, true]
 
+fn newerAll(acts: List<Lives.Act>, tells: List<Int>, adds: List<Bool>, ranks: List<List<Int>>, people: Int, done: List<Bool>) -> List<Bool>
+    ? "The same as newer, for every event and everybody, in one go."
+    match acts
+        [] -> List.reverse(done)
+        [first, ..rest] -> newerAll(rest, List.drop(tells, 1), List.drop(adds, 1), ranks, people, newerHere(Lives.number(first.who), rankAt(tells, 0), List.contains(List.take(adds, 1), true), ranks, 0, people, done))
+
+fn newerHere(who: Int, to: Int, extra: Bool, ranks: List<List<Int>>, origin: Int, people: Int, done: List<Bool>) -> List<Bool>
+    ? "One event, person by person."
+    match origin >= people
+        true -> done
+        false -> newerHere(who, to, extra, List.drop(ranks, 1), origin + 1, people, List.prepend(knowsMore(heardBy(ranks, 0), who, to, Bool.and(extra, origin == who)), done))
+
+verify newerHere
+    newerHere(0, 1, false, [[1, 0], [0, 0]], 0, 2, []) => [false, true]
+    newerHere(0, 1, true, [[0, 0], [0, 1]], 0, 2, []) => [false, true]
+
+fn knowsMore(known: List<Int>, who: Int, to: Int, extra: Bool) -> Bool
+    ? "Does the teller know more, or do it just now?"
+    Bool.and(who != to, Bool.or(extra, rankAt(known, who) > rankAt(known, to)))
+
+verify knowsMore
+    knowsMore([1, 0], 0, 1, false) => true
+    knowsMore([1, 0], 0, 0, true) => false
+
+fn newerEach(trip: Trip, world: World, code: Int, done: List<Bool>) -> List<Bool>
+    ? "One by one, to compare with."
+    match code < 0
+        true -> done
+        false -> newerEach(trip, world, code - 1, List.prepend(newer(trip, world, code), done))
+
+verify newerAll
+    newerAll(talk().acts, [-1, -1, 1], [false, false, true], counting(2).ranks, 2, []) => newerEach(Trip(program = talk(), tells = [-1, -1, 1], adds = [false, false, true], things = [], disputes = [], seats = [], most = 5), counting(2), 5, [])
+    newerAll(talk().acts, [-1, -1, 1], [false, false, false], [[1, 0], [0, 1]], 2, []) => newerEach(Trip(program = talk(), tells = [-1, -1, 1], adds = [false, false, false], things = [], disputes = [], seats = [], most = 5), World.update(counting(2), ranks = [[1, 0], [0, 1]]), 5, [])
+
 fn showsByNews(trip: Trip, world: World, all: Vector<List<List<Int>>>) -> List<Bool>
     ? "Read off the news and every order they could have come in."
-    answers(trip, world, List.reverse(trip.program.asked), all, allowed(trip.program.acts, all, []))
+    answers(trip, world, List.reverse(trip.program.asked), all, Vector.fromList(newerAll(trip.program.acts, trip.tells, trip.adds, world.ranks, trip.program.people, [])), allowed(trip.program.acts, all, []))
 
 verify showsByNews
     showsByNews(Trip(program = Find.empty(), tells = [], adds = [], things = [], disputes = [], seats = [], most = 5), begin(1), Vector.fromList([])) => []
@@ -658,18 +692,18 @@ fn sight(trip: Trip, world: World, who: Lives.Who, disputes: List<List<Int>>) ->
 verify sight
     sight(Trip(program = Find.empty(), tells = [], adds = [], things = [Walks.Thing(tables = Vector.fromList([[[4]]]), ways = Vector.fromList([Vector.fromList([])]))], disputes = [], seats = [0], most = 5), World.update(begin(1), tables = [0]), Lives.Who.Person(0), [[]]) => [[4]]
 
-fn answers(trip: Trip, world: World, asked: List<Lives.Question>, all: Vector<List<List<Int>>>, done: List<Bool>) -> List<Bool>
+fn answers(trip: Trip, world: World, asked: List<Lives.Question>, all: Vector<List<List<Int>>>, table: Vector<Bool>, done: List<Bool>) -> List<Bool>
     ? "From the last question. A place below -1 is no place: it asks who knows more."
     match asked
         [] -> done
         [first, ..rest] -> match first.word
             Lives.Word.Is(place, _) -> match place < -1
-                true -> answers(trip, world, rest, all, twice(newer(trip, world, -2 - place), done))
-                false -> answers(trip, world, rest, all, asIs(first, all, done))
-            _ -> answers(trip, world, rest, all, asIs(first, all, done))
+                true -> answers(trip, world, rest, all, table, twice(Option.withDefault(Vector.get(table, -2 - place), false), done))
+                false -> answers(trip, world, rest, all, table, asIs(first, all, done))
+            _ -> answers(trip, world, rest, all, table, asIs(first, all, done))
 
 verify answers
-    answers(Trip(program = Find.empty(), tells = [], adds = [], things = [], disputes = [], seats = [], most = 5), begin(1), [], Vector.fromList([]), [true]) => [true]
+    answers(Trip(program = Find.empty(), tells = [], adds = [], things = [], disputes = [], seats = [], most = 5), begin(1), [], Vector.fromList([]), Vector.fromList([]), [true]) => [true]
 
 fn twice(so: Bool, done: List<Bool>) -> List<Bool>
     ? "Surely and maybe are the same here."
