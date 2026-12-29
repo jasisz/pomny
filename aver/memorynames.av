@@ -1,6 +1,6 @@
 module MemoryNames
     intent = "Prove display names against expanded program words and the actual retained linear fields."
-    exposes [Name, cache, find]
+    exposes [Name, cache, facts, find]
     depends [Grammar, Machine, Program, Worth, Worths]
     effects []
 
@@ -30,6 +30,75 @@ fn definitions(page: Program.Page, all: List<Grammar.Meaning>, sources: Map<Gram
         [first, ..rest] -> match String.contains(first.text, "sum of")
             false -> definitions(page, rest, sources, done)
             true -> definitions(page, rest, sources, instances(page, first, bindings(page.book, first.name, [[]]), sources, done))
+
+fn facts(page: Program.Page) -> Map<Grammar.Expr, String>
+    ? "The program's own words for what is kept: a word that is exactly one kept fact names it."
+    match page.places.at
+        [] -> {}
+        _ -> factWords(page.book, page.book.words, {})
+
+verify facts
+    facts(Program.empty()) => {}
+
+fn factWords(book: Grammar.Book, all: List<Grammar.Meaning>, done: Map<Grammar.Expr, String>) -> Map<Grammar.Expr, String>
+    ? "Word by word. The first one keeps the name."
+    match all
+        [] -> done
+        [first, ..rest] -> match Bool.and(simple(first.text), ways(book, first.name, 1) <= 100)
+            true -> factWords(book, rest, factsOf(book, first, bindings(book, first.name, [[]]), done))
+            false -> factWords(book, rest, done)
+
+verify factWords
+    factWords(Grammar.marriage(), [Grammar.Meaning(name = [Grammar.Piece(word = "met", held = Grammar.Held.Param("U", "U"))], text = "love U since last marry", line = 1)], {}) => {Grammar.Expr.Since([Grammar.Match(event = "love", binds = [(0, "Jan")])], [Grammar.Match(event = "marry", binds = [])]) => "met(Jan)", Grammar.Expr.Since([Grammar.Match(event = "love", binds = [(0, "Ola")])], [Grammar.Match(event = "marry", binds = [])]) => "met(Ola)"}
+    factWords(Grammar.marriage(), [Grammar.Meaning(name = [Grammar.Piece(word = "whom", held = Grammar.Held.Nothing)], text = "U of last love", line = 1)], {}) => {Grammar.Expr.Last([Grammar.Pick(event = "love", binds = [], place = 0)]) => "whom"}
+    factWords(Grammar.marriage(), [Grammar.Meaning(name = [Grammar.Piece(word = "single", held = Grammar.Held.Nothing)], text = "not marry ever", line = 1)], {}) => {}
+
+fn simple(text: String) -> Bool
+    ? "A cheap look first: one question about the past and nothing around it."
+    words = String.split(text, " ")
+    match Bool.or(List.contains(words, "since"), Bool.or(List.contains(words, "ever"), String.contains(text, "of last")))
+        false -> false
+        true -> Bool.not(Bool.or(List.contains(words, "and"), Bool.or(List.contains(words, "not"), Bool.or(List.contains(words, "is"), String.contains(text, "sum of")))))
+
+verify simple
+    simple("press B since last release B") => true
+    simple("battery ever and not ringing") => false
+    simple("sum of N over put") => false
+    simple("down(b)") => false
+
+fn ways(book: Grammar.Book, pieces: List<Grammar.Piece>, so: Int) -> Int
+    ? "How many facts this word stands for."
+    match pieces
+        [] -> so
+        [first, ..rest] -> match first.held
+            Grammar.Held.Param(_, kind) -> ways(book, rest, so * List.len(Grammar.kindNamed(book.kinds, kind)))
+            _ -> ways(book, rest, so)
+
+verify ways
+    ways(Grammar.marriage(), [Grammar.Piece(word = "met", held = Grammar.Held.Param("U", "U"))], 3) => 6
+
+fn factsOf(book: Grammar.Book, word: Grammar.Meaning, all: List<List<Tuple<String, String>>>, done: Map<Grammar.Expr, String>) -> Map<Grammar.Expr, String>
+    ? "One name for each choice of arguments."
+    match all
+        [] -> done
+        [vars, ..rest] -> match Grammar.parse(word.text, book, vars)
+            Result.Err(_) -> factsOf(book, word, rest, done)
+            Result.Ok(expr) -> factsOf(book, word, rest, factNamed(expr, title(word.name, vars, []), done))
+
+verify factsOf
+    factsOf(Grammar.marriage(), Grammar.Meaning(name = [], text = "?", line = 1), [[]], {}) => {}
+
+fn factNamed(expr: Grammar.Expr, label: String, done: Map<Grammar.Expr, String>) -> Map<Grammar.Expr, String>
+    ? "Only what can be kept as it is."
+    match Map.has(done, expr)
+        true -> done
+        false -> match expr
+            Grammar.Expr.Since(_, _) -> Map.set(done, expr, label)
+            Grammar.Expr.Last(_) -> Map.set(done, expr, label)
+            _ -> done
+
+verify factNamed
+    factNamed(Grammar.Expr.Known(true), "so", {}) => {}
 
 fn bindings(book: Grammar.Book, pieces: List<Grammar.Piece>, all: List<List<Tuple<String, String>>>) -> List<List<Tuple<String, String>>>
     ? "Only finite declared arguments are expanded. Unbounded and instance arguments stay unnamed here."
