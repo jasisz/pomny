@@ -2,7 +2,7 @@ module Core
     intent =
         "What a program written in Aver uses when its rules are written in Pomny."
         "Face writes a module with proper types on top of this one."
-    exposes [open, play, heard, one, number, numbers, answer, answers, count, counts, text, texts, save, load]
+    exposes [open, play, heard, heardOf, maybe, everyone, one, number, numbers, answer, answers, count, counts, text, texts, save, load]
     exposes opaque [Memory]
     depends [Company, Machine, Program, Web]
     effects []
@@ -22,7 +22,7 @@ fn play(memory: Memory, event: String, args: List<String>) -> Result<Memory, Str
     ? "The memory after this event, or what is missing for it."
     match placeOf(memory.game.board.page.buttons, event, 0)
         Option.None -> Result.Err("that can never happen")
-        Option.Some((at, button)) -> match enough(button.least, args)
+        Option.Some((at, button)) -> match enough(button.least, List.drop(args, List.len(String.split(event, "@")) - 1))
             false -> Result.Err("the number is too small")
             true -> match Web.whyNot(memory.game, memory.now, at, args)
                 "" -> Result.Ok(Memory.update(memory, now = Web.step(memory.game, memory.now, at, args)))
@@ -57,6 +57,51 @@ fn toldIn(all: List<Machine.Seen>, who: String, question: String) -> List<String
             true -> first.answers
             false -> toldIn(rest, who, question)
 
+fn heardOf(memory: Memory, guests: List<String>, who: String, question: String) -> List<String>
+    ? "The same about those who come. Nothing when one of them is not there."
+    match present(guests, allNames(memory))
+        true -> heard(memory, who, question)
+        false -> []
+
+fn present(guests: List<String>, names: List<String>) -> Bool
+    ? "Are they all there?"
+    match guests
+        [] -> true
+        [first, ..rest] -> match List.contains(names, first)
+            true -> present(rest, names)
+            false -> false
+
+fn allNames(memory: Memory) -> List<String>
+    ? "Everybody who came and still matters."
+    namesOf(Company.things(memory.game.board, memory.now), [])
+
+fn maybe(told: String) -> Option<Bool>
+    ? "Yes, no, or nothing yet."
+    match told
+        "yes" -> Option.Some(true)
+        "no" -> Option.Some(false)
+        _ -> Option.None
+
+fn everyone(memory: Memory, kind: String) -> List<String>
+    ? "Those of a kind who came and still matter."
+    match memory.now.people
+        [] -> namesOf(Company.things(memory.game.board, memory.now), [])
+        people -> ofKind(people, kind, [])
+
+fn namesOf(all: List<Machine.One>, done: List<String>) -> List<String>
+    ? "When there is only one such kind."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> namesOf(rest, List.prepend(first.name, done))
+
+fn ofKind(people: List<Company.Person>, kind: String, done: List<String>) -> List<String>
+    ? "Only of this kind."
+    match people
+        [] -> List.reverse(done)
+        [first, ..rest] -> match first.kind == kind
+            true -> ofKind(rest, kind, List.prepend(first.name, done))
+            false -> ofKind(rest, kind, done)
+
 fn one(told: List<String>) -> String
     ? "The only answer."
     match told
@@ -87,6 +132,10 @@ fn text(told: String) -> Option<String>
     ? "What was last, if there was any."
     match told
         "none" -> Option.None
+        "\"yes\"" -> Option.Some("yes")
+        "\"no\"" -> Option.Some("no")
+        "\"none\"" -> Option.Some("none")
+        "\"hidden\"" -> Option.Some("hidden")
         _ -> Option.Some(told)
 
 fn numbers(told: List<String>, done: List<Int>) -> List<Int>

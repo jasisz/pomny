@@ -1,0 +1,113 @@
+module Club
+    intent = "Written by Pomny from the rules at the end. Change the rules, not this."
+    exposes [U, X, everyU, open, join, deliver, buy, return, leave, ownedOf, onShelf, crowd, save, load]
+    exposes opaque [Memory]
+    depends [Core]
+    effects []
+
+record Memory
+    core: Core.Memory
+
+record U
+    name: String
+
+fn everyU(memory: Memory) -> List<U>
+    ? "Those who came and still matter."
+    namedU(Core.everyone(memory.core, "U"), [])
+
+fn namedU(names_: List<String>, done_: List<U>) -> List<U>
+    ? "Each of them."
+    match names_
+        [] -> List.reverse(done_)
+        [first_, ..rest_] -> namedU(rest_, List.prepend(U(name = first_), done_))
+
+fn readU(text_: String) -> Option<U>
+    ? "One of them, or nobody."
+    match text_
+        "none" -> Option.None
+        _ -> Option.Some(U(name = text_))
+
+fn readUs(all_: List<String>, done_: List<Option<U>>) -> List<Option<U>>
+    ? "Everything it may be."
+    match all_
+        [] -> List.reverse(done_)
+        [first_, ..rest_] -> readUs(rest_, List.prepend(readU(first_), done_))
+
+type X
+    Tea
+    Mug
+
+fn nameX(value_: X) -> String
+    ? "As the rules call it."
+    match value_
+        X.Tea -> "tea"
+        X.Mug -> "mug"
+
+fn readX(text_: String) -> Option<X>
+    ? "The other way round."
+    match text_
+        "tea" -> Option.Some(X.Tea)
+        "mug" -> Option.Some(X.Mug)
+        _ -> Option.None
+
+fn readXs(all_: List<String>, done_: List<Option<X>>) -> List<Option<X>>
+    ? "Everything it may be."
+    match all_
+        [] -> List.reverse(done_)
+        [first_, ..rest_] -> readXs(rest_, List.prepend(readX(first_), done_))
+
+fn join(memory: Memory, u: U) -> Result<Memory, String>
+    ? "Always possible."
+    kept_(Core.play(memory.core, "join", [u.name]))
+
+fn deliver(memory: Memory, x: X, n: Int) -> Result<Memory, String>
+    ? "Always possible."
+    kept_(Core.play(memory.core, "deliver {nameX(x)} #N", [String.fromInt(n)]))
+
+fn buy(memory: Memory, u: U, x: X, n: Int) -> Result<Memory, String>
+    ? "Only if here(U) and on-shelf(X) >= N."
+    kept_(Core.play(memory.core, "buy @ {nameX(x)} #N", [u.name, String.fromInt(n)]))
+
+fn return(memory: Memory, u: U, x: X, n: Int) -> Result<Memory, String>
+    ? "Only if here(U) and owned(U)-of(X) >= N."
+    kept_(Core.play(memory.core, "return @ {nameX(x)} #N", [u.name, String.fromInt(n)]))
+
+fn leave(memory: Memory, u: U) -> Result<Memory, String>
+    ? "Only if here(U)."
+    kept_(Core.play(memory.core, "leave @", [u.name]))
+
+fn ownedOf(memory: Memory, u: U, x: X) -> Result<Int, String>
+    ? "What the first one is told, if there is anything to tell."
+    match Core.heardOf(memory.core, [u.name], "{u.name}", "owned({u.name})-of({nameX(x)})")
+        [] -> Result.Err("there is nothing to say")
+        told_ -> Result.Ok(Core.number(Core.one(told_)))
+
+fn onShelf(memory: Memory, x: X) -> Int
+    ? "What fan is told."
+    Core.number(Core.one(Core.heard(memory.core, "fan", "on-shelf({nameX(x)})")))
+
+fn crowd(memory: Memory) -> Int
+    ? "What fan is told."
+    Core.number(Core.one(Core.heard(memory.core, "fan", "crowd")))
+
+fn kept_(result_: Result<Core.Memory, String>) -> Result<Memory, String>
+    ? "Only what the rules allowed."
+    match result_
+        Result.Ok(core_) -> Result.Ok(Memory(core = core_))
+        Result.Err(why_) -> Result.Err(why_)
+
+fn open() -> Result<Memory, String>
+    ? "Before anything happened."
+    kept_(Core.open(rules_()))
+
+fn save(memory: Memory) -> String
+    ? "All that has to be kept, as a text_."
+    Core.save(memory.core)
+
+fn load(memory: Memory, saved_: String) -> Result<Memory, String>
+    ? "Goes on from a saved_ text_. One saved_ under other rules is refused."
+    kept_(Core.load(memory.core, saved_))
+
+fn rules_() -> String
+    ? "The rules, in Pomny."
+    "-- A shop where customers come and go. A shelf never goes below zero.\n\nkind U                    -- customers, as many as come\nkind X = tea, mug\nkind N = 1..\n\nhappen\n    join new U\n    deliver X N\n    buy U X N      if here(U) and on-shelf(X) >= N\n    return U X N   if here(U) and owned(U)-of(X) >= N\n    leave U        if here(U)\n\nword\n    here(U)        = join U since leave U\n    crowd          = number of U with here(U)\n    owned(U)-of(X) = sum of N over buy U X - sum of N over return U X\n    on-shelf(X)    = sum of N over deliver X + sum of N over return X - sum of N over buy X\n\nask\n    U   : each X: owned(U)-of(X)\n    fan : each X: on-shelf(X), crowd\n"

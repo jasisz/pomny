@@ -1,0 +1,99 @@
+module Vault
+    intent =
+        "One text on the disk that survives being killed at any moment."
+        "There are two files, written in turns, so one of them is always whole."
+    exposes [open, put]
+    exposes opaque [Vault]
+    depends [Mark]
+    effects [Disk.exists, Disk.makeDir, Disk.readText, Disk.sync, Disk.writeText]
+
+record Vault
+    dir: String
+    turn: Int
+
+type Slot
+    Missing
+    Broken
+    Whole(Int, String)
+
+fn open(dir: String) -> Result<Tuple<Vault, Option<String>>, String>
+    ? "The newest whole text, or nothing when there was none yet."
+    ! [Disk.exists, Disk.makeDir, Disk.readText]
+    Disk.makeDir(dir)?
+    even = slot("{dir}/0")
+    odd = slot("{dir}/1")
+    newest(dir, even, odd)
+
+fn slot(path: String) -> Slot
+    ? "One of the two files."
+    ! [Disk.exists, Disk.readText]
+    match Disk.exists(path)
+        false -> Slot.Missing
+        true -> match Disk.readText(path)
+            Result.Err(_) -> Slot.Broken
+            Result.Ok(all) -> parsed(all)
+
+fn parsed(all: String) -> Slot
+    ? "A file cut short does not match its own mark."
+    match String.split(all, "\n")
+        [mark, turn, ..rest] -> match mark == sealed(turn, String.join(rest, "\n"))
+            true -> numbered(turn, String.join(rest, "\n"))
+            false -> Slot.Broken
+        _ -> Slot.Broken
+
+verify parsed
+    parsed("") => Slot.Broken
+    parsed("1\n2\nabc") => Slot.Broken
+    parsed("{sealed("2", "a\nb")}\n2\na\nb") => Slot.Whole(2, "a\nb")
+
+fn numbered(turn: String, text: String) -> Slot
+    ? "The number has to be a number."
+    match Int.fromString(turn)
+        Result.Ok(n) -> Slot.Whole(n, text)
+        Result.Err(_) -> Slot.Broken
+
+verify numbered
+    numbered("3", "a") => Slot.Whole(3, "a")
+    numbered("x", "a") => Slot.Broken
+
+fn sealed(turn: String, text: String) -> String
+    ? "The mark of what is under it."
+    "{Mark.text(0, "{turn}\n{text}")}"
+
+verify sealed
+    sealed("1", "a") == sealed("1", "b") => false
+    sealed("1", "a") == sealed("2", "a") => false
+
+fn newest(dir: String, even: Slot, odd: Slot) -> Result<Tuple<Vault, Option<String>>, String>
+    ? "The very first file may be cut short, and then nothing had been promised yet. Later that means trouble."
+    match (even, odd)
+        (Slot.Whole(a, one), Slot.Whole(b, two)) -> match a > b
+            true -> found(dir, a, one)
+            false -> found(dir, b, two)
+        (Slot.Whole(a, one), _) -> found(dir, a, one)
+        (_, Slot.Whole(b, two)) -> found(dir, b, two)
+        (Slot.Broken, Slot.Broken) -> Result.Err("both saves are broken")
+        _ -> Result.Ok((Vault(dir = dir, turn = 0), Option.None))
+
+verify newest
+    newest("d", Slot.Whole(2, "a"), Slot.Whole(3, "b")) => found("d", 3, "b")
+    newest("d", Slot.Whole(4, "a"), Slot.Broken) => found("d", 4, "a")
+    newest("d", Slot.Broken, Slot.Broken) => Result.Err("both saves are broken")
+    newest("d", Slot.Missing, Slot.Broken) => Result.Ok((Vault(dir = "d", turn = 0), Option.None))
+
+fn found(dir: String, turn: Int, text: String) -> Result<Tuple<Vault, Option<String>>, String>
+    ? "Go on from here."
+    Result.Ok((Vault(dir = dir, turn = turn), Option.Some(text)))
+
+verify found
+    found("d", 1, "a") => Result.Ok((Vault(dir = "d", turn = 1), Option.Some("a")))
+
+fn put(vault: Vault, text: String) -> Result<Vault, String>
+    ? "Over the older file. When this is over, the text is on the disk."
+    ! [Disk.sync, Disk.writeText]
+    turn = "{vault.turn + 1}"
+    path = "{vault.dir}/{Int.mod(vault.turn + 1, 2)}"
+    Disk.writeText(path, "{sealed(turn, text)}\n{turn}\n{text}")?
+    Disk.sync(path)?
+    Disk.sync(vault.dir)?
+    Result.Ok(Vault.update(vault, turn = vault.turn + 1))

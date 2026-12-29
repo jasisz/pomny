@@ -1,0 +1,90 @@
+module Desk
+    intent =
+        "A shop that can be killed at any moment. The rules are in club.pomny."
+        "Each request has a number. It is saved first and answered second, so one asked twice is done once."
+    exposes [main]
+    depends [Club, Vault]
+    effects [Args.get, Console.print, Console.readLine, Disk.exists, Disk.makeDir, Disk.readText, Disk.sync, Disk.writeText]
+
+record Open
+    vault: Vault.Vault
+    club: Club.Memory
+    last: Int
+
+fn main() -> Result<Unit, String>
+    ? "desk DIR"
+    ! [Args.get, Console.print, Console.readLine, Disk.exists, Disk.makeDir, Disk.readText, Disk.sync, Disk.writeText]
+    match Args.get()
+        [dir] -> started(Club.open()?, Vault.open(dir)?)
+        _ -> Result.Err("desk DIR")
+
+fn started(club: Club.Memory, kept: Tuple<Vault.Vault, Option<String>>) -> Result<Unit, String>
+    ? "From the start, or from where it was."
+    ! [Console.print, Console.readLine, Disk.sync, Disk.writeText]
+    match kept
+        (vault, Option.None) -> listen(Open(vault = vault, club = club, last = 0))
+        (vault, Option.Some(text)) -> listen(restored(vault, club, String.split(text, "\n"))?)
+
+fn restored(vault: Vault.Vault, club: Club.Memory, lines: List<String>) -> Result<Open, String>
+    ? "The number of the last request, and then the memory."
+    match lines
+        [number, ..rest] -> Result.Ok(Open(vault = vault, club = Club.load(club, String.join(rest, "\n"))?, last = Int.fromString(number)?))
+        [] -> Result.Err("an empty save")
+
+fn listen(shop: Open) -> Result<Unit, String>
+    ? "One request at a time."
+    ! [Console.print, Console.readLine, Disk.sync, Disk.writeText]
+    match Console.readLine()
+        Result.Err(_) -> Result.Ok(Unit)
+        Result.Ok(line) -> listen(asked(shop, String.split(line, " "))?)
+
+fn asked(shop: Open, words: List<String>) -> Result<Open, String>
+    ? "A question, or a request with its number."
+    ! [Console.print, Disk.sync, Disk.writeText]
+    match words
+        ["?"] -> shown(shop)
+        [number, ..rest] -> request(shop, Result.withDefault(Int.fromString(number), 0), rest)
+        [] -> Result.Ok(shop)
+
+fn request(shop: Open, number: Int, words: List<String>) -> Result<Open, String>
+    ? "What was done already is only said again."
+    ! [Console.print, Disk.sync, Disk.writeText]
+    match number <= shop.last
+        true -> said(shop, "{number} ok")
+        false -> match done(shop.club, words)
+            Result.Err(why) -> said(shop, "{number} no: {why}")
+            Result.Ok(club) -> saved(shop, number, club)
+
+fn done(club: Club.Memory, words: List<String>) -> Result<Club.Memory, String>
+    ? "From words to events."
+    match words
+        ["join", name] -> Club.join(club, Club.U(name = name))
+        ["leave", name] -> Club.leave(club, Club.U(name = name))
+        ["deliver", x, n] -> Club.deliver(club, thing(x)?, Int.fromString(n)?)
+        ["buy", name, x, n] -> Club.buy(club, Club.U(name = name), thing(x)?, Int.fromString(n)?)
+        ["return", name, x, n] -> Club.return(club, Club.U(name = name), thing(x)?, Int.fromString(n)?)
+        _ -> Result.Err("what?")
+
+fn thing(name: String) -> Result<Club.X, String>
+    ? "What we sell."
+    match name
+        "tea" -> Result.Ok(Club.X.Tea)
+        "mug" -> Result.Ok(Club.X.Mug)
+        _ -> Result.Err("we don't sell that")
+
+fn saved(shop: Open, number: Int, club: Club.Memory) -> Result<Open, String>
+    ? "Nobody hears ok before it is on the disk."
+    ! [Console.print, Disk.sync, Disk.writeText]
+    vault = Vault.put(shop.vault, "{number}\n{Club.save(club)}")?
+    said(Open(vault = vault, club = club, last = number), "{number} ok")
+
+fn said(shop: Open, line: String) -> Result<Open, String>
+    ? "One line back."
+    ! [Console.print]
+    Console.print(line)
+    Result.Ok(shop)
+
+fn shown(shop: Open) -> Result<Open, String>
+    ? "The shelf, and how many are here."
+    ! [Console.print]
+    said(shop, "? {Club.onShelf(shop.club, Club.X.Tea)} {Club.onShelf(shop.club, Club.X.Mug)} {Club.crowd(shop.club)}")

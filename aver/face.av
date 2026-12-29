@@ -8,6 +8,8 @@ module Face
 
 record Param
     name: String
+    word: String
+    sample: String
     kind: Grammar.Kind
 
 record Question
@@ -17,6 +19,7 @@ record Question
     params: List<Param>
     text: String
     answer: String
+    closes: Bool
 
 fn main() -> Result<Unit, String>
     ? "face RULES.pomny Name OUT.av"
@@ -28,16 +31,83 @@ fn main() -> Result<Unit, String>
 fn written(rules: String, name: String, out: String) -> Result<Unit, String>
     ? "The whole module."
     ! [Console.print, Disk.writeText]
-    found = Reader.read(rules)?
+    found = understood(rules)?
     Disk.writeText(out, whole(rules, name, found)?)?
     Result.Ok(Console.print("wrote {out}"))
 
 fn whole(rules: String, name: String, found: Reader.Found) -> Result<String, String>
     ? "The types, the events, the questions, and the rules themselves."
     book = found.draft.book
-    match Bool.or(book.comers != [], book.maker != "")
-        true -> Result.Err("those who come and go are not ready yet")
-        false -> assembled(rules, name, book, unlike(questions(found, found.draft.asks, [])?, []))
+    assembled(rules, name, book, unlike(questions(found, found.draft.asks, [])?, []))
+
+fn understood(rules: String) -> Result<Reader.Found, String>
+    ? "The rules with all their questions. Those who come are asked about alone and in twos, as the engine does it."
+    kinds = kindsOf(Reader.meets(rules)?.book.comers, [])
+    match kinds
+        [] -> Reader.read(rules)
+        _ -> match gathered(rules, kinds)
+            Result.Ok(found) -> Result.Ok(marked(found, kinds))
+            Result.Err(_) -> Result.Ok(marked(Reader.read(rules)?, kinds))
+
+fn kindsOf(comers: List<Grammar.Comer>, done: List<String>) -> List<String>
+    ? "The kinds of those who come."
+    match comers
+        [] -> List.reverse(done)
+        [first, ..rest] -> kindsOf(rest, List.prepend(first.kind, done))
+
+fn gathered(rules: String, kinds: List<String>) -> Result<Reader.Found, String>
+    ? "The questions of nobody, of one, and of two."
+    found = Reader.readAs(rules, castOf(kinds, []))?
+    Result.Ok(Reader.Found.update(found, queries = asksOf(rules, kinds, casts(kinds, []), found.queries)?))
+
+fn casts(kinds: List<String>, done: List<List<String>>) -> List<List<String>>
+    ? "Everyone alone, and every two."
+    match kinds
+        [] -> done
+        [first, ..rest] -> casts(rest, List.concat(List.prepend([first], pairs(first, kinds, [])), done))
+
+fn pairs(one: String, others: List<String>, done: List<List<String>>) -> List<List<String>>
+    ? "One with each of the others."
+    match others
+        [] -> done
+        [first, ..rest] -> pairs(one, rest, List.prepend([one, first], done))
+
+fn asksOf(rules: String, kinds: List<String>, left: List<List<String>>, done: List<Reader.Query>) -> Result<List<Reader.Query>, String>
+    ? "The questions of every cast."
+    match left
+        [] -> Result.Ok(done)
+        [first, ..rest] -> asksOf(rules, kinds, rest, List.concat(Reader.readAs(rules, castOf(kinds, first))?.queries, done))
+
+fn castOf(kinds: List<String>, cast: List<String>) -> List<Grammar.Kind>
+    ? "Me, you, and everyone else."
+    match kinds
+        [] -> []
+        [first, ..rest] -> List.prepend(Grammar.Kind(name = first, values = rolesOf(first, cast, ["me__", "you__"]), least = Option.None), castOf(rest, cast))
+
+fn rolesOf(kind: String, cast: List<String>, roles: List<String>) -> List<String>
+    ? "Those of this kind."
+    match cast
+        [] -> ["else__" + kind]
+        [first, ..rest] -> match first == kind
+            true -> List.concat(List.take(roles, 1), rolesOf(kind, rest, List.drop(roles, 1)))
+            false -> rolesOf(kind, rest, List.drop(roles, 1))
+
+fn marked(found: Reader.Found, kinds: List<String>) -> Reader.Found
+    ? "Those who come are known by their only value."
+    book = Grammar.Book.update(found.draft.book, kinds = markedIn(found.draft.book.kinds, kinds, []))
+    Reader.Found.update(found, draft = Reader.Draft.update(found.draft, book = book))
+
+fn markedIn(all: List<Grammar.Kind>, kinds: List<String>, done: List<Grammar.Kind>) -> List<Grammar.Kind>
+    ? "Each kind."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> match List.contains(kinds, first.name)
+            true -> markedIn(rest, kinds, List.prepend(Grammar.Kind.update(first, values = ["else__" + first.name]), done))
+            false -> markedIn(rest, kinds, List.prepend(first, done))
+
+fn comes(kind: Grammar.Kind) -> Bool
+    ? "Are there as many of them as come?"
+    kind.values == ["else__" + kind.name]
 
 fn unlike(asks: List<Question>, done: List<Question>) -> List<Question>
     ? "The same question of somebody else says whose it is."
@@ -51,17 +121,17 @@ fn assembled(rules: String, name: String, book: Grammar.Book, asks: List<Questio
     ? "Everything in its place."
     kinds = named(book.kinds, [])
     events = eventsIn(book, book.events, [])
-    best = tops(kinds, asks, [])
-    names = List.concat(List.concat(typeNames(kinds, []), List.concat(best, ["open"])), List.concat(eventNames(book.events, []), List.concat(askNames(asks, []), ["save", "load"])))
+    best = List.concat(tops(kinds, asks, []), sights(asks, []))
+    names = List.concat(List.concat(typeNames(kinds, []), List.concat(everyNames(kinds, []), List.concat(best, ["open"]))), List.concat(eventNames(book.events, []), List.concat(askNames(asks, []), ["save", "load"])))
     match twice(names)
-        "" -> Result.Ok(String.join(List.concat([header(name, names), ownType(name)], List.concat(List.concat(typesOf(kinds, []), topsText(best, [])), List.concat(events_(events), List.concat(asked(asks, []), [ending(rules)])))), "\n"))
+        "" -> Result.Ok(String.join(List.concat([header(name, names), ownType(name)], List.concat(List.concat(typesOf(kinds, []), List.concat(topsText(tops(kinds, asks, []), []), sightsText(sights(asks, []), []))), List.concat(events_(events), List.concat(asked(asks, []), [ending(rules)])))), "\n"))
         both -> Result.Err("two things would both be called {both}")
 
-fn events_(events: List<Tuple<Grammar.Event, List<Param>>>) -> List<String>
+fn events_(events: List<Tuple<Grammar.Event, List<Param>, Int>>) -> List<String>
     ? "A function for each event."
     match events
         [] -> []
-        [(event, params), ..rest] -> List.prepend(eventText(event, params), events_(rest))
+        [(event, params, new), ..rest] -> List.prepend(eventText(event, params, new), events_(rest))
 
 fn tops(kinds: List<Grammar.Kind>, asks: List<Question>, done: List<String>) -> List<String>
     ? "The kinds somebody can be the highest of."
@@ -70,6 +140,33 @@ fn tops(kinds: List<Grammar.Kind>, asks: List<Question>, done: List<String>) -> 
         [first, ..rest] -> match asksFor(asks, "Top{first.name}")
             true -> tops(rest, asks, List.prepend("Top{first.name}", done))
             false -> tops(rest, asks, done)
+
+fn sights(asks: List<Question>, done: List<String>) -> List<String>
+    ? "The answers that may be hidden, each type once."
+    match asks
+        [] -> List.reverse(done)
+        [first, ..rest] -> match Bool.and(String.contains(first.answer, "Seen"), Bool.not(List.contains(done, unlisted(first.answer))))
+            true -> sights(rest, List.prepend(unlisted(first.answer), done))
+            false -> sights(rest, done)
+
+fn unlisted(answer: String) -> String
+    ? "One of the list."
+    match String.startsWith(answer, "List<")
+        true -> String.slice(answer, 5, String.len(answer) - 1)
+        false -> answer
+
+fn sightsText(all: List<String>, done: List<String>) -> List<String>
+    ? "The type, and what reads it."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> sightsText(rest, List.prepend(sightText(first, String.slice(first, 4, String.len(first))), done))
+
+fn sightText(seen: String, kind: String) -> String
+    ? "Hidden, nothing there, or seen."
+    inner = match kind
+        "Bool" -> "Core.maybe"
+        _ -> readerOf("Option<{kind}>")
+    "type {seen}\n    Hidden\n    Nothing\n    Seen({kind})\n\nfn read{seen}(told_: String) -> {seen}\n    ? \"It may be there and not be shown.\"\n    match told_\n        \"hidden\" -> {seen}.Hidden\n        _ -> match {inner}(told_)\n            Option.Some(one_) -> {seen}.Seen(one_)\n            Option.None -> {seen}.Nothing\n\nfn read{seen}s(told_: List<String>, done_: List<{seen}>) -> List<{seen}>\n    ? \"Everything it may be.\"\n    match told_\n        [] -> List.reverse(done_)\n        [one_, ..more_] -> read{seen}s(more_, List.prepend(read{seen}(one_), done_))\n"
 
 fn asksFor(asks: List<Question>, answer: String) -> Bool
     ? "Does any question have such an answer?"
@@ -87,7 +184,7 @@ fn topsText(all: List<String>, done: List<String>) -> List<String>
 
 fn topText(top: String, kind: String) -> String
     ? "Nobody yet, a tie, or one."
-    "type {top}\n    Nobody\n    Tie\n    Top({kind})\n\nfn read{top}(text: String) -> {top}\n    ? \"Who is the highest.\"\n    match text\n        \"tie\" -> {top}.Tie\n        _ -> match read{kind}(text)\n            Option.Some(one) -> {top}.Top(one)\n            Option.None -> {top}.Nobody\n\nfn read{top}s(all: List<String>, done: List<{top}>) -> List<{top}>\n    ? \"Everything it may be.\"\n    match all\n        [] -> List.reverse(done)\n        [first, ..rest] -> read{top}s(rest, List.prepend(read{top}(first), done))\n"
+    "type {top}\n    Nobody\n    Tie\n    Top({kind})\n\nfn read{top}(text_: String) -> {top}\n    ? \"Who is the highest.\"\n    match text_\n        \"tie\" -> {top}.Tie\n        _ -> match read{kind}(text_)\n            Option.Some(one_) -> {top}.Top(one_)\n            Option.None -> {top}.Nobody\n\nfn read{top}s(all_: List<String>, done_: List<{top}>) -> List<{top}>\n    ? \"Everything it may be.\"\n    match all_\n        [] -> List.reverse(done_)\n        [first_, ..rest_] -> read{top}s(rest_, List.prepend(read{top}(first_), done_))\n"
 
 fn twice(names: List<String>) -> String
     ? "The first name used two times."
@@ -136,6 +233,14 @@ fn typeNames(kinds: List<Grammar.Kind>, done: List<String>) -> List<String>
         [] -> List.reverse(done)
         [first, ..rest] -> typeNames(rest, List.prepend(first.name, done))
 
+fn everyNames(kinds: List<Grammar.Kind>, done: List<String>) -> List<String>
+    ? "What lists those who came."
+    match kinds
+        [] -> List.reverse(done)
+        [first, ..rest] -> match comes(first)
+            true -> everyNames(rest, List.prepend("every{first.name}", done))
+            false -> everyNames(rest, done)
+
 fn eventNames(events: List<Grammar.Event>, done: List<String>) -> List<String>
     ? "What they are called."
     match events
@@ -156,7 +261,17 @@ fn typesOf(kinds: List<Grammar.Kind>, done: List<String>) -> List<String>
 
 fn typeText(kind: Grammar.Kind) -> String
     ? "One type."
-    "type {kind.name}\n{String.join(constructors(kind.values, []), "")}\nfn name{kind.name}(value: {kind.name}) -> String\n    ? \"As the rules call it.\"\n    match value\n{String.join(arms(kind.name, kind.values, []), "")}\nfn read{kind.name}(text: String) -> Option<{kind.name}>\n    ? \"The other way round.\"\n    match text\n{String.join(back(kind.name, kind.values, []), "")}        _ -> Option.None\n\nfn read{kind.name}s(all: List<String>, done: List<Option<{kind.name}>>) -> List<Option<{kind.name}>>\n    ? \"Everything it may be.\"\n    match all\n        [] -> List.reverse(done)\n        [first, ..rest] -> read{kind.name}s(rest, List.prepend(read{kind.name}(first), done))\n"
+    match comes(kind)
+        true -> "record {kind.name}\n    name: String\n\nfn every{kind.name}(memory: Memory) -> List<{kind.name}>\n    ? \"Those who came and still matter.\"\n    named{kind.name}(Core.everyone(memory.core, \"{kind.name}\"), [])\n\nfn named{kind.name}(names_: List<String>, done_: List<{kind.name}>) -> List<{kind.name}>\n    ? \"Each of them.\"\n    match names_\n        [] -> List.reverse(done_)\n        [first_, ..rest_] -> named{kind.name}(rest_, List.prepend({kind.name}(name = first_), done_))\n\nfn read{kind.name}(text_: String) -> Option<{kind.name}>\n    ? \"One of them, or nobody.\"\n    match text_\n        \"none\" -> Option.None\n        _ -> Option.Some({kind.name}(name = text_))\n\n{readAll(kind.name)}"
+        false -> sumText(kind)
+
+fn readAll(kind: String) -> String
+    ? "What reads many answers."
+    "fn read{kind}s(all_: List<String>, done_: List<Option<{kind}>>) -> List<Option<{kind}>>\n    ? \"Everything it may be.\"\n    match all_\n        [] -> List.reverse(done_)\n        [first_, ..rest_] -> read{kind}s(rest_, List.prepend(read{kind}(first_), done_))\n"
+
+fn sumText(kind: Grammar.Kind) -> String
+    ? "A type with a value for each."
+    "type {kind.name}\n{String.join(constructors(kind.values, []), "")}\nfn name{kind.name}(value_: {kind.name}) -> String\n    ? \"As the rules call it.\"\n    match value_\n{String.join(arms(kind.name, kind.values, []), "")}\nfn read{kind.name}(text_: String) -> Option<{kind.name}>\n    ? \"The other way round.\"\n    match text_\n{String.join(back(kind.name, kind.values, []), "")}        _ -> Option.None\n\n{readAll(kind.name)}"
 
 fn constructors(values: List<String>, done: List<String>) -> List<String>
     ? "One line for each."
@@ -234,17 +349,17 @@ fn ended(word: String, done: List<String>) -> List<String>
         "" -> done
         _ -> List.prepend(word, done)
 
-fn eventsIn(book: Grammar.Book, events: List<Grammar.Event>, done: List<Tuple<Grammar.Event, List<Param>>>) -> List<Tuple<Grammar.Event, List<Param>>>
+fn eventsIn(book: Grammar.Book, events: List<Grammar.Event>, done: List<Tuple<Grammar.Event, List<Param>, Int>>) -> List<Tuple<Grammar.Event, List<Param>, Int>>
     ? "Each with what it takes."
     match events
         [] -> List.reverse(done)
-        [first, ..rest] -> eventsIn(book, rest, List.prepend((first, paramsOf(book.kinds, first.args, [])), done))
+        [first, ..rest] -> eventsIn(book, rest, List.prepend((first, paramsOf(book.kinds, first.args, []), Grammar.madeBy(book.comers, first.name)), done))
 
 fn paramsOf(kinds: List<Grammar.Kind>, args: List<Grammar.Arg>, done: List<Param>) -> List<Param>
     ? "Called by the role, or by the kind."
     match args
         [] -> List.reverse(done)
-        [first, ..rest] -> paramsOf(kinds, rest, List.prepend(Param(name = free(paramName(first), done, 1), kind = kindOf(kinds, first.kind)), done))
+        [first, ..rest] -> paramsOf(kinds, rest, List.prepend(Param(name = free(paramName(first), done, 1), word = first.kind, sample = "", kind = kindOf(kinds, first.kind)), done))
 
 fn paramName(arg: Grammar.Arg) -> String
     ? "The role, or the kind when there is none."
@@ -291,14 +406,22 @@ fn shown(param: Param) -> String
     match typeOf(param.kind)
         "Int" -> "\{{param.name}\}"
         "String" -> "\{{param.name}\}"
-        kind -> "\{name{kind}({param.name})\}"
+        kind -> match comes(param.kind)
+            true -> "\{{param.name}.name\}"
+            false -> "\{name{kind}({param.name})\}"
 
-fn eventText(event: Grammar.Event, params: List<Param>) -> String
+fn eventText(event: Grammar.Event, params: List<Param>, new: Int) -> String
     ? "One event. What the rules need for it is said above."
     needs = match event.needs
         "" -> "Always possible."
         _ -> "Only if {plain(event.needs)}."
-    "fn {camel(event.name)}({String.join(List.prepend("memory: Memory", paramText(params, [])), ", ")}) -> Result<Memory, String>\n    ? \"{needs}\"\n    kept(Core.play(memory.core, \"{String.join(List.prepend(event.name, slots(params, [])), " ")}\", [{String.join(given(params, []), ", ")}]))\n"
+    fresh = match new < 0
+        true -> []
+        false -> List.take(List.drop(params, new), 1)
+    others = match new < 0
+        true -> params
+        false -> List.concat(List.take(params, new), List.drop(params, new + 1))
+    "fn {camel(event.name)}({String.join(List.prepend("memory: Memory", paramText(params, [])), ", ")}) -> Result<Memory, String>\n    ? \"{needs}\"\n    kept_(Core.play(memory.core, \"{String.join(List.prepend(event.name, slots(others, [])), " ")}\", [{String.join(List.concat(guests(others, []), List.concat(given(others, []), guests(fresh, []))), ", ")}]))\n"
 
 fn slots(params: List<Param>, done: List<String>) -> List<String>
     ? "What stands in the name of the event: the value itself, or a mark for a number or a text."
@@ -306,8 +429,22 @@ fn slots(params: List<Param>, done: List<String>) -> List<String>
         [] -> List.reverse(done)
         [first, ..rest] -> slots(rest, List.prepend(slot(first), done))
 
+fn guests(params: List<Param>, done: List<String>) -> List<String>
+    ? "The names of those who come."
+    match params
+        [] -> List.reverse(done)
+        [first, ..rest] -> match comes(first.kind)
+            true -> guests(rest, List.prepend("{first.name}.name", done))
+            false -> guests(rest, done)
+
 fn slot(param: Param) -> String
     ? "One of them."
+    match comes(param.kind)
+        true -> "@"
+        false -> slotOf(param)
+
+fn slotOf(param: Param) -> String
+    ? "One of those known from the start, a number, or a text."
     match (param.kind.values, param.kind.least)
         ([], Option.Some(_)) -> "#{param.kind.name}"
         ([], _) -> "##{param.kind.name}"
@@ -343,22 +480,34 @@ fn question(found: Reader.Found, who: String, text: String) -> Result<Question, 
         false -> made(found, who, text, asker, asker)
         true -> match Text.split(String.slice(text, 5, String.len(text)), ":")
             (name, body) -> match String.contains(body, ":")
-                true -> Result.Err("each other is not ready yet")
-                false -> made(found, who, String.trim(body), asker, List.concat(asker, [Param(name = free(camel(name), asker, 1), kind = kindOf(kinds, String.trim(name)))]))
+                true -> eachOther(found, who, asker, String.trim(name), Text.split(body, ":"))
+                false -> made(found, who, String.trim(body), asker, List.concat(asker, [Param(name = free(camel(name), asker, 1), word = String.trim(name), sample = sampleFor(kindOf(kinds, String.trim(name)), asker, 0), kind = kindOf(kinds, String.trim(name)))]))
+
+fn eachOther(found: Reader.Found, who: String, asker: List<Param>, role: String, parts: Tuple<String, String>) -> Result<Question, String>
+    ? "Everyone but the one who asks."
+    match parts
+        (name, body) -> made(found, who, String.trim(body), asker, List.concat(asker, [Param(name = free(camel(role), asker, 1), word = role, sample = sampleFor(kindOf(found.draft.book.kinds, String.trim(name)), asker, 1), kind = kindOf(found.draft.book.kinds, String.trim(name)))]))
+
+fn sampleFor(kind: Grammar.Kind, asker: List<Param>, place: Int) -> String
+    ? "Somebody of this kind. Of those who come, the one who asks is first."
+    match (comes(kind), anyGuest(asker))
+        (true, true) -> "you__"
+        (true, false) -> "me__"
+        _ -> Text.firstOf(List.drop(kind.values, place))
 
 fn asking(kinds: List<Grammar.Kind>, who: String) -> List<Param>
     ? "One of a kind asks, or somebody with a name."
     match kindOf(kinds, who).values
         [] -> []
-        _ -> [Param(name = camel(who), kind = kindOf(kinds, who))]
+        _ -> [Param(name = camel(who), word = who, sample = sampleFor(kindOf(kinds, who), [], 0), kind = kindOf(kinds, who))]
 
 fn made(found: Reader.Found, who: String, text: String, asker: List<Param>, params: List<Param>) -> Result<Question, String>
     ? "The question, with a place for everyone it is about."
     nearest = List.reverse(params)
     label = String.join(filled(tokens(String.chars(text), "", []), nearest, []), "")
     sample = String.join(sampled(tokens(String.chars(text), "", []), nearest, []), "")
-    answer = answerType(found, found.queries, sampleOf(asker, who), sample)?
-    Result.Ok(Question(name = camel(String.join(fixed(tokens(String.chars(text), "", []), params, []), "-")), asker = who, who = asksAs(asker, who), params = params, text = label, answer = answer))
+    query = typeAny(found, sampleOf(asker, who), sample)?
+    Result.Ok(Question(name = camel(String.join(fixed(tokens(String.chars(text), "", []), params, []), "-")), asker = who, who = asksAs(asker, who), params = params, text = label, answer = severalIf(found.draft.apart != [], simpleOr(found.draft.book, query)), closes = query.closed != Option.None))
 
 fn asksAs(asker: List<Param>, who: String) -> String
     ? "The one who asks, inside a text."
@@ -369,24 +518,29 @@ fn asksAs(asker: List<Param>, who: String) -> String
 fn sampleOf(asker: List<Param>, who: String) -> String
     ? "Somebody who asks this."
     match asker
-        [first, .._] -> firstValue(first)
+        [first, .._] -> first.sample
         [] -> who
-
-fn firstValue(param: Param) -> String
-    ? "One of the kind."
-    Text.firstOf(param.kind.values)
 
 fn filled(all: List<String>, params: List<Param>, done: List<String>) -> List<String>
     ? "The parameters instead of the kinds."
     match all
         [] -> List.reverse(done)
+        ["number", " ", "of", " ", kind, ..rest] -> filled(rest, without(params, kind), List.concat([kind, " ", "of", " ", "number"], done))
         [first, ..rest] -> filled(rest, params, List.prepend(filledOne(first, params), done))
+
+fn without(params: List<Param>, word: String) -> List<Param>
+    ? "Inside a count the letter stands for those who are counted."
+    match params
+        [] -> []
+        [first, ..rest] -> match first.word == word
+            true -> without(rest, word)
+            false -> List.prepend(first, without(rest, word))
 
 fn filledOne(one: String, params: List<Param>) -> String
     ? "A kind that is a parameter, or the word itself."
     match params
         [] -> one
-        [first, ..rest] -> match first.kind.name == one
+        [first, ..rest] -> match first.word == one
             true -> shown(first)
             false -> filledOne(one, rest)
 
@@ -394,14 +548,15 @@ fn sampled(all: List<String>, params: List<Param>, done: List<String>) -> List<S
     ? "The first of every kind instead of the kind."
     match all
         [] -> List.reverse(done)
+        ["number", " ", "of", " ", kind, ..rest] -> sampled(rest, without(params, kind), List.concat([kind, " ", "of", " ", "number"], done))
         [first, ..rest] -> sampled(rest, params, List.prepend(sampledOne(first, params), done))
 
 fn sampledOne(one: String, params: List<Param>) -> String
     ? "One word of it."
     match params
         [] -> one
-        [first, ..rest] -> match first.kind.name == one
-            true -> firstValue(first)
+        [first, ..rest] -> match first.word == one
+            true -> first.sample
             false -> sampledOne(one, rest)
 
 fn fixed(all: List<String>, params: List<Param>, done: List<String>) -> List<String>
@@ -412,13 +567,61 @@ fn fixed(all: List<String>, params: List<Param>, done: List<String>) -> List<Str
             true -> fixed(rest, params, List.prepend(first, done))
             false -> fixed(rest, params, done)
 
-fn answerType(found: Reader.Found, queries: List<Reader.Query>, who: String, label: String) -> Result<String, String>
-    ? "A number, yes or no, or the last text. Where people are apart there may be several."
+fn typeAny(found: Reader.Found, who: String, label: String) -> Result<Reader.Query, String>
+    ? "Two of those who come may stand the other way round, and one alone may have no name at all."
+    match answerType(found, found.queries, who, label)
+        Result.Ok(query) -> Result.Ok(query)
+        Result.Err(why) -> match answerType(found, found.queries, swapped(who), swapped(label))
+            Result.Ok(query) -> Result.Ok(query)
+            Result.Err(_) -> match answerType(found, found.queries, nameless(who), nameless(label))
+                Result.Ok(query) -> Result.Ok(query)
+                Result.Err(_) -> Result.Err(why)
+
+fn swapped(text: String) -> String
+    ? "Me for you."
+    String.replace(String.replace(String.replace(text, "me__", "third__"), "you__", "me__"), "third__", "you__")
+
+fn nameless(text: String) -> String
+    ? "Only a mark for whoever it is."
+    String.replace(text, "me__", "@")
+
+fn answerType(found: Reader.Found, queries: List<Reader.Query>, who: String, label: String) -> Result<Reader.Query, String>
+    ? "What this question means. What is counted over many has a mark in front of who asks."
     match queries
         [] -> Result.Err("I can't find the question {label} of {who}")
-        [first, ..rest] -> match Bool.and(first.label == label, Bool.or(first.who == who, first.who == "me"))
+        [first, ..rest] -> match Bool.and(first.label == label, List.contains([who, "me", "#" + who], first.who))
+            true -> Result.Ok(first)
             false -> answerType(found, rest, who, label)
-            true -> Result.Ok(severalIf(found.draft.apart != [], simple(found.draft.book, first.meaning)))
+
+fn simpleOr(book: Grammar.Book, query: Reader.Query) -> String
+    ? "What is counted over many is a number, unless it is not the time to count."
+    match String.startsWith(query.who, "#")
+        true -> match sometimes(query.meaning)
+            true -> "Option<Int>"
+            false -> "Int"
+        false -> match veiled(query.meaning)
+            true -> "Seen{bare(simple(book, query.meaning))}"
+            false -> simple(book, query.meaning)
+
+fn sometimes(meaning: Grammar.Expr) -> Bool
+    ? "Is there a time when nobody counts?"
+    match meaning
+        Grammar.Expr.While(_, _) -> true
+        Grammar.Expr.Visible(_, _) -> true
+        _ -> false
+
+fn veiled(meaning: Grammar.Expr) -> Bool
+    ? "Can the answer be there and not be seen?"
+    match meaning
+        Grammar.Expr.Visible(_, _) -> true
+        Grammar.Expr.While(inner, _) -> veiled(inner)
+        _ -> false
+
+fn bare(answer: String) -> String
+    ? "Without the option."
+    match String.startsWith(answer, "Option<")
+        true -> String.slice(answer, 7, String.len(answer) - 1)
+        false -> answer
 
 fn severalIf(apart: Bool, one: String) -> String
     ? "A list of them, or just one."
@@ -512,6 +715,24 @@ fn asked(asks: List<Question>, done: List<String>) -> List<String>
 
 fn askText(ask: Question) -> String
     ? "One question."
+    match Bool.or(ask.closes, anyGuest(ask.params))
+        true -> guestText(ask)
+        false -> plainText(ask)
+
+fn anyGuest(params: List<Param>) -> Bool
+    ? "Is it about somebody who may not be there?"
+    match params
+        [] -> false
+        [first, ..rest] -> match comes(first.kind)
+            true -> true
+            false -> anyGuest(rest)
+
+fn guestText(ask: Question) -> String
+    ? "One question, which has no answer when they are not there."
+    "fn {ask.name}({String.join(List.prepend("memory: Memory", paramText(ask.params, [])), ", ")}) -> Result<{ask.answer}, String>\n    ? \"What {heardBy(ask)} is told, if there is anything to tell.\"\n    match Core.heardOf(memory.core, [{String.join(guests(ask.params, []), ", ")}], \"{ask.who}\", \"{ask.text}\")\n        [] -> Result.Err(\"there is nothing to say\")\n        told_ -> Result.Ok({read_(ask.answer, "told_")})\n"
+
+fn plainText(ask: Question) -> String
+    ? "One question about those known from the start."
     told = "Core.heard(memory.core, \"{ask.who}\", \"{ask.text}\")"
     "fn {ask.name}({String.join(List.prepend("memory: Memory", paramText(ask.params, [])), ", ")}) -> {ask.answer}\n    ? \"What {heardBy(ask)} is told.\"\n    {read_(ask.answer, told)}\n"
 
@@ -540,7 +761,7 @@ fn readerOf(answer: String) -> String
 
 fn ending(rules: String) -> String
     ? "Opening, saving, and the rules."
-    "fn kept(result: Result<Core.Memory, String>) -> Result<Memory, String>\n    ? \"Only what the rules allowed.\"\n    match result\n        Result.Ok(core) -> Result.Ok(Memory(core = core))\n        Result.Err(why) -> Result.Err(why)\n\nfn open() -> Result<Memory, String>\n    ? \"Before anything happened.\"\n    kept(Core.open(rules()))\n\nfn save(memory: Memory) -> String\n    ? \"All that has to be kept, as a text.\"\n    Core.save(memory.core)\n\nfn load(memory: Memory, saved: String) -> Result<Memory, String>\n    ? \"Goes on from a saved text. One saved under other rules is refused.\"\n    kept(Core.load(memory.core, saved))\n\nfn rules() -> String\n    ? \"The rules, in Pomny.\"\n    \"{String.replace(plain(rules), "\n", "\\n")}\"\n"
+    "fn kept_(result_: Result<Core.Memory, String>) -> Result<Memory, String>\n    ? \"Only what the rules allowed.\"\n    match result_\n        Result.Ok(core_) -> Result.Ok(Memory(core = core_))\n        Result.Err(why_) -> Result.Err(why_)\n\nfn open() -> Result<Memory, String>\n    ? \"Before anything happened.\"\n    kept_(Core.open(rules_()))\n\nfn save(memory: Memory) -> String\n    ? \"All that has to be kept, as a text_.\"\n    Core.save(memory.core)\n\nfn load(memory: Memory, saved_: String) -> Result<Memory, String>\n    ? \"Goes on from a saved_ text_. One saved_ under other rules is refused.\"\n    kept_(Core.load(memory.core, saved_))\n\nfn rules_() -> String\n    ? \"The rules, in Pomny.\"\n    \"{String.replace(plain(rules), "\n", "\\n")}\"\n"
 
 fn plain(text: String) -> String
     ? "Safe between quotes."
