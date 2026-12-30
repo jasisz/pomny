@@ -1,0 +1,356 @@
+module Ceiling
+    intent =
+        "How small and how big every number can get, read off the rules before anything happens."
+        "A number that is fed only below four and gets hungry only above zero is always from zero to four."
+    exposes [Range, ranges, bits, bytes]
+    depends [Apart, Lives, Program]
+    effects []
+
+record Range
+    low: Option<Int>
+    high: Option<Int>
+
+record Net
+    parts: List<Program.Part>
+    known: Int
+
+fn ranges(page: Program.Page) -> List<Range>
+    ? "One for every sum. Where people are apart, or things and newcomers have numbers of their own, nobody says anything yet."
+    match Bool.or(page.apart, Bool.or(page.book.thing != "", page.book.comers != []))
+        true -> unknown(page.sums, [])
+        false -> rangesFrom(page, 0, [])
+
+verify ranges
+    ranges(Program.empty()) => []
+
+fn unknown(left: Int, done: List<Range>) -> List<Range>
+    ? "Anything."
+    match left <= 0
+        true -> done
+        false -> unknown(left - 1, List.prepend(Range(low = Option.None, high = Option.None), done))
+
+verify unknown
+    unknown(1, []) => [Range(low = Option.None, high = Option.None)]
+
+fn rangesFrom(page: Program.Page, sum: Int, done: List<Range>) -> List<Range>
+    ? "Sum by sum."
+    match sum >= page.sums
+        true -> List.reverse(done)
+        false -> rangesFrom(page, sum + 1, List.prepend(rangeOf(page, sum), done))
+
+verify rangesFrom
+    rangesFrom(Program.empty(), 0, []) => []
+
+fn rangeOf(page: Program.Page, sum: Int) -> Range
+    ? "It starts at zero, and every event that changes it leaves it inside. The engine may also stop counting at a cap."
+    high = highest(page.moves, page.buttons, sum, 1, Option.Some(0))
+    low = highest(page.moves, page.buttons, sum, -1, Option.Some(0))
+    Range(low = turned(low), high = lower(high, capped(Option.withDefault(Vector.get(page.caps, sum), -1))))
+
+verify rangeOf
+    rangeOf(Program.empty(), 0) => Range(low = Option.Some(0), high = Option.Some(0))
+
+fn turned(bound: Option<Int>) -> Option<Int>
+    ? "The bottom is the top of the number upside down."
+    match bound
+        Option.Some(value) -> Option.Some(0 - value)
+        Option.None -> Option.None
+
+verify turned
+    turned(Option.Some(3)) => Option.Some(-3)
+
+fn capped(cap: Int) -> Option<Int>
+    ? "Minus one is no cap."
+    match cap < 0
+        true -> Option.None
+        false -> Option.Some(cap)
+
+verify capped
+    capped(-1) => Option.None
+    capped(4) => Option.Some(4)
+
+fn lower(one: Option<Int>, other: Option<Int>) -> Option<Int>
+    ? "Both hold, so the lower one does."
+    match (one, other)
+        (Option.Some(a), Option.Some(b)) -> Option.Some(Int.min(a, b))
+        (Option.None, _) -> other
+        _ -> one
+
+verify lower
+    lower(Option.Some(3), Option.Some(5)) => Option.Some(3)
+    lower(Option.None, Option.Some(5)) => Option.Some(5)
+
+fn higher(one: Option<Int>, other: Option<Int>) -> Option<Int>
+    ? "One of them holds, nobody knows which."
+    match (one, other)
+        (Option.Some(a), Option.Some(b)) -> Option.Some(Int.max(a, b))
+        _ -> Option.None
+
+verify higher
+    higher(Option.Some(3), Option.Some(5)) => Option.Some(5)
+    higher(Option.None, Option.Some(5)) => Option.None
+
+fn highest(moves: List<Program.Move>, controls: List<Program.Button>, sum: Int, way: Int, so: Option<Int>) -> Option<Int>
+    ? "Event by event. With way -1 the number is upside down."
+    match moves
+        [] -> so
+        [first, ..rest] -> highest(rest, List.drop(controls, 1), sum, way, higher(so, afterMove(first, leastOf(controls), sum, way)))
+
+verify highest
+    highest([], [], 0, 1, Option.Some(0)) => Option.Some(0)
+
+fn leastOf(controls: List<Program.Button>) -> List<Option<Int>>
+    ? "The smallest numbers that can come with the event."
+    match controls
+        [] -> []
+        [first, .._] -> first.least
+
+verify leastOf
+    leastOf([]) => []
+
+fn afterMove(move: Program.Move, least: List<Option<Int>>, sum: Int, way: Int) -> Option<Int>
+    ? "How high one event can leave it."
+    match nets(move.gains, sum, way, [Net(parts = [], known = 0)])
+        Option.None -> Option.None
+        Option.Some(all) -> afterEach(all, move, least, sum, way, Option.Some(0))
+
+verify afterMove
+    afterMove(Program.Move(side = 0, limits = [], gains = [], resets = [], makes = false, about = false, carries = [], hears = 0), [], 0, 1) => Option.Some(0)
+
+fn afterEach(all: List<Net>, move: Program.Move, least: List<Option<Int>>, sum: Int, way: Int, so: Option<Int>) -> Option<Int>
+    ? "Whatever amount it was."
+    match all
+        [] -> so
+        [first, ..rest] -> afterEach(rest, move, least, sum, way, higher(so, afterNet(first, move, least, sum, way)))
+
+verify afterEach
+    afterEach([], Program.Move(side = 0, limits = [], gains = [], resets = [], makes = false, about = false, carries = [], hears = 0), [], 0, 1, Option.Some(2)) => Option.Some(2)
+
+fn afterNet(net: Net, move: Program.Move, least: List<Option<Int>>, sum: Int, way: Int) -> Option<Int>
+    ? "Starting again leaves only what is new. Otherwise what does not push it up can't take it higher than it was, and what does needs a limit."
+    match List.contains(move.resets, sum)
+        true -> atMost(net, least)
+        false -> match Option.withDefault(atMost(net, least), 1) <= 0
+            true -> Option.Some(0)
+            false -> limited(move.limits, net, sum, way, Option.None)
+
+verify afterNet
+    afterNet(Net(parts = [], known = 1), Program.Move(side = 0, limits = [[Program.Said.Check("<", [Program.Part(what = Program.Thing.Sum(0), times = 1)], -4)]], gains = [], resets = [], makes = false, about = false, carries = [], hears = 0), [], 0, 1) => Option.Some(4)
+
+fn atMost(net: Net, least: List<Option<Int>>) -> Option<Int>
+    ? "The most it can be. A number that comes with the event has a smallest value and no biggest one."
+    atMostParts(net.parts, least, net.known)
+
+verify atMost
+    atMost(Net(parts = [], known = 3), []) => Option.Some(3)
+
+fn atMostParts(parts: List<Program.Part>, least: List<Option<Int>>, so: Int) -> Option<Int>
+    ? "Part by part."
+    match parts
+        [] -> Option.Some(so)
+        [first, ..rest] -> match first.what
+            Program.Thing.Given(at) -> match Bool.and(first.times <= 0, at >= 0)
+                false -> Option.None
+                true -> match List.drop(least, at)
+                    [Option.Some(bound), .._] -> atMostParts(rest, least, so + first.times * bound)
+                    _ -> Option.None
+            _ -> Option.None
+
+verify atMostParts
+    atMostParts([Program.Part(what = Program.Thing.Given(0), times = -1)], [Option.Some(1)], 5) => Option.Some(4)
+    atMostParts([Program.Part(what = Program.Thing.Given(0), times = 1)], [Option.Some(1)], 5) => Option.None
+
+fn nets(gains: List<Program.Gain>, sum: Int, way: Int, done: List<Net>) -> Option<List<Net>>
+    ? "Everything one event can add to this number, all its gains together."
+    match gains
+        [] -> Option.Some(done)
+        [first, ..rest] -> match first.sum == sum
+            false -> nets(rest, sum, way, done)
+            true -> match netsWith(first.amounts, way, done, [])
+                Option.None -> Option.None
+                Option.Some(more) -> nets(rest, sum, way, more)
+
+verify nets
+    nets([Program.Gain(sum = 0, weight = "1", amounts = [Program.Said.Word("1")])], 0, -1, [Net(parts = [], known = 0)]) => Option.Some([Net(parts = [], known = -1)])
+
+fn netsWith(amounts: List<Program.Said>, way: Int, before: List<Net>, done: List<Net>) -> Option<List<Net>>
+    ? "Each amount with each of those before."
+    match amounts
+        [] -> Option.Some(done)
+        [first, ..rest] -> match first
+            Program.Said.Count(parts, known) -> netsWith(rest, way, before, List.concat(eachWith(before, parts, known, way), done))
+            Program.Said.Word(text) -> match Int.fromString(text)
+                Result.Ok(value) -> netsWith(rest, way, before, List.concat(eachWith(before, [], value, way), done))
+                Result.Err(_) -> match text == "none"
+                    true -> netsWith(rest, way, before, done)
+                    false -> Option.None
+            _ -> Option.None
+
+verify netsWith
+    netsWith([Program.Said.Word("red")], 1, [], []) => Option.None
+    netsWith([Program.Said.Word("none"), Program.Said.Word("2")], 1, [Net(parts = [], known = 1)], []) => Option.Some([Net(parts = [], known = 3)])
+
+fn eachWith(before: List<Net>, parts: List<Program.Part>, known: Int, way: Int) -> List<Net>
+    ? "One more amount."
+    match before
+        [] -> []
+        [first, ..rest] -> List.prepend(Net(parts = plusAll(parts, way, first.parts), known = first.known + way * known), eachWith(rest, parts, known, way))
+
+verify eachWith
+    eachWith([Net(parts = [], known = 1)], [], 2, -1) => [Net(parts = [], known = -1)]
+
+fn plusAll(more: List<Program.Part>, times: Int, parts: List<Program.Part>) -> List<Program.Part>
+    ? "Added up part by part, with nothing counted no times."
+    match more
+        [] -> parts
+        [first, ..rest] -> plusAll(rest, times, plus(first.what, first.times * times, parts))
+
+verify plusAll
+    plusAll([Program.Part(what = Program.Thing.Given(0), times = 1)], -1, [Program.Part(what = Program.Thing.Given(0), times = 1)]) => []
+
+fn plus(what: Program.Thing, times: Int, parts: List<Program.Part>) -> List<Program.Part>
+    ? "One of them."
+    match parts
+        [] -> match times == 0
+            true -> []
+            false -> [Program.Part(what = what, times = times)]
+        [first, ..rest] -> match first.what == what
+            false -> List.prepend(first, plus(what, times, rest))
+            true -> match first.times + times == 0
+                true -> rest
+                false -> List.prepend(Program.Part(what = what, times = first.times + times), rest)
+
+verify plus
+    plus(Program.Thing.Sum(0), 0, []) => []
+    plus(Program.Thing.Sum(0), 2, [Program.Part(what = Program.Thing.Sum(0), times = 1)]) => [Program.Part(what = Program.Thing.Sum(0), times = 3)]
+
+fn limited(limits: List<List<Program.Said>>, net: Net, sum: Int, way: Int, so: Option<Int>) -> Option<Int>
+    ? "All limits hold, so the lowest one does."
+    match limits
+        [] -> so
+        [first, ..rest] -> limited(rest, net, sum, way, lower(so, eitherOf(first, net, sum, way)))
+
+verify limited
+    limited([], Net(parts = [], known = 1), 0, 1, Option.None) => Option.None
+
+fn eitherOf(all: List<Program.Said>, net: Net, sum: Int, way: Int) -> Option<Int>
+    ? "Only one of them holds, so the highest one counts."
+    match all
+        [] -> Option.None
+        [first] -> limitOf(first, net, sum, way)
+        [first, ..rest] -> higher(limitOf(first, net, sum, way), eitherOf(rest, net, sum, way))
+
+verify eitherOf
+    eitherOf([Program.Said.Word("yes")], Net(parts = [], known = 1), 0, 1) => Option.None
+
+fn limitOf(one: Program.Said, net: Net, sum: Int, way: Int) -> Option<Int>
+    ? "How high the number is afterwards when this held before. Words say nothing about it."
+    match one
+        Program.Said.All(more) -> allOf(more, net, sum, way)
+        Program.Said.Any(more) -> eitherOf(more, net, sum, way)
+        Program.Said.Check(sign, parts, known) -> checked(sign, parts, known, net, sum, way)
+        _ -> Option.None
+
+verify limitOf
+    limitOf(Program.Said.Word("yes"), Net(parts = [], known = 1), 0, 1) => Option.None
+
+fn allOf(all: List<Program.Said>, net: Net, sum: Int, way: Int) -> Option<Int>
+    ? "Every one holds."
+    match all
+        [] -> Option.None
+        [first, ..rest] -> lower(limitOf(first, net, sum, way), allOf(rest, net, sum, way))
+
+verify allOf
+    allOf([], Net(parts = [], known = 1), 0, 1) => Option.None
+
+fn checked(sign: String, parts: List<Program.Part>, known: Int, net: Net, sum: Int, way: Int) -> Option<Int>
+    ? "Read so that it says: the number and what comes with it are at most so much."
+    match sign
+        "<" -> most(parts, 1, 0 - known - 1, net, sum, way)
+        "<=" -> most(parts, 1, 0 - known, net, sum, way)
+        ">" -> most(parts, -1, known - 1, net, sum, way)
+        ">=" -> most(parts, -1, known, net, sum, way)
+        _ -> Option.None
+
+verify checked
+    checked(">=", [Program.Part(what = Program.Thing.Sum(0), times = 1), Program.Part(what = Program.Thing.Given(0), times = -1)], 0, Net(parts = [Program.Part(what = Program.Thing.Given(0), times = 1)], known = 0), 0, -1) => Option.Some(0)
+    checked("<", [Program.Part(what = Program.Thing.Sum(1), times = 1)], -4, Net(parts = [], known = 1), 0, 1) => Option.None
+
+fn most(parts: List<Program.Part>, times: Int, top: Int, net: Net, sum: Int, way: Int) -> Option<Int>
+    ? "The parts so many times are at most the top. It helps when they are exactly this number and what the event adds to it."
+    match plusAll(net.parts, -1, plus(Program.Thing.Sum(sum), 0 - way, plusAll(parts, times, [])))
+        [] -> Option.Some(top + net.known)
+        _ -> Option.None
+
+verify most
+    most([Program.Part(what = Program.Thing.Sum(0), times = 1)], 1, 3, Net(parts = [], known = 1), 0, 1) => Option.Some(4)
+    most([Program.Part(what = Program.Thing.Sum(0), times = 2)], 1, 3, Net(parts = [], known = 1), 0, 1) => Option.None
+
+fn bytes(page: Program.Page) -> Option<Int>
+    ? "Everything a program ever has to remember fits in so many bytes. Nothing when some number can grow for good, or when it keeps texts."
+    match bits(page)
+        Option.None -> Option.None
+        Option.Some(all) -> Option.Some(Int.div(all + 7, 8))
+
+verify bytes
+    bytes(Program.empty()) => Option.Some(0)
+
+fn bits(page: Program.Page) -> Option<Int>
+    ? "The facts and the numbers, each with just enough room."
+    match Bool.or(page.carried != [], Bool.or(page.apart, Bool.or(page.book.thing != "", page.book.comers != [])))
+        true -> Option.None
+        false -> rangesBits(ranges(page), factBits(Map.values(tops(page.program.acts, {})), 0))
+
+verify bits
+    bits(Program.empty()) => Option.Some(0)
+
+fn rangesBits(all: List<Range>, so: Int) -> Option<Int>
+    ? "Number by number. One that is always zero takes no room."
+    match all
+        [] -> Option.Some(so)
+        [first, ..rest] -> match (first.low, first.high)
+            (Option.Some(low), Option.Some(high)) -> rangesBits(rest, so + room(high - low, 0))
+            _ -> Option.None
+
+verify rangesBits
+    rangesBits([Range(low = Option.Some(0), high = Option.Some(4)), Range(low = Option.Some(0), high = Option.Some(0))], 1) => Option.Some(4)
+    rangesBits([Range(low = Option.Some(0), high = Option.None)], 1) => Option.None
+
+fn factBits(all: List<Int>, so: Int) -> Int
+    ? "Fact by fact, from zero to the biggest value anybody writes there."
+    match all
+        [] -> so
+        [first, ..rest] -> factBits(rest, so + room(first, 0))
+
+verify factBits
+    factBits([1, 11], 0) => 5
+
+fn room(top: Int, so: Int) -> Int
+    ? "Bits for the numbers from zero to this one."
+    match top <= 0
+        true -> so
+        false -> room(Int.div(top, 2), so + 1)
+
+verify room
+    room(0, 0) => 0
+    room(4, 0) => 3
+    room(7, 0) => 3
+    room(8, 0) => 4
+
+fn tops(acts: List<Lives.Act>, done: Map<Int, Int>) -> Map<Int, Int>
+    ? "The biggest value of every fact."
+    match acts
+        [] -> done
+        [first, ..rest] -> tops(rest, topsOf(first.writes, done))
+
+verify tops
+    tops([], {}) => {}
+
+fn topsOf(writes: List<Apart.Write>, done: Map<Int, Int>) -> Map<Int, Int>
+    ? "What one event writes."
+    match writes
+        [] -> done
+        [first, ..rest] -> topsOf(rest, Map.set(done, first.place, Int.max(first.value, Option.withDefault(Map.get(done, first.place), 0))))
+
+verify topsOf
+    topsOf([Apart.Write(place = 2, value = 3), Apart.Write(place = 2, value = 1)], {}) => {2 => 3}
