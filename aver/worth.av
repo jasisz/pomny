@@ -136,10 +136,66 @@ fn against(how: String, one: Case, two: List<Case>, done: List<Case>) -> List<Ca
     ? "One answer with every other."
     match two
         [] -> done
-        [first, ..rest] -> against(how, one, rest, added(done, Case(answer = result(how, one.answer, first.answer), when = narrow(one.when, first.when)), []))
+        [first, ..rest] -> match clash(facts(one.when, []), facts(first.when, []))
+            true -> against(how, one, rest, done)
+            false -> against(how, one, rest, added(done, Case(answer = result(how, one.answer, first.answer), when = narrow(one.when, first.when)), []))
 
 verify against
     against("+", Case(answer = Answer.Nothing, when = fact()), [], []) => []
+
+fn facts(x: Grammar.Expr, done: List<Grammar.Expr>) -> List<Grammar.Expr>
+    ? "What has to hold for this to hold, one by one."
+    match x
+        Grammar.Expr.And(one, two) -> facts(one, facts(two, done))
+        _ -> List.prepend(x, done)
+
+verify facts
+    facts(Grammar.Expr.And(fact(), Grammar.Expr.Not(fact())), []) => [fact(), Grammar.Expr.Not(fact())]
+    facts(fact(), []) => [fact()]
+
+fn clash(one: List<Grammar.Expr>, two: List<Grammar.Expr>) -> Bool
+    ? "Can they never hold together? Saying no is always safe, it only leaves more to look at."
+    match one
+        [] -> List.contains(two, Grammar.Expr.Known(false))
+        [first, ..rest] -> match denied(first, two)
+            true -> true
+            false -> clash(rest, two)
+
+verify clash
+    clash([Grammar.Expr.Is(fact(), "a")], [Grammar.Expr.Is(fact(), "b")]) => true
+    clash([Grammar.Expr.Is(fact(), "a")], [fact(), Grammar.Expr.Is(fact(), "a")]) => false
+    clash([fact()], [Grammar.Expr.Not(fact())]) => true
+    clash([Grammar.Expr.Not(fact())], [fact()]) => true
+    clash([fact()], [Grammar.Expr.Known(false)]) => true
+    clash([Grammar.Expr.Not(Grammar.Expr.Known(true))], [fact()]) => true
+    clash([Grammar.Expr.Not(Grammar.Expr.Is(fact(), "a"))], [Grammar.Expr.Is(fact(), "b")]) => false
+
+fn denied(x: Grammar.Expr, all: List<Grammar.Expr>) -> Bool
+    ? "One value is not another, and nothing is both so and not so."
+    match x
+        Grammar.Expr.Known(so) -> Bool.not(so)
+        Grammar.Expr.Not(Grammar.Expr.Known(so)) -> so
+        Grammar.Expr.Not(inner) -> List.contains(all, inner)
+        Grammar.Expr.Is(inner, value) -> Bool.or(List.contains(all, Grammar.Expr.Not(x)), another(inner, value, all))
+        _ -> List.contains(all, Grammar.Expr.Not(x))
+
+verify denied
+    denied(Grammar.Expr.Known(false), []) => true
+    denied(Grammar.Expr.Known(true), [fact()]) => false
+    denied(Grammar.Expr.Is(fact(), "a"), [Grammar.Expr.Not(Grammar.Expr.Is(fact(), "a"))]) => true
+
+fn another(inner: Grammar.Expr, value: String, all: List<Grammar.Expr>) -> Bool
+    ? "Is the same thing said to be something else?"
+    match all
+        [] -> false
+        [Grammar.Expr.Is(same, other), ..rest] -> match Bool.and(same == inner, other != value)
+            true -> true
+            false -> another(inner, value, rest)
+        [_, ..rest] -> another(inner, value, rest)
+
+verify another
+    another(fact(), "a", [fact(), Grammar.Expr.Is(fact(), "b")]) => true
+    another(fact(), "a", [Grammar.Expr.Is(fact(), "a")]) => false
 
 fn added(left: List<Case>, new: Case, seen: List<Case>) -> List<Case>
     ? "The same answer twice is one answer."
