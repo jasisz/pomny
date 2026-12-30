@@ -2,9 +2,9 @@ module Core
     intent =
         "What a program written in Aver uses when its rules are written in Pomny."
         "Face writes a module with proper types on top of this one."
-    exposes [No, open, play, heard, heardOf, maybe, everyone, one, number, numbers, answer, answers, count, counts, text, texts, save, load]
+    exposes [No, open, play, heard, heardOf, maybe, everyone, one, number, numbers, answer, answers, count, counts, text, texts, save, load, events, say]
     exposes opaque [Memory]
-    depends [Company, Machine, Program, Text, Web]
+    depends [Company, Grammar, Machine, Program, Talk, Text, Web]
     effects []
 
 record Memory
@@ -277,6 +277,47 @@ fn load(memory: Memory, saved: String) -> Result<Memory, String>
                 false -> Result.Err("what was saved is damaged")
         _ -> Result.Err("this is not something Pomny saved")
 
+fn events(memory: Memory) -> List<String>
+    ? "What may be said, and with what."
+    eventsIn(memory.game.board.page.book.events, [])
+
+fn eventsIn(all: List<Grammar.Event>, done: List<String>) -> List<String>
+    ? "The name, and the role or the kind of everything that comes with it."
+    match all
+        [] -> List.reverse(done)
+        [first, ..rest] -> eventsIn(rest, List.prepend(String.join(List.prepend(first.name, roles(first.args, [])), " "), done))
+
+fn roles(args: List<Grammar.Arg>, done: List<String>) -> List<String>
+    ? "One for each."
+    match args
+        [] -> List.reverse(done)
+        [first, ..rest] -> match first.role
+            "" -> roles(rest, List.prepend(first.kind, done))
+            role -> roles(rest, List.prepend(role, done))
+
+fn say(memory: Memory, line: String) -> Tuple<Memory, List<String>>
+    ? "Somebody typed this. What can't happen changes nothing, and neither does what would leave a memory that can't go on."
+    told = Talk.tell(Talk.Story(game = memory.game, memory = memory.now, known = Web.answers(memory.game, memory.now)), line)
+    match Company.trouble(told.story.memory)
+        "" -> (Memory.update(memory, now = told.story.memory), List.concat(introduced(told.name), trimmed(told.lines, [])))
+        _ -> (memory, trimmed(told.lines, []))
+
+fn introduced(name: String) -> List<String>
+    ? "Whoever came without a name got one."
+    match name
+        "" -> []
+        _ -> ["this is {name}"]
+
+verify introduced
+    introduced("") => []
+    introduced("n1") => ["this is n1"]
+
+fn trimmed(lines: List<String>, done: List<String>) -> List<String>
+    ? "Without the spaces a terminal wants."
+    match lines
+        [] -> List.reverse(done)
+        [first, ..rest] -> trimmed(rest, List.prepend(String.trim(first), done))
+
 fn once() -> String
     ? "Something that happens one time. For the examples."
     "happen a if not a ever\nask you : a ever"
@@ -315,3 +356,22 @@ fn outcome(event: String, args: List<String>) -> String
 verify outcome
     outcome("a", []) => "ok"
     outcome("b", []) => "never"
+
+fn chat(lines: List<String>) -> String
+    ? "What is said after the last line. For the examples."
+    match open("kind X = tea, mug\nkind N = 1..\nhappen\n    put X N\n    take X N if left(X) >= N\nword left(X) = sum of N over put X - sum of N over take X\nask\n    you : each X: left(X)")
+        Result.Err(why) -> why
+        Result.Ok(memory) -> chatted(memory, lines, String.join(events(memory), ", "))
+
+fn chatted(memory: Memory, lines: List<String>, last: String) -> String
+    ? "One line after another."
+    match lines
+        [] -> last
+        [first, ..rest] -> match say(memory, first)
+            (next, told) -> chatted(next, rest, String.join(told, "; "))
+
+verify chat
+    chat([]) => "put X N, take X N"
+    chat(["put tea 2"]) => "you: left(tea) is 2"
+    chat(["put tea 2", "take mug 1"]) => "refused: needs left(X) >= N"
+    chat(["sing"]) => "there is no event 'sing'"

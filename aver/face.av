@@ -35,18 +35,31 @@ fn written(module_: String, out: String) -> Result<Unit, String>
     Result.Ok(Console.print("wrote {out}"))
 
 fn put(rules: String, name: String, out: String) -> Result<Unit, String>
-    ? "The module in this directory, with the engine beside it."
+    ? "The module in this directory, with the engine beside it, and a small program to begin with."
     ! [Console.print, Disk.exists, Disk.makeDir, Disk.readText, Disk.writeText]
-    match Disk.exists("aver/{String.toLower(name)}.av")
-        true -> Result.Err("the engine has a module called {name}; say another name with --module")
-        false -> beside(whole(rules, name)?, "{out}/{String.toLower(name)}.av", out)
+    match Bool.or(name == "Main", Disk.exists("aver/{String.toLower(name)}.av"))
+        true -> Result.Err("there is already a module called {name}; say another name with --module")
+        false -> beside(whole(rules, name)?, starter(name), "{out}/{String.toLower(name)}.av", out)
 
-fn beside(module_: String, path: String, out: String) -> Result<Unit, String>
-    ? "First the engine, then the module."
-    ! [Console.print, Disk.makeDir, Disk.readText, Disk.writeText]
+fn beside(module_: String, first: String, path: String, out: String) -> Result<Unit, String>
+    ? "The engine, the program unless there is one, and the module at the end."
+    ! [Console.print, Disk.exists, Disk.makeDir, Disk.readText, Disk.writeText]
     Disk.makeDir(out)?
     Carry.along(module_, out)?
-    written(module_, path)
+    begun(Disk.exists("{out}/main.av"), first, "{out}/main.av")?
+    written(module_, path)?
+    Result.Ok(Console.print("play: aver run {out}/main.av --module-root {out}"))
+
+fn begun(exists: Bool, first: String, path: String) -> Result<Unit, String>
+    ? "What somebody wrote there is never written over."
+    ! [Console.print, Disk.writeText]
+    match exists
+        true -> Result.Ok(Unit)
+        false -> written(first, path)
+
+fn starter(name: String) -> String
+    ? "A program to play with right away: from a keyboard, or from a page through begin, play and said."
+    "module Main\n    intent =\n        \"Play with the rules in {name}: type what happens, and hear what is new to whom.\"\n        \"Then change this into a program of your own.\"\n    exposes [main, begin, play, said]\n    exposes opaque [Table]\n    depends [{name}]\n    effects [Console.print, Console.readLine]\n\ntype Table\n    Closed(String)\n    Open({name}.Memory, String)\n\nfn begin() -> Table\n    ? \"Before anything happened.\"\n    match {name}.open()\n        Result.Err(why) -> Table.Closed(why)\n        Result.Ok(memory) -> Table.Open(memory, String.join({name}.events(memory), \"\\n\"))\n\nfn play(table: Table, line: String) -> Table\n    ? \"One line, like the ones it began with.\"\n    match table\n        Table.Closed(_) -> table\n        Table.Open(memory, _) -> match {name}.say(memory, line)\n            (next, lines) -> Table.Open(next, String.join(lines, \"\\n\"))\n\nfn said(table: Table) -> String\n    ? \"What there was to say about it.\"\n    match table\n        Table.Closed(why) -> why\n        Table.Open(_, lines) -> lines\n\nfn main() -> Unit\n    ? \"From the keyboard, until there is nothing more.\"\n    ! [Console.print, Console.readLine]\n    listen(begin())\n\nfn listen(table: Table) -> Unit\n    ? \"Says it and waits for a line.\"\n    ! [Console.print, Console.readLine]\n    Console.print(said(table))\n    match Console.readLine()\n        Result.Err(_) -> Unit\n        Result.Ok(line) -> listen(play(table, line))\n"
 
 fn nameOf(path: String) -> String
     ? "shops/corner-shop.pomny is CornerShop."
@@ -178,7 +191,7 @@ fn assembled(rules: String, name: String, book: Grammar.Book, asks: List<Questio
     kinds = named(book.kinds, [])
     events = eventsIn(book, book.events, [])
     best = List.concat(tops(kinds, asks, []), sights(asks, []))
-    names = List.concat(List.concat(typeNames(kinds, []), List.concat(everyNames(kinds, []), List.concat(best, ["Refusal", "because", "open"]))), List.concat(eventNames(book.events, []), List.concat(askNames(asks, []), ["save", "load"])))
+    names = List.concat(List.concat(typeNames(kinds, []), List.concat(everyNames(kinds, []), List.concat(best, ["Refusal", "because", "open"]))), List.concat(eventNames(book.events, []), List.concat(askNames(asks, []), ["save", "load", "events", "say"])))
     match twice(names)
         "" -> Result.Ok(String.join(List.concat([header(name, names), ownType(name)], List.concat(List.concat(typesOf(kinds, []), List.concat(topsText(tops(kinds, asks, []), []), sightsText(sights(asks, []), []))), List.concat(events_(events), List.concat(asked(asks, []), [ending(rules)])))), "\n"))
         both -> Result.Err("two things would both be called {both}")
@@ -359,7 +372,7 @@ fn camel(name: String) -> String
 
 fn safe(name: String) -> String
     ? "Words Aver keeps for itself, and the ones used here."
-    match List.contains(["open", "save", "load", "because", "match", "fn", "type", "record", "module", "verify", "true", "false", "lazy"], name)
+    match List.contains(["open", "save", "load", "events", "say", "because", "match", "fn", "type", "record", "module", "verify", "true", "false", "lazy"], name)
         true -> "{name}It"
         false -> name
 
@@ -817,7 +830,7 @@ fn readerOf(answer: String) -> String
 
 fn ending(rules: String) -> String
     ? "Opening, saving, and the rules."
-    "{refusals()}fn kept_(result_: Result<Core.Memory, String>) -> Result<Memory, String>\n    ? \"Only what the rules allowed.\"\n    match result_\n        Result.Ok(core_) -> Result.Ok(Memory(core = core_))\n        Result.Err(why_) -> Result.Err(why_)\n\nfn open() -> Result<Memory, String>\n    ? \"Before anything happened.\"\n    kept_(Core.open(rules_()))\n\nfn save(memory: Memory) -> String\n    ? \"All that has to be kept, as a text_.\"\n    Core.save(memory.core)\n\nfn load(memory: Memory, saved_: String) -> Result<Memory, String>\n    ? \"Goes on from a saved_ text_. One saved_ under other rules is refused.\"\n    kept_(Core.load(memory.core, saved_))\n\nfn rules_() -> String\n    ? \"The rules, in Pomny.\"\n    \"{String.replace(plain(rules), "\n", "\\n")}\"\n"
+    "{refusals()}fn kept_(result_: Result<Core.Memory, String>) -> Result<Memory, String>\n    ? \"Only what the rules allowed.\"\n    match result_\n        Result.Ok(core_) -> Result.Ok(Memory(core = core_))\n        Result.Err(why_) -> Result.Err(why_)\n\nfn open() -> Result<Memory, String>\n    ? \"Before anything happened.\"\n    kept_(Core.open(rules_()))\n\nfn save(memory: Memory) -> String\n    ? \"All that has to be kept, as a text_.\"\n    Core.save(memory.core)\n\nfn load(memory: Memory, saved_: String) -> Result<Memory, String>\n    ? \"Goes on from a saved_ text_. One saved_ under other rules is refused.\"\n    kept_(Core.load(memory.core, saved_))\n\nfn events(memory: Memory) -> List<String>\n    ? \"All that can be said to it, and with what.\"\n    Core.events(memory.core)\n\nfn say(memory: Memory, line_: String) -> Tuple<Memory, List<String>>\n    ? \"The same events as text, the way somebody types them. Back comes what is new to whom, or why it is refused.\"\n    match Core.say(memory.core, line_)\n        (core_, told_) -> (Memory(core = core_), told_)\n\nfn rules_() -> String\n    ? \"The rules, in Pomny.\"\n    \"{String.replace(plain(rules), "\n", "\\n")}\"\n"
 
 fn plain(text: String) -> String
     ? "Safe between quotes."
@@ -845,7 +858,7 @@ fn callable(lines: List<String>, done: List<String>) -> List<String>
             false -> callable(rest, done)
 
 fn withShape(one: String, done: List<String>) -> List<String>
-    ? "Every module can be saved and loaded."
-    match Bool.or(String.startsWith(one, "save("), String.startsWith(one, "load("))
+    ? "Every module can be saved, loaded and spoken to."
+    match List.contains(["save", "load", "events", "say"], Text.firstOf(String.split(one, "(")))
         true -> done
         false -> List.prepend(one, done)

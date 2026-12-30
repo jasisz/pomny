@@ -1,7 +1,7 @@
 # General AOT delivery
 
 This checkout contains **33**, not 36, `.pomny` files under `examples/`. All 33
-unchanged programs compile through `./pomny aot` to standalone Aver and Wasm GC
+unchanged programs compile through `aot/compile` to standalone Aver and Wasm GC
 modules. Their answers, refusal messages and retained stores match the selected
 default-engine execution on the histories described below, including automatic
 memory landing.
@@ -28,7 +28,7 @@ part of the per-session logical memory comparison.
 
 ## Compiler
 
-`./pomny aot SOURCE --out DIRECTORY --aver LOCAL_AVER` is the general entry point.
+`aot/compile SOURCE --out DIRECTORY --aver LOCAL_AVER` is the general entry point.
 It invokes `aver run aver/aotcompiler.av` to read and lower the source, select a
 backend from the IR and finite derivation budget, export the schema, pack tables,
 and emit an Aver package. It then invokes the same executable's `aver compile`
@@ -86,7 +86,7 @@ Both backends keep Company's shared-default pair representation.
 ### Aver migration and exact-byte proof
 
 Before removing the previous generator, its complete output was saved under
-`build/aot-python-oracle/`. The public `./pomny aot` path then rebuilt every one
+`build/aot-python-oracle/`. The public `aot/compile` path then rebuilt every one
 of the 33 examples into `build/aot-aver-equivalence/`. For every example:
 
 * `compiled.av` is byte-identical to the Python oracle;

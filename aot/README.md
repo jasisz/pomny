@@ -5,7 +5,7 @@ public command runs the compiler with `aver run`, then the Wasm backend with
 `aver compile`:
 
 ```sh
-AVER=/path/to/aver ./pomny aot examples/love.pomny --out build/aot-love
+AVER=/path/to/aver aot/compile examples/love.pomny --out build/aot-love
 ```
 
 The default `--mode auto` selects the same finite map or expanded/landing form
@@ -93,14 +93,14 @@ transports bytes. The browser page’s own inline script remains part of the pag
 
 | Removed file | Replacement command |
 |---|---|
-| `aot/compile.py` | `./pomny aot PROGRAM.pomny` (`aver/aotcompiler.av`) |
-| `aot/compile_scoped.py` | `./pomny aot PROGRAM.pomny --mode scoped` |
-| `aot/export_schema.py` | `./pomny aot PROGRAM.pomny` (`AotMapExport` / `AotScopeExport`) |
-| `aot/mapped.py` | `./pomny aot PROGRAM.pomny --mode mapped` (`AotMappedEncode`) |
-| `aot/mapped_updates.py` | `./pomny aot PROGRAM.pomny --mode mapped` (`AotPlan`) |
-| `aot/scoped.py` | `./pomny aot PROGRAM.pomny --mode scoped` (`AotLandingEncode`) |
-| `aot/scoped_cases.py` | `./pomny aot PROGRAM.pomny --mode scoped` (`AotLandingEncode`) |
-| `aot/symbolic.py` | `./pomny aot PROGRAM.pomny` (`AotData.derive`) |
+| `aot/compile.py` | `aot/compile PROGRAM.pomny` (`aver/aotcompiler.av`) |
+| `aot/compile_scoped.py` | `aot/compile PROGRAM.pomny --mode scoped` |
+| `aot/export_schema.py` | `aot/compile PROGRAM.pomny` (`AotMapExport` / `AotScopeExport`) |
+| `aot/mapped.py` | `aot/compile PROGRAM.pomny --mode mapped` (`AotMappedEncode`) |
+| `aot/mapped_updates.py` | `aot/compile PROGRAM.pomny --mode mapped` (`AotPlan`) |
+| `aot/scoped.py` | `aot/compile PROGRAM.pomny --mode scoped` (`AotLandingEncode`) |
+| `aot/scoped_cases.py` | `aot/compile PROGRAM.pomny --mode scoped` (`AotLandingEncode`) |
+| `aot/symbolic.py` | `aot/compile PROGRAM.pomny` (`AotData.derive`) |
 | `aot/test_symbolic.py` | `aver verify aver/aotdata.av --module-root aver` |
 | `aot/make_all_witness.py` | `aver run aver/aotallwitness.av --module-root aver -- plan-suite ...` |
 | `aot/make_scope_witness.py` | `aver run aver/aotscopewitness.av --module-root aver -- ...` |

@@ -487,6 +487,7 @@ A second, slow implementation in `aver/judge.av` keeps every event and tries eve
 
 ```text
 aver verify aver/tests.av --module-root aver
+aver verify aver/core.av --module-root aver
 aver run aver/tests.av --module-root aver
 aver run aver/hunt.av --module-root aver -- 1 100 4
 aver run aver/hunt.av --module-root aver -- limits 1 100 4
@@ -512,7 +513,22 @@ happen
     leave U        if here(U)
 ```
 
-`./pomny compile experiments/core/club.pomny --out build/club` writes a module in Aver, with the engine beside it. Every kind becomes a type, every event a function that may refuse, and every question a function that answers:
+`./pomny compile experiments/core/club.pomny --out build/club` writes a module in Aver, with the engine beside it. The `main.av` next to it runs as it is. Type what happens, and it says what is new to whom. The lines with `>` are typed:
+
+```text
+$ aver run build/club/main.av --module-root build/club
+> join Ola
+fan: crowd is 1
+Ola: owned(Ola)-of(tea) is 0, owned(Ola)-of(mug) is 0
+> deliver tea 3
+fan: on-shelf(tea) is 3
+> buy Ola tea 4
+refused: needs on-shelf(X) >= N
+```
+
+With `--wasm` the same program is also one file, `main.wasm`. A page calls `begin`, then `play` with a line like the ones above, and `said` for the answer.
+
+To write a program of your own, change `main.av`. It is never written over. In the module every kind is a type, every event a function that may refuse, and every question a function that answers:
 
 ```text
 buy(memory: Memory, u: U, x: X, n: Int) -> Result<Memory, Refusal>

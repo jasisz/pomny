@@ -5,7 +5,7 @@ This inventory follows `README.md` (Reading the language / What it works for),
 `Program.Said`, `Program.Thing`, and `Lives.Word` variants. It describes compiler
 coverage, not a proof over all accepted source programs.
 
-The command is `./pomny aot SOURCE --out DIRECTORY --aver LOCAL_AVER`.
+The command is `aot/compile SOURCE --out DIRECTORY --aver LOCAL_AVER`.
 It uses the engine's own reader and lowering at build time. Selection depends on
 the exported program and finite derivation budget; no example name is consulted.
 
