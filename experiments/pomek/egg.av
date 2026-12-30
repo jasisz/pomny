@@ -1,0 +1,195 @@
+module Egg
+    intent =
+        "The body of Pomek: a small screen, three buttons and a clock. How it lives is in pomek.pomny."
+        "A page passes the time in minutes and paints the dots. There is nothing else for it to know."
+    exposes [main, begin, press, pass, screen, saved]
+    exposes opaque [Toy]
+    depends [Pomek, Sprites]
+    effects [Console.print, Console.readLine]
+
+type Toy
+    Broken(String)
+    Working(Egg)
+
+record Egg
+    pet: Pomek.Memory
+    clock: Int
+    menu: Int
+    checking: Bool
+
+fn did(pet: Pomek.Memory, result: Result<Pomek.Memory, Pomek.Refusal>) -> Pomek.Memory
+    ? "What is refused changes nothing."
+    match result
+        Result.Ok(next) -> next
+        Result.Err(_) -> pet
+
+fn number(text: String) -> Int
+    ? "Minutes, as a page sends them."
+    Result.withDefault(Int.fromString(text), 0)
+
+fn hatched(now: Int) -> Result<Egg, String>
+    ? "A new one."
+    pet = Pomek.open()?
+    Result.Ok(Egg(pet = did(pet, Pomek.grow(pet, Pomek.K.Baby)), clock = now, menu = 0, checking = false))
+
+fn begin(kept: String, now: String) -> Toy
+    ? "From where it was, or from an egg when nothing was kept."
+    match started(String.split(kept, "\n"), number(now))
+        Result.Ok(egg) -> Toy.Working(egg)
+        Result.Err(why) -> Toy.Broken(why)
+
+fn started(lines: List<String>, now: Int) -> Result<Egg, String>
+    ? "The time is in the first line."
+    match lines
+        [clock, first, ..rest] -> Result.Ok(passed(Egg(pet = Pomek.load(Pomek.open()?, String.join(List.prepend(first, rest), "\n"))?, clock = number(clock), menu = 0, checking = false), now))
+        _ -> hatched(now)
+
+fn saved(toy: Toy) -> String
+    ? "The time, and what the rules remember."
+    match toy
+        Toy.Broken(_) -> ""
+        Toy.Working(egg) -> "{egg.clock}\n{Pomek.save(egg.pet)}"
+
+fn pass(toy: Toy, now: String) -> Toy
+    ? "It is this late now."
+    match toy
+        Toy.Broken(_) -> toy
+        Toy.Working(egg) -> Toy.Working(passed(egg, number(now)))
+
+fn press(toy: Toy, button: String) -> Toy
+    ? "One of the three."
+    match toy
+        Toy.Broken(_) -> toy
+        Toy.Working(egg) -> Toy.Working(pressed(egg, button))
+
+fn screen(toy: Toy, beat: String) -> String
+    ? "What there is to see, or what is wrong."
+    match toy
+        Toy.Broken(why) -> why
+        Toy.Working(egg) -> shown(egg, number(beat))
+
+fn passed(egg: Egg, now: Int) -> Egg
+    ? "Minute by minute. Nothing more happens to a dead one."
+    match Bool.or(egg.clock >= now, Bool.not(Pomek.living(egg.pet)))
+        true -> Egg.update(egg, clock = now)
+        false -> passed(Egg.update(egg, pet = minute(egg.pet, egg.clock + 1), clock = egg.clock + 1), now)
+
+fn minute(pet: Pomek.Memory, clock: Int) -> Pomek.Memory
+    ? "Asleep nothing happens to it."
+    match (Pomek.asleep(pet), night(Pomek.here(pet), Int.mod(clock, 1440)))
+        (true, true) -> pet
+        (true, false) -> did(pet, Pomek.wake(pet))
+        (false, true) -> did(pet, Pomek.sleep(pet))
+        (false, false) -> lived(pet)
+
+fn night(who: Option<Pomek.K>, now: Int) -> Bool
+    ? "When each of them sleeps, as in 1996."
+    match who
+        Option.Some(Pomek.K.Baby) -> false
+        Option.Some(Pomek.K.Child) -> between(now, 9, 20)
+        Option.Some(Pomek.K.Tall) -> between(now, 9, 21)
+        Option.Some(Pomek.K.Round) -> between(now, 9, 21)
+        Option.Some(Pomek.K.Masked) -> between(now, 11, 23)
+        Option.Some(Pomek.K.Secret) -> between(now, 11, 23)
+        Option.Some(Pomek.K.Blob) -> between(now, 10, 22)
+        _ -> between(now, 9, 22)
+
+fn between(now: Int, wakes: Int, sleeps: Int) -> Bool
+    ? "Is it before one hour or after the other?"
+    Bool.or(now < wakes * 60, now >= sleeps * 60)
+
+verify between
+    between(540, 9, 20) => false
+    between(539, 9, 20) => true
+    between(1200, 9, 20) => true
+
+fn lived(pet: Pomek.Memory) -> Pomek.Memory
+    ? "Whatever may happen by itself does."
+    a = did(pet, Pomek.minute(pet))
+    b = did(a, Pomek.hungrier(a))
+    c = did(b, Pomek.sadder(b))
+    d = did(c, Pomek.miss(c))
+    e = did(d, Pomek.mess(d))
+    f = did(e, Pomek.sicken(e))
+    g = did(f, Pomek.fuss(f))
+    h = spoiled(g, Pomek.here(g))
+    i = did(h, Pomek.die(h))
+    grown(i, [Pomek.K.Child, Pomek.K.Tall, Pomek.K.Round, Pomek.K.Star, Pomek.K.Clever, Pomek.K.Masked, Pomek.K.Plump, Pomek.K.Snake, Pomek.K.Blob, Pomek.K.Secret])
+
+fn spoiled(pet: Pomek.Memory, who: Option<Pomek.K>) -> Pomek.Memory
+    ? "Nobody told it off in time."
+    match who
+        Option.Some(k) -> did(pet, Pomek.slip(pet, k))
+        Option.None -> pet
+
+fn grown(pet: Pomek.Memory, all: List<Pomek.K>) -> Pomek.Memory
+    ? "Into the only one the rules allow, when they do."
+    match all
+        [] -> pet
+        [first, ..rest] -> match Pomek.grow(pet, first)
+            Result.Ok(next) -> next
+            Result.Err(_) -> grown(pet, rest)
+
+fn pressed(egg: Egg, button: String) -> Egg
+    ? "a goes to the next picture, b does it, c goes back."
+    match (Pomek.living(egg.pet), button)
+        (false, "b") -> Result.withDefault(hatched(egg.clock), egg)
+        (true, "a") -> Egg.update(egg, menu = Int.mod(egg.menu + 1, 6), checking = false)
+        (true, "b") -> chosen(Egg.update(egg, checking = false))
+        _ -> Egg.update(egg, checking = false)
+
+fn chosen(egg: Egg) -> Egg
+    ? "The picture that is lit."
+    match egg.menu
+        0 -> Egg.update(egg, pet = did(egg.pet, Pomek.feed(egg.pet)))
+        1 -> Egg.update(egg, pet = did(egg.pet, Pomek.play(egg.pet)))
+        2 -> Egg.update(egg, pet = did(egg.pet, Pomek.clean(egg.pet)))
+        3 -> Egg.update(egg, pet = did(egg.pet, Pomek.cure(egg.pet)))
+        4 -> Egg.update(egg, pet = did(egg.pet, Pomek.scold(egg.pet)))
+        _ -> Egg.update(egg, checking = true)
+
+fn shown(egg: Egg, beat: Int) -> String
+    ? "Which picture is lit, whether it calls, and then the dots, line by line."
+    calls = Bool.and(Pomek.living(egg.pet), Bool.and(Bool.not(Pomek.asleep(egg.pet)), Bool.or(Pomek.calling(egg.pet), Pomek.fussing(egg.pet))))
+    "{egg.menu} {calls}\n{String.join(dots(egg, Int.mod(beat, 2)), "\n")}"
+
+fn dots(egg: Egg, beat: Int) -> List<String>
+    ? "The hearts, or Pomek and what is around."
+    match (Pomek.living(egg.pet), egg.checking)
+        (false, _) -> Sprites.scene("stone", "", "", 0)
+        (_, true) -> Sprites.hearts(Pomek.full(egg.pet), Pomek.glad(egg.pet))
+        _ -> Sprites.scene(name(egg.pet), over(egg.pet), beside(egg.pet), beat)
+
+fn name(pet: Pomek.Memory) -> String
+    ? "Who it is now."
+    match Pomek.here(pet)
+        Option.Some(k) -> Pomek.nameK(k)
+        Option.None -> "baby"
+
+fn over(pet: Pomek.Memory) -> String
+    ? "Up in the corner."
+    match (Pomek.asleep(pet), Pomek.ill(pet))
+        (true, _) -> "sleep"
+        (_, true) -> "skull"
+        _ -> ""
+
+fn beside(pet: Pomek.Memory) -> String
+    ? "Down in the corner."
+    match Pomek.dirty(pet)
+        true -> "mess"
+        false -> ""
+
+fn main() -> Result<Unit, String>
+    ? "From the keyboard: a, b, c, or how many minutes go by."
+    ! [Console.print, Console.readLine]
+    listen(hatched(540)?)
+
+fn listen(egg: Egg) -> Result<Unit, String>
+    ? "Shows it and waits."
+    ! [Console.print, Console.readLine]
+    Console.print(String.replace(String.replace(shown(egg, 0), ".", " "), "#", "█"))
+    match Console.readLine()
+        Result.Err(_) -> Result.Ok(Unit)
+        Result.Ok(line) -> match Int.fromString(line)
+            Result.Ok(n) -> listen(passed(egg, egg.clock + n))
+            Result.Err(_) -> listen(pressed(egg, line))
