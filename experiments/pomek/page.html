@@ -5,30 +5,49 @@ body{margin:0;min-height:100vh;display:grid;place-content:center;justify-items:c
 #egg{width:300px;height:372px;box-sizing:border-box;padding:92px 34px 0;background:#6b4f9e;border-radius:50% 50% 50% 50%/58% 58% 42% 42%;box-shadow:inset -14px -18px 0 #573f84,0 14px 0 -4px #0001;text-align:center}
 #glass{background:#c9d3ae;border:7px solid #f0c94b;border-radius:16px;padding:6px 8px}
 canvas{display:block;width:100%;image-rendering:pixelated}
-#menu{display:flex;justify-content:space-between;font-size:17px;line-height:26px}#menu span{opacity:.18;filter:grayscale(1)}#menu .on{opacity:1}
+#menu{display:flex;justify-content:space-between;font-size:17px;line-height:26px}#menu span{opacity:.2;filter:grayscale(1);width:26px;text-align:center;border-radius:7px}#menu .on{opacity:1}#menu span.on:not(:last-child){background:#2f3a22;filter:none}
 #keys{display:flex;justify-content:center;gap:22px;margin-top:26px}
 button{width:38px;height:38px;border:0;border-radius:50%;background:#f0c94b;box-shadow:0 4px 0 #b8922a;color:#5d4709;font:700 14px system-ui;cursor:pointer;touch-action:manipulation}button:active{transform:translateY(3px);box-shadow:0 1px 0 #b8922a}
+#say{font-weight:700;font-size:20px}
 p{margin:0;max-width:330px;text-align:center}a{color:inherit}
 </style>
 <div id="egg"><div id="glass"><div id="menu"><span title="feed">🍙</span><span title="play">⚽</span><span title="clean">🧹</span><span title="cure">💊</span><span title="scold">☝️</span><span title="hearts">❤️</span><span title="it calls">🔔</span></div><canvas id="dots" width="32" height="16"></canvas></div>
 <div id="keys"><button id="a" title="next">A</button><button id="b" title="do it">B</button><button id="c" title="back">C</button></div></div>
-<p id="say">A picks, B does it, C goes back. Pomek lives on while the page is closed.</p>
+<p id="say">&nbsp;</p>
+<p id="does">&nbsp;</p>
+<p>It lives on while the page is closed.</p>
 <p><a href="https://github.com/jasisz/pomny/tree/main/experiments/pomek">Its whole life is written in Pomny</a></p>
 <script>
+{
 // Paints dots, passes buttons and the time, keeps one text. Everything else is in egg.av and pomek.pomny.
-const wasm="WASM",$=i=>document.getElementById(i),fast=location.hash=="#fast",key=fast?"pomek-fast":"pomek"
-const m=new WebAssembly.Module(Uint8Array.from(atob(wasm),c=>c.charCodeAt(0))),imp={};for(const i of WebAssembly.Module.imports(m))(imp[i.module]??={})[i.name]=()=>{}
-const x=new WebAssembly.Instance(m,imp).exports
-const get=s=>new TextDecoder().decode(new Uint8Array(x.memory.buffer,0,x.__rt_string_to_lm(s)))
-const put=s=>{const b=new TextEncoder().encode(s),l=b.length-x.memory.buffer.byteLength;if(l>0)x.__rt_memory_grow(Math.ceil(l/65536));new Uint8Array(x.memory.buffer).set(b);return x.__rt_string_from_lm(b.length)}
+const wasm="WASM"
+// Pomek lives aside, where a phone gives it room.
+const aside=URL.createObjectURL(new Blob([`
+let x,toy
+const put=s=>{const b=new TextEncoder().encode(s),lack=b.length-x.memory.buffer.byteLength;if(lack>0)x.__rt_memory_grow(Math.ceil(lack/65536));new Uint8Array(x.memory.buffer).set(b);return x.__rt_string_from_lm(b.length)}
+const get=s=>{const n=x.__rt_string_to_lm(s);return new TextDecoder().decode(new Uint8Array(x.memory.buffer,0,n))}
+let line=Promise.resolve()
+onmessage=({data})=>{line=line.then(()=>act(data)).catch(e=>postMessage({broken:String(e)}))}
+const act=async({wasm,kept,now,press,beat})=>{
+  if(wasm){const m=await WebAssembly.compile(Uint8Array.from(atob(wasm),c=>c.charCodeAt(0))),own={};for(const i of WebAssembly.Module.imports(m))(own[i.module]??={})[i.name]=()=>{};x=(await WebAssembly.instantiate(m,own)).exports;toy=x.begin(put(kept),put(now))}
+  if(press)toy=x.press(toy,put(press));else toy=x.pass(toy,put(now))
+  postMessage({screen:get(x.screen(toy,put(beat))),saved:get(x.saved(toy))})
+}`],{type:"text/javascript"}))
+const $=i=>document.getElementById(i),fast=location.hash=="#fast",key=fast?"pomek-fast":"pomek",worker=new Worker(aside)
 const now=()=>{const d=Date.now()/60000-new Date().getTimezoneOffset();return""+Math.floor(fast?d*600:d)}
-const help=$("say").textContent
-let toy=x.begin(put(localStorage[key]??""),put(now())),beat=0
-const show=()=>{const[top,...rows]=get(x.screen(toy,put(""+beat))).split("\n"),[at,calls]=top.split(" ")
- $("say").textContent=rows.length?help:top;if(!rows.length)return
- const c=$("dots").getContext("2d");c.clearRect(0,0,32,16);c.fillStyle="#2f3a22";rows.forEach((r,y)=>[...r].forEach((d,i)=>d=="#"&&c.fillRect(i,y,1,1)))
- ;[...$("menu").children].forEach((s,i)=>s.className=i==at||i==6&&calls=="true"?"on":"");localStorage[key]=get(x.saved(toy))}
-for(const b of"abc")$(b).onclick=()=>{toy=x.press(toy,put(b));show()}
-onkeydown=e=>{if("abc".includes(e.key))$(e.key).click()}
-setInterval(()=>{toy=x.pass(toy,put(now()));beat++;show()},700);show()
+let beat=0,kept="";try{kept=localStorage.getItem(key)??""}catch{}
+const tell=more=>worker.postMessage({now:now(),beat:""+beat,...more})
+worker.onerror=e=>{$("say").textContent="Pomek can't start here: "+e.message}
+worker.onmessage=({data})=>{
+  if(data.broken){$("say").textContent="Pomek can't live here: "+data.broken;return}
+  const [top,...rows]=data.screen.split("\n"),[at,calls,says,does]=top.split("\t")
+  $("say").textContent=says??top;$("does").textContent=rows.length?"A: next picture · B: "+does+" · C: back":"";if(!rows.length)return
+  const c=$("dots").getContext("2d");c.clearRect(0,0,32,16);c.fillStyle="#2f3a22";rows.forEach((r,y)=>[...r].forEach((d,i)=>{if(d=="#")c.fillRect(i,y,1,1)}))
+  Array.from($("menu").children).forEach((s,i)=>{s.className=i==at||i==6&&calls=="true"?"on":""})
+  try{localStorage.setItem(key,data.saved)}catch{}
+}
+for(const b of"abc")$(b).onclick=()=>tell({press:b})
+addEventListener("keydown",e=>{if("abc".includes(e.key))tell({press:e.key})})
+tell({wasm,kept});setInterval(()=>{beat++;tell()},700)
+}
 </script></html>

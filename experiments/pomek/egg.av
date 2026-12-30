@@ -16,6 +16,8 @@ record Egg
     clock: Int
     menu: Int
     checking: Bool
+    act: String
+    left: Int
 
 fn did(pet: Pomek.Memory, result: Result<Pomek.Memory, Pomek.Refusal>) -> Pomek.Memory
     ? "What is refused changes nothing."
@@ -30,7 +32,7 @@ fn number(text: String) -> Int
 fn hatched(now: Int) -> Result<Egg, String>
     ? "A new one."
     pet = Pomek.open()?
-    Result.Ok(Egg(pet = did(pet, Pomek.grow(pet, Pomek.K.Baby)), clock = now, menu = 0, checking = false))
+    Result.Ok(Egg(pet = did(pet, Pomek.grow(pet, Pomek.K.Baby)), clock = now, menu = 0, checking = false, act = "", left = 0))
 
 fn begin(kept: String, now: String) -> Toy
     ? "From where it was, or from an egg when nothing was kept."
@@ -41,7 +43,7 @@ fn begin(kept: String, now: String) -> Toy
 fn started(lines: List<String>, now: Int) -> Result<Egg, String>
     ? "The time is in the first line."
     match lines
-        [clock, first, ..rest] -> Result.Ok(passed(Egg(pet = Pomek.load(Pomek.open()?, String.join(List.prepend(first, rest), "\n"))?, clock = number(clock), menu = 0, checking = false), now))
+        [clock, first, ..rest] -> Result.Ok(passed(Egg(pet = Pomek.load(Pomek.open()?, String.join(List.prepend(first, rest), "\n"))?, clock = number(clock), menu = 0, checking = false, act = "", left = 0), now))
         _ -> hatched(now)
 
 fn saved(toy: Toy) -> String
@@ -54,7 +56,7 @@ fn pass(toy: Toy, now: String) -> Toy
     ? "It is this late now."
     match toy
         Toy.Broken(why, _) -> Toy.Broken(why, number(now))
-        Toy.Working(egg) -> Toy.Working(passed(egg, number(now)))
+        Toy.Working(egg) -> Toy.Working(calmer(passed(egg, number(now))))
 
 fn press(toy: Toy, button: String) -> Toy
     ? "One of the three. When the old one can't be read, b hatches a new one."
@@ -136,31 +138,85 @@ fn pressed(egg: Egg, button: String) -> Egg
     ? "a goes to the next picture, b does it, c goes back."
     match (Pomek.living(egg.pet), button)
         (false, "b") -> Result.withDefault(hatched(egg.clock), egg)
-        (true, "a") -> Egg.update(egg, menu = Int.mod(egg.menu + 1, 6), checking = false)
-        (true, "b") -> chosen(Egg.update(egg, checking = false))
-        _ -> Egg.update(egg, checking = false)
+        (true, "a") -> Egg.update(egg, menu = Int.mod(egg.menu + 1, 6), checking = false, act = "", left = 0)
+        (true, "b") -> chosen(Egg.update(egg, checking = false, act = "", left = 0))
+        _ -> Egg.update(egg, checking = false, act = "", left = 0)
 
 fn chosen(egg: Egg) -> Egg
     ? "The picture that is lit."
     match egg.menu
-        0 -> Egg.update(egg, pet = did(egg.pet, Pomek.feed(egg.pet)))
-        1 -> Egg.update(egg, pet = did(egg.pet, Pomek.play(egg.pet)))
-        2 -> Egg.update(egg, pet = did(egg.pet, Pomek.clean(egg.pet)))
-        3 -> Egg.update(egg, pet = did(egg.pet, Pomek.cure(egg.pet)))
-        4 -> Egg.update(egg, pet = did(egg.pet, Pomek.scold(egg.pet)))
+        0 -> tried(egg, "food", Pomek.feed(egg.pet))
+        1 -> tried(egg, "ball", Pomek.play(egg.pet))
+        2 -> tried(egg, "broom", Pomek.clean(egg.pet))
+        3 -> tried(egg, "pill", Pomek.cure(egg.pet))
+        4 -> tried(egg, "shout", Pomek.scold(egg.pet))
         _ -> Egg.update(egg, checking = true)
 
+fn tried(egg: Egg, act: String, result: Result<Pomek.Memory, Pomek.Refusal>) -> Egg
+    ? "It shows for a moment, also when it is refused."
+    match result
+        Result.Ok(pet) -> Egg.update(egg, pet = pet, act = act, left = 3)
+        Result.Err(_) -> Egg.update(egg, act = "no", left = 2)
+
+fn calmer(egg: Egg) -> Egg
+    ? "A moment goes by."
+    match egg.left <= 1
+        true -> Egg.update(egg, act = "", left = 0)
+        false -> Egg.update(egg, left = egg.left - 1)
+
 fn shown(egg: Egg, beat: Int) -> String
-    ? "Which picture is lit, whether it calls, and then the dots, line by line."
+    ? "Which picture is lit, whether it calls, how it is, what b does, and then the dots, line by line."
     calls = Bool.and(Pomek.living(egg.pet), Bool.and(Bool.not(Pomek.asleep(egg.pet)), Bool.or(Pomek.calling(egg.pet), Pomek.fussing(egg.pet))))
-    "{egg.menu} {calls}\n{String.join(dots(egg, Int.mod(beat, 2)), "\n")}"
+    "{egg.menu}\t{calls}\t{says(egg)}\t{does(egg)}\n{String.join(dots(egg, beat), "\n")}"
+
+fn does(egg: Egg) -> String
+    ? "What the middle button is for now."
+    match (Pomek.living(egg.pet), egg.menu)
+        (false, _) -> "hatch a new one"
+        (_, 0) -> "feed"
+        (_, 1) -> "play"
+        (_, 2) -> "clean up"
+        (_, 3) -> "give medicine"
+        (_, 4) -> "tell it off"
+        _ -> "look at its hearts"
+
+fn says(egg: Egg) -> String
+    ? "What just happened, or else how it is."
+    match egg.act
+        "food" -> "Yum."
+        "ball" -> "That was fun."
+        "broom" -> "All clean."
+        "pill" -> "Better now."
+        "shout" -> "It is sorry."
+        "no" -> "No."
+        _ -> feels(egg.pet)
+
+fn feels(pet: Pomek.Memory) -> String
+    ? "The worst thing first."
+    match (Pomek.living(pet), Pomek.asleep(pet), Pomek.ill(pet))
+        (false, _, _) -> "Pomek is gone."
+        (_, true, _) -> "Pomek is asleep."
+        (_, _, true) -> "Pomek is ill."
+        _ -> wants(pet)
+
+fn wants(pet: Pomek.Memory) -> String
+    ? "What it calls for."
+    match (Pomek.full(pet) <= 0, Pomek.glad(pet) <= 0, Pomek.fussing(pet))
+        (true, _, _) -> "Pomek is hungry."
+        (_, true, _) -> "Pomek is bored."
+        (_, _, true) -> "Pomek is sulking over nothing."
+        _ -> match Pomek.dirty(pet)
+            true -> "Pomek made a mess."
+            false -> "Pomek is happy."
 
 fn dots(egg: Egg, beat: Int) -> List<String>
-    ? "The hearts, or Pomek and what is around."
-    match (Pomek.living(egg.pet), egg.checking)
+    ? "The hearts, or Pomek and what is around. After food and play the hearts show what it gave."
+    match (Pomek.living(egg.pet), Bool.or(egg.checking, Bool.and(egg.left == 1, Bool.or(egg.act == "food", egg.act == "ball"))))
         (false, _) -> Sprites.scene("stone", "", "", 0)
         (_, true) -> Sprites.hearts(Pomek.full(egg.pet), Pomek.glad(egg.pet))
-        _ -> Sprites.scene(name(egg.pet), over(egg.pet), beside(egg.pet), beat)
+        _ -> match egg.act
+            "" -> Sprites.scene(name(egg.pet), over(egg.pet), beside(egg.pet), beat)
+            act -> Sprites.scene(name(egg.pet), act, beside(egg.pet), beat)
 
 fn name(pet: Pomek.Memory) -> String
     ? "Who it is now."
