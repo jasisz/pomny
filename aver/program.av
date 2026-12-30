@@ -81,6 +81,7 @@ record Page
     carried: List<Grammar.Expr>
     added: List<Grammar.Expr>
     caps: Vector<Int>
+    joined: List<Tuple<Int, Int, Int>>
 
 record Sight
     draft: Reader.Draft
@@ -113,7 +114,7 @@ record Acts
 
 fn empty() -> Page
     ? "Nothing happens and nobody asks."
-    Page(program = Lives.plain(0, 0, [], []), buttons = [], buttonIndex = Vector.fromList([]), asked = [], moves = [], people = [], aheads = [], apart = false, tells = [], own = [], early = [], sums = 0, flags = [], book = Reader.nothing().book, places = Places(at = [], names = [], lines = [], pool = Lives.Word.Known(false)), carried = [], added = [], caps = Vector.fromList([]))
+    Page(program = Lives.plain(0, 0, [], []), buttons = [], buttonIndex = Vector.fromList([]), asked = [], moves = [], people = [], aheads = [], apart = false, tells = [], own = [], early = [], sums = 0, flags = [], book = Reader.nothing().book, places = Places(at = [], names = [], lines = [], pool = Lives.Word.Known(false)), carried = [], added = [], caps = Vector.fromList([]), joined = [])
 
 verify empty
     empty().sums => 0
@@ -218,8 +219,9 @@ fn written(found: Reader.Found, sums: List<Grammar.Expr>, aheads: List<Grammar.E
     words = built(wordsOf(extra, []), pooledIn(draft.book, known)?, [])?
     conditions = built(plains(found.needs, []), words.places, [])?
     done = acts(draft, found.happenings, conditions.words, conditions.places.at, conditions.places.names, [])
-    ready = Page(program = Lives.plain(people, List.len(conditions.places.at), done.acts, withTells(posing(extra, words.words, []), List.len(wordsOf(tasks, [])), flags)), buttons = buttons(draft, found.happenings, found.needs, []), buttonIndex = Vector.fromList([]), asked = labels(draft, tasks, []), moves = moves(all, sight, []), people = shown(draft, found.queries), aheads = eventsOf(aheads, found.happenings, []), apart = draft.apart != [], tells = tells, own = ownSums(sums, 0), early = earlySums(sums, 0), sums = List.len(sums), flags = flags, book = draft.book, places = Places.update(conditions.places, names = done.names), carried = sight.carried, added = sums, caps = Vector.fromList([]))
-    Result.Ok(Page.update(ready, caps = Vector.fromList(capsFor(ready, 0, []))))
+    ready = Page(program = Lives.plain(people, List.len(conditions.places.at), done.acts, withTells(posing(extra, words.words, []), List.len(wordsOf(tasks, [])), flags)), buttons = buttons(draft, found.happenings, found.needs, []), buttonIndex = Vector.fromList([]), asked = labels(draft, tasks, []), moves = moves(all, sight, []), people = shown(draft, found.queries), aheads = eventsOf(aheads, found.happenings, []), apart = draft.apart != [], tells = tells, own = ownSums(sums, 0), early = earlySums(sums, 0), sums = List.len(sums), flags = flags, book = draft.book, places = Places.update(conditions.places, names = done.names), carried = sight.carried, added = sums, caps = Vector.fromList([]), joined = [])
+    joined = fused(ready)
+    Result.Ok(Page.update(joined, caps = Vector.fromList(capsFor(joined, 0, []))))
 
 verify written
     written(Reader.Found(draft = Reader.nothing(), happenings = [], needs = [], queries = []), [], [], [], Places(at = [], names = [], lines = [], pool = Lives.Word.Known(false))) => page(Reader.Found(draft = Reader.nothing(), happenings = [], needs = [], queries = []))
@@ -1644,6 +1646,291 @@ fn askers(queries: List<Reader.Query>, done: List<String>) -> List<String>
 
 verify askers
     askers([], []) => []
+
+fn fused(ready: Page) -> Page
+    ? "Sums that are only ever read together, and start again together, become one number: four hearts, not sixty meals less fifty-six hungers. The second one stays in its place and is always zero."
+    match Bool.or(ready.apart, Bool.or(ready.tells != [], Bool.or(ready.book.thing != "", ready.book.comers != [])))
+        true -> ready
+        false -> fusedFrom(ready, 1)
+
+verify fused
+    fused(empty()).sums => 0
+
+fn fusedFrom(ready: Page, sum: Int) -> Page
+    ? "Each with the first earlier one it goes with."
+    match sum >= ready.sums
+        true -> ready
+        false -> fusedFrom(fusedWith(ready, 0, sum), sum + 1)
+
+verify fusedFrom
+    fusedFrom(empty(), 1).sums => 0
+
+fn fusedWith(ready: Page, into: Int, sum: Int) -> Page
+    ? "Looks for that one."
+    match into >= sum
+        true -> ready
+        false -> match ratio(ready, into, sum)
+            0 -> fusedWith(ready, into + 1, sum)
+            times -> Page.update(ready, asked = askedAs(ready.asked, sum), moves = movesAs(ready.moves, into, sum, times), joined = List.concat(ready.joined, [(into, sum, times)]))
+
+verify fusedWith
+    fusedWith(empty(), 0, 1).sums => 0
+
+fn ratio(ready: Page, into: Int, sum: Int) -> Int
+    ? "How many of the first one of the second is worth, everywhere the same. 0 when they have to stay apart."
+    match together(ready.moves, into, sum)
+        false -> 0
+        true -> ratioIn(reads(ready.moves, askedReads(ready.asked, [])), into, sum, 0)
+
+verify ratio
+    ratio(empty(), 0, 1) => 0
+
+fn together(all: List<Move>, into: Int, sum: Int) -> Bool
+    ? "They start again at the same events, and what is added to the second can be added to the first."
+    match all
+        [] -> true
+        [first, ..rest] -> match List.contains(first.resets, into) == List.contains(first.resets, sum)
+            false -> false
+            true -> match multiplied(first.gains, sum)
+                true -> together(rest, into, sum)
+                false -> false
+
+verify together
+    together([], 0, 1) => true
+    together([Move(side = 1, limits = [], gains = [], resets = [1], makes = false, about = false, carries = [], hears = 0)], 0, 1) => false
+
+fn multiplied(gains: List<Gain>, sum: Int) -> Bool
+    ? "Only plain amounts."
+    match gains
+        [] -> true
+        [first, ..rest] -> match first.sum == sum
+            false -> multiplied(rest, sum)
+            true -> Bool.and(plainAmounts(first.amounts), multiplied(rest, sum))
+
+verify multiplied
+    multiplied([Gain(sum = 1, weight = "x", amounts = [Said.Any([])])], 1) => false
+    multiplied([Gain(sum = 0, weight = "x", amounts = [Said.Any([])])], 1) => true
+
+fn plainAmounts(all: List<Said>) -> Bool
+    ? "A number, something that came with the event, or nothing to add yet."
+    match all
+        [] -> true
+        [Said.Word(text), ..rest] -> match Bool.or(text == "none", Result.withDefault(Int.fromString(text), 0) != 0)
+            true -> plainAmounts(rest)
+            false -> Bool.and(text == "0", plainAmounts(rest))
+        [Said.Count(_, _), ..rest] -> plainAmounts(rest)
+        _ -> false
+
+verify plainAmounts
+    plainAmounts([Said.Word("none"), Said.Word("0"), Said.Word("-2")]) => true
+    plainAmounts([Said.Word("red")]) => false
+
+fn askedReads(all: List<Asked>, done: List<Said>) -> List<Said>
+    ? "Every answer of every question."
+    match all
+        [] -> done
+        [first, ..rest] -> askedReads(rest, List.concat(first.answers, done))
+
+verify askedReads
+    askedReads([], [Said.Word("a")]) => [Said.Word("a")]
+
+fn reads(all: List<Move>, done: List<Said>) -> List<Said>
+    ? "Every limit and every amount too."
+    match all
+        [] -> done
+        [first, ..rest] -> reads(rest, amountReads(first.gains, limitReads(first.limits, done)))
+
+verify reads
+    reads([], []) => []
+
+fn limitReads(all: List<List<Said>>, done: List<Said>) -> List<Said>
+    ? "Limit by limit."
+    match all
+        [] -> done
+        [first, ..rest] -> limitReads(rest, List.concat(first, done))
+
+verify limitReads
+    limitReads([[Said.Word("a")], [Said.Word("b")]], []) => [Said.Word("b"), Said.Word("a")]
+
+fn amountReads(all: List<Gain>, done: List<Said>) -> List<Said>
+    ? "Amount by amount."
+    match all
+        [] -> done
+        [first, ..rest] -> amountReads(rest, List.concat(first.amounts, done))
+
+verify amountReads
+    amountReads([Gain(sum = 0, weight = "1", amounts = [Said.Word("1")])], []) => [Said.Word("1")]
+
+fn ratioIn(all: List<Said>, into: Int, sum: Int, known: Int) -> Int
+    ? "Read by read. 0 when two of them disagree, or nothing reads them."
+    match all
+        [] -> known
+        [Said.All(more), ..rest] -> ratioIn(List.concat(more, rest), into, sum, known)
+        [Said.Any(more), ..rest] -> ratioIn(List.concat(more, rest), into, sum, known)
+        [Said.Count(parts, _), ..rest] -> ratioOf(parts, rest, into, sum, known)
+        [Said.Check(_, parts, _), ..rest] -> ratioOf(parts, rest, into, sum, known)
+        [_, ..rest] -> ratioIn(rest, into, sum, known)
+
+verify ratioIn
+    ratioIn([Said.Count([Part(what = Thing.Sum(0), times = 1), Part(what = Thing.Sum(1), times = -1)], 0)], 0, 1, 0) => -1
+    ratioIn([Said.Count([Part(what = Thing.Sum(0), times = 1), Part(what = Thing.Sum(1), times = -1)], 0), Said.Count([Part(what = Thing.Sum(0), times = 1)], 0)], 0, 1, 0) => 0
+    ratioIn([], 0, 1, 0) => 0
+
+fn ratioOf(parts: List<Part>, rest: List<Said>, into: Int, sum: Int, known: Int) -> Int
+    ? "One count. Both are in it, or neither is."
+    match Bool.or(mentions(parts, into), mentions(parts, sum))
+        false -> ratioIn(rest, into, sum, known)
+        true -> match goesInto(timesOf(parts, sum, 0), timesOf(parts, into, 0))
+            0 -> 0
+            found -> match Bool.or(known == 0, known == found)
+                true -> ratioIn(rest, into, sum, found)
+                false -> 0
+
+verify ratioOf
+    ratioOf([Part(what = Thing.Sum(0), times = 1), Part(what = Thing.Sum(1), times = -1)], [], 0, 1, 1) => 0
+    ratioOf([Part(what = Thing.Sum(2), times = 1)], [], 0, 1, -1) => -1
+
+fn timesOf(parts: List<Part>, sum: Int, done: Int) -> Int
+    ? "How many times it is counted. A count of things is not a sum."
+    match parts
+        [] -> done
+        [first, ..rest] -> match first.what == Thing.Sum(sum)
+            true -> timesOf(rest, sum, done + first.times)
+            false -> timesOf(rest, sum, done)
+
+verify timesOf
+    timesOf([Part(what = Thing.Sum(0), times = 1), Part(what = Thing.Sum(1), times = -1)], 1, 0) => -1
+
+fn goesInto(times: Int, by: Int) -> Int
+    ? "How many times one goes into the other, 0 when it does not."
+    match Int.div(times, by)
+        Result.Ok(found) -> match found * by == times
+            true -> found
+            false -> 0
+        Result.Err(_) -> 0
+
+verify goesInto
+    goesInto(-6, 2) => -3
+    goesInto(3, 2) => 0
+    goesInto(3, 0) => 0
+
+fn askedAs(all: List<Asked>, sum: Int) -> List<Asked>
+    ? "Every question without the second one."
+    match all
+        [] -> []
+        [first, ..rest] -> List.prepend(Asked.update(first, answers = saidsAs(first.answers, sum)), askedAs(rest, sum))
+
+verify askedAs
+    askedAs([], 1) => []
+
+fn movesAs(all: List<Move>, into: Int, sum: Int, times: Int) -> List<Move>
+    ? "What was added to the second one is added to the first."
+    match all
+        [] -> []
+        [first, ..rest] -> List.prepend(Move.update(first, limits = limitsAs(first.limits, sum), gains = gainsAs(first.gains, into, sum, times), resets = List.reverse(leftWithout(first.resets, sum, []))), movesAs(rest, into, sum, times))
+
+verify movesAs
+    movesAs([Move(side = 1, limits = [], gains = [Gain(sum = 1, weight = "1", amounts = [Said.Word("1")])], resets = [0, 1], makes = false, about = false, carries = [], hears = 0)], 0, 1, -1) => [Move(side = 1, limits = [], gains = [Gain(sum = 0, weight = "1", amounts = [Said.Word("-1")])], resets = [0], makes = false, about = false, carries = [], hears = 0)]
+
+fn leftWithout(all: List<Int>, one: Int, done: List<Int>) -> List<Int>
+    ? "Without this one, the last first."
+    match all
+        [] -> done
+        [first, ..rest] -> match first == one
+            true -> leftWithout(rest, one, done)
+            false -> leftWithout(rest, one, List.prepend(first, done))
+
+verify leftWithout
+    leftWithout([0, 1, 2], 1, []) => [2, 0]
+
+fn limitsAs(all: List<List<Said>>, sum: Int) -> List<List<Said>>
+    ? "Limit by limit."
+    match all
+        [] -> []
+        [first, ..rest] -> List.prepend(saidsAs(first, sum), limitsAs(rest, sum))
+
+verify limitsAs
+    limitsAs([[Said.Count([Part(what = Thing.Sum(0), times = 1), Part(what = Thing.Sum(1), times = -1)], 0)]], 1) => [[Said.Count([Part(what = Thing.Sum(0), times = 1)], 0)]]
+
+fn gainsAs(all: List<Gain>, into: Int, sum: Int, times: Int) -> List<Gain>
+    ? "The gains stay in their places: the engine finds the amounts by them."
+    match all
+        [] -> []
+        [first, ..rest] -> List.prepend(gainAs(Gain.update(first, amounts = saidsAs(first.amounts, sum)), into, sum, times), gainsAs(rest, into, sum, times))
+
+verify gainsAs
+    gainsAs([], 0, 1, -1) => []
+
+fn gainAs(gain: Gain, into: Int, sum: Int, times: Int) -> Gain
+    ? "One of them."
+    match gain.sum == sum
+        true -> Gain.update(gain, sum = into, amounts = timesAll(gain.amounts, times))
+        false -> gain
+
+verify gainAs
+    gainAs(Gain(sum = 2, weight = "1", amounts = []), 0, 1, -1).sum => 2
+
+fn timesAll(all: List<Said>, times: Int) -> List<Said>
+    ? "Amounts so many times."
+    match all
+        [] -> []
+        [first, ..rest] -> List.prepend(timesSaid(first, times), timesAll(rest, times))
+
+verify timesAll
+    timesAll([Said.Word("3"), Said.Word("none")], -2) => [Said.Word("-6"), Said.Word("none")]
+
+fn timesSaid(one: Said, times: Int) -> Said
+    ? "Nothing to add yet stays that."
+    match one
+        Said.Count(parts, known) -> Said.Count(timesParts(parts, times), known * times)
+        Said.Word(text) -> match Int.fromString(text)
+            Result.Ok(value) -> Said.Word(String.fromInt(value * times))
+            Result.Err(_) -> one
+        _ -> one
+
+verify timesSaid
+    timesSaid(Said.Count([Part(what = Thing.Given(0), times = 1)], 2), -1) => Said.Count([Part(what = Thing.Given(0), times = -1)], -2)
+
+fn timesParts(all: List<Part>, times: Int) -> List<Part>
+    ? "Part by part."
+    match all
+        [] -> []
+        [first, ..rest] -> List.prepend(Part.update(first, times = first.times * times), timesParts(rest, times))
+
+verify timesParts
+    timesParts([Part(what = Thing.Sum(0), times = 1)], -3) => [Part(what = Thing.Sum(0), times = -3)]
+
+fn saidsAs(all: List<Said>, sum: Int) -> List<Said>
+    ? "Without the second one."
+    match all
+        [] -> []
+        [first, ..rest] -> List.prepend(saidAs(first, sum), saidsAs(rest, sum))
+
+verify saidsAs
+    saidsAs([Said.Any([Said.Check(">=", [Part(what = Thing.Sum(0), times = 1), Part(what = Thing.Sum(1), times = -1)], 5)])], 1) => [Said.Any([Said.Check(">=", [Part(what = Thing.Sum(0), times = 1)], 5)])]
+
+fn saidAs(one: Said, sum: Int) -> Said
+    ? "The first one says it all."
+    match one
+        Said.Count(parts, known) -> Said.Count(partsAs(parts, sum), known)
+        Said.Check(sign, parts, known) -> Said.Check(sign, partsAs(parts, sum), known)
+        Said.All(more) -> Said.All(saidsAs(more, sum))
+        Said.Any(more) -> Said.Any(saidsAs(more, sum))
+        _ -> one
+
+verify saidAs
+    saidAs(Said.Word("a"), 1) => Said.Word("a")
+
+fn partsAs(all: List<Part>, sum: Int) -> List<Part>
+    ? "Part by part."
+    match all
+        [] -> []
+        [first, ..rest] -> match first.what == Thing.Sum(sum)
+            true -> partsAs(rest, sum)
+            false -> List.prepend(first, partsAs(rest, sum))
+
+verify partsAs
+    partsAs([Part(what = Thing.Sum(0), times = 1), Part(what = Thing.Sum(1), times = -1)], 1) => [Part(what = Thing.Sum(0), times = 1)]
 
 fn capsFor(ready: Page, sum: Int, done: List<Int>) -> List<Int>
     ? "A global proof for each source, before lean discards gain alternatives. Minus one keeps it exact."
