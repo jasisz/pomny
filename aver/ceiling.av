@@ -2,7 +2,7 @@ module Ceiling
     intent =
         "How small and how big every number can get, read off the rules before anything happens."
         "A number that is fed only below four and gets hungry only above zero is always from zero to four."
-    exposes [Range, ranges, bits, bytes]
+    exposes [Range, ranges, tops, many, bytes, room]
     depends [Apart, Lives, Program]
     effects []
 
@@ -174,9 +174,11 @@ verify nets
     nets([Program.Gain(sum = 0, weight = "1", amounts = [Program.Said.Word("1")])], 0, -1, [Net(parts = [], known = 0)]) => Option.Some([Net(parts = [], known = -1)])
 
 fn netsWith(amounts: List<Program.Said>, way: Int, before: List<Net>, done: List<Net>) -> Option<List<Net>>
-    ? "Each amount with each of those before."
+    ? "Each amount with each of those before. When the amounts were left out, nobody can tell."
     match amounts
-        [] -> Option.Some(done)
+        [] -> match done
+            [] -> Option.None
+            _ -> Option.Some(done)
         [first, ..rest] -> match first
             Program.Said.Count(parts, known) -> netsWith(rest, way, before, List.concat(eachWith(before, parts, known, way), done))
             Program.Said.Word(text) -> match Int.fromString(text)
@@ -187,6 +189,7 @@ fn netsWith(amounts: List<Program.Said>, way: Int, before: List<Net>, done: List
             _ -> Option.None
 
 verify netsWith
+    netsWith([], 1, [Net(parts = [], known = 0)], []) => Option.None
     netsWith([Program.Said.Word("red")], 1, [], []) => Option.None
     netsWith([Program.Said.Word("none"), Program.Said.Word("2")], 1, [Net(parts = [], known = 1)], []) => Option.Some([Net(parts = [], known = 3)])
 
@@ -288,54 +291,53 @@ verify most
 
 fn bytes(page: Program.Page) -> Option<Int>
     ? "Everything a program ever has to remember fits in so many bytes. Nothing when some number can grow for good, or when it keeps texts."
-    match bits(page)
+    match many(page)
         Option.None -> Option.None
-        Option.Some(all) -> Option.Some(Int.div(all + 7, 8))
+        Option.Some(all) -> Option.Some(room(all - 1, 0))
 
 verify bytes
     bytes(Program.empty()) => Option.Some(0)
 
-fn bits(page: Program.Page) -> Option<Int>
-    ? "The facts and the numbers, each with just enough room."
-    match Bool.or(page.carried != [], Bool.or(page.apart, Bool.or(page.book.thing != "", page.book.comers != [])))
-        true -> Option.None
-        false -> rangesBits(ranges(page), factBits(Map.values(tops(page.program.acts, {})), 0))
-
-verify bits
-    bits(Program.empty()) => Option.Some(0)
-
-fn rangesBits(all: List<Range>, so: Int) -> Option<Int>
-    ? "Number by number. One that is always zero takes no room."
-    match all
-        [] -> Option.Some(so)
-        [first, ..rest] -> match (first.low, first.high)
-            (Option.Some(low), Option.Some(high)) -> rangesBits(rest, so + room(high - low, 0))
-            _ -> Option.None
-
-verify rangesBits
-    rangesBits([Range(low = Option.Some(0), high = Option.Some(4)), Range(low = Option.Some(0), high = Option.Some(0))], 1) => Option.Some(4)
-    rangesBits([Range(low = Option.Some(0), high = Option.None)], 1) => Option.None
-
-fn factBits(all: List<Int>, so: Int) -> Int
-    ? "Fact by fact, from zero to the biggest value anybody writes there."
-    match all
-        [] -> so
-        [first, ..rest] -> factBits(rest, so + room(first, 0))
-
-verify factBits
-    factBits([1, 11], 0) => 5
-
 fn room(top: Int, so: Int) -> Int
-    ? "Bits for the numbers from zero to this one."
+    ? "Bytes for the numbers from zero to this one."
     match top <= 0
         true -> so
-        false -> room(Int.div(top, 2), so + 1)
+        false -> room(Int.div(top, 256), so + 1)
 
 verify room
     room(0, 0) => 0
-    room(4, 0) => 3
-    room(7, 0) => 3
-    room(8, 0) => 4
+    room(255, 0) => 1
+    room(256, 0) => 2
+
+fn many(page: Program.Page) -> Option<Int>
+    ? "How many different memories there can be: every fact and every number on its own."
+    match Bool.or(page.carried != [], Bool.or(page.apart, Bool.or(page.book.thing != "", page.book.comers != [])))
+        true -> Option.None
+        false -> manyNumbers(ranges(page), manyFacts(Map.values(tops(page.program.acts, {})), 1))
+
+verify many
+    many(Program.empty()) => Option.Some(1)
+
+fn manyNumbers(all: List<Range>, so: Int) -> Option<Int>
+    ? "Number by number."
+    match all
+        [] -> Option.Some(so)
+        [first, ..rest] -> match (first.low, first.high)
+            (Option.Some(low), Option.Some(high)) -> manyNumbers(rest, so * (high - low + 1))
+            _ -> Option.None
+
+verify manyNumbers
+    manyNumbers([Range(low = Option.Some(0), high = Option.Some(4)), Range(low = Option.Some(0), high = Option.Some(0))], 2) => Option.Some(10)
+    manyNumbers([Range(low = Option.Some(0), high = Option.None)], 1) => Option.None
+
+fn manyFacts(all: List<Int>, so: Int) -> Int
+    ? "Fact by fact, from zero to the biggest value anybody writes there."
+    match all
+        [] -> so
+        [first, ..rest] -> manyFacts(rest, so * (first + 1))
+
+verify manyFacts
+    manyFacts([1, 11], 1) => 24
 
 fn tops(acts: List<Lives.Act>, done: Map<Int, Int>) -> Map<Int, Int>
     ? "The biggest value of every fact."

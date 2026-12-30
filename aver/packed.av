@@ -1,0 +1,320 @@
+module Packed
+    intent =
+        "The whole memory as one number, when the rules say how big everything in it can get."
+        "Every fact and every number is a digit of it, each with a size of its own. What has no ceiling is written down the long way."
+    exposes [write, read, pack, unpack]
+    depends [Board, Bytes, Ceiling, Company, Flight, Kept, Lives, Machine, Room, Worths]
+    effects []
+
+record Digit
+    value: Int
+    size: Int
+
+fn write(mark: Int, company: Company.Company, now: Company.Now) -> String
+    ? "Two short lines, or many."
+    match pack(company, now)
+        Option.None -> Kept.write(mark, now)
+        Option.Some(all) -> headed(mark, "packed\t{Bytes.toHex(all)}")
+
+verify write
+    write(1, Company.none(), Company.begin(Company.none())) => headed(1, "packed\t")
+
+fn headed(mark: Int, body: String) -> String
+    ? "Under the usual first line."
+    "{Kept.heading(mark, body)}\n{body}"
+
+verify headed
+    headed(1, "a") => "{Kept.heading(1, "a")}\na"
+
+fn read(mark: Int, company: Company.Company, text: String) -> Option<Company.Now>
+    ? "Either way. Only what would be written just like this is accepted."
+    match String.split(text, "\n")
+        [first, body] -> match String.split(body, "\t")
+            ["packed", hex] -> match first == Kept.heading(mark, body)
+                false -> Option.None
+                true -> match Bytes.fromHex(hex)
+                    Result.Err(_) -> Option.None
+                    Result.Ok(all) -> same(mark, company, text, unpack(company, all))
+            _ -> Kept.read(mark, company, text)
+        _ -> Kept.read(mark, company, text)
+
+verify read
+    read(1, Company.none(), "") => Option.None
+    read(1, Company.none(), headed(1, "packed\t")) => Option.Some(Company.begin(Company.none()))
+    read(1, Company.none(), headed(1, "packed\t01")) => Option.None
+    read(1, Company.none(), headed(1, "packed\t?")) => Option.None
+    read(2, Company.none(), headed(1, "packed\t")) => Option.None
+
+fn same(mark: Int, company: Company.Company, text: String, found: Option<Company.Now>) -> Option<Company.Now>
+    ? "Written again, it is this text."
+    match found
+        Option.None -> Option.None
+        Option.Some(now) -> match write(mark, company, now) == text
+            true -> found
+            false -> Option.None
+
+verify same
+    same(1, Company.none(), "", Option.None) => Option.None
+
+fn pack(company: Company.Company, now: Company.Now) -> Option<Bytes.Bytes>
+    ? "Always as many bytes as the biggest memory of this shape needs."
+    match short(company, now)
+        Option.None -> Option.None
+        Option.Some(digits) -> Option.Some(Result.withDefault(Int.toBigEndian(number(digits), Ceiling.room(sizes(digits, 1) - 1, 0)), Bytes.empty()))
+
+verify pack
+    pack(Company.none(), Company.begin(Company.none())) => Option.Some(Bytes.empty())
+
+fn unpack(company: Company.Company, all: Bytes.Bytes) -> Option<Company.Now>
+    ? "The number they make, taken apart."
+    opened(company, Int.fromBigEndian(all))
+
+verify unpack
+    unpack(Company.none(), Bytes.empty()) => Option.Some(Company.begin(Company.none()))
+
+fn sizes(digits: List<Digit>, so: Int) -> Int
+    ? "How many different ones there are."
+    match digits
+        [] -> so
+        [first, ..rest] -> sizes(rest, so * first.size)
+
+verify sizes
+    sizes([Digit(value = 2, size = 5), Digit(value = 3, size = 4)], 1) => 20
+
+fn number(digits: List<Digit>) -> Int
+    ? "The first digit is the lowest."
+    match digits
+        [] -> 0
+        [first, ..rest] -> first.value + first.size * number(rest)
+
+verify number
+    number([Digit(value = 2, size = 5), Digit(value = 3, size = 4)]) => 17
+
+fn sound(digits: List<Digit>) -> Option<List<Digit>>
+    ? "Each fits in its size. If one ever did not, the long way still works."
+    match eachSound(digits)
+        true -> Option.Some(digits)
+        false -> Option.None
+
+verify sound
+    sound([Digit(value = 5, size = 5)]) => Option.None
+
+fn eachSound(digits: List<Digit>) -> Bool
+    ? "Every one."
+    match digits
+        [] -> true
+        [first, ..rest] -> match Bool.and(first.value >= 0, first.value < first.size)
+            true -> eachSound(rest)
+            false -> false
+
+verify eachSound
+    eachSound([Digit(value = 4, size = 5)]) => true
+    eachSound([Digit(value = -1, size = 5)]) => false
+
+fn short(company: Company.Company, now: Company.Now) -> Option<List<Digit>>
+    ? "Only one shared memory, with nobody who came and nothing that was made."
+    match Bool.or(company.views != [], Bool.or(now.people != [], Bool.or(now.made != 0, Bool.or(now.cells != [], Bool.or(Map.len(now.defaults) + Map.len(now.finished) + Map.len(now.closed) > 0, company.page.apart)))))
+        true -> Option.None
+        false -> match digitsOf(company.board, now.memory)
+            Option.None -> Option.None
+            Option.Some(digits) -> sound(digits)
+
+verify short
+    short(Company.none(), Company.begin(Company.none())) => Option.Some([Digit(value = 0, size = 1)])
+
+fn digitsOf(room: Room.Room, mind: Room.Mind) -> Option<List<Digit>>
+    ? "On a map, the place on it and its numbers. Without one, the facts first, because they say which numbers there are."
+    match (room, mind)
+        (Room.Mapped(board), Room.Mind.Known(memories)) -> partDigits(board.parts, memories)
+        (Room.Aloft(flight), Room.Mind.Up(Flight.Place.Far(world, machine, memory))) -> aloft(0, flight, world, machine, memory)
+        (Room.Aloft(flight), Room.Mind.Up(Flight.Place.Near(world, machine, memory))) -> aloft(1, flight, world, machine, memory)
+        _ -> Option.None
+
+verify digitsOf
+    digitsOf(Room.none(), Room.begin(Room.none())) => Option.Some([Digit(value = 0, size = 1)])
+
+fn aloft(form: Int, flight: Flight.Flight, world: Lives.World, machine: Machine.Machine, memory: Machine.Memory) -> Option<List<Digit>>
+    ? "Landed or not, then the facts, then the rest."
+    match (world.common, world.lives)
+        ([store], []) -> match memoryDigits(Ceiling.ranges(flight.page), machine, memory)
+            Option.None -> Option.None
+            Option.Some(more) -> Option.Some(List.prepend(Digit(value = form, size = 2), List.concat(factDigits(store, Ceiling.tops(flight.page.program.acts, {}), 0), more)))
+        _ -> Option.None
+
+fn factDigits(store: List<Int>, tops: Map<Int, Int>, at: Int) -> List<Digit>
+    ? "Fact by fact."
+    match store
+        [] -> []
+        [first, ..rest] -> List.prepend(Digit(value = first, size = Option.withDefault(Map.get(tops, at), 0) + 1), factDigits(rest, tops, at + 1))
+
+verify factDigits
+    factDigits([1, 0], {0 => 3}, 0) => [Digit(value = 1, size = 4), Digit(value = 0, size = 1)]
+
+fn partDigits(parts: List<Board.Part>, memories: List<Machine.Memory>) -> Option<List<Digit>>
+    ? "Part by part."
+    match (parts, memories)
+        ([], []) -> Option.Some([])
+        ([part, ..rest], [memory, ..more]) -> match (memoryDigits(part.machine.world.ranges, part.machine, memory), partDigits(rest, more))
+            (Option.Some(some), Option.Some(others)) -> Option.Some(List.concat(some, others))
+            _ -> Option.None
+        _ -> Option.None
+
+verify partDigits
+    partDigits([], []) => Option.Some([])
+
+fn memoryDigits(sums: List<Ceiling.Range>, machine: Machine.Machine, memory: Machine.Memory) -> Option<List<Digit>>
+    ? "Where it is on the map, and the numbers kept there. Texts and things go the long way."
+    match Bool.or(memory.texts != [], Bool.or(memory.things != [], Bool.or(memory.made != 0, Map.len(Machine.boundsAt(machine, memory.at)) > 0)))
+        true -> Option.None
+        false -> match numberDigits(rangesAt(sums, machine, memory.at), memory.numbers, 0, [])
+            Option.None -> Option.None
+            Option.Some(numbers) -> Option.Some(List.prepend(Digit(value = memory.at, size = Vector.len(machine.world.spots)), numbers))
+
+verify memoryDigits
+    memoryDigits([], Machine.none(), Machine.begin(Machine.none())) => Option.Some([Digit(value = 0, size = 1)])
+
+fn numberDigits(ranges: List<Ceiling.Range>, numbers: Map<Int, Int>, at: Int, done: List<Digit>) -> Option<List<Digit>>
+    ? "Counted from the lowest value each can have."
+    match ranges
+        [] -> Option.Some(List.reverse(done))
+        [first, ..rest] -> match (first.low, first.high)
+            (Option.Some(low), Option.Some(high)) -> numberDigits(rest, numbers, at + 1, List.prepend(Digit(value = Option.withDefault(Map.get(numbers, at), 0) - low, size = high - low + 1), done))
+            _ -> Option.None
+
+verify numberDigits
+    numberDigits([Ceiling.Range(low = Option.Some(-1), high = Option.Some(4))], {0 => 2}, 0, []) => Option.Some([Digit(value = 3, size = 6)])
+    numberDigits([Ceiling.Range(low = Option.Some(0), high = Option.None)], {}, 0, []) => Option.None
+
+fn rangesAt(sums: List<Ceiling.Range>, machine: Machine.Machine, at: Int) -> List<Ceiling.Range>
+    ? "Of every number kept in this situation."
+    match Machine.linesAt(machine, at)
+        [] -> []
+        lines -> lineRanges(lines, Vector.fromList(sums))
+
+verify rangesAt
+    rangesAt([], Machine.none(), 0) => []
+
+fn lineRanges(lines: List<List<Worths.Cell>>, sums: Vector<Ceiling.Range>) -> List<Ceiling.Range>
+    ? "Line by line."
+    match lines
+        [] -> []
+        [first, ..rest] -> List.prepend(lineRange(first, sums, Ceiling.Range(low = Option.Some(0), high = Option.Some(0))), lineRanges(rest, sums))
+
+verify lineRanges
+    lineRanges([[]], Vector.fromList([])) => [Ceiling.Range(low = Option.Some(0), high = Option.Some(0))]
+
+fn lineRange(line: List<Worths.Cell>, sums: Vector<Ceiling.Range>, so: Ceiling.Range) -> Ceiling.Range
+    ? "A few sums together reach at most what each of them reaches."
+    match line
+        [] -> so
+        [first, ..rest] -> match (first.part, Vector.get(sums, first.sum))
+            (0, Option.Some(range)) -> lineRange(rest, sums, together(so, range, first.times))
+            _ -> Ceiling.Range(low = Option.None, high = Option.None)
+
+verify lineRange
+    lineRange([Worths.Cell(sum = 0, part = 0, times = -2)], Vector.fromList([Ceiling.Range(low = Option.Some(0), high = Option.Some(4))]), Ceiling.Range(low = Option.Some(0), high = Option.Some(1))) => Ceiling.Range(low = Option.Some(-8), high = Option.Some(1))
+
+fn together(so: Ceiling.Range, more: Ceiling.Range, times: Int) -> Ceiling.Range
+    ? "Upside down when it is taken away."
+    match (so.low, so.high, more.low, more.high)
+        (Option.Some(low), Option.Some(high), Option.Some(least), Option.Some(most)) -> Ceiling.Range(low = Option.Some(low + Int.min(times * least, times * most)), high = Option.Some(high + Int.max(times * least, times * most)))
+        _ -> Ceiling.Range(low = Option.None, high = Option.None)
+
+verify together
+    together(Ceiling.Range(low = Option.Some(0), high = Option.Some(0)), Ceiling.Range(low = Option.Some(1), high = Option.Some(2)), 3) => Ceiling.Range(low = Option.Some(3), high = Option.Some(6))
+
+fn opened(company: Company.Company, all: Int) -> Option<Company.Now>
+    ? "The number taken apart, digit after digit."
+    match all < 0
+        true -> Option.None
+        false -> match mindFrom(company.board, all)
+            Option.None -> Option.None
+            Option.Some(mind) -> Option.Some(Company.Now.update(Company.begin(company), memory = mind))
+
+verify opened
+    opened(Company.none(), -1) => Option.None
+
+fn mindFrom(room: Room.Room, all: Int) -> Option<Room.Mind>
+    ? "With a map, or without one."
+    match room
+        Room.Mapped(board) -> match partsFrom(board.parts, all, [])
+            Option.None -> Option.None
+            Option.Some(memories) -> Option.Some(Room.Mind.Known(memories))
+        Room.Aloft(flight) -> landedFrom(flight, Int.mod(all, 2) == 1, Int.div(all, 2))
+
+verify mindFrom
+    mindFrom(Room.none(), 0) => Option.Some(Room.begin(Room.none()))
+
+fn partsFrom(parts: List<Board.Part>, left: Int, done: List<Machine.Memory>) -> Option<List<Machine.Memory>>
+    ? "Nothing may be left over."
+    match parts
+        [] -> match left == 0
+            true -> Option.Some(List.reverse(done))
+            false -> Option.None
+        [first, ..rest] -> match memoryFrom(first.machine.world.ranges, first.machine, left)
+            Option.None -> Option.None
+            Option.Some((memory, more)) -> partsFrom(rest, more, List.prepend(memory, done))
+
+verify partsFrom
+    partsFrom([], 1, []) => Option.None
+
+fn memoryFrom(sums: List<Ceiling.Range>, machine: Machine.Machine, left: Int) -> Option<Tuple<Machine.Memory, Int>>
+    ? "The place first. It says which numbers follow."
+    size = Vector.len(machine.world.spots)
+    at = Result.withDefault(Int.mod(left, size), 0)
+    match numbersFrom(rangesAt(sums, machine, at), Result.withDefault(Int.div(left, size), 0), 0, {})
+        Option.None -> Option.None
+        Option.Some((numbers, more)) -> Option.Some((Machine.Memory(at = at, numbers = numbers, texts = [], things = [], made = 0), more))
+
+verify memoryFrom
+    memoryFrom([], Machine.none(), 0) => Option.Some((Machine.begin(Machine.none()), 0))
+
+fn numbersFrom(ranges: List<Ceiling.Range>, left: Int, at: Int, done: Map<Int, Int>) -> Option<Tuple<Map<Int, Int>, Int>>
+    ? "A zero is not kept."
+    match ranges
+        [] -> Option.Some((done, left))
+        [first, ..rest] -> match (first.low, first.high)
+            (Option.Some(low), Option.Some(high)) -> numbersFrom(rest, Result.withDefault(Int.div(left, high - low + 1), 0), at + 1, keptAt(done, at, low + Result.withDefault(Int.mod(left, high - low + 1), 0)))
+            _ -> Option.None
+
+verify numbersFrom
+    numbersFrom([Ceiling.Range(low = Option.Some(-1), high = Option.Some(4))], 9, 0, {}) => Option.Some(({0 => 2}, 1))
+
+fn keptAt(done: Map<Int, Int>, at: Int, value: Int) -> Map<Int, Int>
+    ? "Unless it is nothing."
+    match value == 0
+        true -> done
+        false -> Map.set(done, at, value)
+
+verify keptAt
+    keptAt({}, 0, 0) => {}
+    keptAt({}, 0, 2) => {0 => 2}
+
+fn landedFrom(flight: Flight.Flight, near: Bool, left: Int) -> Option<Room.Mind>
+    ? "From the facts the program works out the rest again, and then it is known which numbers follow."
+    match factsFrom(flight.page.program.places, 0, Ceiling.tops(flight.page.program.acts, {}), left, [])
+        (store, more) -> match Flight.restore(flight, Lives.World(common = [store], lives = []), Machine.rawBegin(flight.page), near)
+            Option.Some(Flight.Place.Far(world, machine, _)) -> filled(Ceiling.ranges(flight.page), machine, more, near, world)
+            Option.Some(Flight.Place.Near(world, machine, _)) -> filled(Ceiling.ranges(flight.page), machine, more, near, world)
+            _ -> Option.None
+
+fn filled(sums: List<Ceiling.Range>, machine: Machine.Machine, left: Int, near: Bool, world: Lives.World) -> Option<Room.Mind>
+    ? "Nothing may be left over."
+    match memoryFrom(sums, machine, left)
+        Option.Some((memory, 0)) -> match near
+            true -> Option.Some(Room.Mind.Up(Flight.Place.Near(world, machine, memory)))
+            false -> Option.Some(Room.Mind.Up(Flight.Place.Far(world, machine, memory)))
+        _ -> Option.None
+
+verify filled
+    filled([], Machine.none(), 1, true, Lives.World(common = [], lives = [])) => Option.None
+
+fn factsFrom(places: Int, at: Int, tops: Map<Int, Int>, left: Int, done: List<Int>) -> Tuple<List<Int>, Int>
+    ? "Fact by fact, and what is left."
+    size = Option.withDefault(Map.get(tops, at), 0) + 1
+    match at >= places
+        true -> (List.reverse(done), left)
+        false -> factsFrom(places, at + 1, tops, Result.withDefault(Int.div(left, size), 0), List.prepend(Result.withDefault(Int.mod(left, size), 0), done))
+
+verify factsFrom
+    factsFrom(2, 0, {0 => 3}, 6, []) => ([2, 0], 1)
