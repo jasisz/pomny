@@ -1,6 +1,6 @@
 module Shop
     intent = "Written by Pomny from the rules at the end. Change the rules, not this."
-    exposes [P, X, open, deliver, order, refund, ownedOf, onShelf, save, load]
+    exposes [P, X, Refusal, because, open, deliver, order, refund, ownedOf, onShelf, save, load]
     exposes opaque [Memory]
     depends [Core]
     effects []
@@ -54,17 +54,17 @@ fn readXs(all_: List<String>, done_: List<Option<X>>) -> List<Option<X>>
         [] -> List.reverse(done_)
         [first_, ..rest_] -> readXs(rest_, List.prepend(readX(first_), done_))
 
-fn deliver(memory: Memory, x: X, n: Int) -> Result<Memory, String>
+fn deliver(memory: Memory, x: X, n: Int) -> Result<Memory, Refusal>
     ? "Always possible."
-    kept_(Core.play(memory.core, "deliver {nameX(x)} #N", [String.fromInt(n)]))
+    played_(Core.play(memory.core, "deliver {nameX(x)} #N", [String.fromInt(n)]))
 
-fn order(memory: Memory, p: P, x: X, n: Int) -> Result<Memory, String>
+fn order(memory: Memory, p: P, x: X, n: Int) -> Result<Memory, Refusal>
     ? "Only if on-shelf(X) >= N."
-    kept_(Core.play(memory.core, "order {nameP(p)} {nameX(x)} #N", [String.fromInt(n)]))
+    played_(Core.play(memory.core, "order {nameP(p)} {nameX(x)} #N", [String.fromInt(n)]))
 
-fn refund(memory: Memory, p: P, x: X, n: Int) -> Result<Memory, String>
+fn refund(memory: Memory, p: P, x: X, n: Int) -> Result<Memory, Refusal>
     ? "Only if owned(P)-of(X) >= N."
-    kept_(Core.play(memory.core, "refund {nameP(p)} {nameX(x)} #N", [String.fromInt(n)]))
+    played_(Core.play(memory.core, "refund {nameP(p)} {nameX(x)} #N", [String.fromInt(n)]))
 
 fn ownedOf(memory: Memory, p: P, x: X) -> Int
     ? "What the first one is told."
@@ -73,6 +73,43 @@ fn ownedOf(memory: Memory, p: P, x: X) -> Int
 fn onShelf(memory: Memory, x: X) -> Int
     ? "What fan is told."
     Core.number(Core.one(Core.heard(memory.core, "fan", "on-shelf({nameX(x)})")))
+
+type Refusal
+    NotNow(String)
+    NotThere(String)
+    NameTaken(String)
+    BadName
+    TooSmall
+    Never
+    Stuck(String)
+
+fn because(refusal: Refusal) -> String
+    ? "In words."
+    match refusal
+        Refusal.NotNow(why_) -> why_
+        Refusal.NotThere(name_) -> "there is no {name_}"
+        Refusal.NameTaken(name_) -> "there is already {name_}"
+        Refusal.BadName -> "a name is one word"
+        Refusal.TooSmall -> "the number is too small"
+        Refusal.Never -> "that can never happen"
+        Refusal.Stuck(why_) -> "the rules can't go on: {why_}"
+
+fn refused_(no_: Core.No) -> Refusal
+    ? "The same for this module."
+    match no_
+        Core.No.Needs(why_) -> Refusal.NotNow(why_)
+        Core.No.Absent(name_) -> Refusal.NotThere(name_)
+        Core.No.Taken(name_) -> Refusal.NameTaken(name_)
+        Core.No.BadName(_) -> Refusal.BadName
+        Core.No.TooSmall -> Refusal.TooSmall
+        Core.No.Never -> Refusal.Never
+        Core.No.Stuck(why_) -> Refusal.Stuck(why_)
+
+fn played_(result_: Result<Core.Memory, Core.No>) -> Result<Memory, Refusal>
+    ? "Only what the rules allowed."
+    match result_
+        Result.Ok(core_) -> Result.Ok(Memory(core = core_))
+        Result.Err(no_) -> Result.Err(refused_(no_))
 
 fn kept_(result_: Result<Core.Memory, String>) -> Result<Memory, String>
     ? "Only what the rules allowed."

@@ -478,6 +478,7 @@ You need [Aver](https://github.com/jasisz/aver) 0.40 or later. Run these from th
 ./pomny check program.pomny
 ./pomny situations program.pomny
 ./pomny doubt program.pomny
+./pomny compile program.pomny --out directory
 ```
 
 Bigger programs take a while to start this way. With Rust installed, `./pomny build` turns the engine into a native program in about a minute, and from then on the same commands use it. Checkers start in three seconds then instead of eighty, and `chat_offline` in one instead of twenty.
@@ -493,6 +494,37 @@ aver run aver/hunt.av --module-root aver -- files 1 4 examples/boxes.pomny
 ```
 
 `web/build.sh` builds the page.
+
+## Rules inside a program
+
+A program in Aver can leave its rules to Pomny. Take a shop where customers come and go (`experiments/core/club.pomny`):
+
+```pomny
+kind U                    -- customers, as many as come
+kind X = tea, mug
+kind N = 1..
+
+happen
+    join new U
+    deliver X N
+    buy U X N      if here(U) and on-shelf(X) >= N
+    return U X N   if here(U) and owned(U)-of(X) >= N
+    leave U        if here(U)
+```
+
+`./pomny compile experiments/core/club.pomny --out build/club` writes a module in Aver, with the engine beside it. Every kind becomes a type, every event a function that may refuse, and every question a function that answers:
+
+```text
+buy(memory: Memory, u: U, x: X, n: Int) -> Result<Memory, Refusal>
+onShelf(memory: Memory, x: X) -> Int
+ownedOf(memory: Memory, u: U, x: X) -> Result<Int, Refusal>
+```
+
+The program never touches the memory itself, so it can't get around the rules. A misspelled event or a mug where a customer should be doesn't compile. A refusal says why: `NotNow`, `NotThere`, `NameTaken` and so on. `save` turns the memory into a text and `load` goes on from it. A text saved under other rules is refused, but comments may change.
+
+`experiments/core/desk.av` is such a shop. It keeps everything on the disk and answers only after that, so it can be killed at any moment and goes on where it was. The rules take 22 lines there. Talking, numbering the requests and saving are in Aver.
+
+Use each name once. Somebody who left may still be remembered for a while.
 
 ## Relatives
 

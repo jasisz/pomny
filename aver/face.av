@@ -2,9 +2,9 @@ module Face
     intent =
         "Reads rules written in Pomny and writes an Aver module for them."
         "Every kind becomes a type, every event a function that may refuse, and every question a function that answers."
-    exposes [main]
-    depends [Grammar, Reader, Text]
-    effects [Args.get, Console.print, Disk.readText, Disk.writeText]
+    exposes [main, nameOf, put]
+    depends [Carry, Grammar, Reader, Text]
+    effects [Args.get, Console.print, Disk.exists, Disk.makeDir, Disk.readText, Disk.writeText]
 
 record Param
     name: String
@@ -22,23 +22,63 @@ record Question
     closes: Bool
 
 fn main() -> Result<Unit, String>
-    ? "face RULES.pomny Name OUT.av"
+    ? "face RULES.pomny Name OUT.av writes only the module. pomny compile does the rest too."
     ! [Args.get, Console.print, Disk.readText, Disk.writeText]
     match Args.get()
-        [path, name, out] -> written(Disk.readText(path)?, name, out)
+        [path, name, out] -> written(whole(Disk.readText(path)?, name)?, out)
         _ -> Result.Err("face RULES.pomny Name OUT.av")
 
-fn written(rules: String, name: String, out: String) -> Result<Unit, String>
-    ? "The whole module."
+fn written(module_: String, out: String) -> Result<Unit, String>
+    ? "One file."
     ! [Console.print, Disk.writeText]
-    found = understood(rules)?
-    Disk.writeText(out, whole(rules, name, found)?)?
+    Disk.writeText(out, module_)?
     Result.Ok(Console.print("wrote {out}"))
 
-fn whole(rules: String, name: String, found: Reader.Found) -> Result<String, String>
+fn put(rules: String, name: String, out: String) -> Result<Unit, String>
+    ? "The module in this directory, with the engine beside it."
+    ! [Console.print, Disk.exists, Disk.makeDir, Disk.readText, Disk.writeText]
+    match Disk.exists("aver/{String.toLower(name)}.av")
+        true -> Result.Err("the engine has a module called {name}; say another name with --module")
+        false -> beside(whole(rules, name)?, "{out}/{String.toLower(name)}.av", out)
+
+fn beside(module_: String, path: String, out: String) -> Result<Unit, String>
+    ? "First the engine, then the module."
+    ! [Console.print, Disk.makeDir, Disk.readText, Disk.writeText]
+    Disk.makeDir(out)?
+    Carry.along(module_, out)?
+    written(module_, path)
+
+fn nameOf(path: String) -> String
+    ? "shops/corner-shop.pomny is CornerShop."
+    pascal(String.replace(Text.firstOf(List.reverse(String.split(path, "/"))), ".pomny", ""))
+
+verify nameOf
+    nameOf("shops/corner-shop.pomny") => "CornerShop"
+    nameOf("dance.pomny") => "Dance"
+
+fn moduleName(name: String) -> Bool
+    ? "Letters and digits, and a big letter first."
+    match String.chars(name)
+        [first, .._] -> Bool.and(String.contains("ABCDEFGHIJKLMNOPQRSTUVWXYZ", first), pascal(name) == name)
+        [] -> false
+
+verify moduleName
+    moduleName("Shop") => true
+    moduleName("shop") => false
+    moduleName("My-Shop") => false
+    moduleName("") => false
+
+fn whole(rules: String, name: String) -> Result<String, String>
     ? "The types, the events, the questions, and the rules themselves."
+    match moduleName(name)
+        false -> Result.Err("{name} can't be the name of a module; say one like Shop with --module")
+        true -> made_(rules, name, understood(rules)?)
+
+fn made_(rules: String, name: String, found: Reader.Found) -> Result<String, String>
+    ? "The same, from rules already read."
     book = found.draft.book
-    assembled(rules, name, book, unlike(questions(found, found.draft.asks, [])?, []))
+    asks = questions(found, found.draft.asks, [])?
+    assembled(rules, name, book, unlike(asks, askNames(asks, []), []))
 
 fn understood(rules: String) -> Result<Reader.Found, String>
     ? "The rules with all their questions. Those who come are asked about alone and in twos, as the engine does it."
@@ -109,20 +149,36 @@ fn comes(kind: Grammar.Kind) -> Bool
     ? "Are there as many of them as come?"
     kind.values == ["else__" + kind.name]
 
-fn unlike(asks: List<Question>, done: List<Question>) -> List<Question>
-    ? "The same question of somebody else says whose it is."
+fn unlike(asks: List<Question>, all: List<String>, done: List<Question>) -> List<Question>
+    ? "A question that several ask says whose it is, every time. Otherwise a new line under ask could quietly give an old name to somebody else."
     match asks
         [] -> List.reverse(done)
-        [first, ..rest] -> match List.contains(askNames(done, []), first.name)
-            true -> unlike(rest, List.prepend(Question.update(first, name = "{first.name}For{pascal(first.asker)}"), done))
-            false -> unlike(rest, List.prepend(first, done))
+        [first, ..rest] -> match many(all, first.name, 0) > 1
+            true -> unlike(rest, all, List.prepend(Question.update(first, name = "{first.name}For{pascal(first.asker)}"), done))
+            false -> unlike(rest, all, List.prepend(first, done))
+
+fn many(names: List<String>, name: String, count: Int) -> Int
+    ? "How many times it is there."
+    match names
+        [] -> count
+        [first, ..rest] -> match first == name
+            true -> many(rest, name, count + 1)
+            false -> many(rest, name, count)
+
+verify many
+    many(["a", "b", "a"], "a", 0) => 2
+    many([], "a", 0) => 0
+
+fn refusals() -> String
+    ? "Why something is refused, as a type and in words."
+    "type Refusal\n    NotNow(String)\n    NotThere(String)\n    NameTaken(String)\n    BadName\n    TooSmall\n    Never\n    Stuck(String)\n\nfn because(refusal: Refusal) -> String\n    ? \"In words.\"\n    match refusal\n        Refusal.NotNow(why_) -> why_\n        Refusal.NotThere(name_) -> \"there is no \{name_\}\"\n        Refusal.NameTaken(name_) -> \"there is already \{name_\}\"\n        Refusal.BadName -> \"a name is one word\"\n        Refusal.TooSmall -> \"the number is too small\"\n        Refusal.Never -> \"that can never happen\"\n        Refusal.Stuck(why_) -> \"the rules can't go on: \{why_\}\"\n\nfn refused_(no_: Core.No) -> Refusal\n    ? \"The same for this module.\"\n    match no_\n        Core.No.Needs(why_) -> Refusal.NotNow(why_)\n        Core.No.Absent(name_) -> Refusal.NotThere(name_)\n        Core.No.Taken(name_) -> Refusal.NameTaken(name_)\n        Core.No.BadName(_) -> Refusal.BadName\n        Core.No.TooSmall -> Refusal.TooSmall\n        Core.No.Never -> Refusal.Never\n        Core.No.Stuck(why_) -> Refusal.Stuck(why_)\n\nfn played_(result_: Result<Core.Memory, Core.No>) -> Result<Memory, Refusal>\n    ? \"Only what the rules allowed.\"\n    match result_\n        Result.Ok(core_) -> Result.Ok(Memory(core = core_))\n        Result.Err(no_) -> Result.Err(refused_(no_))\n\n"
 
 fn assembled(rules: String, name: String, book: Grammar.Book, asks: List<Question>) -> Result<String, String>
     ? "Everything in its place."
     kinds = named(book.kinds, [])
     events = eventsIn(book, book.events, [])
     best = List.concat(tops(kinds, asks, []), sights(asks, []))
-    names = List.concat(List.concat(typeNames(kinds, []), List.concat(everyNames(kinds, []), List.concat(best, ["open"]))), List.concat(eventNames(book.events, []), List.concat(askNames(asks, []), ["save", "load"])))
+    names = List.concat(List.concat(typeNames(kinds, []), List.concat(everyNames(kinds, []), List.concat(best, ["Refusal", "because", "open"]))), List.concat(eventNames(book.events, []), List.concat(askNames(asks, []), ["save", "load"])))
     match twice(names)
         "" -> Result.Ok(String.join(List.concat([header(name, names), ownType(name)], List.concat(List.concat(typesOf(kinds, []), List.concat(topsText(tops(kinds, asks, []), []), sightsText(sights(asks, []), []))), List.concat(events_(events), List.concat(asked(asks, []), [ending(rules)])))), "\n"))
         both -> Result.Err("two things would both be called {both}")
@@ -303,7 +359,7 @@ fn camel(name: String) -> String
 
 fn safe(name: String) -> String
     ? "Words Aver keeps for itself, and the ones used here."
-    match List.contains(["open", "save", "load", "match", "fn", "type", "record", "module", "verify", "true", "false", "lazy"], name)
+    match List.contains(["open", "save", "load", "because", "match", "fn", "type", "record", "module", "verify", "true", "false", "lazy"], name)
         true -> "{name}It"
         false -> name
 
@@ -421,7 +477,7 @@ fn eventText(event: Grammar.Event, params: List<Param>, new: Int) -> String
     others = match new < 0
         true -> params
         false -> List.concat(List.take(params, new), List.drop(params, new + 1))
-    "fn {camel(event.name)}({String.join(List.prepend("memory: Memory", paramText(params, [])), ", ")}) -> Result<Memory, String>\n    ? \"{needs}\"\n    kept_(Core.play(memory.core, \"{String.join(List.prepend(event.name, slots(others, [])), " ")}\", [{String.join(List.concat(guests(others, []), List.concat(given(others, []), guests(fresh, []))), ", ")}]))\n"
+    "fn {camel(event.name)}({String.join(List.prepend("memory: Memory", paramText(params, [])), ", ")}) -> Result<Memory, Refusal>\n    ? \"{needs}\"\n    played_(Core.play(memory.core, \"{String.join(List.prepend(event.name, slots(others, [])), " ")}\", [{String.join(List.concat(guests(others, []), List.concat(given(others, []), guests(fresh, []))), ", ")}]))\n"
 
 fn slots(params: List<Param>, done: List<String>) -> List<String>
     ? "What stands in the name of the event: the value itself, or a mark for a number or a text."
@@ -729,7 +785,7 @@ fn anyGuest(params: List<Param>) -> Bool
 
 fn guestText(ask: Question) -> String
     ? "One question, which has no answer when they are not there."
-    "fn {ask.name}({String.join(List.prepend("memory: Memory", paramText(ask.params, [])), ", ")}) -> Result<{ask.answer}, String>\n    ? \"What {heardBy(ask)} is told, if there is anything to tell.\"\n    match Core.heardOf(memory.core, [{String.join(guests(ask.params, []), ", ")}], \"{ask.who}\", \"{ask.text}\")\n        [] -> Result.Err(\"there is nothing to say\")\n        told_ -> Result.Ok({read_(ask.answer, "told_")})\n"
+    "fn {ask.name}({String.join(List.prepend("memory: Memory", paramText(ask.params, [])), ", ")}) -> Result<{ask.answer}, Refusal>\n    ? \"What {heardBy(ask)} is told, if there is anything to tell.\"\n    match Core.heardOf(memory.core, [{String.join(guests(ask.params, []), ", ")}], \"{ask.who}\", \"{ask.text}\")\n        Result.Err(no_) -> Result.Err(refused_(no_))\n        Result.Ok(told_) -> Result.Ok({read_(ask.answer, "told_")})\n"
 
 fn plainText(ask: Question) -> String
     ? "One question about those known from the start."
@@ -761,8 +817,35 @@ fn readerOf(answer: String) -> String
 
 fn ending(rules: String) -> String
     ? "Opening, saving, and the rules."
-    "fn kept_(result_: Result<Core.Memory, String>) -> Result<Memory, String>\n    ? \"Only what the rules allowed.\"\n    match result_\n        Result.Ok(core_) -> Result.Ok(Memory(core = core_))\n        Result.Err(why_) -> Result.Err(why_)\n\nfn open() -> Result<Memory, String>\n    ? \"Before anything happened.\"\n    kept_(Core.open(rules_()))\n\nfn save(memory: Memory) -> String\n    ? \"All that has to be kept, as a text_.\"\n    Core.save(memory.core)\n\nfn load(memory: Memory, saved_: String) -> Result<Memory, String>\n    ? \"Goes on from a saved_ text_. One saved_ under other rules is refused.\"\n    kept_(Core.load(memory.core, saved_))\n\nfn rules_() -> String\n    ? \"The rules, in Pomny.\"\n    \"{String.replace(plain(rules), "\n", "\\n")}\"\n"
+    "{refusals()}fn kept_(result_: Result<Core.Memory, String>) -> Result<Memory, String>\n    ? \"Only what the rules allowed.\"\n    match result_\n        Result.Ok(core_) -> Result.Ok(Memory(core = core_))\n        Result.Err(why_) -> Result.Err(why_)\n\nfn open() -> Result<Memory, String>\n    ? \"Before anything happened.\"\n    kept_(Core.open(rules_()))\n\nfn save(memory: Memory) -> String\n    ? \"All that has to be kept, as a text_.\"\n    Core.save(memory.core)\n\nfn load(memory: Memory, saved_: String) -> Result<Memory, String>\n    ? \"Goes on from a saved_ text_. One saved_ under other rules is refused.\"\n    kept_(Core.load(memory.core, saved_))\n\nfn rules_() -> String\n    ? \"The rules, in Pomny.\"\n    \"{String.replace(plain(rules), "\n", "\\n")}\"\n"
 
 fn plain(text: String) -> String
     ? "Safe between quotes."
     String.replace(String.replace(String.replace(String.replace(text, "\\", "\\\\"), "\"", "\\\""), "\{", "\\\{"), "\}", "\\\}")
+
+fn shape(rules: String) -> List<String>
+    ? "What others can call. For the examples."
+    match whole(rules, "It")
+        Result.Err(why) -> [why]
+        Result.Ok(module_) -> callable(String.split(module_, "\n"), [])
+
+verify shape
+    shape("kind X = tea, mug\nkind N = 1..\nhappen\n    buy X N if x-of(X) >= 0\nword x-of(X) = sum of N over buy X\nask\n    you : each X: x-of(X), X of last buy") => ["buy(memory: Memory, x: X, n: Int) -> Result<Memory, Refusal>", "xOf(memory: Memory, x: X) -> Int", "xOfLastBuy(memory: Memory) -> Option<X>"]
+    shape("kind U\nhappen\n    come new U\n    go U if come U since last go U\nask\n    U : go U ever\n    host : number of U with go U ever") => ["everyU(memory: Memory) -> List<U>", "come(memory: Memory, u: U) -> Result<Memory, Refusal>", "go(memory: Memory, u: U) -> Result<Memory, Refusal>", "goEver(memory: Memory, u: U) -> Result<Bool, Refusal>", "numberOfUWithGoUEver(memory: Memory) -> Int"]
+    shape("happen a\nask\n    Ola : a ever\n    Jan : a ever") => ["a(memory: Memory) -> Result<Memory, Refusal>", "aEverForOla(memory: Memory) -> Bool", "aEverForJan(memory: Memory) -> Bool"]
+    shape("kind P = a, b\nhappen\n    go P\n    sync\napart P unless sync\nask P : go P ever") => ["go(memory: Memory, p: P) -> Result<Memory, Refusal>", "sync(memory: Memory) -> Result<Memory, Refusal>", "goEver(memory: Memory, p: P) -> List<Bool>"]
+    shape("happen a") => ["nobody asks anything, so there is nothing to remember; add an 'ask'"]
+
+fn callable(lines: List<String>, done: List<String>) -> List<String>
+    ? "Without what every module has, and what only the module itself uses."
+    match lines
+        [] -> List.reverse(done)
+        [first, ..rest] -> match Bool.and(String.startsWith(first, "fn "), String.contains(first, "(memory: Memory"))
+            true -> callable(rest, withShape(String.slice(first, 3, String.len(first)), done))
+            false -> callable(rest, done)
+
+fn withShape(one: String, done: List<String>) -> List<String>
+    ? "Every module can be saved and loaded."
+    match Bool.or(String.startsWith(one, "save("), String.startsWith(one, "load("))
+        true -> done
+        false -> List.prepend(one, done)

@@ -1,6 +1,6 @@
 module Club
     intent = "Written by Pomny from the rules at the end. Change the rules, not this."
-    exposes [U, X, everyU, open, join, deliver, buy, return, leave, ownedOf, onShelf, crowd, save, load]
+    exposes [U, X, everyU, Refusal, because, open, join, deliver, buy, return, leave, ownedOf, onShelf, crowd, save, load]
     exposes opaque [Memory]
     depends [Core]
     effects []
@@ -56,31 +56,31 @@ fn readXs(all_: List<String>, done_: List<Option<X>>) -> List<Option<X>>
         [] -> List.reverse(done_)
         [first_, ..rest_] -> readXs(rest_, List.prepend(readX(first_), done_))
 
-fn join(memory: Memory, u: U) -> Result<Memory, String>
+fn join(memory: Memory, u: U) -> Result<Memory, Refusal>
     ? "Always possible."
-    kept_(Core.play(memory.core, "join", [u.name]))
+    played_(Core.play(memory.core, "join", [u.name]))
 
-fn deliver(memory: Memory, x: X, n: Int) -> Result<Memory, String>
+fn deliver(memory: Memory, x: X, n: Int) -> Result<Memory, Refusal>
     ? "Always possible."
-    kept_(Core.play(memory.core, "deliver {nameX(x)} #N", [String.fromInt(n)]))
+    played_(Core.play(memory.core, "deliver {nameX(x)} #N", [String.fromInt(n)]))
 
-fn buy(memory: Memory, u: U, x: X, n: Int) -> Result<Memory, String>
+fn buy(memory: Memory, u: U, x: X, n: Int) -> Result<Memory, Refusal>
     ? "Only if here(U) and on-shelf(X) >= N."
-    kept_(Core.play(memory.core, "buy @ {nameX(x)} #N", [u.name, String.fromInt(n)]))
+    played_(Core.play(memory.core, "buy @ {nameX(x)} #N", [u.name, String.fromInt(n)]))
 
-fn return(memory: Memory, u: U, x: X, n: Int) -> Result<Memory, String>
+fn return(memory: Memory, u: U, x: X, n: Int) -> Result<Memory, Refusal>
     ? "Only if here(U) and owned(U)-of(X) >= N."
-    kept_(Core.play(memory.core, "return @ {nameX(x)} #N", [u.name, String.fromInt(n)]))
+    played_(Core.play(memory.core, "return @ {nameX(x)} #N", [u.name, String.fromInt(n)]))
 
-fn leave(memory: Memory, u: U) -> Result<Memory, String>
+fn leave(memory: Memory, u: U) -> Result<Memory, Refusal>
     ? "Only if here(U)."
-    kept_(Core.play(memory.core, "leave @", [u.name]))
+    played_(Core.play(memory.core, "leave @", [u.name]))
 
-fn ownedOf(memory: Memory, u: U, x: X) -> Result<Int, String>
+fn ownedOf(memory: Memory, u: U, x: X) -> Result<Int, Refusal>
     ? "What the first one is told, if there is anything to tell."
     match Core.heardOf(memory.core, [u.name], "{u.name}", "owned({u.name})-of({nameX(x)})")
-        [] -> Result.Err("there is nothing to say")
-        told_ -> Result.Ok(Core.number(Core.one(told_)))
+        Result.Err(no_) -> Result.Err(refused_(no_))
+        Result.Ok(told_) -> Result.Ok(Core.number(Core.one(told_)))
 
 fn onShelf(memory: Memory, x: X) -> Int
     ? "What fan is told."
@@ -89,6 +89,43 @@ fn onShelf(memory: Memory, x: X) -> Int
 fn crowd(memory: Memory) -> Int
     ? "What fan is told."
     Core.number(Core.one(Core.heard(memory.core, "fan", "crowd")))
+
+type Refusal
+    NotNow(String)
+    NotThere(String)
+    NameTaken(String)
+    BadName
+    TooSmall
+    Never
+    Stuck(String)
+
+fn because(refusal: Refusal) -> String
+    ? "In words."
+    match refusal
+        Refusal.NotNow(why_) -> why_
+        Refusal.NotThere(name_) -> "there is no {name_}"
+        Refusal.NameTaken(name_) -> "there is already {name_}"
+        Refusal.BadName -> "a name is one word"
+        Refusal.TooSmall -> "the number is too small"
+        Refusal.Never -> "that can never happen"
+        Refusal.Stuck(why_) -> "the rules can't go on: {why_}"
+
+fn refused_(no_: Core.No) -> Refusal
+    ? "The same for this module."
+    match no_
+        Core.No.Needs(why_) -> Refusal.NotNow(why_)
+        Core.No.Absent(name_) -> Refusal.NotThere(name_)
+        Core.No.Taken(name_) -> Refusal.NameTaken(name_)
+        Core.No.BadName(_) -> Refusal.BadName
+        Core.No.TooSmall -> Refusal.TooSmall
+        Core.No.Never -> Refusal.Never
+        Core.No.Stuck(why_) -> Refusal.Stuck(why_)
+
+fn played_(result_: Result<Core.Memory, Core.No>) -> Result<Memory, Refusal>
+    ? "Only what the rules allowed."
+    match result_
+        Result.Ok(core_) -> Result.Ok(Memory(core = core_))
+        Result.Err(no_) -> Result.Err(refused_(no_))
 
 fn kept_(result_: Result<Core.Memory, String>) -> Result<Memory, String>
     ? "Only what the rules allowed."

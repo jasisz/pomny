@@ -1,7 +1,8 @@
 module Desk
     intent =
         "A shop that can be killed at any moment. The rules are in club.pomny."
-        "Each request has a number. It is saved first and answered second, so one asked twice is done once."
+        "Each request has a number, one more than the last. It is saved first and answered second, so the last one asked again is done once."
+        "An older number is not answered with ok: it may have been refused then."
     exposes [main]
     depends [Club, Vault]
     effects [Args.get, Console.print, Console.readLine, Disk.exists, Disk.makeDir, Disk.readText, Disk.sync, Disk.writeText]
@@ -47,23 +48,31 @@ fn asked(shop: Open, words: List<String>) -> Result<Open, String>
         [] -> Result.Ok(shop)
 
 fn request(shop: Open, number: Int, words: List<String>) -> Result<Open, String>
-    ? "What was done already is only said again."
+    ? "The last one done is only said again. About older ones nothing is known."
     ! [Console.print, Disk.sync, Disk.writeText]
-    match number <= shop.last
-        true -> said(shop, "{number} ok")
-        false -> match done(shop.club, words)
+    match (number < shop.last, number == shop.last)
+        (true, _) -> said(shop, "{number} old")
+        (_, true) -> said(shop, "{number} ok")
+        _ -> match done(shop.club, words)
             Result.Err(why) -> said(shop, "{number} no: {why}")
             Result.Ok(club) -> saved(shop, number, club)
 
 fn done(club: Club.Memory, words: List<String>) -> Result<Club.Memory, String>
     ? "From words to events."
     match words
-        ["join", name] -> Club.join(club, Club.U(name = name))
-        ["leave", name] -> Club.leave(club, Club.U(name = name))
-        ["deliver", x, n] -> Club.deliver(club, thing(x)?, Int.fromString(n)?)
-        ["buy", name, x, n] -> Club.buy(club, Club.U(name = name), thing(x)?, Int.fromString(n)?)
-        ["return", name, x, n] -> Club.return(club, Club.U(name = name), thing(x)?, Int.fromString(n)?)
+        ["join", name] -> told(Club.join(club, Club.U(name = name)))
+        ["leave", name] -> told(Club.leave(club, Club.U(name = name)))
+        ["deliver", x, n] -> told(Club.deliver(club, thing(x)?, Int.fromString(n)?))
+        ["buy", name, x, n] -> told(Club.buy(club, Club.U(name = name), thing(x)?, Int.fromString(n)?))
+        ["return", name, x, n] -> told(Club.return(club, Club.U(name = name), thing(x)?, Int.fromString(n)?))
         _ -> Result.Err("what?")
+
+fn told(result: Result<Club.Memory, Club.Refusal>) -> Result<Club.Memory, String>
+    ? "What the shop says to people."
+    match result
+        Result.Ok(club) -> Result.Ok(club)
+        Result.Err(Club.Refusal.NotThere(name)) -> Result.Err("{name} is not a customer")
+        Result.Err(why) -> Result.Err(Club.because(why))
 
 fn thing(name: String) -> Result<Club.X, String>
     ? "What we sell."

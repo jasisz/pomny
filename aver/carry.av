@@ -1,0 +1,65 @@
+module Carry
+    intent = "Puts the modules of the engine that a written module needs beside it."
+    exposes [along]
+    depends []
+    effects [Disk.readText, Disk.writeText]
+
+fn along(source: String, out: String) -> Result<Unit, String>
+    ? "Everything this module needs, and everything that needs."
+    ! [Disk.readText, Disk.writeText]
+    copy(dependsOf(source), [], out)
+
+fn dependsOf(source: String) -> List<String>
+    ? "The modules a module says it depends on, as it writes them in its header."
+    dependsIn(String.split(source, "\n"))
+
+verify dependsOf
+    dependsOf("module A\n    exposes [x]\n    depends [Bytes, AotStore]\n    effects []\n\nfn x() -> Int\n    1\n") => ["Bytes", "AotStore"]
+    dependsOf("module A\n    depends [Room]\n    depends [Not.Read]\n") => ["Room"]
+    dependsOf("module A\n    exposes [x]\n") => []
+
+fn dependsIn(lines: List<String>) -> List<String>
+    ? "The first line that lists dependencies."
+    match lines
+        [] -> []
+        [first, ..rest] -> match String.startsWith(first, "    depends [")
+            true -> namesIn(String.replace(String.replace(first, "    depends [", ""), "]", ""))
+            false -> dependsIn(rest)
+
+verify dependsIn
+    dependsIn(["module A", "    depends [Room]"]) => ["Room"]
+    dependsIn([]) => []
+
+fn namesIn(text: String) -> List<String>
+    ? "Names with commas between them."
+    match String.trim(text)
+        "" -> []
+        some -> String.split(String.replace(some, " ", ""), ",")
+
+verify namesIn
+    namesIn("Bytes, AotStore") => ["Bytes", "AotStore"]
+    namesIn("") => []
+
+fn copy(names: List<String>, done: List<String>, out: String) -> Result<Unit, String>
+    ? "Puts every module the program needs beside it, and every module those need."
+    ! [Disk.readText, Disk.writeText]
+    match names
+        [] -> Result.Ok(Unit)
+        [first, ..rest] -> match List.contains(done, first)
+            true -> copy(rest, done, out)
+            false -> copyOne(first, rest, done, out)
+
+fn copyOne(name: String, rest: List<String>, done: List<String>, out: String) -> Result<Unit, String>
+    ? "Bytes comes with Aver. Any other module is a file of the engine, and has to be there."
+    ! [Disk.readText, Disk.writeText]
+    match name
+        "Bytes" -> copy(rest, List.prepend(name, done), out)
+        _ -> copyFile(name, rest, done, out)
+
+fn copyFile(name: String, rest: List<String>, done: List<String>, out: String) -> Result<Unit, String>
+    ? "Copies one module and goes on with what it depends on."
+    ! [Disk.readText, Disk.writeText]
+    file = String.toLower(name) + ".av"
+    source = Disk.readText("aver/" + file)?
+    Disk.writeText(out + "/" + file, source)?
+    copy(List.concat(dependsOf(source), rest), List.prepend(name, done), out)

@@ -2,31 +2,132 @@ module Core
     intent =
         "What a program written in Aver uses when its rules are written in Pomny."
         "Face writes a module with proper types on top of this one."
-    exposes [open, play, heard, heardOf, maybe, everyone, one, number, numbers, answer, answers, count, counts, text, texts, save, load]
+    exposes [No, open, play, heard, heardOf, maybe, everyone, one, number, numbers, answer, answers, count, counts, text, texts, save, load]
     exposes opaque [Memory]
-    depends [Company, Machine, Program, Web]
+    depends [Company, Machine, Program, Text, Web]
     effects []
 
 record Memory
     game: Web.Game
     now: Company.Now
 
+type No
+    Needs(String)
+    Absent(String)
+    Taken(String)
+    BadName(String)
+    TooSmall
+    Never
+    Stuck(String)
+
 fn open(rules: String) -> Result<Memory, String>
     ? "The rules, before anything happened."
-    game = Web.openEither(rules, 0, 200000)
+    game = Web.openEither(bare(String.split(rules, "\n"), []), 0, 200000)
     match game.why
         "" -> Result.Ok(Memory(game = game, now = Web.start(game)))
         why -> Result.Err(why)
 
-fn play(memory: Memory, event: String, args: List<String>) -> Result<Memory, String>
-    ? "The memory after this event, or what is missing for it."
+fn bare(lines: List<String>, done: List<String>) -> String
+    ? "Without comments and empty lines, so that what was saved survives a change in them."
+    match lines
+        [] -> String.join(List.reverse(done), "\n")
+        [first, ..rest] -> bare(rest, withLine(Text.firstOf(String.split(first, "--")), done))
+
+fn withLine(said: String, done: List<String>) -> List<String>
+    ? "The spaces before it matter, and those after it don't."
+    match String.trim(said)
+        "" -> done
+        words -> List.prepend(Text.firstOf(String.split(said, words)) + words, done)
+
+verify withLine
+    withLine("    a X  ", []) => ["    a X"]
+    withLine("   ", ["b"]) => ["b"]
+
+verify bare
+    bare(["-- a", "happen  -- b", "", "    a X", "  "], []) => "happen\n    a X"
+    bare(["happen", "    a X -- c"], []) => "happen\n    a X"
+
+fn play(memory: Memory, event: String, args: List<String>) -> Result<Memory, No>
+    ? "The memory after this event, or why not. A memory that can't go on is never given back, so every question has an answer."
     match placeOf(memory.game.board.page.buttons, event, 0)
-        Option.None -> Result.Err("that can never happen")
-        Option.Some((at, button)) -> match enough(button.least, List.drop(args, List.len(String.split(event, "@")) - 1))
-            false -> Result.Err("the number is too small")
-            true -> match Web.whyNot(memory.game, memory.now, at, args)
-                "" -> Result.Ok(Memory.update(memory, now = Web.step(memory.game, memory.now, at, args)))
-                why -> Result.Err(why)
+        Option.None -> Result.Err(No.Never)
+        Option.Some((at, button)) -> match enough(button.least, List.drop(args, marks(event, "@")))
+            false -> Result.Err(No.TooSmall)
+            true -> match wrong(newcomer(event, args))
+                Option.Some(why) -> Result.Err(why)
+                Option.None -> match Web.whyNot(memory.game, memory.now, at, args)
+                    "" -> going(memory, Web.step(memory.game, memory.now, at, args))
+                    why -> Result.Err(because(why))
+
+fn going(memory: Memory, now: Company.Now) -> Result<Memory, No>
+    ? "Only a memory that can go on."
+    match Company.trouble(now)
+        "" -> Result.Ok(Memory.update(memory, now = now))
+        why -> Result.Err(No.Stuck(why))
+
+fn marks(event: String, mark: String) -> Int
+    ? "How many words of the event begin with this sign."
+    marksIn(String.split(event, " "), mark, 0)
+
+verify marks
+    marks("buy @ tea #N", "@") => 1
+    marks("buy @ tea #N", "#") => 1
+    marks("open", "@") => 0
+
+fn marksIn(words: List<String>, mark: String, so: Int) -> Int
+    ? "One word after another."
+    match words
+        [] -> so
+        [first, ..rest] -> match String.startsWith(first, mark)
+            true -> marksIn(rest, mark, so + 1)
+            false -> marksIn(rest, mark, so)
+
+fn newcomer(event: String, args: List<String>) -> Option<String>
+    ? "The name of the one who comes now. It stands after everything the event has a mark for."
+    match List.drop(args, marks(event, "@") + marks(event, "#"))
+        [name, .._] -> Option.Some(name)
+        [] -> Option.None
+
+verify newcomer
+    newcomer("join", ["Ola"]) => Option.Some("Ola")
+    newcomer("buy @ tea #N", ["Ola", "2"]) => Option.None
+
+fn wrong(name: Option<String>) -> Option<No>
+    ? "The engine would think of a name instead of an empty one, and answers have words of their own."
+    match name
+        Option.None -> Option.None
+        Option.Some(called) -> match List.contains(["", "none", "tie", "hidden", "yes", "no"], called)
+            true -> Option.Some(No.BadName(called))
+            false -> Option.None
+
+verify wrong
+    wrong(Option.Some("Ola")) => Option.None
+    wrong(Option.Some("")) => Option.Some(No.BadName(""))
+    wrong(Option.Some("none")) => Option.Some(No.BadName("none"))
+
+fn because(why: String) -> No
+    ? "What the engine says, taken apart."
+    match (after(why, "there is no "), after(why, "there is already "), why == "a name is one word")
+        (Option.Some(name), _, _) -> No.Absent(name)
+        (_, Option.Some(name), _) -> No.Taken(name)
+        (_, _, true) -> No.BadName("")
+        _ -> No.Needs(why)
+
+verify because
+    because("there is no Ola") => No.Absent("Ola")
+    because("there is already Ola") => No.Taken("Ola")
+    because("a name is one word") => No.BadName("")
+    because("needs a ever") => No.Needs("needs a ever")
+
+fn after(whole: String, start: String) -> Option<String>
+    ? "What comes after this beginning."
+    match String.startsWith(whole, start)
+        true -> Option.Some(String.slice(whole, String.len(start), String.len(whole)))
+        false -> Option.None
+
+verify after
+    after("abc", "ab") => Option.Some("c")
+    after("abc", "b") => Option.None
 
 fn placeOf(buttons: List<Program.Button>, event: String, at: Int) -> Option<Tuple<Int, Program.Button>>
     ? "Which event has this name."
@@ -57,19 +158,25 @@ fn toldIn(all: List<Machine.Seen>, who: String, question: String) -> List<String
             true -> first.answers
             false -> toldIn(rest, who, question)
 
-fn heardOf(memory: Memory, guests: List<String>, who: String, question: String) -> List<String>
-    ? "The same about those who come. Nothing when one of them is not there."
-    match present(guests, allNames(memory))
-        true -> heard(memory, who, question)
-        false -> []
+fn heardOf(memory: Memory, guests: List<String>, who: String, question: String) -> Result<List<String>, No>
+    ? "The same about those who come, and about what may be over."
+    match absent(guests, allNames(memory))
+        Option.Some(name) -> Result.Err(No.Absent(name))
+        Option.None -> match heard(memory, who, question)
+            [] -> Result.Err(No.Needs("nobody asks this now"))
+            told -> Result.Ok(told)
 
-fn present(guests: List<String>, names: List<String>) -> Bool
-    ? "Are they all there?"
+fn absent(guests: List<String>, names: List<String>) -> Option<String>
+    ? "The first one who is not there."
     match guests
-        [] -> true
+        [] -> Option.None
         [first, ..rest] -> match List.contains(names, first)
-            true -> present(rest, names)
-            false -> false
+            true -> absent(rest, names)
+            false -> Option.Some(first)
+
+verify absent
+    absent(["a", "b"], ["b", "a"]) => Option.None
+    absent(["a", "b"], ["a"]) => Option.Some("b")
 
 fn allNames(memory: Memory) -> List<String>
     ? "Everybody who came and still matters."
@@ -161,7 +268,50 @@ fn save(memory: Memory) -> String
     Web.kept(memory.game, memory.now)
 
 fn load(memory: Memory, saved: String) -> Result<Memory, String>
-    ? "Goes on from what was put away, if it was under these very rules."
-    match Web.fits(memory.game, saved)
-        true -> Result.Ok(Memory.update(memory, now = Web.back(memory.game, saved)))
-        false -> Result.Err("this was saved under other rules")
+    ? "Goes on from what was put away. It says whether the rules are others now, or the text itself is damaged."
+    match String.split(Text.firstOf(String.split(saved, "\n")), " ")
+        ["pomny", mark, _] -> match mark == "{memory.game.mark}"
+            false -> Result.Err("this was saved under other rules")
+            true -> match Web.fits(memory.game, saved)
+                true -> Result.Ok(Memory.update(memory, now = Web.back(memory.game, saved)))
+                false -> Result.Err("what was saved is damaged")
+        _ -> Result.Err("this is not something Pomny saved")
+
+fn once() -> String
+    ? "Something that happens one time. For the examples."
+    "happen a if not a ever\nask you : a ever"
+
+fn played() -> String
+    ? "What is saved after it. For the examples."
+    match open(once())
+        Result.Err(why) -> why
+        Result.Ok(memory) -> match play(memory, "a", [])
+            Result.Ok(next) -> save(next)
+            Result.Err(_) -> "refused"
+
+fn onward(rules: String, saved: String) -> String
+    ? "What is known after going on under these rules. For the examples."
+    match open(rules)
+        Result.Err(why) -> why
+        Result.Ok(memory) -> match load(memory, saved)
+            Result.Ok(next) -> one(heard(next, "you", "a ever"))
+            Result.Err(why) -> why
+
+verify onward
+    onward("happen a if not a ever -- once\n\nask you : a ever", played()) => "yes"
+    onward("happen a if not a ever\nask you : a ever, not a ever", played()) => "this was saved under other rules"
+    onward(once(), played() + "x") => "what was saved is damaged"
+    onward(once(), "") => "this is not something Pomny saved"
+
+fn outcome(event: String, args: List<String>) -> String
+    ? "What becomes of this event at the start. For the examples."
+    match open(once())
+        Result.Err(why) -> why
+        Result.Ok(memory) -> match play(memory, event, args)
+            Result.Ok(_) -> "ok"
+            Result.Err(No.Never) -> "never"
+            Result.Err(_) -> "refused"
+
+verify outcome
+    outcome("a", []) => "ok"
+    outcome("b", []) => "never"
