@@ -288,6 +288,21 @@ This is `examples/tictactoe.pomny`, before the first move. If x takes a corner a
 
 There is no strategy in the program, only the rules. On the page you can [play against it](https://jasisz.github.io/pomny/#tictactoe), and you will not win. In [matches](https://jasisz.github.io/pomny/#matches) you will always lose, if you begin. Where nobody waits for a turn the answer can be `yes, if everybody gets a turn`: the others may get in the way as often as they like, but not for ever. Where a program has no people, name the events: `can king or rook force mate`. All this needs a program small enough to look at every situation, without amounts, open texts or `new`.
 
+## Asking what did happen
+
+`can` looks ahead. `did` looks back, at something nobody asked about in the program. This is `examples/milk.pomny`, a robot that brings coffee and then milk, and only has to know who is still waiting for milk:
+
+```text
+> coffee yves
+> did coffee yves
+    yes
+> milk yves
+> did coffee yves
+    can't tell any more: no at the start; yes after coffee yves, milk yves
+```
+
+A question under `ask` makes Pomny remember what it needs for the answer. `did` never makes it remember anything. It only says what can still be told from the memory there is, and when it can't, it shows two histories that look the same to it now. It needs a program small enough to look at every situation, and it does not work yet with `apart` or `new`. With amounts it often can't look at everything, and then it says so.
+
 ## A love story
 
 Meeting combines the separate views. Leaving ends the relationship part of the program. The purse remains.

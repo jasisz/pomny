@@ -1,0 +1,207 @@
+module Did
+    intent =
+        "Did it happen? A question nobody asked in time, answered from what is still remembered."
+        "The program walks from the start side by side with one that also remembers the answer. Wherever the first one remembers what it does now, the second one says what the answer can be."
+    exposes [recalled, asking, bare, refused, unplaced]
+    depends [Company, Doubt, Kept, Machine, Program]
+    effects []
+
+record Twin
+    plain: Company.Now
+    wide: Company.Now
+    way: List<String>
+
+record Twins
+    front: List<Twin>
+    back: List<Twin>
+
+record Sought
+    game: Company.Company
+    wider: Company.Company
+    moves: List<Doubt.Move>
+    here: String
+    most: Int
+
+record Recall
+    seen: Map<Tuple<String, String>, Bool>
+    count: Int
+    told: Map<String, List<String>>
+    whole: Bool
+
+fn robot(more: String) -> Company.Company
+    ? "It brought coffee and has to come back with milk. For the examples below."
+    Result.withDefault(Company.open("happen\n    coffee\n    milk if owed\nword owed = coffee since last milk\nask robot : owed" + more, 500), Company.none())
+
+verify robot
+    Company.may(robot(""), Company.begin(robot("")), 1, []) => false
+
+fn after(game: Company.Company, events: List<Int>) -> Company.Now
+    ? "The robot after these events."
+    afterFrom(game, Company.begin(game), events)
+
+verify after
+    after(robot(""), []) => Company.begin(robot(""))
+    after(robot(""), [0, 1]) => Company.begin(robot(""))
+
+fn afterFrom(game: Company.Company, now: Company.Now, events: List<Int>) -> Company.Now
+    ? "One after another."
+    match events
+        [] -> now
+        [first, ..rest] -> afterFrom(game, Company.happen(game, now, first, []), rest)
+
+verify afterFrom
+    afterFrom(robot(""), Company.begin(robot("")), []) => Company.begin(robot(""))
+
+fn asking(text: String, words: String) -> String
+    ? "The same program with one more question at the end."
+    "{text}\nask\n    did : {String.trim(words)}\n"
+
+verify asking
+    asking("happen a", " a ever ") => "happen a\nask\n    did : a ever\n"
+
+fn bare(why: String) -> Bool
+    ? "Was only the event named? Then it is about whether it ever happened."
+    String.contains(why, "is an event, not a word")
+
+verify bare
+    bare("line 2: 'milk' is an event, not a word; say what you ask about it, like: milk ever") => true
+    bare("line 2: I don't know the word 'tea'") => false
+
+fn unplaced(why: String) -> String
+    ? "Without the line. The question is not on any line of the program somebody sees."
+    match String.startsWith(why, "line ")
+        true -> String.join(List.drop(String.split(why, ": "), 1), ": ")
+        false -> why
+
+verify unplaced
+    unplaced("line 16: I don't know the word 'tea'") => "I don't know the word 'tea'"
+    unplaced("line 2: expected 'since', found 'x' in: a: b") => "expected 'since', found 'x' in: a: b"
+    unplaced("too big") => "too big"
+
+fn refused(page: Program.Page) -> String
+    ? "Where it does not work yet."
+    match Bool.or(page.apart, page.tells != [])
+        true -> "'did' does not work yet where some can be apart"
+        false -> match Bool.and(page.book.comers == [], page.book.thing == "")
+            true -> ""
+            false -> "'did' does not work yet where new ones can come"
+
+verify refused
+    refused(robot("").page) => ""
+    refused(Result.withDefault(Company.open("kind L\nhappen come new L\nask you : each L: come L ever", 50), Company.none()).page) => "'did' does not work yet where new ones can come"
+
+fn recalled(game: Company.Company, now: Company.Now, wider: Company.Company, most: Int) -> String
+    ? "Yes, no, or two histories that are the same to this memory."
+    sought = Sought(game = game, wider = wider, moves = Doubt.movesOf(wider, []), here = Kept.write(0, now), most = most)
+    inWords(walked(sought, Twins(front = [Twin(plain = Company.begin(game), wide = Company.begin(wider), way = [])], back = []), Recall(seen = {}, count = 0, told = {}, whole = noneOpen(wider.page.buttons))))
+
+verify recalled
+    recalled(robot(""), after(robot(""), []), robot("\nask did : coffee ever"), 100) => "can't tell any more: no at the start; yes after coffee, milk"
+    recalled(robot(""), after(robot(""), [0]), robot("\nask did : coffee ever"), 100) => "yes"
+    recalled(robot(""), after(robot(""), [0]), robot("\nask did : milk ever"), 100) => "can't tell any more: no after coffee; yes after coffee, milk, coffee"
+    recalled(robot(""), after(robot(""), [0]), robot("\nask did : not owed"), 100) => "no"
+    recalled(robot(""), after(robot(""), [0]), robot("\nask did : coffee ever"), 1) => "not found, but there is more to look at than 1 situations"
+
+fn noneOpen(all: List<Program.Button>) -> Bool
+    ? "A number or a text left open can always be another one."
+    match all
+        [] -> true
+        [first, ..rest] -> match first.least
+            [] -> noneOpen(rest)
+            _ -> false
+
+verify noneOpen
+    noneOpen(robot("").page.buttons) => true
+    noneOpen(Result.withDefault(Company.open("kind N = 1..\nhappen put N\nask you : put ever", 50), Company.none()).page.buttons) => false
+
+fn walked(sought: Sought, twins: Twins, recall: Recall) -> Recall
+    ? "Nearest first, until there are two answers or no more places."
+    match Map.len(recall.told) > 1
+        true -> recall
+        false -> match twins.front
+            [first, ..rest] -> walkedAt(sought, first, Twins.update(twins, front = rest), recall)
+            [] -> match twins.back
+                [] -> recall
+                back -> walked(sought, Twins(front = List.reverse(back), back = []), recall)
+
+verify walked
+    walked(Sought(game = robot(""), wider = robot(""), moves = [], here = "", most = 1), Twins(front = [], back = []), Recall(seen = {}, count = 0, told = {}, whole = true)).count => 0
+
+fn walkedAt(sought: Sought, twin: Twin, twins: Twins, recall: Recall) -> Recall
+    ? "A place seen before is not looked at again."
+    plain = Kept.write(0, twin.plain)
+    key = (plain, Kept.write(0, twin.wide))
+    match Map.has(recall.seen, key)
+        true -> walked(sought, twins, recall)
+        false -> match recall.count >= sought.most
+            true -> Recall.update(recall, whole = false)
+            false -> walked(sought, onward(sought, twin, sought.moves, twins), heard(sought, twin, plain == sought.here, Recall.update(recall, seen = Map.set(recall.seen, key, true), count = recall.count + 1)))
+
+verify walkedAt
+    walkedAt(Sought(game = robot(""), wider = robot(""), moves = [], here = "", most = 0), Twin(plain = after(robot(""), []), wide = after(robot(""), []), way = []), Twins(front = [], back = []), Recall(seen = {}, count = 0, told = {}, whole = true)).whole => false
+
+fn heard(sought: Sought, twin: Twin, here: Bool, recall: Recall) -> Recall
+    ? "The first history for every answer, where the memory is the one there is now."
+    match here
+        false -> recall
+        true -> Recall.update(recall, told = firstTime(recall.told, answerIn(Company.answers(sought.wider, twin.wide)), twin.way))
+
+verify heard
+    heard(Sought(game = robot(""), wider = robot(""), moves = [], here = "", most = 1), Twin(plain = after(robot(""), []), wide = after(robot(""), []), way = []), true, Recall(seen = {}, count = 1, told = {}, whole = true)).told => {"no" => []}
+
+fn firstTime(told: Map<String, List<String>>, answer: String, way: List<String>) -> Map<String, List<String>>
+    ? "Later ones are not shorter."
+    match Map.has(told, answer)
+        true -> told
+        false -> Map.set(told, answer, way)
+
+verify firstTime
+    firstTime({"no" => []}, "no", ["a"]) => {"no" => []}
+    firstTime({"no" => []}, "yes", ["a"]) => {"no" => [], "yes" => ["a"]}
+
+fn answerIn(all: List<Machine.Seen>) -> String
+    ? "What the added question says. Nobody said anything: no."
+    match all
+        [] -> "no"
+        [first, ..rest] -> match first.who == "did"
+            true -> String.join(first.answers, " or ")
+            false -> answerIn(rest)
+
+verify answerIn
+    answerIn([]) => "no"
+    answerIn([Machine.Seen(who = "you", label = "a", answers = ["yes"]), Machine.Seen(who = "did", label = "b", answers = ["2"])]) => "2"
+
+fn onward(sought: Sought, twin: Twin, moves: List<Doubt.Move>, twins: Twins) -> Twins
+    ? "Whatever may happen here happens to both."
+    match moves
+        [] -> twins
+        [first, ..rest] -> match Bool.and(Company.may(sought.game, twin.plain, first.event, first.args), Company.may(sought.wider, twin.wide, first.event, first.args))
+            false -> onward(sought, twin, rest, twins)
+            true -> onward(sought, twin, rest, Twins.update(twins, back = List.prepend(Twin(plain = Company.happen(sought.game, twin.plain, first.event, first.args), wide = Company.happen(sought.wider, twin.wide, first.event, first.args), way = List.prepend(first.line, twin.way)), twins.back)))
+
+verify onward
+    List.len(onward(Sought(game = robot(""), wider = robot(""), moves = [], here = "", most = 1), Twin(plain = after(robot(""), []), wide = after(robot(""), []), way = []), Doubt.movesOf(robot(""), []), Twins(front = [], back = [])).back) => 1
+
+fn inWords(recall: Recall) -> String
+    ? "One answer is only sure when every place was looked at."
+    match Map.entries(recall.told)
+        [(answer, _)] -> match recall.whole
+            true -> answer
+            false -> "found only {answer}, but there is more to look at than {recall.count} situations"
+        [] -> "not found, but there is more to look at than {recall.count} situations"
+        all -> "can't tell any more: {String.join(stories(all, []), "; ")}"
+
+verify inWords
+    inWords(Recall(seen = {}, count = 3, told = {"yes" => []}, whole = true)) => "yes"
+    inWords(Recall(seen = {}, count = 3, told = {"yes" => []}, whole = false)) => "found only yes, but there is more to look at than 3 situations"
+    inWords(Recall(seen = {}, count = 3, told = {}, whole = false)) => "not found, but there is more to look at than 3 situations"
+
+fn stories(all: List<Tuple<String, List<String>>>, done: List<String>) -> List<String>
+    ? "Every answer with its shortest history."
+    match all
+        [] -> List.reverse(done)
+        [(answer, []), ..rest] -> stories(rest, List.prepend("{answer} at the start", done))
+        [(answer, way), ..rest] -> stories(rest, List.prepend("{answer} after {String.join(List.reverse(way), ", ")}", done))
+
+verify stories
+    stories([("no", []), ("yes", ["b", "a"])], []) => ["no at the start", "yes after a, b"]

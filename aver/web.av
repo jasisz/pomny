@@ -3,12 +3,13 @@ module Web
         "What the page talks to: open a program, let things happen, look at what everyone sees."
         "The page holds the program and the memory, and never looks inside."
         "A program with too many situations for a map flies: it looks ahead only from where it is."
-    exposes [flying, texts, Game, main, open, openUpTo, openEither, openAsked, start, happen, step, aloft, may, wonder, reply, whyNot, names, view, answers, kept, remembered, memorySnapshot, fits, back]
-    depends [Board, Company, Doubt, Flight, Force, Inspect, Machine, Packed, Program, Remember, Room, Stamp]
+    exposes [flying, texts, Game, main, open, openUpTo, openEither, openAsked, start, happen, step, aloft, may, wonder, recall, looksBack, reply, whyNot, names, view, answers, kept, remembered, memorySnapshot, fits, back]
+    depends [Board, Company, Did, Doubt, Flight, Force, Inspect, Machine, Packed, Program, Remember, Room, Stamp]
     effects [Console.print, Disk.readText]
 
 record Game
     why: String
+    text: String
     board: Company.Company
     mark: Int
     inspection: Inspect.Catalog
@@ -90,12 +91,12 @@ fn mapOrFlight(text: String, aloftOne: Company.Company, small: Int) -> Game
 
 fn flown(text: String, board: Company.Company) -> Game
     ? "A program that flies."
-    Game(why = "", board = board, mark = Stamp.flight(text, board), inspection = Inspect.cache(board))
+    Game(why = "", text = text, board = board, mark = Stamp.flight(text, board), inspection = Inspect.cache(board))
 
 fn mapFirst(text: String, aloftOne: Company.Company, small: Int) -> Game
     ? "Flies only when the map gets too big."
     match Company.open(text, small)
-        Result.Ok(board) -> onMap(board)
+        Result.Ok(board) -> onMap(text, board)
         Result.Err(why) -> match why == tooMany(small)
             true -> flown(text, aloftOne)
             false -> broken(why)
@@ -113,7 +114,7 @@ verify tooMany
 fn openUpTo(text: String, most: Int) -> Game
     ? "Only with a map. Gives up when a part has too many situations to look through."
     match Company.open(text, most)
-        Result.Ok(board) -> onMap(board)
+        Result.Ok(board) -> onMap(text, board)
         Result.Err(why) -> broken(why)
 
 verify openUpTo
@@ -122,7 +123,7 @@ verify openUpTo
 fn flying(text: String, near: Int) -> Game
     ? "Only without a map."
     match Company.fly(text, near)
-        Result.Ok(board) -> Game(why = "", board = board, mark = Stamp.flight(text, board), inspection = Inspect.cache(board))
+        Result.Ok(board) -> Game(why = "", text = text, board = board, mark = Stamp.flight(text, board), inspection = Inspect.cache(board))
         Result.Err(why) -> broken(why)
 
 verify flying
@@ -130,17 +131,17 @@ verify flying
 
 fn broken(why: String) -> Game
     ? "Nothing to run."
-    Game(why = why, board = Company.none(), mark = 0, inspection = Inspect.cache(Company.none()))
+    Game(why = why, text = "", board = Company.none(), mark = 0, inspection = Inspect.cache(Company.none()))
 
 verify broken
     broken("a").why => "a"
 
-fn onMap(board: Company.Company) -> Game
+fn onMap(text: String, board: Company.Company) -> Game
     ? "Every situation is known."
-    Game(why = "", board = board, mark = Stamp.program(board), inspection = Inspect.cache(board))
+    Game(why = "", text = text, board = board, mark = Stamp.program(board), inspection = Inspect.cache(board))
 
 verify onMap
-    onMap(Company.none()).why => ""
+    onMap("", Company.none()).why => ""
 
 fn start(game: Game) -> Company.Now
     ? "Before anything happened."
@@ -176,6 +177,47 @@ verify wonder
     wonder(aloft(), start(aloft()), "a ever") => "yes: a"
     wonder(aloft(), happen(aloft(), start(aloft()), "0"), "not a ever") => "never"
     wonder(aloft(), start(aloft()), "a force a ever") => "yes, in at most 1 move: a"
+
+fn recall(game: Game, now: Company.Now, words: String) -> String
+    ? "Did this happen? Only what can be told from what is still remembered, and nothing more is remembered because of it."
+    match looksBack(game)
+        "" -> recalled(game, now, words, openEither(Did.asking(game.text, words), 6000, 200000))
+        why -> why
+
+verify recall
+    recall(open("happen a\nask you : a ever"), start(open("happen a\nask you : a ever")), "a") => "no"
+    recall(open("kind L\nhappen come new L\nask you : each L: come L ever"), start(open("kind L\nhappen come new L\nask you : each L: come L ever")), "come") => "'did' does not work yet where new ones can come"
+
+fn looksBack(game: Game) -> String
+    ? "Why nobody can ask what happened here, or nothing. It needs a look at every situation."
+    match Company.flies(game.board)
+        true -> "'did' needs a program small enough to look at every situation"
+        false -> Did.refused(game.board.page)
+
+verify looksBack
+    looksBack(open("happen a\nask you : a ever")) => ""
+    looksBack(aloft()) => "'did' needs a program small enough to look at every situation"
+
+fn recalled(game: Game, now: Company.Now, words: String, wider: Game) -> String
+    ? "An event by its name alone is about whether it ever happened."
+    match Bool.and(Did.bare(wider.why), Bool.not(String.endsWith(words, " ever")))
+        true -> recalled(game, now, "{words} ever", openEither(Did.asking(game.text, "{words} ever"), 6000, 200000))
+        false -> match wider.why
+            "" -> Did.recalled(game.board, now, wider.board, sideBySide(Company.flies(wider.board)))
+            why -> Did.unplaced(why)
+
+verify recalled
+    recalled(open("happen a\nask you : a ever"), start(open("happen a\nask you : a ever")), "a ever", broken("no")) => "no"
+
+fn sideBySide(flies: Bool) -> Int
+    ? "Two programs walk at once, and somebody is waiting."
+    match flies
+        true -> 50
+        false -> 20000
+
+verify sideBySide
+    sideBySide(true) => 50
+    sideBySide(false) => 20000
 
 fn reply(game: Game, now: Company.Now, who: String, win: String, lose: String) -> String
     ? "A move for one of the players, for a page that plays."
